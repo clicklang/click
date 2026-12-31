@@ -3838,6 +3838,15 @@ impl PureFactContext {
         self.pointers_known_equal(left, right)
     }
 
+    /// How many bytes `address` is after `base`, when that is a constant.
+    pub(in crate::kernel) fn constant_address_gap(
+        &self,
+        address: &Address,
+        base: &Address,
+    ) -> Option<i64> {
+        self.equality_graph.constant_gap(address, base)
+    }
+
     /// Physical byte geometry from numeric address classes. A spelling from
     /// a different pointer origin is useful here without transferring that
     /// origin, ownership, or permission to either operand.
@@ -5518,6 +5527,19 @@ impl PureFactContext {
         if let Some([from, to]) = SubobjectBounds::claimed_position(claim) {
             return self.opaque_domain_covers(origin.address(), from, to, 0);
         }
+        // What the pointer's own bounds contain, its block contains too.
+        if let Some([from, to]) = crate::kernel::primitives::claimed_block_position(claim) {
+            return self.opaque_domain_covers(origin.address(), from, to, 0)
+                || self.coverage_contains(
+                    origin.address(),
+                    &self
+                        .equality_graph
+                        .block_coverage_facts(origin.address(), from, to),
+                    from,
+                    to,
+                    0,
+                );
+        }
         let Some((start, count, 1)) = SubobjectBounds::covered_range(claim) else {
             return false;
         };
@@ -5536,7 +5558,34 @@ impl PureFactContext {
         position: &Address,
         bytes: u32,
     ) -> bool {
-        let covers = |fact: &Proposition| {
+        // Facts under the origin's own name come first. One stated of an equal
+        // pointer is found by where its range lies.
+        self.coverage_contains(
+            origin,
+            &self.equality_graph.subobject_coverage_facts(origin),
+            address,
+            position,
+            bytes,
+        ) || self.coverage_contains(
+            origin,
+            &self
+                .equality_graph
+                .nearby_coverage_facts(origin, address, position, bytes),
+            address,
+            position,
+            bytes,
+        )
+    }
+
+    fn coverage_contains(
+        &self,
+        origin: &Address,
+        facts: &[Proposition],
+        address: &Address,
+        position: &Address,
+        bytes: u32,
+    ) -> bool {
+        facts.iter().any(|fact| {
             let Proposition::Predicate { arguments, .. } = fact else {
                 return false;
             };
@@ -5549,8 +5598,20 @@ impl PureFactContext {
             if !self.bounds_owners_equal(origin, source.address()) {
                 return false;
             }
-            let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
-                bytes == 0 && (position == to || self.pointers_known_equal(position, to))
+            let covered = if let Some([from, to]) = SubobjectBounds::claimed_position(fact)
+                .or_else(|| crate::kernel::primitives::claimed_block_position(fact))
+            {
+                // An object that contains two positions contains those between.
+                bytes == 0
+                    && (position == to
+                        || [[from, to], [to, from]].into_iter().any(|ends| {
+                            crate::kernel::eval::byte_position_between(
+                                position,
+                                ends,
+                                |condition| self.decide(condition) == Some(true),
+                            )
+                        })
+                        || self.pointers_known_equal(position, to))
             } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
                 // A field of the symbolic object these bounds cover is
                 // inside it, by the layout's rule.
@@ -5565,9 +5626,19 @@ impl PureFactContext {
                         pointer, address, &range, self,
                     )
                 };
+                let ends = [&range.start_pointer(), &range.end_pointer()];
                 contains(position) && (bytes == 0 || contains(&position.offset_by_bytes(bytes)))
+                    || bytes == 0 && self.byte_position_within(address, position, ends)
+                    || bytes == 0
+                        && crate::kernel::primitives::byte_position_in_wide_range(
+                            position, address, &range, self,
+                        )
             } else {
                 SubobjectBounds::covered_range(fact).is_some_and(|(from, count, width)| {
+                    let end = || from.offset_by_shared_elements(count.clone(), width);
+                    if bytes == 0 && self.byte_position_within(address, position, [&from, &end()]) {
+                        return true;
+                    }
                     let zero = int32_literal_root(0);
                     let contains = |position: &Address, bytes| {
                         self.pointer_access_in_range(
@@ -5579,7 +5650,19 @@ impl PureFactContext {
                             width,
                         )
                     };
-                    contains(position, bytes)
+                    // A byte position in a range of wider elements.
+                    let contains_byte = || {
+                        bytes == 0
+                            && width > 1
+                            && crate::kernel::eval::byte_position_in_range(
+                                position,
+                                &from,
+                                (MachineIntegerType::Int32, count.operand_view()),
+                                width,
+                                |condition| self.decide(condition) == Some(true),
+                            ) == Some(true)
+                    };
+                    (contains(position, bytes) || contains_byte())
                         && (bytes > 0
                             || contains(address, 0)
                             || contains(position, 1)
@@ -5597,18 +5680,28 @@ impl PureFactContext {
                 record_consulted_premises(self, fact);
             }
             covered
+        })
+    }
+
+    /// `start <= position <= end`, as exact byte positions, for a position
+    /// formed from `address`. An empty range that starts anywhere else shows
+    /// no position.
+    fn byte_position_within(
+        &self,
+        address: &Address,
+        position: &Address,
+        [start, end]: [&Address; 2],
+    ) -> bool {
+        let order = |low, high| {
+            let decide = |condition: &StoredConditionTerm| {
+                self.decide_boolean_operand(condition.producer_view())
+            };
+            crate::kernel::eval::byte_position::position_order(low, high, &decide)
+                .and_then(|condition| decide(&condition))
         };
-        // Facts under the origin's own name come first. One stated of an equal
-        // pointer is found by where its range lies.
-        self.equality_graph
-            .subobject_coverage_facts(origin)
-            .iter()
-            .any(covers)
-            || self
-                .equality_graph
-                .nearby_coverage_facts(origin, address, position, bytes)
-                .iter()
-                .any(covers)
+        order(start, position) == Some(true)
+            && order(position, end) == Some(true)
+            && (address == start || order(end, start) == Some(false))
     }
 
     /// The end `position + length` of an access, where an `int32` holds it.

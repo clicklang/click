@@ -4750,26 +4750,48 @@ impl PureFactContext {
         pointer: &'a Address,
     ) -> impl Iterator<Item = &'a Address> {
         crate::instrumentation::record_deterministic_work(1);
-        self.exact_pointer_aliases(pointer).filter(move |alias| {
-            let key = if pointer < *alias {
-                StoredConditionTerm::address_equal(pointer, alias)
-            } else {
-                StoredConditionTerm::address_equal(alias, pointer)
-            };
-            self.equality_graph
-                .admitted
-                .pointer_address_sources
-                .get(&key)
-                .is_some_and(|sources| {
-                    sources.iter().any(|source| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        matches!(
-                            source.pointer_equality(),
-                            Some(crate::kernel::PointerEquality::Pointer(_))
-                        )
-                    })
+        self.exact_pointer_aliases(pointer)
+            .filter(move |alias| self.states_same_pointer(pointer, alias))
+    }
+
+    /// The reads that [`Self::stated_same_pointers`] gives for `pointer`, or
+    /// `None` when equalities join it to more than `limit` pointers.
+    pub(in crate::kernel) fn few_stated_same_reads<'a>(
+        &'a self,
+        pointer: &'a Address,
+        limit: usize,
+    ) -> Option<impl Iterator<Item = &'a Address>> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.exact_pointer_aliases(pointer)
+            .nth(limit)
+            .is_none()
+            .then(|| {
+                self.stated_same_pointers(pointer)
+                    .filter(|alias| matches!(alias.base, AddressBase::Load(_)))
+            })
+    }
+
+    /// Whether a fact states `left` and `right` to be one pointer, not only
+    /// equal addresses as a C comparison does.
+    fn states_same_pointer(&self, left: &Address, right: &Address) -> bool {
+        let key = if left < right {
+            StoredConditionTerm::address_equal(left, right)
+        } else {
+            StoredConditionTerm::address_equal(right, left)
+        };
+        self.equality_graph
+            .admitted
+            .pointer_address_sources
+            .get(&key)
+            .is_some_and(|sources| {
+                sources.iter().any(|source| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    matches!(
+                        source.pointer_equality(),
+                        Some(crate::kernel::PointerEquality::Pointer(_))
+                    )
                 })
-        })
+            })
     }
 
     /// The pointers a chain of recorded cross-block equalities joins to
@@ -10140,7 +10162,8 @@ fn may_relate_addresses(proposition: &Proposition) -> bool {
             Proposition::Implies(_, conclusion) => pending.push(conclusion),
             Proposition::And(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
             Proposition::Predicate { name, .. }
-                if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) => {}
+                if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX)
+                    || name.starts_with(crate::kernel::BLOCK_COVERS_PREDICATE_PREFIX) => {}
             Proposition::ResourceComposition(_)
             | Proposition::MemoryLoadable { .. }
             | Proposition::MemoryCanStore { .. }
@@ -16404,11 +16427,20 @@ pub(in crate::kernel) fn index_binary(
 
 /// Walk each retained node once, then propagate coefficients in DAG order.
 /// Atom keys use the same fact-free canonical reading as the native affine walk.
-fn affine_index_terms_views(
+/// Exact modulo the format's size.
+pub(in crate::kernel) fn affine_index_terms_views(
+    format: MachineIntegerType,
     inputs: &[(MachineOperandView<'_>, i64)],
 ) -> Option<(BTreeMap<checked_scalar_facts::ScalarOperandKey, i64>, i64)> {
-    use MachineIntegerType::Int32;
-    let roots: Vec<_> = inputs.iter().map(|(v, c)| (v.retain(Int32), *c)).collect();
+    let literal = |view: MachineOperandView<'_>| match format {
+        MachineIntegerType::Int32 => signed_index_constant(view),
+        MachineIntegerType::UInt32 => view.word32_constant().map(i64::from),
+        MachineIntegerType::Int64 => view.int64_constant(),
+        // Any representative of the residue is faithful modulo 2^64.
+        MachineIntegerType::UInt64 => view.uint64_constant().map(|value| value as i64),
+        _ => None,
+    };
+    let roots: Vec<_> = inputs.iter().map(|(v, c)| (v.retain(format), *c)).collect();
     let mut pending: Vec<_> = roots.iter().map(|(v, _)| (v.clone(), false)).collect();
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
@@ -16423,17 +16455,17 @@ fn affine_index_terms_views(
         }
         crate::instrumentation::record_deterministic_work(1);
         let children = match term.operand_view().binary() {
-            Some((Int32, MachineBinaryOp::Add, [a, b])) => {
-                vec![(a.retain(Int32), 1), (b.retain(Int32), 1)]
+            Some((written, MachineBinaryOp::Add, [a, b])) if written == format => {
+                vec![(a.retain(format), 1), (b.retain(format), 1)]
             }
-            Some((Int32, MachineBinaryOp::Subtract, [a, b])) => {
-                vec![(a.retain(Int32), 1), (b.retain(Int32), -1)]
+            Some((written, MachineBinaryOp::Subtract, [a, b])) if written == format => {
+                vec![(a.retain(format), 1), (b.retain(format), -1)]
             }
-            Some((Int32, MachineBinaryOp::Multiply, [a, b])) => {
-                if let Some(c) = signed_index_constant(a) {
-                    vec![(b.retain(Int32), c)]
+            Some((written, MachineBinaryOp::Multiply, [a, b])) if written == format => {
+                if let Some(c) = literal(a) {
+                    vec![(b.retain(format), c)]
                 } else {
-                    vec![(a.retain(Int32), signed_index_constant(b)?)]
+                    vec![(a.retain(format), literal(b)?)]
                 }
             }
             _ => vec![],
@@ -16460,10 +16492,11 @@ fn affine_index_terms_views(
                 let entry = coefficients.entry(child).or_default();
                 *entry = entry.checked_add(coefficient.checked_mul(scale)?)?;
             }
-        } else if let Some(value) = signed_index_constant(term.operand_view()) {
+        } else if let Some(value) = literal(term.operand_view()) {
             constant = constant.checked_add(coefficient.checked_mul(value)?)?;
         } else {
-            let key = checked_scalar_facts::ScalarOperandKey::canonical(Int32, term.operand_view());
+            let key =
+                checked_scalar_facts::ScalarOperandKey::canonical(format, term.operand_view());
             let entry = atoms.entry(key).or_default();
             *entry = entry.checked_add(coefficient)?;
         }
@@ -16492,7 +16525,8 @@ pub(in crate::kernel) fn affine_bitvector_difference_constant_views(
     {
         return Some(0);
     }
-    let (atoms, constant) = affine_index_terms_views(&[(left, 1), (right, -1)])?;
+    let (atoms, constant) =
+        affine_index_terms_views(MachineIntegerType::Int32, &[(left, 1), (right, -1)])?;
     atoms.is_empty().then_some(constant)
 }
 
@@ -16626,7 +16660,8 @@ fn affine_bitvector_difference_atom_views(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Option<SharedMachineIntegerTerm> {
-    let (atoms, constant) = affine_index_terms_views(&[(left, 1), (right, -1)])?;
+    let (atoms, constant) =
+        affine_index_terms_views(MachineIntegerType::Int32, &[(left, 1), (right, -1)])?;
     if constant != 0 || atoms.len() != 1 {
         return None;
     }

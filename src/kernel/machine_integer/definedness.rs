@@ -71,6 +71,19 @@ pub(crate) fn ordinary_bounds(
     })
 }
 
+/// The two obligations of a checked conversion, in evaluation order.
+/// An in-range literal or a Euclidean residue has no symbolic fit check.
+pub fn integer_conversion_domain(
+    operand: MachineOperandView<'_>,
+) -> Option<(MachineIntegerType, Proposition)> {
+    let (format, value) = operand.stored_integer_conversion()?;
+    if value.as_constant().is_some() || super::uintn::canonical_residue(format, value.root()) {
+        return None;
+    }
+    let [upper, lower] = ordinary_bounds(format, value);
+    Some((format, Proposition::And(Box::new(lower), Box::new(upper))))
+}
+
 /// The definedness fact whose Integer bound
 /// ([`integer_bounds_of_definedness`]) is exactly `bound`, if any, at a
 /// format whose definedness facts are filed ([`defined_formats`]). The

@@ -221,14 +221,24 @@ holds its allocation, under any pointer known to be equal
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning, with one exception below. That includes a pointer returned by a call
-whose contract does not say which block it points into.
+whose contract does not say which block it points into. If an `ensures` names a
+pointer that the result is or may be, as `result == q or result == 0` does, the
+result is freed once that pointer is
+(`mdtests/a_pointer_a_call_may_return_is_not_used_after_its_block_is_freed.md`,
+`mdtests/a_pointer_a_call_may_return_is_used_after_another_block_is_freed.md`).
 
 When a call takes the allocation at `x` and returns one, `ensures result != x`
 says that the block at `x` did not come back, so it counts as freed
 (`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`),
 unless the call also gives back a resource that names `x` and may hold the block
-(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`).
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`,
+`mdtests/a_block_stays_usable_when_the_resource_that_names_it_may_hold_it.md`,
+`mdtests/a_block_stays_usable_when_the_resource_that_names_it_owns_it.md`). It may
+not when the contract gives the case it is in and that case owns nothing, or when
+the only blocks it owns are others
+(`mdtests/a_block_is_not_usable_when_the_resource_that_names_it_is_in_an_empty_case.md`,
+`mdtests/a_block_is_not_usable_when_the_resource_that_names_it_owns_another.md`).
 A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
@@ -248,6 +258,40 @@ converted. Write `ensures result == x` where it holds
 `mdtests/a_pointer_is_stepped_after_a_call_that_returns_its_block.md`). The same
 holds after a loop whose passes make such a call
 (`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
+
+Where branches join, or a loop with several ways out ends, a local that holds a
+different pointer on each path may be any of them. It is freed once one of those
+is, unless this path knows that the two differ, as inside `if (z != p)`
+(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`,
+`mdtests/a_pointer_compared_unequal_to_a_block_is_used_after_that_block_is_freed.md`).
+Inside `if (z == q)`, split the proof with `if z == p { ... } else { ... }`. A pointer
+that came from an arm whose condition is known to have been false does not count,
+so `if (c) { z = p; }` leaves `z` usable under `if (!c)` after `free(p)`
+(`mdtests/a_pointer_one_arm_took_is_used_where_that_arm_was_not_taken.md`). This
+needs `branch` or a proof `if`, and a condition with one path for each truth
+value, which `c && d` is not. If a second flag `d` rules the arm out, write what ties
+the two as `requires c == 0 or d == 0; requires c != 0 or d != 0;`. If the contract lists
+the cases instead, as `(c == 0 and d != 0) or (c != 0 and d == 0)` does, state
+`have c == 0;` before the use
+(`mdtests/a_pointer_one_arm_took_is_used_where_a_second_flag_rules_that_arm_out.md`,
+`mdtests/a_pointer_one_arm_took_is_not_used_where_a_second_flag_allows_that_arm.md`).
+A block that only one path freed does not count for the
+pointer the other path kept, so `if (c) { refill(b); x = b->p; }` leaves `x` usable
+where `refill` frees the old `b->p`. That lasts until a call or `free` frees a block
+this function did not allocate, which could be the block of either path. To use `x` after
+that, split the proof before the `if`, with the rest in each arm
+(`mdtests/a_pointer_is_used_after_one_path_replaced_its_block.md`,
+`mdtests/a_pointer_is_used_after_a_break_that_replaced_its_block.md`,
+`mdtests/a_pointer_is_not_used_after_a_box_that_one_path_refilled_frees_its_block.md`).
+If only facts of one arm say that a pointer is to a block that arm freed, as a call's
+`ensures b->p == old(b->p)` may, it counts as freed after the join too
+(`mdtests/a_pointer_that_only_one_arm_knows_freed_is_not_used_after_the_join.md`,
+`mdtests/a_joined_pointer_that_only_its_arm_knows_freed_is_not_used.md`,
+`mdtests/a_joined_pointer_that_each_arm_read_again_is_used.md`).
+The arms are followed
+back to at most 64 pointers; a local that joins more counts as freed after any
+free. A memory cell that the arms leave different is not covered, which is a known
+unsound gap.
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -418,6 +462,11 @@ one that a borrowed resource owned before the call, or that a resource owns unde
 The resource may have fields
 (`mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_is_not_usable_after_the_free.md`,
 `mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_outlives_another_box.md`).
+A call that takes the resource and promises `ensures b->p == old(b->p)` keeps the
+older pointers to the block as well, with any stores or other such calls between
+(`mdtests/a_pointer_read_before_a_store_and_a_call_that_promises_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_stores_and_calls_that_promise_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_calls_that_promise_it_outlives_another_box.md`).
 This only refuses uses, and tells a proof nothing more about `b->p`. After an
 `if`, a value `b->p` had on one path counts as freed on both. Where one arm
 replaced `b->p` and the old pointer is used only under the same condition, split
@@ -450,7 +499,6 @@ This does not yet cover:
   Older values than that stay usable after the free;
 - a cell held before a store through another folded resource, when that one is
   folded again at the free;
-- a value read in only one arm of an `if` and used after it;
 - a value read from a cell of a folded resource before another block was freed;
 - a pointer that moved from the cell of one folded resource to the cell of
   another between two calls, and is freed through the second;
@@ -496,6 +544,13 @@ This does not yet cover:
   another parameter follow the copy. Click looks back through at most 16 memory
   steps for where the pointer came from. After fewer such writes, after writes
   to `s` itself, or after `s[0] = p`, the use is refused;
+- the same `s[0]` after a call whose contract keeps it only as a number,
+  `ensures s[0] as uint64 == old(s[0]) as uint64`, when the proof has not applied
+  `bytes::decode_pointer` to the copy. After `ensures s[0] == old(s[0])` the use is
+  refused
+  (`mdtests/a_copied_pointer_kept_by_a_contract_is_not_compared_after_the_free.md`).
+  A pointer that such promises or copies carry through more than eight reads counts
+  as freed after any free, unless something shows it live or null;
 - a pointer whose block a call may have freed through an abstract resource, such
   as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
   cannot see that `own` holds the block. If the contract also takes

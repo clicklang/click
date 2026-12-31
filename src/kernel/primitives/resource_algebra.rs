@@ -2027,6 +2027,21 @@ impl ReadAuthority<'_> {
         if self.object_claims_written {
             return !memory.holds_copied_unwritten();
         }
+        let in_windows = |range: &MemoryRange, pointer: &Address| {
+            range.claimed_windows().any(|part| {
+                if part.has_wide_bounds() {
+                    assumptions.pointer_access_in_wide_range(pointer, width, &part)
+                } else {
+                    assumptions.kept_range_holds_access(&part, pointer, width)
+                        || crate::kernel::functions::constant_range_holds_access(
+                            &part,
+                            pointer,
+                            width,
+                            assumptions,
+                        )
+                }
+            })
+        };
         self.held
             && !memory.holds_copied_unwritten()
             && self.supplier.is_some_and(|(resources, entry)| {
@@ -2036,19 +2051,15 @@ impl ReadAuthority<'_> {
                     .is_some_and(|range| match &range.written {
                         WrittenPart::Unknown => false,
                         WrittenPart::All => true,
-                        WrittenPart::Windows(..) => range.claimed_windows().any(|part| {
-                            if part.has_wide_bounds() {
-                                assumptions.pointer_access_in_wide_range(pointer, width, &part)
-                            } else {
-                                assumptions.kept_range_holds_access(&part, pointer, width)
-                                    || crate::kernel::functions::constant_range_holds_access(
-                                        &part,
-                                        pointer,
-                                        width,
-                                        assumptions,
-                                    )
-                            }
-                        }),
+                        // The windows count from the entry's base, which the
+                        // read may name by another pointer.
+                        WrittenPart::Windows(..) => {
+                            in_windows(range, pointer)
+                                || assumptions
+                                    .equality_graph
+                                    .pointer_at_base(pointer, range.base())
+                                    .is_some_and(|aligned| in_windows(range, &aligned))
+                        }
                     })
             })
     }
@@ -4333,6 +4344,24 @@ impl ResourceContext {
             || (self.storage.index.nonconcrete_memory_count == 0
                 && !assumptions.has_address_base_aliases()
                 && !self.storage.index.memory_by_block.contains_key(block))
+    }
+
+    /// The facts [`Self::memory_facts_in_block`] gives whose range is based at
+    /// exactly `base`, from the base index. Charges one work unit for the
+    /// lookup and one per fact, whatever else the block holds.
+    pub(in crate::kernel) fn memory_facts_with_base<'a>(
+        &'a self,
+        base: &Address,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .memory_by_base
+            .get(base)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| self.fact(*entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
     /// The memory facts based in `block`, from the block index: the `owns`
@@ -6840,9 +6869,19 @@ impl ResourceContext {
         let owner_claims =
             owner.is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
         let beside: Vec<_> = holder.memory_ranges_beside(range).collect();
-        // An owner found under another name has no window that can be read here.
+        // An owner found under another name has only the windows that can be read
+        // at a constant distance.
         let mut every = match owner {
-            Some(owner) => !owner_claims || beside.contains(&owner),
+            Some(owner) if owner_claims && !beside.contains(&owner) => {
+                match range.claims_at_distance_of(owner, assumptions) {
+                    Some(claims) => {
+                        self = claims.iter().fold(self, Self::with_claimed_written);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Some(_) => true,
             None => false,
         };
         for held in beside {
@@ -15240,6 +15279,72 @@ fn wide_memory_range_in_element_width(
             ) == Some(true)
         })
         .then(|| with_constant_windows_of(respelled.range, source))
+}
+
+/// The count a 64-bit range bound was converted from, where the conversion
+/// kept its value: contracts state their bounds of that count.
+fn count_before_extension(
+    count: MachineOperandView<'_>,
+    holds: impl Fn(&StoredConditionTerm) -> bool,
+) -> (MachineIntegerType, MachineOperandView<'_>) {
+    if let KernelTermNode::MachineCast {
+        source, operand, ..
+    } = count.root().node()
+        && matches!(
+            source,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
+        )
+    {
+        let operand = MachineOperandView::Shared(operand);
+        let nonnegative = *source == MachineIntegerType::UInt32
+            || IntegerTerm::from_machine(*source, operand).is_some_and(|value| {
+                holds(
+                    &IntegerComparisonOperator::LessEqual
+                        .condition(IntegerTerm::constant_i64(0), value),
+                )
+            });
+        if nonnegative {
+            return (*source, operand);
+        }
+    }
+    (MachineIntegerType::UInt64, count)
+}
+
+/// A byte position in a range of wider elements that starts at its base and is
+/// counted in 64 bits. Its length in bytes must fit an object. An empty range
+/// shows only its own base, which `address` then already is.
+pub(in crate::kernel) fn byte_position_in_wide_range(
+    position: &Address,
+    address: &Address,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = range.element_width();
+    let holds = |condition: &StoredConditionTerm| assumptions.decide(condition) == Some(true);
+    let Some((start, end)) = range.wide_bound_operands() else {
+        return false;
+    };
+    let limit = uint64_literal_root(i64::MAX as u64 / u64::from(width));
+    let ordered = |relation, left, right| {
+        holds(&StoredConditionTerm::written_unsigned_word64_order_views(
+            relation, left, right,
+        ))
+    };
+    width > 1
+        && start.written_unsigned64_constant() == Some(0)
+        && (address == range.base() || ordered(CompareRelation::LessThan, start, end))
+        && ordered(
+            CompareRelation::LessEqual,
+            end,
+            MachineOperandView::Shared(&limit),
+        )
+        && crate::kernel::eval::byte_position_in_range(
+            position,
+            range.base(),
+            count_before_extension(end, holds),
+            width,
+            holds,
+        ) == Some(true)
 }
 
 /// Bounds geometry shared by held ranges and opaque-domain coverage facts.

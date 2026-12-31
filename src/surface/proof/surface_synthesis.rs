@@ -5327,8 +5327,11 @@ fn synthesize_surface_atomic_proposition(
         let term = operands[index];
         if signed_word
             && relation == CompareRelation::Equal
-            && let Some(sum) =
-                raise_signed_low_word_sum(term, parameter_binding, state, bound_variables)
+            && let Some(sum) = raise_low_word_sum(
+                term,
+                MachineIntegerType::Int32,
+                SynthesisInputs::new(parameter_binding, state, bound_variables),
+            )
         {
             return Some(sum);
         }
@@ -5685,34 +5688,44 @@ fn synthesize_surface_atomic_proposition(
     }
 }
 
-/// Narrow the unsigned sum as a whole. Writing its low-word input as
-/// `uint32` inside the addition makes the whole comparison unsigned.
-fn raise_signed_low_word_sum(
+/// Narrow the 64-bit sum or difference as a whole, as `(i + 2u64) as uint32`.
+/// The 32-bit operation is retained at `int32` whatever `reading` its value has.
+/// Writing its low-word input as `uint32` inside the operation lowers to another.
+fn raise_low_word_sum(
     term: MachineOperandView<'_>,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+    reading: MachineIntegerType,
+    inputs: SynthesisInputs<'_>,
 ) -> Option<SyntaxTerm> {
+    let SynthesisInputs {
+        parameter_binding,
+        state,
+        bound_variables,
+    } = inputs;
     // Rewriting a list of field lengths can expose several constants
     // before the last low word. Keep the exact association and side of
     // each addend so reading back the cast recreates that same sum.
     let mut low_word = term;
     let mut addends = Vec::new();
-    while let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
-        low_word.binary()
+    while let Some((
+        MachineIntegerType::Int32,
+        operator @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+        [left, right],
+    )) = low_word.binary()
     {
         let (constant, rest, constant_on_left) =
             match (left.word32_constant(), right.word32_constant()) {
-                (Some(constant), None) => (constant, right, true),
+                (Some(constant), None) if operator == MachineBinaryOp::Add => {
+                    (constant, right, true)
+                }
                 (None, Some(constant)) => (constant, left, false),
                 _ => return None,
             };
         crate::instrumentation::record_deterministic_work(1);
         let frame = SurfaceSynthesisFrame::enter("low-word sum")?;
-        addends.push((constant, constant_on_left, frame));
+        addends.push((operator, constant, constant_on_left, frame));
         low_word = rest;
     }
-    if addends.is_empty() {
+    if addends.is_empty() || reading != MachineIntegerType::Int32 && addends.len() > 1 {
         return None;
     }
     let (MachineCastSpelling::UInt32From64, MachineIntegerType::UInt64, _, word) =
@@ -5724,7 +5737,9 @@ fn raise_signed_low_word_sum(
     // offsets. Narrow the innermost sum and keep the remaining additions
     // at their actual width.
     let mut sum = raise_written_word(word, parameter_binding, state, bound_variables)?;
-    for (index, (constant, constant_on_left, _frame)) in addends.into_iter().rev().enumerate() {
+    for (index, (operator, constant, constant_on_left, _frame)) in
+        addends.into_iter().rev().enumerate()
+    {
         let constant = program_operand(ProgramExpression::value(if index == 0 {
             ProgramValue::uint64_literal(u64::from(constant))
         } else {
@@ -5735,12 +5750,56 @@ fn raise_signed_low_word_sum(
         } else {
             (sum, constant)
         };
-        sum = SyntaxTerm::Add(Box::new(left), Box::new(right));
+        sum = if operator == MachineBinaryOp::Add {
+            SyntaxTerm::Add(Box::new(left), Box::new(right))
+        } else {
+            SyntaxTerm::Subtract(Box::new(left), Box::new(right))
+        };
         if index == 0 {
-            sum = synthesize_int32_operand(sum)?;
+            sum = synthesize_observation_operand(sum, reading.program_type())?;
         }
     }
     Some(sum)
+}
+
+/// A narrowed sum read as an Integer. Kept out of the recursive raiser's stack
+/// frame.
+#[inline(never)]
+fn raise_low_word_observation(
+    operand: &KernelTerm,
+    format: MachineIntegerType,
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
+    if format.bits() != 32 {
+        return None;
+    }
+    let sum = raise_low_word_sum(MachineOperandView::Shared(operand), format, inputs)?;
+    Some(SyntaxTerm::Call {
+        name: "to_integer".into(),
+        arguments: vec![sum].into(),
+    })
+}
+
+/// A narrowed sum converted back to 64 bits. Kept out of the recursive raiser's
+/// stack frame.
+#[inline(never)]
+fn raise_widened_low_word(
+    operand: &KernelTerm,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
+    if source.bits() != 32 || destination.bits() != 64 {
+        return None;
+    }
+    let sum = raise_low_word_sum(MachineOperandView::Shared(operand), source, inputs)?;
+    Some(SyntaxTerm::CUnary {
+        operand: Box::new(sum),
+        op: CUnaryOp::Cast(CastShape::new(
+            destination.program_type(),
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
+    })
 }
 
 /// When an equality is printed as a directed rewrite, a bare sum can
@@ -7544,6 +7603,9 @@ fn raise_opaque_bounds_claim(
 ) -> Option<SyntaxTerm> {
     let (start, width) = match claim {
         crate::kernel::OpaqueBoundsClaim::Covers { start, width } => (start, *width),
+        crate::kernel::OpaqueBoundsClaim::BlockContains([from, to]) => {
+            return raise_block_position(from, to, parameter_binding, state, bound_variables);
+        }
         crate::kernel::OpaqueBoundsClaim::Contains(position) => {
             named_pointer_bases(parameter_binding, Some(state)).find(|(_, pointer, _)| {
                 crate::kernel::pointer_keeps_opaque_bounds(pointer, bounds)
@@ -7582,6 +7644,43 @@ fn raise_opaque_bounds_claim(
     }
     let member = field.struct_name().map_or(ty, ProgramType::struct_type);
     synthesize_member_address_in(start, width, member.ptr(), || [owner])
+}
+
+/// `(from as (uint8*)) + i`, or through the pointer type of the index's own
+/// stride: a view of the whole block, displaced to `to`.
+fn raise_block_position(
+    from: &Address,
+    to: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let base =
+        synthesize_surface_pointer_expression(from, parameter_binding, state, bound_variables)?;
+    let bytes = synthesize_observation_operand(base, ProgramType::UInt8.ptr())?;
+    let displacement = to.offset_from_base(from)?;
+    let raise = |index: MachineOperandView<'_>| {
+        raise_written_word(index, parameter_binding, state, bound_variables)
+    };
+    let (index, stride) = match displacement.view() {
+        OffsetView::Constant(bytes) => {
+            let bytes = KernelTerm::int32_literal(i32::try_from(bytes).ok()? as u32);
+            (raise(MachineOperandView::Shared(&bytes))?, 1)
+        }
+        OffsetView::Int32Scaled { index, byte_width }
+        | OffsetView::Int64Scaled {
+            index, byte_width, ..
+        } => (raise(index.operand_view())?, byte_width),
+        OffsetView::Add(..) | OffsetView::Variable(_) => return None,
+    };
+    let view = match stride {
+        1 => bytes,
+        2 => synthesize_observation_operand(bytes, ProgramType::Int16.ptr())?,
+        4 => synthesize_observation_operand(bytes, ProgramType::Int32.ptr())?,
+        8 => synthesize_observation_operand(bytes, ProgramType::Int64.ptr())?,
+        _ => return None,
+    };
+    Some(SyntaxTerm::Add(Box::new(view), Box::new(index)))
 }
 
 fn raise_predicate_pointer_argument(
@@ -8796,6 +8895,9 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::MachineObservation { format, operand } => {
+            if let Some(observed) = raise_low_word_observation(operand, *format, inputs) {
+                return Some(observed);
+            }
             let mut expression = recurse(operand)?;
             // Observe a low word directly at its signed type. Going through
             // uint32 first introduces a second conversion on replay.
@@ -9372,75 +9474,94 @@ fn raise_kernel_term_dispatch(
                 raise_machine_variable(term, *variable, parameter_binding, state, bound_variables)?
             }
         }
-        Node::MachineCast {
-            encoding,
-            source,
-            destination,
-            operand,
-        } => {
-            if let Some(named) = synthesize_named_integer_local(
-                state,
-                state.locals().names_holding_kernel_integer(term),
-            ) {
-                return Some(named);
+        Node::MachineCast { .. } => return raise_machine_cast(term, inputs),
+    })
+}
+
+/// A machine conversion. Kept out of the recursive raiser's stack frame.
+#[inline(never)]
+fn raise_machine_cast(term: &KernelTerm, inputs: SynthesisInputs<'_>) -> Option<SyntaxTerm> {
+    use crate::kernel::KernelTermNode as Node;
+    let SynthesisInputs {
+        parameter_binding,
+        state,
+        ..
+    } = inputs;
+    let Node::MachineCast {
+        encoding,
+        source,
+        destination,
+        operand,
+    } = term.node()
+    else {
+        return None;
+    };
+    let recurse = |term| inputs.term(term);
+    Some({
+        if let Some(named) =
+            synthesize_named_integer_local(state, state.locals().names_holding_kernel_integer(term))
+        {
+            return Some(named);
+        }
+        if let Some(widened) = raise_widened_low_word(operand, *source, *destination, inputs) {
+            return Some(widened);
+        }
+        let mut expression = recurse(operand)?;
+        if *encoding == MachineCastSpelling::UInt64FromInt64
+            && (spelled_declared_type(&expression, parameter_binding, state)
+                == Some(ProgramType::UInt64)
+                || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
+        {
+            expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
+        }
+        // Widen the retained narrow operation, not its C promotion.
+        if matches!(
+            operand.node(),
+            Node::MachineBinary { .. } | Node::MachineUnary { .. }
+        ) {
+            expression = typed_narrow_operation(expression, *source);
+        }
+        if *encoding == MachineCastSpelling::Generic
+            && crate::kernel::is_narrow_widening32(*source, *destination)
+        {
+            if *destination == MachineIntegerType::UInt32 {
+                synthesize_uint32_operand(expression)?
+            } else {
+                synthesize_int32_operand(expression)?
             }
-            let mut expression = recurse(operand)?;
-            if *encoding == MachineCastSpelling::UInt64FromInt64
-                && (spelled_declared_type(&expression, parameter_binding, state)
-                    == Some(ProgramType::UInt64)
-                    || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
-            {
-                expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
-            }
-            // Widen the retained narrow operation, not its C promotion.
+        } else {
             if matches!(
-                operand.node(),
-                Node::MachineBinary { .. } | Node::MachineUnary { .. }
+                encoding,
+                MachineCastSpelling::Int64From32
+                    | MachineCastSpelling::Int64FromUInt32
+                    | MachineCastSpelling::UInt64From32
+                    | MachineCastSpelling::UInt64FromInt32
             ) {
-                expression = typed_narrow_operation(expression, *source);
-            }
-            if *encoding == MachineCastSpelling::Generic
-                && crate::kernel::is_narrow_widening32(*source, *destination)
-            {
-                if *destination == MachineIntegerType::UInt32 {
+                expression = if matches!(
+                    encoding,
+                    MachineCastSpelling::Int64FromUInt32 | MachineCastSpelling::UInt64From32
+                ) {
                     synthesize_uint32_operand(expression)?
                 } else {
+                    // Sign-extend the low word directly. Casting through
+                    // uint32 first inserts a separate signedness change.
+                    spell_signed_low_word_operand(
+                        MachineOperandView::Shared(operand),
+                        &mut expression,
+                    );
                     synthesize_int32_operand(expression)?
-                }
-            } else {
-                if matches!(
-                    encoding,
-                    MachineCastSpelling::Int64From32
-                        | MachineCastSpelling::Int64FromUInt32
-                        | MachineCastSpelling::UInt64From32
-                        | MachineCastSpelling::UInt64FromInt32
-                ) {
-                    expression = if matches!(
-                        encoding,
-                        MachineCastSpelling::Int64FromUInt32 | MachineCastSpelling::UInt64From32
-                    ) {
-                        synthesize_uint32_operand(expression)?
+                };
+            }
+            SyntaxTerm::CUnary {
+                operand: Box::new(expression),
+                op: CUnaryOp::Cast(CastShape::new(
+                    destination.program_type(),
+                    if *encoding == MachineCastSpelling::UInt32From64 {
+                        crate::kernel::IntegerCastMode::Standard
                     } else {
-                        // Sign-extend the low word directly. Casting through
-                        // uint32 first inserts a separate signedness change.
-                        spell_signed_low_word_operand(
-                            MachineOperandView::Shared(operand),
-                            &mut expression,
-                        );
-                        synthesize_int32_operand(expression)?
-                    };
-                }
-                SyntaxTerm::CUnary {
-                    operand: Box::new(expression),
-                    op: CUnaryOp::Cast(CastShape::new(
-                        destination.program_type(),
-                        if *encoding == MachineCastSpelling::UInt32From64 {
-                            crate::kernel::IntegerCastMode::Standard
-                        } else {
-                            crate::kernel::IntegerCastMode::CConversion
-                        },
-                    )),
-                }
+                        crate::kernel::IntegerCastMode::CConversion
+                    },
+                )),
             }
         }
     })
@@ -12588,6 +12709,14 @@ fn spelled_load_type(expression: &SyntaxTerm) -> Option<ProgramType> {
     }
 }
 
+/// The type a raised read reads its cell at, wherever it reads.
+pub(super) fn spelled_read_type(expression: &SyntaxTerm) -> Option<ProgramType> {
+    match expression {
+        SyntaxTerm::At { expression, .. } => spelled_read_type(expression),
+        expression => spelled_load_type(expression),
+    }
+}
+
 /// The pointee type of a pointer place's declaration, when `address` is a
 /// bare parameter or local: `*pp` with `int32 **pp` reads an `int32 *`.
 /// A local shadows a parameter of the same name, as in C, so the state's
@@ -14867,6 +14996,27 @@ fn synthesize_memory_load(operand: SyntaxTerm, value_type: ProgramType) -> Synta
         volatile: false,
         pointee_constant: false,
     }
+}
+
+/// The address `offset` bytes into the byte array `bytes`, as the address of a
+/// `value_type`, and the value read there.
+pub(super) fn synthesize_value_in_bytes(
+    bytes: SyntaxTerm,
+    offset: u64,
+    value_type: ProgramType,
+) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let place = if offset == 0 {
+        bytes
+    } else {
+        SyntaxTerm::Add(
+            Box::new(bytes),
+            Box::new(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint64_literal(offset),
+            )),
+        )
+    };
+    let address = synthesize_observation_operand(place, value_type.ptr())?;
+    Some((address.clone(), synthesize_memory_load(address, value_type)))
 }
 
 /// A guarded claim can retain a logical read through its null return value.
@@ -18820,6 +18970,24 @@ pub(in crate::surface) fn raised_model_field(
     }
 }
 
+/// Spell a model field with its declared type, as in a region field read.
+fn model_field_access(
+    holder: &crate::kernel::model_fields::ModelFieldHolder,
+    instance: &crate::kernel::ResourceInstance,
+) -> Option<SyntaxTerm> {
+    let (_, ty) = instance.schema().fields().get(holder.field_index)?;
+    Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+        owner: holder.owner.as_ref()?.to_string(),
+        resource_name: instance.name().to_string(),
+        identity: holder.identity.into(),
+        children: vec![],
+        field: holder.field.to_string(),
+        field_index: holder.field_index,
+        click_type: Some(ClickType::of_model_field(ty)),
+        point_scope: crate::surface::PointScope::Lexical,
+    }))
+}
+
 /// The source spelling of a scalar model-field variable: where its mint put
 /// it (`spell_minted_model_field`), `old(o.size)` or `at(P, o.size)`.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
@@ -18828,26 +18996,10 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
     })?;
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     instance: &crate::kernel::ResourceInstance| {
-        let owner = holder.owner.as_ref()?;
         if scalar_model_field_variable(instance.fields(), holder.field_index)? != variable {
             return None;
         }
-        // The field's declared C type, as the parser's elaboration records it.
-        let crate::kernel::ResourceFieldType::Program(interface_type) =
-            instance.schema().fields().get(holder.field_index)?.1
-        else {
-            return None;
-        };
-        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-            owner: owner.to_string(),
-            resource_name: instance.name().to_string(),
-            identity: holder.identity.into(),
-            children: vec![],
-            field: holder.field.to_string(),
-            field_index: holder.field_index,
-            click_type: Some(ClickType::Program(InterfaceType::from(interface_type))),
-            point_scope: crate::surface::PointScope::Lexical,
-        }))
+        model_field_access(holder, instance)
     };
     spell_minted_model_field(&origin, state, field_at)
 }
@@ -18876,21 +19028,7 @@ fn synthesize_pointer_model_field(
         {
             return None;
         }
-        let crate::kernel::ResourceFieldType::Program(interface_type) =
-            instance.schema().fields().get(holder.field_index)?.1
-        else {
-            return None;
-        };
-        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-            owner: holder.owner.as_ref()?.to_string(),
-            resource_name: instance.name().to_string(),
-            identity: holder.identity.into(),
-            children: vec![],
-            field: holder.field.to_string(),
-            field_index: holder.field_index,
-            click_type: Some(ClickType::Program(InterfaceType::from(interface_type))),
-            point_scope: crate::surface::PointScope::Lexical,
-        }))
+        model_field_access(holder, instance)
     })
 }
 
@@ -18933,23 +19071,13 @@ fn synthesize_integer_model_field(
 ) -> Option<SyntaxTerm> {
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     instance: &crate::kernel::ResourceInstance| {
-        let owner = holder.owner.as_ref()?;
         let crate::kernel::ResourceFieldValue::Integer(crate::kernel::IntegerTerm::Variable(held)) =
             instance.fields().get(holder.field_index)?
         else {
             return None;
         };
         (*held == variable).then_some(())?;
-        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-            owner: owner.to_string(),
-            resource_name: instance.name().to_string(),
-            identity: holder.identity.into(),
-            children: vec![],
-            field: holder.field.to_string(),
-            field_index: holder.field_index,
-            click_type: Some(ClickType::Integer),
-            point_scope: crate::surface::PointScope::Lexical,
-        }))
+        model_field_access(holder, instance)
     };
     spell_minted_model_field(origin, state, field_at)
 }
@@ -19531,28 +19659,12 @@ fn synthesize_surface_algebraic_unaudited(
             // As for a scalar field: spelled where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                             instance: &crate::kernel::ResourceInstance| {
-                let owner = holder.owner.as_ref()?;
-                let held = instance.fields().get(holder.field_index)?;
-                let exact = match held {
-                    crate::kernel::ResourceFieldValue::Algebraic(value) => value == term,
-                    crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(value)) => {
-                        value.as_ref() == term
-                    }
-                    _ => false,
-                };
-                exact.then_some(())?;
-                Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-                    owner: owner.to_string(),
-                    resource_name: instance.name().to_string(),
-                    identity: holder.identity.into(),
-                    children: vec![],
-                    field: holder.field.to_string(),
-                    field_index: holder.field_index,
-                    click_type: Some(ClickType::Algebraic(surface_algebraic_type(
-                        &term.algebraic_type,
-                    ))),
-                    point_scope: crate::surface::PointScope::Lexical,
-                }))
+                let held = instance
+                    .fields()
+                    .get(holder.field_index)?
+                    .as_algebraic_term()?;
+                (held == term).then_some(())?;
+                model_field_access(holder, instance)
             };
             if let Some(origin) = model_field_origin_on_path(*variable, state)
                 && let Some(field) = spell_minted_model_field(&origin, state, field_at)

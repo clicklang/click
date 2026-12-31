@@ -246,7 +246,7 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
             }
             *position += 1;
             if matches!(
-                tactic,
+                tactic.written(),
                 ProofTactic::Open(_)
                     | ProofTactic::If(_)
                     | ProofTactic::Cases(_)
@@ -2568,7 +2568,7 @@ fn entry_type_resource_split(
 pub(super) fn with_implicit_tail(tactics: &[ProofTactic]) -> (Vec<ProofTactic>, bool) {
     let mut tactics = tactics.to_vec();
     let ends_linearly = !matches!(
-        tactics.last(),
+        tactics.last().map(ProofTactic::written),
         None | Some(
             ProofTactic::ImplicitSolve
                 | ProofTactic::Match(_)
@@ -2862,7 +2862,7 @@ fn contract_closing_goal<'a>(
     arguments: &[ProgramExpression],
     outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
-    return_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'a>>>,
+    return_context: &mut Option<crate::kernel::FunctionEnsureGoalContext<'a>>,
     claim: Option<FunctionClaimRef<'_>>,
 ) -> Result<Option<crate::kernel::ContractClaimGoal>, ClickError> {
     // None denotes a structural claim or a proof-local clause of a function
@@ -2889,41 +2889,39 @@ fn contract_closing_goal<'a>(
         }
         None => format!("a postcondition of `{}`", function.name()),
     };
+    let refused = |reason| closing_goal_error(&format!("`{claim_label}`"), reason);
     let mut goals = match target {
-        FunctionContractClaimTarget::EnsureProposition(contract_index) => return_context
-            .get_or_insert_with(|| {
-                crate::instrumentation::measure_operation(
-                    function.name(),
-                    "explicit return closer",
-                    "return claim state preparation",
-                    || match retained_entry {
-                        Some(entry) => {
-                            crate::kernel::FunctionEnsureGoalContext::from_retained_entry(
+        FunctionContractClaimTarget::EnsureProposition(contract_index) => {
+            let context = match return_context {
+                Some(context) => context,
+                None => {
+                    let prepared = crate::instrumentation::measure_operation(
+                        function.name(),
+                        "explicit return closer",
+                        "return claim state preparation",
+                        || match retained_entry {
+                            Some(entry) => {
+                                crate::kernel::FunctionEnsureGoalContext::from_retained_entry(
+                                    function,
+                                    entry,
+                                    outcome,
+                                    assumptions,
+                                )
+                            }
+                            None => crate::kernel::FunctionEnsureGoalContext::new(
                                 function,
-                                entry,
+                                pre_state,
+                                arguments,
                                 outcome,
                                 assumptions,
-                            )
-                        }
-                        None => crate::kernel::FunctionEnsureGoalContext::new(
-                            function,
-                            pre_state,
-                            arguments,
-                            outcome,
-                            assumptions,
-                        ),
-                    },
-                )
-            })
-            .as_ref()
-            .ok_or_else(|| {
-                ClickError::new(
-                    "contract closing could not construct the postcondition's entry and exit views",
-                )
-                .with_kind(ClickErrorKind::Internal)
-            })?
-            .goals(*contract_index)
-            .map_err(|reason| closing_goal_error(&format!("`{claim_label}`"), reason))?,
+                            ),
+                        },
+                    );
+                    return_context.insert(prepared.map_err(refused)?)
+                }
+            };
+            context.goals(*contract_index).map_err(refused)?
+        }
         FunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index) => {
             match retained_entry {
                 Some(entry) => crate::kernel::program_function_exceptional_ensure_goals_from_entry(
@@ -2942,7 +2940,7 @@ fn contract_closing_goal<'a>(
                     assumptions,
                 ),
             }
-            .map_err(|reason| closing_goal_error(&format!("`{claim_label}`"), reason))?
+            .map_err(refused)?
         }
         _ => return Ok(None),
     };
@@ -2968,6 +2966,7 @@ fn closing_goal_error(claim: &str, reason: crate::kernel::EnsureGoalRefusal) -> 
         EnsureGoalRefusal::MissingClause(_)
         | EnsureGoalRefusal::MissingExceptionalClause(_)
         | EnsureGoalRefusal::EntryUnavailable
+        | EnsureGoalRefusal::ExitUnavailable
         | EnsureGoalRefusal::ExpectedThrow
         | EnsureGoalRefusal::Stopped(
             ExecutionLimit::Deadline
@@ -3023,7 +3022,7 @@ fn contract_closing_goal_forms<'a>(
     arguments: &[ProgramExpression],
     outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
-    return_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'a>>>,
+    return_context: &mut Option<crate::kernel::FunctionEnsureGoalContext<'a>>,
     claim: Option<FunctionClaimRef<'_>>,
 ) -> Result<Vec<Option<crate::kernel::ContractClaimGoal>>, ClickError> {
     crate::instrumentation::measure_operation(
@@ -4145,7 +4144,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     outcome: &mut FunctionOutcome,
     // The path's shared return views: valid while `outcome` and
     // `path_requirements` are unchanged, so a transition here clears them.
-    return_claim_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'f>>>,
+    return_claim_context: &mut Option<crate::kernel::FunctionEnsureGoalContext<'f>>,
     outcome_proof: &mut Option<Proof<'a>>,
     opened_claim: &mut Option<OpenedClaimProof<'a>>,
     closures: &mut Vec<ClaimClosure<'e>>,

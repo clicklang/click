@@ -3861,6 +3861,64 @@ impl MemoryRange {
             || self.bounds_are_ordered(&self.end_bound, &window.start_bound, assumptions)
     }
 
+    /// What `owner` claims written of this range between constants, spelled from
+    /// this range's base, which is a constant distance from the owner's. `None`
+    /// where the facts do not settle which bytes each window covers.
+    pub(in crate::kernel) fn claims_at_distance_of(
+        &self,
+        owner: &Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Vec<Self>> {
+        let width = i64::from(self.element_width);
+        let alike = owner.element_width == self.element_width
+            && owner.kind == self.kind
+            && !(owner.has_wide_bounds() || self.has_wide_bounds())
+            && !(owner.has_holes() || self.has_holes());
+        let bytes = assumptions
+            .equality_graph
+            .constant_gap(&self.base, &owner.base)?;
+        if !alike || bytes % width != 0 {
+            return None;
+        }
+        let (start, end) = (self.signed_constant_start()?, self.signed_constant_end()?);
+        let bound = |index: i64| {
+            let index = i32::try_from(index).ok()?;
+            let index = u32::try_from(index).ok()?;
+            Some(KernelTerm::int32_literal(index))
+        };
+        let between = |base: &Address, start: i64, end: i64| {
+            let (start, end) = (bound(start)?, bound(end)?);
+            let part = Self::new_with_element_width(base.clone(), &start, &end, self.element_width);
+            Some(part)
+        };
+        let distance = bytes / width;
+        let there = between(
+            &owner.base,
+            start.checked_add(distance)?,
+            end.checked_add(distance)?,
+        )?;
+        let mut claims = Vec::new();
+        for window in owner.claimed_windows() {
+            crate::instrumentation::record_deterministic_work(1);
+            if there.window_misses(&window, assumptions) {
+                continue;
+            }
+            let ordered = |low, high| there.bounds_are_ordered(low, high, assumptions);
+            let first = if ordered(&window.start_bound, &there.start_bound) {
+                start
+            } else {
+                window.signed_constant_start()?.checked_sub(distance)?
+            };
+            let last = if ordered(&there.end_bound, &window.end_bound) {
+                end
+            } else {
+                window.signed_constant_end()?.checked_sub(distance)?
+            };
+            claims.push(between(&self.base, first, last)?.claimed_written(true));
+        }
+        Some(claims)
+    }
+
     /// Whether the claim names a window that covers this whole range, as what
     /// a call leaves of a longer range does. It is then a claim to all of it,
     /// which can be restated at another base where a window cannot.
@@ -5218,10 +5276,13 @@ pub fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Proposition
 pub fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Proposition> {
     let mut guards = memory_range_span_guard_spellings(range);
     guards.extend(range.formation_coverage.iter().cloned());
-    if range.typed_carrier
-        && let Some(coverage) = range.pointer_carrier().opaque_coverage_fact(range)
-    {
-        guards.push(coverage);
+    if range.typed_carrier {
+        let carrier = range.pointer_carrier();
+        guards.extend(
+            carrier
+                .opaque_coverage_fact(range)
+                .or_else(|| carrier.block_coverage_fact(range)),
+        );
     }
     guards
 }

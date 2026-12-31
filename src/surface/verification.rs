@@ -466,7 +466,7 @@ pub(in crate::surface) struct AppliedProofs {
 
 fn collect_applied_theorems(tactics: &[ProofTactic], applied: &mut AppliedProofs) {
     for tactic in tactics {
-        match tactic {
+        match tactic.written() {
             ProofTactic::ApplyTheorem(application) => {
                 applied.theorems.insert(application.name.clone());
             }
@@ -725,6 +725,7 @@ pub(in crate::surface) fn verify_standard_library_range(
         library,
         SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         &independent,
+        validation::reject_predicate_cycles(predicate_definitions.iter(), &library.bounds)?,
         library.theorem_definitions().iter(),
     )?;
     let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(
@@ -1036,6 +1037,14 @@ fn with_unselected_tactic_interfaces(
 /// at the end of each arm instead. Refuted paths have no continuation; keep
 /// their terminal contradiction last so the match checker can certify them.
 fn append_on_every_path(script: &mut Vec<ProofTactic>, suffix: &[ProofTactic]) {
+    if let Some(ProofTactic::Readings(readings)) = script.last_mut()
+        && matches!(readings.written(), ProofTactic::Match(_))
+    {
+        for body in std::sync::Arc::make_mut(readings).bodies_mut() {
+            append_on_every_path(body, suffix);
+        }
+        return;
+    }
     if let Some(ProofTactic::Match(proof_match)) = script.last_mut() {
         for arm in &mut std::sync::Arc::make_mut(proof_match).arms {
             append_on_every_path(&mut arm.tactics, suffix);
@@ -1059,7 +1068,7 @@ pub(in crate::surface) fn tactic_procedure_ending_len(block: &FunctionBlock) -> 
 /// The first tactic in `tactics`, at any depth of proof control, that runs
 /// C or addresses a C control-flow point, by its source name.
 fn first_executing_tactic(tactics: &[ProofTactic]) -> Option<&'static str> {
-    tactics.iter().find_map(|tactic| match tactic {
+    tactics.iter().find_map(|tactic| match tactic.written() {
         ProofTactic::Step
         | ProofTactic::StepBind(_)
         | ProofTactic::StepContract(_)
@@ -3010,26 +3019,8 @@ fn verify_program_in_context(
             verification_function_environment =
                 verification_function_environment.with_conditional_resource_cases();
         }
-        let implicit_safety_clause = EnsureClause {
-            refinement: None,
-            proof_bindings: Vec::new(),
-            proof_goal: None,
-            name: None,
-            ensure: Ensure::Proposition(SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-                operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-            }),
-            proof: SourceProof::Tactic(SmartTactic::ImplicitTail),
-            borrowed: false,
-            view_source: None,
-            condition: None,
-        };
-        let mut claims = function_claims(&function_block);
-        let has_explicit_claims = !claims.is_empty();
-        if !has_explicit_claims {
-            claims.push(FunctionClaimRef::Ensure(0, &implicit_safety_clause));
-        }
+        let safety = implicit_safety_clause();
+        let (claims, has_explicit_claims) = function_claims(&function_block, &safety);
         let mut function_verified = Vec::new();
         // Claims with their own `by` are proved one by one below; every other
         // claim, or the body-safety claim of a contract without any, is
@@ -4333,46 +4324,51 @@ impl parser::FunctionLocals {
     ) -> Self {
         // Resolve a bare spelling only if all its declarations agree. A
         // qualified reference retains the exact type even across shadowing.
-        let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
-        for (binding, &ty) in function.local_types() {
-            let Some(name) = binding
-                .reference_referent()
-                .unwrap_or(binding)
-                .source_spelling()
-            else {
-                continue;
-            };
+        let by_spelling = |declared: &BTreeMap<crate::kernel::BindingName, InterfaceType>| {
+            let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
+            for (binding, &ty) in declared {
+                let Some(name) = binding
+                    .reference_referent()
+                    .unwrap_or(binding)
+                    .source_spelling()
+                else {
+                    continue;
+                };
+                types
+                    .entry(name.into())
+                    .and_modify(|prior| {
+                        if *prior != Some(ty) {
+                            *prior = None;
+                        }
+                    })
+                    .or_insert(Some(ty));
+            }
             types
-                .entry(name.into())
-                .and_modify(|prior| {
-                    if *prior != Some(ty) {
-                        *prior = None;
-                    }
-                })
-                .or_insert(Some(ty));
-        }
+        };
+        let body_objects = function.body_object_types();
+        let declared = by_spelling(&body_objects);
+        let types = by_spelling(function.local_types());
         let hidden_objects = function
             .global_declarations()
             .named_declarations()
-            .filter(|(name, _)| types.contains_key(*name))
+            .filter(|(name, _)| {
+                types.contains_key(*name)
+                    || declared.contains_key(*name) && function.declares_at_file_scope(name)
+            })
             .map(|(name, declaration)| (name.to_owned(), declaration))
             .collect::<BTreeMap<_, _>>();
-        let disagreeing = types
-            .iter()
-            .filter(|(_, ty)| ty.is_none())
-            .map(|(name, _)| name.clone())
-            .collect::<BTreeSet<_>>();
         let contested = !hidden_objects.is_empty()
-            || !disagreeing.is_empty()
-            || (function.parameters().iter()).any(|parameter| types.contains_key(parameter.name()));
+            || declared.values().any(Option::is_none)
+            || (function.parameters().iter())
+                .any(|parameter| declared.contains_key(parameter.name()));
         let statement_names = contested
             .then(|| lowering::SourceExecutionLayout::for_function(function).ok())
             .flatten()
-            .map(|layout| parser::StatementNames::new(layout, function.shared_local_types()));
+            .map(|layout| parser::StatementNames::new(layout, body_objects));
         Self {
             execution_name: Some(function.name().to_string()),
             hidden_objects: hidden_objects.into(),
-            disagreeing: disagreeing.into(),
+            declared: declared.into(),
             statement_names,
             types: types
                 .into_iter()
@@ -4396,8 +4392,10 @@ impl parser::FunctionLocals {
         name: &str,
         parameter: Option<InterfaceType>,
     ) -> bool {
-        let Some(&local) = self.types.get(name) else {
-            return self.disagreeing.contains(name);
+        let local = match self.declared.get(name) {
+            None => return false,
+            Some(None) => return true,
+            Some(&Some(local)) => local,
         };
         match (parameter, self.hidden_objects.get(name)) {
             (Some(parameter), _) => parameter != local,
