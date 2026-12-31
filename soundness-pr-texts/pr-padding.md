@@ -12,7 +12,15 @@ A call whose contract only views a struct (`views *q`) cannot write it, so it le
 
 **Still accepted.** `*a = *b` where the padding of `b` is written leaves the padding of `a` readable, with an unknown value, though the documentation calls it unwritten. No false value follows. `master` accepts it too, except before a `break`, where it refused the loop.
 
-**What it costs a proof.** Three correct generated programs that `master` accepts are refused, all of one shape: a loop owns two structs and calls a function on one of them, and the padding of both counts as unwritten at the head. Leave the struct the loop does not change out of its `owns` clauses: `owns two;` in place of `owns one; owns two;`.
+**What it costs a proof.** Of 678 correct generated programs, 22 are gained and 6 lost. Three have a way round. The two kinds of loop to change:
+
+- A loop that owns two structs and calls a function on one of them loses the padding of both. Leave the struct the loop does not change out of its `owns` clauses: `owns two;` in place of `owns one; owns two;`.
+- A loop that says `views *a` and copies `*b = *a` loses the padding of `a`. Leave `*a` out of the loop.
+
+Three have none that we found:
+
+- Two have a pass that views one struct and lends another of the same type.
+- One clears part of the padding through a pointer to either of two structs.
 
 By the rule, these are refused too:
 
@@ -46,7 +54,8 @@ Design check
 - 305 correct programs from earlier work on written bytes: none lost. 13,805 random programs on other subjects: no verdict differs.
 - Work over 170 examples: 0.30% more, at most 5.7% (`allocated-linked-list`). Four json-c integrations pass.
 - Scaling tests of the nightly profile: 584 of 585. `mixed_width_owned_entry_work_is_independent_of_segment_length` fails, as on `master`.
-SECOND
+- A second author's 2,127 programs, on this change against an earlier `master`: of 1,449 wrong ones `master` accepts 128 and this change 7. All 7 read padding after `*a = *b`, with a value that stays unknown; `master` refuses 2 of them, where the assignment stands before a `break`.
+
 **Not run.** The rest of the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
