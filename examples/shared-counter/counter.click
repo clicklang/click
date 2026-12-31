@@ -112,6 +112,7 @@ int32 increment_twice(struct counter* counter) diverges {
     consumes a: atomic_cell(&counter->flag);
     consumes counter->value;
     produces s: spin(&counter->flag, &counter->value);
+    ensures s.c.value == 0 or s.c.value == 1;
     ensures result == 0 or result == 1;
 } by {
     step();
@@ -119,6 +120,8 @@ int32 increment_twice(struct counter* counter) diverges {
     fold(payload(&counter->value));
     let { s: s } = step(init, { a: a });
     step(run_pair, { s: s });
+    // The owner can observe the invariant again once the loan ends.
+    observe(s);
     step();
     close();
 }

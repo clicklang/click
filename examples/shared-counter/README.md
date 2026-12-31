@@ -20,11 +20,17 @@ integer. Each worker proves the unsigned addition against the value at the
 start of its store. Unlock takes the folded payload back. The parent
 recovers its folded lock when `run_pair` returns.
 
-The proof checks ownership, the protected increment and the handling of
-both creation outcomes. The retry loop and a join on that worker can wait
-forever, so those functions declare `diverges`. Each acquisition samples
-fresh state. The invariant carries no record of completed increments, so
-the proof makes no claim about the final integer.
+The proof checks ownership, each protected increment and cleanup on both
+creation failures. The retry loop and a join on that worker can wait
+forever, so those functions declare `diverges`.
+
+After the loan ends, `observe(s)` lets the owner prove that the flag is
+zero or one. Each join returns a share without recording what the worker
+did to the invariant. Even on success, the contract allows a zero flag,
+which would leave the integer outside the invariant. A one flag gives
+back the payload, whose definition allows any unsigned value. Proving a
+final value of two requires showing both that the payload is back and
+that it records two increments.
 
 The [mutex counter](../../design/concurrency-probes/mutex_counter.click)
 proves the final value by relating it to a count of completed contributions.
