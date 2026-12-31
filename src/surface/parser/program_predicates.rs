@@ -1,10 +1,13 @@
 //! Bind a source operation to an ordinary predicate member while the
 //! receiver still has its nominal program type. A logical type alone can
 //! conflate distinct owners (for instance a handle and a borrowed pointer).
-use super::rust_trait_objects::{Spanned, error_at, matching};
+use super::rust_trait_objects::{Spanned, error_at};
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use std::ops::Range;
+
+mod selections;
+pub(super) use selections::{Selection, Selections, Variant};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Member<'a> {
@@ -80,7 +83,7 @@ impl<'a> Member<'a> {
         source: &'s [Spanned],
         range: Range<usize>,
         type_at: impl Fn(&[Spanned], &mut usize, &mut usize) -> Option<String> + 's,
-    ) -> impl Iterator<Item = Result<Application<'s>, ClickError>> + 's
+    ) -> impl Iterator<Item = Result<Application, ClickError>> + 's
     where
         'a: 's,
     {
@@ -91,7 +94,9 @@ impl<'a> Member<'a> {
                 .iter()
                 .position(|(token, _)| self.matches(token))?;
             let call = self.application(source, at, &type_at);
-            at = call.as_ref().map_or(source.len(), |c| c.end);
+            // The value is still ordinary syntax. Visit member calls inside
+            // it too, without rescanning it to count arguments.
+            at += 1;
             Some(call)
         })
     }
@@ -99,12 +104,12 @@ impl<'a> Member<'a> {
     /// The usual bound qualification pass already resolved the path.
     /// Keep the source type until its operation has been selected. In
     /// particular, do not reconstruct it from the logical representation.
-    fn application<'s>(
+    fn application(
         self,
-        source: &'s [Spanned],
+        source: &[Spanned],
         at: usize,
         type_at: impl FnOnce(&[Spanned], &mut usize, &mut usize) -> Option<String>,
-    ) -> Result<Application<'s>, ClickError> {
+    ) -> Result<Application, ClickError> {
         use Token::*;
         let generics = at + 1;
         let invalid = || error_at(&source[at].1, format!("expected {}<T>(value)", self.name()));
@@ -122,26 +127,14 @@ impl<'a> Member<'a> {
         if !matches!(source.get(open), Some((LParen, _))) {
             return Err(invalid());
         }
-        let close = matching(source, open).ok_or_else(invalid)?;
-        let value = &source[open + 1..close];
-        if !super::contract_bindings::single_argument(value) {
-            return Err(invalid());
-        }
-        work(close - at);
-        Ok(Application {
-            start: at,
-            ty,
-            value,
-            end: close + 1,
-        })
+        work(open - at);
+        Ok(Application { start: at, ty })
     }
 }
 
-pub(super) struct Application<'a> {
+pub(super) struct Application {
     pub(super) start: usize,
     pub(super) ty: String,
-    pub(super) value: &'a [Spanned],
-    pub(super) end: usize,
 }
 
 #[cfg(test)]

@@ -2406,6 +2406,7 @@ pub(super) type DeferredArm = Arc<Vec<DeferredPostExecutionTactic>>;
 
 /// Value names introduced by a source tactic applied during outcome checking.
 pub(super) fn deferred_value_binders(tactic: &ProofTactic) -> impl Iterator<Item = &String> {
+    let tactic = tactic.written();
     let (obtains, witnesses) = match tactic {
         ProofTactic::LetSatisfy(binding) => (binding.bindings.as_slice(), &[][..]),
         ProofTactic::UnfoldWitnesses { names, .. } => (&[][..], names.as_slice()),
@@ -2460,7 +2461,7 @@ fn collect_script_referenced_names(tactics: &[ProofTactic], names: &mut BTreeSet
     };
     let mut complete = true;
     for tactic in tactics {
-        complete &= match tactic {
+        complete &= match tactic.written() {
             ProofTactic::Have(have) => collect_have_referenced_names(have, names),
             ProofTactic::If(split) => {
                 proposition(&split.condition, names);

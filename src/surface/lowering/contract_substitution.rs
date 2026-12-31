@@ -513,14 +513,18 @@ fn substitute_click_proposition_nonlogical(
             Ok(proposition.clone())
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
+            let arguments = arguments.with_values(
+                arguments
+                    .iter()
+                    .map(|argument| substitute_contract_expression_in(argument, substitutions))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+            if let Some(selected) = substitutions.projections.and_then(|table| table.get(name)) {
+                return selected.apply(&arguments);
+            }
             Ok(SyntaxProposition::PredicateCall {
                 name: name.clone(),
-                arguments: arguments.with_values(
-                    arguments
-                        .iter()
-                        .map(|argument| substitute_contract_expression_in(argument, substitutions))
-                        .collect::<Result<Vec<_>, _>>()?,
-                ),
+                arguments,
             })
         }
         _ => unreachable!("logical proposition dispatched to nonlogical substitution"),
@@ -2993,6 +2997,9 @@ impl SubstitutionSourceMap for BTreeMap<&str, SyntaxTerm> {
 /// shape, which every other reader of the map would then have to know about.
 #[derive(Clone, Debug)]
 pub(in crate::surface) struct ContractSubstitutions<'a> {
+    /// A selected operation in a composed precondition. A normal value
+    /// substitution has no such bindings.
+    projections: Option<&'a bounds::preconditions::Projections>,
     source: Option<&'a dyn SubstitutionSourceMap>,
     values: PersistentBinderMap<SyntaxTerm>,
     // Only reveal substitutes array parameters with state-bearing arguments.
@@ -3020,6 +3027,15 @@ pub(in crate::surface) struct ContractSubstitutions<'a> {
 }
 
 impl<'a> ContractSubstitutions<'a> {
+    pub(in crate::surface) fn for_projections(
+        projections: &'a bounds::preconditions::Projections,
+    ) -> Self {
+        Self {
+            projections: Some(projections),
+            ..Self::indexed(std::iter::empty())
+        }
+    }
+
     /// Value substitutions with no instance renamed.
     pub(in crate::surface) fn new<M: SubstitutionSourceMap>(values: &'a M) -> Self {
         let mut result = Self::indexed(std::iter::empty());
@@ -3090,6 +3106,7 @@ impl<'a> ContractSubstitutions<'a> {
     fn indexed(values: impl Iterator<Item = (SurfaceBinder, SyntaxTerm)>) -> Self {
         let mut result = Self {
             source: None,
+            projections: None,
             values: PersistentBinderMap::default(),
             revealed_arrays: PersistentBinderMap::default(),
             program_values: PersistentMap::default(),
@@ -4206,15 +4223,21 @@ fn substitute_contract_expression_node(
                 .map(|argument| substitute_contract_expression_in(argument, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
         }),
-        SyntaxTerm::Call { name, arguments } => Ok(SyntaxTerm::Call {
-            name: name.clone(),
-            arguments: arguments.with_values(
+        SyntaxTerm::Call { name, arguments } => {
+            let arguments = arguments.with_values(
                 arguments
                     .iter()
                     .map(|argument| substitute_contract_expression_in(argument, substitutions))
                     .collect::<Result<Vec<_>, _>>()?,
-            ),
-        }),
+            );
+            if let Some(selected) = substitutions.projections.and_then(|table| table.get(name)) {
+                return proposition_bool_value(selected.apply(&arguments)?);
+            }
+            Ok(SyntaxTerm::Call {
+                name: name.clone(),
+                arguments,
+            })
+        }
     }
 }
 

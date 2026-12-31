@@ -143,6 +143,20 @@ path's current proof names (`scope_names`), which each runtime binding (step
 block end restores, and snapshots that persistent map per recorded point
 (`scope_at`).
 
+A field's type and offset are fixed when a proof step is parsed, but the C
+statement the step runs at is not known then. Where a function gives one
+spelling to objects of different types, a step that reads the name is parsed
+once for each combination of objects its names have in some scope of the
+function, at most one more than the declarations of those names. The step keeps
+the readings as `ProofTactic::Readings`. The driver selects one by looking up
+the declaration each name is bound to in the state the step runs in, or by
+reading every name outside the body after the exit. A step that runs no C
+includes its nested proof in its own reading, so nesting adds no readings.
+Facts never select a reading. The header of an `if`, `cases`, `match`, `with`
+or `loop` is read in the state the step starts in. Its readings share one parse
+of the nested steps, which have readings of their own. An `ensuring` clause is
+read where the arms rejoin, so one whose readings differ is refused.
+
 Lexical bindings after parsing go through `ScopedNames`
 (`src/surface/scoped_names.rs`): a binding hides an earlier binding of its
 name until its scope ends, and ending the scope undoes, newest first,
