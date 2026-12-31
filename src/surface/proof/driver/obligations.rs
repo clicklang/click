@@ -237,13 +237,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn prove_cases_disjunction(
         &self,
         disjunction: &SyntaxProposition,
-    ) -> Result<Proof<'a>, ClickError> {
+    ) -> Result<(Proof<'a>, Proposition), ClickError> {
         let proof = self.proof;
-        let kernel = proof.lower_surface_proposition(disjunction, "`cases` disjunction")?;
+        let (kernel, introductions) =
+            proof.lower_surface_goal_recording_introductions(disjunction, "`cases` disjunction")?;
         if proof.facts().contains(&kernel) {
-            return Ok(proof.clone());
+            return Ok((proof.clone(), kernel));
         }
-        let scope = proof.driver().open_have(disjunction.clone())?;
+        let scope = proof.begin_lowered_have(disjunction.clone(), kernel.clone(), introductions)?;
         let refusal = || {
             scope.body().step_error(format!(
                 "`cases` could not prove that its alternatives are exhaustive: `{}`",
@@ -251,7 +252,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ))
         };
         if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
-            return closed.join();
+            return Ok((closed.join()?, kernel));
         }
         if super::execution_statements::implicit_solve_disabled() {
             return Err(refusal());
@@ -263,7 +264,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 refusal().with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch)
             );
         };
-        closed.join()
+        Ok((closed.join()?, kernel))
     }
 
     pub(in crate::surface::proof) fn apply_execution_statement_step(

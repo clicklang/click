@@ -3657,10 +3657,7 @@ impl<'a> Proof<'a> {
         // already knows without selecting the kernel statement's successors.
         // Splitting that condition again makes no progress and can exhaust
         // the native stack before the execution work budget is reached.
-        let opposite = proof.lower_surface_proposition(
-            &SyntaxProposition::Not(Box::new(condition.clone())),
-            "execute case negation",
-        )?;
+        let opposite = super::super::surface_lowering::lowered_negation(original.clone());
         if proof.facts().contains(&original) || proof.facts().contains(&opposite) {
             return Err(proof.step_error(
                 "the implicit tail cannot advance after selecting this path condition; use explicit cases and `step()` to expose the remaining obligation",
@@ -3671,7 +3668,7 @@ impl<'a> Proof<'a> {
                 proof.step_error("anchored execute case condition changed its checked meaning")
             );
         }
-        proof.split_focused_execution_if(anchored)
+        proof.split_checked_execution_if(anchored, [frozen, opposite])
     }
 
     pub(in crate::surface::proof) fn execution_frontier_statement(

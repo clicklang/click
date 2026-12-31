@@ -3064,11 +3064,9 @@ impl<'a> Proof<'a> {
         &self,
         condition: &SyntaxProposition,
     ) -> Result<bool, ClickError> {
-        let negative_surface = SyntaxProposition::Not(Box::new(condition.clone()));
         let positive =
             self.lower_surface_proposition(condition, "post-execution `if` condition")?;
-        let negative =
-            self.lower_surface_proposition(&negative_surface, "post-execution `if` negation")?;
+        let negative = super::super::surface_lowering::lowered_negation(positive.clone());
         let assumptions = self.facts().assumptions();
         let mut decided = crate::kernel::proof::fact_reasoning::branch_fact_lookup(assumptions);
         let positive_holds = self.facts().contains(&positive) || decided(&positive);

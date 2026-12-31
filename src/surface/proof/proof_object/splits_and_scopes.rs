@@ -261,9 +261,9 @@ impl<'a> Proof<'a> {
     /// instance; the join accepts only derivations that pass through it.
     pub(in crate::surface::proof) fn split_focused_cases(
         &self,
-        disjunction: SyntaxProposition,
+        disjunction: &SyntaxProposition,
+        kernel: Proposition,
     ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let kernel = self.lower_surface_proposition(&disjunction, "`cases` disjunction")?;
         // The trace shows the disjunct each arm assumes.
         let traced_arms = crate::surface::proof_trace::enabled_for(self.claim_label()).then(|| {
             let view = crate::kernel::sequence_membership_view(&kernel);
@@ -286,11 +286,11 @@ impl<'a> Proof<'a> {
                 }
                 PropositionSplitError::MissingDisjunction => self.step_error(format!(
                     "`cases` requires its exact disjunction as an available fact: `{}`",
-                    crate::surface::diagnostics::describe_click_proposition(&disjunction)
+                    crate::surface::diagnostics::describe_click_proposition(disjunction)
                 )),
                 PropositionSplitError::ExpectedDisjunction => self.step_error(format!(
                     "`cases` requires a disjunction, got `{}`",
-                    crate::surface::diagnostics::describe_click_proposition(&disjunction)
+                    crate::surface::diagnostics::describe_click_proposition(disjunction)
                 )),
                 PropositionSplitError::NonComplementaryCases => {
                     unreachable!("cases does not supply complementary branch facts")
@@ -320,31 +320,16 @@ impl<'a> Proof<'a> {
         condition: SyntaxProposition,
     ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
         let then_fact = self.lower_surface_proposition(&condition, "proof `if` condition")?;
-        let else_surface = SyntaxProposition::Not(Box::new(condition.clone()));
-        let else_fact = self.lower_surface_proposition(&else_surface, "proof `if` negation")?;
-        self.split_focused_if_facts(then_fact, else_fact)
+        self.split_focused_if_kernel(then_fact)
     }
 
-    /// Splits the focused proposition goal on a kernel condition the closer
-    /// built: the arms take the condition and its kernel negation. Nothing
-    /// is lowered; the written condition reaches the certificate only when
-    /// the split joins.
+    /// Both written and synthesized splits start from one checked fact.
+    /// The kernel still checks that the two arms are complementary.
     pub(in crate::surface::proof) fn split_focused_if_kernel(
         &self,
         then_fact: Proposition,
     ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let Proposition::ConditionIs(condition, polarity) = &then_fact else {
-            return Err(self.step_error("proof `if` requires a condition"));
-        };
-        let else_fact = Proposition::condition_is(condition.clone(), !*polarity);
-        self.split_focused_if_facts(then_fact, else_fact)
-    }
-
-    fn split_focused_if_facts(
-        &self,
-        then_fact: Proposition,
-        else_fact: Proposition,
-    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
+        let else_fact = super::super::surface_lowering::lowered_negation(then_fact.clone());
         let traced_arms = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| [vec![then_fact.clone()], vec![else_fact.clone()]]);
         let (state, split, ids) = self
@@ -386,10 +371,20 @@ impl<'a> Proof<'a> {
         &self,
         condition: SyntaxProposition,
     ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
+        let positive = self.lower_surface_proposition(&condition, "proof `if` case")?;
+        let negative = super::super::surface_lowering::lowered_negation(positive.clone());
+        self.split_checked_execution_if(condition, [positive, negative])
+    }
+
+    pub(super) fn split_checked_execution_if(
+        &self,
+        condition: SyntaxProposition,
+        facts: [Proposition; 2],
+    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
         let else_surface = SyntaxProposition::Not(Box::new(condition.clone()));
         self.split_focused_execution_case_partition(
             [condition.clone(), else_surface],
-            None,
+            facts,
             ProofCaseCondition::If(condition),
             "proof `if`",
             None,
@@ -400,24 +395,10 @@ impl<'a> Proof<'a> {
     /// the two sides of the written disjunction, which must be an exact
     /// available fact. For more than two arms the left side is itself the
     /// disjunction of the earlier arms, split again inside the left arm.
-    pub(in crate::surface::proof) fn split_focused_execution_disjunction(
+    pub(in crate::surface::proof) fn split_execution_disjunction(
         &self,
         disjunction: SyntaxProposition,
-    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
-        self.split_execution_disjunction(disjunction, None)
-    }
-
-    pub(in crate::surface::proof) fn split_preservation_disjunction(
-        &self,
-        disjunction: SyntaxProposition,
-        source_index: usize,
-    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
-        self.split_execution_disjunction(disjunction, Some(source_index))
-    }
-
-    fn split_execution_disjunction(
-        &self,
-        disjunction: SyntaxProposition,
+        lowered: Proposition,
         preservation_site: Option<usize>,
     ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
         let SyntaxProposition::Or(left, right) = &disjunction else {
@@ -428,7 +409,6 @@ impl<'a> Proof<'a> {
         };
         // The arms take the two sides of the disjunction as it lowered, so
         // they are exactly the sides of the available fact.
-        let lowered = self.lower_surface_proposition(&disjunction, "`cases` disjunction")?;
         let Proposition::Or(left_fact, right_fact) = lowered else {
             return Err(self.step_error(format!(
                 "`cases` disjunction `{}` did not lower to a disjunction",
@@ -438,7 +418,7 @@ impl<'a> Proof<'a> {
         let arms = [left.as_ref().clone(), right.as_ref().clone()];
         self.split_focused_execution_case_partition(
             arms,
-            Some([*left_fact, *right_fact]),
+            [*left_fact, *right_fact],
             ProofCaseCondition::Cases(disjunction),
             "`cases`",
             preservation_site,
@@ -451,7 +431,7 @@ impl<'a> Proof<'a> {
     fn split_focused_execution_case_partition(
         &self,
         arm_surfaces: [SyntaxProposition; 2],
-        arm_facts: Option<[Proposition; 2]>,
+        arm_facts: [Proposition; 2],
         case_condition: ProofCaseCondition,
         tactic: &str,
         preservation_site: Option<usize>,
@@ -462,13 +442,7 @@ impl<'a> Proof<'a> {
             .clone()
             .expect("an execution frontier owns its checked state");
         let [then_surface, else_surface] = arm_surfaces;
-        let [then_fact, else_fact] = match arm_facts {
-            Some(facts) => facts,
-            None => [
-                self.lower_surface_proposition(&then_surface, &format!("{tactic} case"))?,
-                self.lower_surface_proposition(&else_surface, &format!("{tactic} case"))?,
-            ],
-        };
+        let [then_fact, else_fact] = arm_facts;
         let ProofContext::Execution(context) = self.context.as_ref() else {
             unreachable!("an execution frontier has an execution context")
         };

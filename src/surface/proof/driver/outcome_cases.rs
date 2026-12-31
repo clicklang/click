@@ -426,9 +426,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             function: context.parsed_function,
                             bindings: context.parsed_function.parameter_scope(),
                         });
-                        let kernel =
-                            fixed.lower_surface_proposition(surface, "`cases` obligation")?;
-                        let (proved, prepared) = if let Some(source) = written {
+                        let (kernel, proved, prepared) = if let Some(source) = written {
+                            let kernel =
+                                fixed.lower_surface_proposition(surface, "`cases` obligation")?;
                             let have = source
                                 .tactic
                                 .have()
@@ -452,9 +452,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 )
                             })?;
                             let prepared = PreparedReturnHave::capture(&closed);
-                            (closed.join()?, Some(prepared))
+                            (kernel, closed.join()?, Some(prepared))
                         } else {
-                            (fixed.driver().prove_cases_disjunction(surface)?, None)
+                            let (proved, kernel) =
+                                fixed.driver().prove_cases_disjunction(surface)?;
+                            (kernel, proved, None)
                         };
                         Ok((kernel, proved.certificate(), prepared))
                     })();

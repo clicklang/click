@@ -10,6 +10,16 @@ use super::pure_theorems::{
 };
 use super::*;
 
+/// Apply one written negation to a proposition already read in this scope.
+/// As in the kernel's `wrap_spec_negation_path`, only a condition changes
+/// polarity. In particular, a second explicit negation stays explicit.
+pub(super) fn lowered_negation(fact: Proposition) -> Proposition {
+    match fact {
+        Proposition::ConditionIs(condition, value) => Proposition::condition_is(condition, !value),
+        other => Proposition::Not(Box::new(other)),
+    }
+}
+
 pub(super) fn promote_integer_expression(
     expression: &SyntaxTerm,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -462,12 +472,7 @@ impl<'a> Proof<'a> {
                 }
                 S::Not(_) => {
                     let child = values.pop().expect("negation operand");
-                    values.push(child.map(|fact| match fact {
-                        Proposition::ConditionIs(condition, value) => {
-                            Proposition::condition_is(condition, !value)
-                        }
-                        other => Proposition::Not(Box::new(other)),
-                    }));
+                    values.push(child.map(lowered_negation));
                 }
                 S::And(a, b) | S::Or(a, b) | S::Implies(a, b) => {
                     if !finish {

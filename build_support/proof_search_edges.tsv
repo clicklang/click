@@ -91,7 +91,7 @@ src/surface/proof/driver/obligations.rs	driver	ProofDriver::close_scope_with_bod
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::discharge_entry_requirements	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_invariant_bundle_member_closure	driver	9
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prepare_loop_invariant_bundle	driver	1
-src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	driver	3
+src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	driver	2
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	try_solve_closure	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	try_solve_closure	1

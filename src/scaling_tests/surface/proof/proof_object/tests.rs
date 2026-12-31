@@ -3413,3 +3413,68 @@ fn a_separation_at_a_recorded_point_ignores_other_owners_and_points() {
         );
     }
 }
+
+#[test]
+fn written_splits_read_the_condition_once_at_any_ambient_size() {
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let context = pure_identity_fixture();
+    let condition = SyntaxProposition::Comparison {
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(0))),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(1))),
+    };
+    let cases = SyntaxProposition::Or(
+        Box::new(condition.clone()),
+        Box::new(SyntaxProposition::Not(Box::new(condition.clone()))),
+    );
+    let kernel = lower_pure_theorem_proposition(
+        "cases",
+        &cases,
+        ContractEnvironment::new(&context.values, &context.array_refs),
+        &context.point,
+        SpecDefinitions::new(&predicates, &functions),
+    )
+    .unwrap();
+    for size in [0, 8, 64] {
+        let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
+        facts.push(kernel.clone());
+        let root = Proof::for_pure_goal(
+            crate::surface::ClaimId::test("written split"),
+            &facts,
+            kernel.clone(),
+            &context,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+        );
+        for guard in [
+            condition.clone(),
+            cases.clone(),
+            SyntaxProposition::Not(Box::new(cases.clone())),
+        ] {
+            let opposite = root
+                .lower_surface_proposition(
+                    &SyntaxProposition::Not(Box::new(guard.clone())),
+                    "expected else arm",
+                )
+                .unwrap();
+            let ((split, _, ids), reads) =
+                count_lowerings(|| root.split_focused_if(guard).unwrap());
+            assert_eq!(reads, 1);
+            assert!(
+                split
+                    .focus_branch(ids[1])
+                    .unwrap()
+                    .facts()
+                    .contains(&opposite)
+            );
+        }
+        let (_, reads) = count_lowerings(|| {
+            let (prepared, disjunction) = root.driver().prove_cases_disjunction(&cases).unwrap();
+            prepared.split_focused_cases(&cases, disjunction).unwrap()
+        });
+        assert_eq!(reads, 1);
+    }
+}

@@ -1619,7 +1619,7 @@ fn focused_case_split_partitions_by_attribution_and_rejects_foreign_joins() {
     // one state, each carrying its own disjunct in its own context.
     let root_goal = root.sole_branch_id().expect("the root owns its goal");
     let (split_proof, split, ids) = root
-        .split_focused_cases(disjunction.clone())
+        .split_focused_cases(&disjunction, kernel_disjunction.clone())
         .expect("the exact disjunction splits in-proof");
     assert_eq!(split_proof.branches().collect::<Vec<_>>(), ids);
     assert!(split_proof.state.open_branches().get(root_goal).is_none());
@@ -1652,7 +1652,7 @@ fn focused_case_split_partitions_by_attribution_and_rejects_foreign_joins() {
 
     // A foreign marker from a second split of the same root is rejected.
     let (foreign_proof, foreign_split, foreign_ids) = root
-        .split_focused_cases(disjunction.clone())
+        .split_focused_cases(&disjunction, kernel_disjunction.clone())
         .expect("the same disjunction splits again");
     assert_eq!(foreign_ids, ids, "divergent splits collide numerically");
     let foreign_marker = foreign_proof.checkpoint();
@@ -3770,7 +3770,7 @@ fn universal_intro_binding_is_local_to_its_focused_sibling_branch() {
         &[],
     );
     let (split, _, ids) = root
-        .split_focused_cases(disjunction)
+        .split_focused_cases(&disjunction, available[0].clone())
         .expect("the exact disjunction should open sibling goals");
     let introduced = split
         .focus_branch(ids[0])
@@ -12043,7 +12043,7 @@ fn execution_proof_cases_split_is_logarithmic_in_unrelated_facts() {
         );
         let before = fact_node_allocations();
         let (split, record) = root
-            .split_focused_execution_disjunction(disjunction.clone())
+            .split_execution_disjunction(disjunction.clone(), lowered_disjunction.clone(), None)
             .expect("exact cases should open two execution siblings");
         let allocations = fact_node_allocations() - before;
         samples.push((

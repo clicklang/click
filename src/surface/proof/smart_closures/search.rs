@@ -13075,7 +13075,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // each arm is proven by focusing its recorded id on this one
             // lineage, and the join partitions the retained steps by the
             // per-step goal attribution recorded when they were applied.
-            let Ok((split_proof, split, ids)) = search_input.split_focused_cases(surface.clone())
+            let Ok((split_proof, split, ids)) =
+                search_input.split_focused_cases(surface, kernel.clone())
             else {
                 continue;
             };
