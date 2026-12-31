@@ -728,6 +728,45 @@ pub(in crate::kernel) fn tagged_address_form_view(
         .flatten()
 }
 
+/// Every `address(pointer) + tag` that `term` is said to be: by itself, and by
+/// each equation with an address that is recorded of an equal word. Reads the
+/// equations of this one class, which are the names it has.
+pub(in crate::kernel) fn tagged_address_forms_view(
+    term: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> Vec<TaggedAddress> {
+    let form = |word: MachineOperandView<'_>, through_facts| {
+        form_of(
+            word,
+            assumptions,
+            &mut Undecided::Reject,
+            &mut UsedFacts::new(),
+            through_facts,
+        )
+        .ok()
+        .flatten()
+    };
+    let endpoints = assumptions
+        .equality_graph
+        .wide_equation_endpoints_equal_to(term);
+    let said = endpoints.iter().flat_map(|endpoint| {
+        crate::instrumentation::record_deterministic_work(1);
+        assumptions.recorded_uint64_address_equals(endpoint.operand_view())
+    });
+    let mut forms: Vec<TaggedAddress> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for found in std::iter::once(form(term, true)).chain(said.map(|(equal, _)| form(equal, false)))
+    {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(found) = found
+            && seen.insert((found.pointer.clone(), found.tag.clone()))
+        {
+            forms.push(found);
+        }
+    }
+    forms
+}
+
 thread_local! {
     // Bounds depend only on syntax. Cache each shared node once per
     // verification, including misses, across changing proof contexts.

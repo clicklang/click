@@ -126,6 +126,50 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
     }
 }
 
+// Every address said of a word or of a word equal to it is found. The work
+// follows how many those are, and not the other words' equations.
+#[test]
+fn all_forms_of_a_word_grow_with_its_own_equations() {
+    let measure = |own: u64, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let words = [960_031, 960_032].map(|id| t::uint64_var(Variable(id)));
+        let carries = |word: &KernelTerm, id: u64| {
+            t::root_condition::uint64_equal(
+                word.clone(),
+                t::uint64_binary(
+                    MachineBinaryOp::Add,
+                    t::integer_address(&Address::symbolic(Variable(id))),
+                    t::uint64_literal(1),
+                ),
+            )
+        };
+        let mut context = PureFactContext::new().assume_condition_field(
+            t::root_condition::uint64_equal(words[0].clone(), words[1].clone()),
+            true,
+        );
+        for index in 0..own {
+            let word = &words[usize::from(index % 2 == 0)];
+            context = context.assume_condition_field(carries(word, 970_000 + index), true);
+        }
+        for index in 0..unrelated {
+            let word = t::uint64_var(Variable(980_000 + index));
+            context = context.assume_condition_field(carries(&word, 990_000 + index), true);
+        }
+        let (forms, work) = crate::instrumentation::measure_deterministic_work(|| {
+            tagged_address_forms_view(MachineOperandView::Shared(&words[0]), &context)
+        });
+        assert_eq!(forms.len() as u64, own);
+        work
+    };
+    let unrelated = [4, 16, 64, 256].map(|size| measure(2, size));
+    assert!(
+        unrelated[0] > 0 && unrelated.iter().all(|work| *work <= unrelated[0] + 32),
+        "{unrelated:?}"
+    );
+    let own = [4, 16, 64].map(|size| measure(size, 4));
+    assert!(own[1] <= own[0] * 6 && own[2] <= own[1] * 6, "{own:?}");
+}
+
 #[test]
 fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {

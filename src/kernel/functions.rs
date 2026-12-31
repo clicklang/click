@@ -13729,12 +13729,10 @@ impl HiddenBlockAlias {
 }
 
 impl HiddenPointerTies {
-    /// `caller` is what the caller knows without `facts`, so the pointer it
-    /// says a word came from is one the caller can name.
-    fn of(facts: &[Proposition], assumptions: &PureFactContext, caller: &PureFactContext) -> Self {
+    fn of(facts: &[Proposition], assumptions: &PureFactContext) -> Self {
         let mut ties = Self::default();
         for fact in facts {
-            ties.collect(fact, true, assumptions, caller);
+            ties.collect(fact, true, assumptions);
         }
         ties
     }
@@ -13742,45 +13740,33 @@ impl HiddenPointerTies {
     /// Reads `fact`, which is known to be true or false as `holds` says, down to
     /// the equations it makes certain. One that is only certain once something
     /// else is decided is kept as undecided.
-    fn collect(
-        &mut self,
-        fact: &Proposition,
-        holds: bool,
-        assumptions: &PureFactContext,
-        caller: &PureFactContext,
-    ) {
+    fn collect(&mut self, fact: &Proposition, holds: bool, assumptions: &PureFactContext) {
         crate::instrumentation::record_deterministic_work(1);
         match (fact, holds) {
-            (Proposition::Not(inner), _) => self.collect(inner, !holds, assumptions, caller),
+            (Proposition::Not(inner), _) => self.collect(inner, !holds, assumptions),
             (Proposition::And(left, right), true) | (Proposition::Or(left, right), false) => {
-                self.collect(left, holds, assumptions, caller);
-                self.collect(right, holds, assumptions, caller);
+                self.collect(left, holds, assumptions);
+                self.collect(right, holds, assumptions);
             }
             (Proposition::Implies(antecedent, body), false) => {
-                self.collect(antecedent, true, assumptions, caller);
-                self.collect(body, false, assumptions, caller);
+                self.collect(antecedent, true, assumptions);
+                self.collect(body, false, assumptions);
             }
             (Proposition::And(left, right), false) | (Proposition::Or(left, right), true) => {
-                self.collect_either(
-                    fact,
-                    holds,
-                    [(left, holds), (right, holds)],
-                    assumptions,
-                    caller,
-                );
+                self.collect_either(fact, holds, [(left, holds), (right, holds)], assumptions);
             }
             (Proposition::Implies(antecedent, body), true) => {
                 let sides = [(antecedent.as_ref(), false), (body.as_ref(), true)];
-                self.collect_either(fact, holds, sides, assumptions, caller);
+                self.collect_either(fact, holds, sides, assumptions);
             }
             (Proposition::ConditionIs(condition, value), _) => {
                 let value = *value == holds;
                 if let Some(cases) = conditional_cases(condition, value) {
                     for case in cases {
-                        self.collect(&case, true, assumptions, caller);
+                        self.collect(&case, true, assumptions);
                     }
                 } else if value {
-                    for stated in stated_equal_addresses(condition, caller) {
+                    for stated in stated_equal_addresses(condition, assumptions) {
                         if stated.certain {
                             let (addresses, pointers) =
                                 (stated.addresses.clone(), stated.pointers.clone());
@@ -13803,7 +13789,6 @@ impl HiddenPointerTies {
         holds: bool,
         sides: [(&Proposition, bool); 2],
         assumptions: &PureFactContext,
-        caller: &PureFactContext,
     ) {
         let mut known = sides.map(|(side, _)| decided_side(side, assumptions));
         for (one, other) in [(0, 1), (1, 0)] {
@@ -13814,13 +13799,13 @@ impl HiddenPointerTies {
         if known.iter().any(Option::is_some) {
             for ((side, _), truth) in sides.into_iter().zip(known) {
                 if let Some(truth) = truth {
-                    self.collect(side, truth, assumptions, caller);
+                    self.collect(side, truth, assumptions);
                 }
             }
             return;
         }
         for (side, truth) in sides {
-            self.collect_possible(side, truth, caller);
+            self.collect_possible(side, truth, assumptions);
         }
         let variables = crate::kernel::api::proposition_variables(fact);
         let fact = if holds {
@@ -13841,26 +13826,26 @@ impl HiddenPointerTies {
 
     /// Reads the equations `fact` would make certain if it, or a part of it,
     /// turned out to be true or false as `holds` says.
-    fn collect_possible(&mut self, fact: &Proposition, holds: bool, caller: &PureFactContext) {
+    fn collect_possible(&mut self, fact: &Proposition, holds: bool, assumptions: &PureFactContext) {
         crate::instrumentation::record_deterministic_work(1);
         match fact {
-            Proposition::Not(inner) => self.collect_possible(inner, !holds, caller),
+            Proposition::Not(inner) => self.collect_possible(inner, !holds, assumptions),
             Proposition::And(left, right) | Proposition::Or(left, right) => {
-                self.collect_possible(left, holds, caller);
-                self.collect_possible(right, holds, caller);
+                self.collect_possible(left, holds, assumptions);
+                self.collect_possible(right, holds, assumptions);
             }
             Proposition::Implies(antecedent, body) => {
-                self.collect_possible(antecedent, !holds, caller);
-                self.collect_possible(body, holds, caller);
+                self.collect_possible(antecedent, !holds, assumptions);
+                self.collect_possible(body, holds, assumptions);
             }
             Proposition::ConditionIs(condition, value) => {
                 let value = *value == holds;
                 if let Some(cases) = conditional_cases(condition, value) {
                     for case in cases {
-                        self.collect_possible(&case, true, caller);
+                        self.collect_possible(&case, true, assumptions);
                     }
                 } else if value {
-                    for stated in stated_equal_addresses(condition, caller) {
+                    for stated in stated_equal_addresses(condition, assumptions) {
                         self.tie_possible(stated);
                     }
                 }
@@ -14095,7 +14080,7 @@ fn decided_side(side: &Proposition, assumptions: &PureFactContext) -> Option<boo
 /// addresses, or that two words carry.
 fn stated_equal_addresses(
     condition: &StoredConditionTerm,
-    caller: &PureFactContext,
+    known: &PureFactContext,
 ) -> Vec<StatedAddresses> {
     let view = condition.producer_view();
     let pointers = view.written_pointer_values();
@@ -14127,24 +14112,25 @@ fn stated_equal_addresses(
     }
     if let Some((format, CompareRelation::Equal, words)) = view.comparison()
         && format.bits() == 64
-        && let Some(stated) = tagged_addresses(words, caller)
     {
-        equal.push(stated);
+        equal.extend(tagged_addresses(words, known));
     }
     equal
 }
 
-/// The addresses two equal words carry. They are equal when the tags are. With
-/// other tags one can still be in the block at the other.
+/// The addresses two equal words carry, each as a hidden pointer with another
+/// name for it. They are equal when the tags are. With other tags one can still
+/// be in the block at the other.
 fn tagged_addresses(
     words: [MachineOperandView<'_>; 2],
     assumptions: &PureFactContext,
-) -> Option<StatedAddresses> {
-    use super::eval::pointer_tags::{UsedFacts, same_tag_syntax, tagged_address_form_view};
-    let [left, right] =
-        words.map(|word| tagged_address_form_view(word, assumptions, &mut UsedFacts::new()));
-    let (left, right) = (left?, right?);
-    let equal = || {
+) -> Vec<StatedAddresses> {
+    use super::eval::pointer_tags::{TaggedAddress, same_tag_syntax, tagged_address_forms_view};
+    let forms: Vec<_> = words
+        .into_iter()
+        .flat_map(|word| tagged_address_forms_view(word, assumptions))
+        .collect();
+    let equal = |left: &TaggedAddress, right: &TaggedAddress| {
         let equation = crate::kernel::machine_integer::comparison::condition_for_operand_views(
             MachineIntegerType::UInt64,
             CompareRelation::Equal,
@@ -14152,11 +14138,24 @@ fn tagged_addresses(
         );
         assumptions.decide_boolean_operand(equation.producer_view()) == Some(true)
     };
-    Some(StatedAddresses {
-        certain: same_tag_syntax(&left.tag, &right.tag) || equal(),
-        addresses: [left.pointer, right.pointer],
-        pointers: None,
-    })
+    let mut stated = Vec::new();
+    for (at, hidden) in forms.iter().enumerate() {
+        if hidden_pointer_block(&hidden.pointer).is_none() {
+            continue;
+        }
+        for (place, other) in forms.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let paired = place < at && hidden_pointer_block(&other.pointer).is_some();
+            if !paired && other.pointer != hidden.pointer {
+                stated.push(StatedAddresses {
+                    certain: same_tag_syntax(&hidden.tag, &other.tag) || equal(hidden, other),
+                    addresses: [hidden.pointer.clone(), other.pointer.clone()],
+                    pointers: None,
+                });
+            }
+        }
+    }
+    stated
 }
 
 /// `offset` in the other direction. Linear in its terms.
@@ -14284,7 +14283,7 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
         .iter()
         .map(|known| with(&with(known, &facts), &later_facts))
         .collect();
-    let ties = HiddenPointerTies::of(&facts, &with(assumptions, &facts), assumptions);
+    let ties = HiddenPointerTies::of(&facts, &with(assumptions, &facts));
     let at_entry = outside
         .clone()
         .unchecked_with_facts(before.memory_input_facts().keys().cloned());
@@ -14405,7 +14404,7 @@ fn writes_under_the_caller_s_names<'a>(
         .fold(assumptions.clone(), |known, fact| {
             known.assume_proposition(fact)
         });
-    let hidden_pointers = HiddenPointerTies::of(&facts, &known, assumptions);
+    let hidden_pointers = HiddenPointerTies::of(&facts, &known);
     Cow::Owned(
         writes
             .iter()
@@ -14770,7 +14769,7 @@ fn apply_verified_heap_allocation_delta(
         if !block.owned && (gives_units || block.counted) && keeps_an_owner {
             return Err(partly_owned_units());
         }
-        let ties = HiddenPointerTies::of(&block.facts, &block.known, assumptions);
+        let ties = HiddenPointerTies::of(&block.facts, &block.known);
         (exchange.names).extend(ties.possible_names_of(&block.base, &[]));
         possibly_freed.extend(
             ties.possible_names_of(&block.base, &[])
@@ -14804,8 +14803,7 @@ fn apply_verified_heap_allocation_delta(
         }
         retired_allocations.push(range);
     }
-    let hidden_pointers =
-        HiddenPointerTies::of(&hidden_block_facts, &allocation_assumptions, assumptions);
+    let hidden_pointers = HiddenPointerTies::of(&hidden_block_facts, &allocation_assumptions);
     let named = NamedByCall::new(arguments, &allocation_assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
     // explicit inputs at entry, separately from the caller's frame. They
