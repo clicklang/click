@@ -5709,6 +5709,8 @@ fn synthesize_surface_atomic_proposition(
 /// Narrow the 64-bit sum or difference as a whole, as `(i + 2u64) as uint32`.
 /// The 32-bit operation is retained at `int32` whatever `reading` its value has.
 /// Writing its low-word input as `uint32` inside the operation lowers to another.
+/// Kept out of the recursive raiser's stack frame.
+#[inline(never)]
 fn raise_low_word_sum(
     term: MachineOperandView<'_>,
     reading: MachineIntegerType,
@@ -6715,6 +6717,18 @@ fn raise_kernel_term_unaudited(
             )
         {
             return Some(difference);
+        }
+        // Narrowing `n - 1u64` to `uint32` retains a 32-bit difference at the
+        // low word's format. `n as uint32 - 1` is another operation.
+        if *format == MachineIntegerType::Int32
+            && term.ty() == &KernelType::Program(ProgramType::UInt32)
+            && let Some(sum) = raise_low_word_sum(
+                MachineOperandView::Shared(term),
+                MachineIntegerType::UInt32,
+                inputs,
+            )
+        {
+            return Some(sum);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             let mut expression = inputs.term(child)?;
@@ -15494,6 +15508,15 @@ fn raise_displacement_index(
         Some(OffsetView::Int64Scaled {
             unsigned: false, ..
         }) if matches!(operand.binary(), Some((MachineIntegerType::UInt64, ..))) => {
+            return synthesize_observation_operand(expression, ProgramType::Int64);
+        }
+        // A name's declaration supplies the interpretation of an index
+        // written bare. `p + (k as int64)` for a `uint64` `k` reads the other.
+        Some(OffsetView::Int64Scaled {
+            unsigned: false, ..
+        }) if spelled_declared_type(&expression, parameter_binding, state)
+            == Some(ProgramType::UInt64) =>
+        {
             return synthesize_observation_operand(expression, ProgramType::Int64);
         }
         _ => {}
