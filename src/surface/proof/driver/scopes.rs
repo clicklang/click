@@ -289,6 +289,15 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         self.search_body(|body| ProofSearch::try_reveal_function_for_goal(body, None, application))
     }
 
+    /// [`ProofDriver::apply_cited_rewrite`] inside the nested body.
+    pub(in crate::surface::proof) fn apply_cited_rewrite(
+        &self,
+        premise: &crate::surface::proof::smart_closures::CitedPremise,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        let body = self.proof.body.driver().apply_cited_rewrite(premise)?;
+        Ok(self.with_checked_body(body))
+    }
+
     /// [`ProofDriver::apply_cited_arithmetic`] inside the nested body.
     pub(in crate::surface::proof) fn apply_cited_arithmetic(
         &self,

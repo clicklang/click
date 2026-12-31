@@ -12,26 +12,25 @@ fn same_reading(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> bool {
         .same_node(&right.value_reading_or_self())
 }
 
-#[derive(Clone)]
+/// Results of earlier plan nodes. Only a previously selected premise or
+/// the exact claim of a joined `have` can supply a citation here.
 enum Value {
-    Claim(SyntaxProposition),
+    Claim(CitedPremise),
     Interval {
         term: SyntaxTerm,
-        lower: SyntaxProposition,
-        upper: SyntaxProposition,
+        bounds: [CitedPremise; 2],
         lower_endpoint: i64,
     },
-    Defined(SyntaxProposition),
     /// A sum used only to read one atom's bound: its consumer cites the
     /// sum's own inputs, so the sum itself is never stated.
-    Inputs(Vec<SyntaxProposition>),
+    Inputs(Vec<CitedPremise>),
 }
 impl Value {
-    fn facts(&self) -> Vec<SyntaxProposition> {
+    fn facts(&self) -> &[CitedPremise] {
         match self {
-            Self::Claim(p) | Self::Defined(p) => vec![p.clone()],
-            Self::Inputs(facts) => facts.clone(),
-            Self::Interval { lower, upper, .. } => vec![lower.clone(), upper.clone()],
+            Self::Claim(p) => std::slice::from_ref(p),
+            Self::Inputs(facts) => facts,
+            Self::Interval { bounds, .. } => bounds,
         }
     }
     fn term(&self) -> Option<SyntaxTerm> {
@@ -1154,10 +1153,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn ordinary_integer_fact(
         proof: &Proof<'a>,
         target: SelectedFact<'_>,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        premises: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("ordinary_integer_fact");
+        let (scope, target) = target.open(proof)?;
+        Self::prove_open_integer_fact(proof, scope, target, premises)
+    }
+
+    /// Continue on the original `have` when a specialized interval proof
+    /// misses. The scope owns both the lowered claim and its obligations.
+    fn prove_open_integer_fact(
+        proof: &Proof<'a>,
+        scope: ProofScope<'a>,
+        target: &SyntaxProposition,
+        premises: &[CitedPremise],
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("prove_open_integer_fact");
         let mut atomic = Vec::new();
         let mut pending = premises.iter().rev().cloned().collect::<Vec<_>>();
         while let Some(premise) = pending.pop() {
@@ -1177,7 +1190,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
         }
         let premises = atomic.as_slice();
-        let (scope, target) = target.open(proof)?;
         let retained = has_retained_read_source(target)
             || premises
                 .iter()
@@ -1274,11 +1286,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 // Raising can already have expanded this local. Only
                 // retain a rewrite if its left side still occurs.
-                let Some(rewritten) = attempt::candidate_outcome(
-                    scope
-                        .driver()
-                        .apply_step(ProofStep::Rewrite(premise.spelling.clone())),
-                )?
+                let Some(rewritten) =
+                    attempt::candidate_outcome(scope.driver().apply_cited_rewrite(premise))?
                 else {
                     continue;
                 };
@@ -1293,16 +1302,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     pub(in crate::surface::proof) fn apply_signed_interval_composition(
         proof: &Proof<'a>,
-        certificate: &SignedIntervalPlan,
+        composition: &SignedComposition<'_>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("apply_signed_interval_composition");
+        let certificate = &composition.plan;
         let mut proof = proof.clone();
-        let mut values = Vec::<Value>::new();
+        let mut values = Vec::<Value>::with_capacity(certificate.nodes.len());
+        let mut sources = Vec::new();
         let mut identities = Vec::new();
         // Each endpoint fact is established once per certificate; a later
         // interval with the same endpoint cites the earlier `have`.
-        let mut established = std::collections::HashSet::<SyntaxProposition>::new();
+        let mut established = std::collections::HashMap::<SyntaxProposition, Proposition>::new();
         let unstated_sums = extraction_only_sums(certificate);
         let last_interval = certificate.nodes.iter().rposition(|node| {
             crate::instrumentation::record_deterministic_work(1);
@@ -1330,8 +1341,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let mut refs = Vec::new();
             use SignedArithmeticStep::*;
             let claim = match node {
-                Premise { proposition, .. } => {
-                    values.push(Value::Claim(proposition.clone()));
+                Premise { index, .. } => {
+                    let (kernel, spelling) = &composition.premises[*index];
+                    let source = CitedPremise {
+                        kernel: kernel.clone(),
+                        spelling: spelling.clone(),
+                    };
+                    sources.push(source.clone());
+                    values.push(Value::Claim(source));
                     continue;
                 }
                 DefinedPremise { term, .. } => {
@@ -1341,7 +1358,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let scope = proof.driver().open_have(proposition.clone())?;
                     let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
                     proof = closed.join()?;
-                    values.push(Value::Defined(proposition));
+                    values.push(Value::Claim(CitedPremise::from_have(&proof, proposition)));
                     continue;
                 }
                 Trivial { result } | Int32Range { result } => Some(result.clone()),
@@ -1354,6 +1371,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         [*left, *right]
                             .into_iter()
                             .flat_map(|index| values[index].facts())
+                            .cloned()
                             .collect(),
                     ));
                     continue;
@@ -1593,42 +1611,34 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 _ => None,
             };
             for index in refs {
-                inputs.extend(values[index].facts());
+                inputs.extend_from_slice(values[index].facts());
             }
             if let Some(claim) = claim {
-                if let Some(scope) =
-                    attempt::candidate_outcome(proof.driver().open_have(claim.clone()))?
-                    && let Some(closed) = scope.driver().try_interval_fact_using(
-                        &proof.cite_premises(&inputs, "interval premise")?,
-                    )?
-                {
-                    proof = closed.join()?;
-                    values.push(Value::Claim(claim));
-                    continue;
-                }
-                inputs.extend(identities.iter().cloned());
-                let Some(next) = Self::ordinary_integer_fact(
-                    &proof,
-                    SelectedFact::Surface(&claim),
-                    &proof.cite_premises(&inputs, "interval premise")?,
-                )?
-                else {
-                    return Ok(None);
+                let scope = proof.driver().open_have(claim.clone())?;
+                proof = if let Some(closed) = scope.driver().try_interval_fact_using(&inputs)? {
+                    closed.join()?
+                } else {
+                    inputs.extend_from_slice(&identities);
+                    let Some(next) = Self::prove_open_integer_fact(&proof, scope, &claim, &inputs)?
+                    else {
+                        return Ok(None);
+                    };
+                    next
                 };
-                proof = next;
-                values.push(Value::Claim(claim));
+                values.push(Value::Claim(CitedPremise::from_have(&proof, claim)));
             } else if let Some((term, lo, hi)) = interval {
                 if let IntervalNarrowedCast { operand, .. } = node {
                     let identity = eq(observed(&term), observed(&values[*operand].term().unwrap()));
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
                         SelectedFact::Surface(&identity),
-                        &proof.cite_premises(&values[*operand].facts(), "interval premise")?,
+                        values[*operand].facts(),
                     )?
                     else {
                         return Ok(None);
                     };
                     proof = next;
+                    let identity = CitedPremise::from_have(&proof, identity);
                     inputs.push(identity.clone());
                     identities.push(identity);
                 }
@@ -1650,22 +1660,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         le(number(i64::from(i32::MIN)), n.clone()),
                         le(n.clone(), number(i64::from(i32::MAX))),
                     ];
-                    for bound in &exact_bounds {
+                    let mut checked_bounds = Vec::with_capacity(2);
+                    for bound in exact_bounds {
                         let Some(next) = Self::ordinary_integer_fact(
                             &proof,
-                            SelectedFact::Surface(bound),
-                            &proof.cite_premises(&values[*operand].facts(), "interval premise")?,
+                            SelectedFact::Surface(&bound),
+                            values[*operand].facts(),
                         )?
                         else {
                             return Ok(None);
                         };
                         proof = next;
+                        checked_bounds.push(CitedPremise::from_have(&proof, bound));
                     }
                     let sum_identity = eq(observed(&sum), n.clone());
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
                         SelectedFact::Surface(&sum_identity),
-                        &proof.cite_premises(&exact_bounds, "interval premise")?,
+                        &checked_bounds,
                     )?
                     else {
                         return Ok(None);
@@ -1797,7 +1809,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         let Some(next) = Self::ordinary_integer_fact(
                             &proof,
                             SelectedFact::Surface(guard),
-                            &proof.cite_premises(&inputs, "interval premise")?,
+                            &inputs,
                         )?
                         else {
                             return Ok(None);
@@ -1823,6 +1835,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             ProofStep::CloseByFact,
                         ],
                     ))?;
+                    let translated = CitedPremise::from_have(&proof, translated);
                     inputs.push(translated.clone());
                     identities.push(translated);
                 }
@@ -1844,51 +1857,52 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     )),
                     _ => None,
                 };
-                let retained_product = matches!(node, IntervalMultiply { .. })
-                    && inputs.iter().any(has_retained_read_source);
+                let retained = |p: &CitedPremise| has_retained_read_source(&p.spelling);
+                let retained_product =
+                    matches!(node, IntervalMultiply { .. }) && inputs.iter().any(retained);
                 let result_identity = if let Some(exact) = exact {
                     let bounds = [
                         le(number(i64::from(i32::MIN)), exact.clone()),
                         le(exact.clone(), number(i64::from(i32::MAX))),
                     ];
-                    for bound in &bounds {
-                        if retained_product {
+                    let mut checked_bounds = Vec::with_capacity(2);
+                    for bound in bounds {
+                        let scope = proof.driver().open_have(bound.clone())?;
+                        let product = if retained_product {
                             let candidate = (|| {
-                                let scope = proof.driver().open_have(bound.clone())?;
                                 scope
                                     .driver()
-                                    .try_product_bound_using(
-                                        &proof.cite_premises(&inputs, "interval premise")?,
-                                    )?
+                                    .try_product_bound_using(&inputs)?
                                     .filter(|closed| closed.is_complete())
                                     .map(|closed| closed.join())
                                     .transpose()
                             })();
-                            if let Some(next) = attempt::candidate_outcome(candidate)?.flatten() {
-                                proof = next;
-                                continue;
-                            }
-                        }
-                        let Some(next) = Self::ordinary_integer_fact(
-                            &proof,
-                            SelectedFact::Surface(bound),
-                            &proof.cite_premises(&inputs, "interval premise")?,
-                        )?
-                        else {
-                            return Ok(None);
+                            attempt::candidate_outcome(candidate)?.flatten()
+                        } else {
+                            None
                         };
-                        proof = next;
+                        if let Some(next) = product {
+                            proof = next;
+                        } else if let Some(next) =
+                            Self::prove_open_integer_fact(&proof, scope, &bound, &inputs)?
+                        {
+                            proof = next;
+                        } else {
+                            return Ok(None);
+                        }
+                        checked_bounds.push(CitedPremise::from_have(&proof, bound));
                     }
                     let identity = eq(observed(&term), exact);
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
                         SelectedFact::Surface(&identity),
-                        &proof.cite_premises(&bounds, "interval premise")?,
+                        &checked_bounds,
                     )?
                     else {
                         return Ok(None);
                     };
                     proof = next;
+                    let identity = CitedPremise::from_have(&proof, identity);
                     inputs.push(identity.clone());
                     identities.push(identity.clone());
                     Some(identity)
@@ -1898,76 +1912,71 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // The final operation can close the original goal directly
                 // from its children's bounds. Avoid publishing an unused
                 // pair of native endpoints and then restating that same goal.
-                if last_interval == Some(node_index)
-                    && let Some(closed) = Self::try_interval_fact_using(
-                        &proof,
-                        &proof.cite_premises(
-                            &inputs
-                                .iter()
-                                .cloned()
-                                .chain(certificate.nodes.iter().filter_map(|node| match node {
-                                    Premise { proposition, .. } => Some(proposition.clone()),
-                                    _ => None,
-                                }))
-                                .collect::<Vec<_>>(),
-                            "interval premise",
-                        )?,
-                    )?
-                {
-                    return Ok(Some(closed));
+                if last_interval == Some(node_index) {
+                    let count = inputs.len();
+                    inputs.extend_from_slice(&sources);
+                    if let Some(closed) = Self::try_interval_fact_using(&proof, &inputs)? {
+                        return Ok(Some(closed));
+                    }
+                    inputs.truncate(count);
                 }
                 let lower = le(number(lo), observed(&term));
                 let upper = le(observed(&term), number(hi));
                 let retained_identity = result_identity.filter(|_| {
                     retained_product
                         || (matches!(term, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..))
-                            && inputs.iter().any(has_retained_read_source))
+                            && inputs.iter().any(retained))
                 });
-                for bound in [&lower, &upper] {
-                    if !established.insert(bound.clone()) {
-                        continue;
-                    }
-                    if let Some(identity) = &retained_identity {
-                        // Retain the native endpoint after proving its bound
-                        // through the checked exact-operation identity.
-                        let candidate = (|| {
-                            let scope = proof.driver().open_have(bound.clone())?;
-                            let rewritten = scope
-                                .driver()
-                                .apply_step(ProofStep::Rewrite(identity.clone()))?;
-                            let closed = if retained_product {
-                                rewritten.driver().try_product_bound_using(
-                                    &proof.cite_premises(&inputs, "interval premise")?,
-                                )?
-                            } else {
-                                rewritten.driver().try_int32_add_sub_using(
-                                    &proof.cite_premises(&inputs, "interval premise")?,
-                                )?
-                            };
-                            closed
-                                .filter(|closed| closed.is_complete())
-                                .map(|closed| closed.join())
-                                .transpose()
-                        })();
-                        if let Some(next) = attempt::candidate_outcome(candidate)?.flatten() {
-                            proof = next;
-                            continue;
+                let mut endpoint =
+                    |bound: SyntaxProposition| -> Result<Option<CitedPremise>, ClickError> {
+                        if let Some(kernel) = established.get(&bound) {
+                            return Ok(Some(CitedPremise {
+                                kernel: kernel.clone(),
+                                spelling: bound,
+                            }));
                         }
-                    }
-                    let Some(next) = Self::ordinary_integer_fact(
-                        &proof,
-                        SelectedFact::Surface(bound),
-                        &proof.cite_premises(&inputs, "interval premise")?,
-                    )?
-                    else {
-                        return Ok(None);
+                        let scope = proof.driver().open_have(bound.clone())?;
+                        let retained = if let Some(identity) = &retained_identity {
+                            // Retain the native endpoint after proving its bound
+                            // through the checked exact-operation identity.
+                            let candidate = (|| {
+                                let rewritten = scope.driver().apply_cited_rewrite(identity)?;
+                                let closed = if retained_product {
+                                    rewritten.driver().try_product_bound_using(&inputs)?
+                                } else {
+                                    rewritten.driver().try_int32_add_sub_using(&inputs)?
+                                };
+                                closed
+                                    .filter(|closed| closed.is_complete())
+                                    .map(|closed| closed.join())
+                                    .transpose()
+                            })();
+                            attempt::candidate_outcome(candidate)?.flatten()
+                        } else {
+                            None
+                        };
+                        if let Some(next) = retained {
+                            proof = next;
+                        } else if let Some(next) =
+                            Self::prove_open_integer_fact(&proof, scope, &bound, &inputs)?
+                        {
+                            proof = next;
+                        } else {
+                            return Ok(None);
+                        }
+                        let fact = CitedPremise::from_have(&proof, bound);
+                        established.insert(fact.spelling.clone(), fact.kernel.clone());
+                        Ok(Some(fact))
                     };
-                    proof = next;
-                }
+                let Some(lower) = endpoint(lower)? else {
+                    return Ok(None);
+                };
+                let Some(upper) = endpoint(upper)? else {
+                    return Ok(None);
+                };
                 values.push(Value::Interval {
                     term,
-                    lower,
-                    upper,
+                    bounds: [lower, upper],
                     lower_endpoint: lo,
                 });
             }
@@ -1985,17 +1994,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(Some(closed));
         }
-        let goal_spelling = proof.goal_spelling();
-        let Some(target) = goal_spelling.as_ref().cloned() else {
+        let (Some(goal), Some(target)) = (proof.goal(), goal_spelling.as_ref()) else {
             return Ok(Some(proof.driver().apply_step(ProofStep::CloseByFact)?));
         };
-        let mut premises = values[certificate.conclusion].facts();
+        let mut premises = values[certificate.conclusion].facts().to_vec();
         premises.extend(identities);
-        let scope = Self::ordinary_integer_fact(
-            &proof,
-            SelectedFact::Surface(&target),
-            &proof.cite_premises(&premises, "interval premise")?,
-        )?;
+        let scope =
+            Self::ordinary_integer_fact(&proof, SelectedFact::Kernel(goal, target), &premises)?;
         let Some(scope) = scope else {
             return Ok(None);
         };
