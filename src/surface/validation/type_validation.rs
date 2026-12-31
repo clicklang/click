@@ -4446,24 +4446,14 @@ pub(in crate::surface) fn infer_program_expression_type(
         ProgramExpression::Pack { .. } => Some(InterfaceType::Parameter(
             crate::kernel::TypeParameterName::of(&crate::kernel::AlgebraicType::any()),
         )),
-        ProgramExpression::EnumProject { projection, .. } => {
-            Some(InterfaceType::Parameter(projection.output))
+        ProgramExpression::EnumField { .. }
+        | ProgramExpression::EnumProject { .. }
+        | ProgramExpression::EnumConstruct { .. } => {
+            crate::kernel::program_expression::projected_value_type(expression, |base| {
+                Some(infer_program_expression_type(base, variables)?.to_kernel_type())
+            })
+            .map(InterfaceType::from)
         }
-        ProgramExpression::EnumConstruct { enum_type, .. } => {
-            Some(InterfaceType::Parameter(*enum_type))
-        }
-        // A field's type is its variant's declared field type.
-        ProgramExpression::EnumField {
-            value,
-            variant,
-            index,
-        } => match infer_program_expression_type(value, variables)? {
-            InterfaceType::Parameter(enum_type) => enum_type
-                .algebraic_type()
-                .program_field_type(variant, *index)
-                .map(InterfaceType::from),
-            _ => None,
-        },
         ProgramExpression::EnumIs { value, .. } => matches!(
             infer_program_expression_type(value, variables),
             Some(InterfaceType::Parameter(_))

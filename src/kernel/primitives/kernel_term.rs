@@ -41,6 +41,7 @@ mod package;
 pub(crate) use matches::KernelConstructor;
 pub use matches::KernelMatch;
 pub use matches::KernelMatchArm;
+pub use matches::PointerMatch;
 mod pointer_observations;
 mod reads;
 pub(crate) use reads::IntegerReadForm;
@@ -1153,6 +1154,7 @@ impl NodeKey {
                         AddressBase::Load(_)
                             | AddressBase::SliceData(_)
                             | AddressBase::PureFunctionApplication(_)
+                            | AddressBase::Match(_)
                     ) && address
                         .written()
                         .is_ok_and(|parts| parts.offset.as_const().is_some())

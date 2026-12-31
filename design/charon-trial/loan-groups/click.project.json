@@ -1,0 +1,31 @@
+{
+  "units": {
+    "slots": {
+      "language": "rust",
+      "sources": { "slots.rs": {} },
+      "crate": {
+        "name": "slots",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "slots::choose", "slots::choose_mut",
+          "slots::occupied", "slots::take",
+          "slots::count", "slots::nested_mut", "slots::count_mut",
+          "slots::either_mut", "slots::count_either_mut",
+          "slots::lookup", "slots::present",
+          "slots::lookup_mut", "slots::take_selected",
+          "slots::label_mut", "slots::drop_label_mut",
+          "slots::pick_mut", "slots::measure_mut",
+          "slots::pair", "slots::both",
+          "slots::repeat", "slots::tagged_pair",
+          "slots::count_pair", "slots::halves_mut",
+          "slots::take_start", "slots::mix_mut",
+          "slots::consume", "slots::across",
+          "slots::inspect_across", "slots::across_mut",
+          "slots::again_mut", "slots::exchange"
+        ],
+        "files": ["slots.rs"]
+      }
+    }
+  }
+}

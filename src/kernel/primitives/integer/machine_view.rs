@@ -685,11 +685,7 @@ pub struct MachineMatchArmView<'a> {
 impl<'a> MachineMatchArmView<'a> {
     pub fn written_bindings(&self) -> Option<std::borrow::Cow<'a, [AlgebraicValue]>> {
         use std::borrow::Cow;
-        Some(Cow::Owned(
-            self.arm
-                .export_bindings(&mut KernelTermExport::default())
-                .ok()?,
-        ))
+        Some(Cow::Owned(self.arm.written_bindings()?))
     }
 }
 

@@ -24,6 +24,9 @@ use crate::languages::rust::standard_library::LoanObserver;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+mod returned;
+use returned::LoanContracts;
+
 /// Read the projection from the same interface that supplies the saved
 /// value. Accept only views and one equality, result == path(old(*p)).
 fn observer_projection(block: &Block<'_>) -> Option<String> {
@@ -66,13 +69,26 @@ fn observer_projection(block: &Block<'_>) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::surface) struct BoundInput {
     input: LoanInput,
+    alternative: Option<(usize, LoanInput)>,
     parameters: Arc<[String]>,
     projections: Arc<BTreeMap<LoanObserver, String>>,
 }
 
 impl BoundInput {
     pub(super) fn term(&self, parser: &mut Parser) -> Result<SyntaxTerm, ClickError> {
-        self.lower(parser, &self.input)
+        let first = self.lower(parser, &self.input)?;
+        let Some((guard, other)) = &self.alternative else {
+            return Ok(first);
+        };
+        Ok(SyntaxTerm::If {
+            condition: Box::new(SyntaxProposition::Comparison {
+                left: self.lower(parser, &LoanInput::Parameter(*guard))?,
+                operator: ComparisonOperator::Equal,
+                right: crate::surface::bool_literal(true),
+            }),
+            then_branch: Box::new(first),
+            else_branch: Box::new(self.lower(parser, other)?),
+        })
     }
 
     fn lower(&self, parser: &mut Parser, input: &LoanInput) -> Result<SyntaxTerm, ClickError> {
@@ -125,77 +141,59 @@ pub(super) fn projected_result(
     parser: &mut Parser,
     path: &crate::languages::rust::LoanPath,
 ) -> Result<SyntaxTerm, ClickError> {
-    use crate::languages::rust::LoanStep;
-
-    // Build a total match around each guarded projection. A missing
-    // variant returns the empty value without consulting any inner tag.
+    use crate::kernel::ProjectionCase;
     let mut value = parser.c_variable_expression("result".into())?;
-    let mut matches = Vec::new();
-    for step in &path.steps {
+    for field in &path.fields {
         crate::instrumentation::record_deterministic_work(1);
-        match step {
-            LoanStep::Field { arity, index } => {
-                value = crate::surface::tuples::projection(value, *arity, *index);
-            }
-            LoanStep::Variant {
-                datatype,
-                variants,
-                selected,
-                index,
-            } => {
-                let mut arms = Vec::with_capacity(variants.len());
-                for (variant, arity) in variants.iter() {
-                    crate::instrumentation::record_deterministic_work(1 + arity);
-                    let bindings = (0..*arity)
-                        .map(|_| SurfaceBinder::fresh())
-                        .collect::<Vec<_>>();
-                    arms.push((datatype, variant, bindings));
-                }
-                let field = arms[*selected].2[*index].reference();
-                matches.push((value, *selected, arms));
-                value = field;
-            }
-        }
+        value = crate::surface::tuples::projection(value, field.arity, field.index);
     }
-    if matches.is_empty() {
-        return Ok(value);
-    }
-    let carrier = path
-        .carrier
-        .as_ref()
-        .ok_or_else(|| parser.error("missing loan result type"))?;
-    let wrap = |variant: &str, arguments| SyntaxTerm::AlgebraicConstructor {
-        algebraic_type: AlgebraicTypeApplication {
-            name: carrier.datatype.clone(),
-            arguments: Vec::new(),
-            rigid: false,
-        },
-        variant: variant.into(),
-        arguments,
-    };
-    if let Some(present) = &carrier.present {
-        value = wrap(present, vec![value]);
-    }
-    for (scrutinee, selected, variants) in matches.into_iter().rev() {
-        let mut hit = Some(value);
-        let arms = variants
-            .into_iter()
-            .enumerate()
-            .map(|(i, (datatype, variant, bindings))| AlgebraicMatchArm {
-                type_name: datatype.clone(),
-                variant: variant.clone(),
-                bindings,
-                body: if i == selected {
-                    hit.take().expect("one selected variant")
-                } else {
-                    wrap(&carrier.absent, Vec::new())
+    if let Some(variants) = &path.variants {
+        let nodes = &variants.nodes;
+        let carrier = &variants.carrier;
+        let wrap = |arguments: Vec<SyntaxTerm>| {
+            let (ty, variant) = carrier.constructor(!arguments.is_empty())?;
+            Some(SyntaxTerm::AlgebraicConstructor {
+                algebraic_type: AlgebraicTypeApplication {
+                    name: ty.datatype.clone(),
+                    arguments: Vec::new(),
+                    rigid: false,
                 },
+                variant: variant.into(),
+                arguments,
             })
-            .collect();
-        value = SyntaxTerm::AlgebraicMatch {
+        };
+        let matched = |scrutinee, arms| SyntaxTerm::AlgebraicMatch {
             scrutinee: Box::new(scrutinee),
             arms,
         };
+        let arms = ProjectionCase::build_arms(
+            nodes,
+            |node| (node.variants.len() == node.cases.len()).then_some(node.cases.as_ref()),
+            |node, index, case| {
+                let (variant, arity) = &node.variants[index];
+                crate::instrumentation::record_deterministic_work(*arity);
+                let bindings = (0..*arity)
+                    .map(|_| SurfaceBinder::fresh())
+                    .collect::<Vec<_>>();
+                let body = match case {
+                    ProjectionCase::Empty => wrap(Vec::new())?,
+                    ProjectionCase::Pass(field) => bindings.get(field)?.reference(),
+                    ProjectionCase::Wrap(field) => wrap(vec![bindings.get(field)?.reference()])?,
+                    ProjectionCase::Nested {
+                        field,
+                        node: (_, arms),
+                    } => matched(bindings.get(field)?.reference(), arms),
+                };
+                Some(AlgebraicMatchArm {
+                    type_name: node.datatype.clone(),
+                    variant: variant.clone(),
+                    bindings,
+                    body,
+                })
+            },
+        )
+        .ok_or_else(|| parser.error("invalid loan projection"))?;
+        value = matched(value, arms);
     }
     Ok(value)
 }
@@ -209,7 +207,7 @@ pub(super) fn write_returned_loans(
     positions: Vec<SourcePosition>,
     loans: &BTreeMap<String, crate::languages::rust::LoanResult>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>), ClickError> {
-    use crate::languages::rust::{LoanStep, names, standard_library};
+    use crate::languages::rust::standard_library;
     if loans.is_empty() {
         return Ok((tokens, positions));
     }
@@ -277,90 +275,44 @@ pub(super) fn write_returned_loans(
             .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
         let clauses = split_clauses(&source[body + 1..end]);
         let stated = rust_reference_authority::StatedAuthority::read(&clauses);
-        // The resolved result selects the default contracts and gives
-        // each projected result and private view label the same path.
+        // Sibling projections share the exact input view, including
+        // its private label. Every output still carries its own hold.
+        let mut views = BTreeMap::new();
+        let contracts = LoanContracts {
+            library: &library,
+            position,
+            parameters: parameters.clone(),
+            projections: projections.clone(),
+        };
         for loan in result.contract_bindings() {
-            let path = &loan.path;
-            let (generic, arguments) = names::split_type_arguments(&loan.operation);
-            let block = library
-                .get(&generic)
-                .ok_or_else(|| error_at(position, "missing returned loan interface"))?;
-            if block.parameters_named.len() != 1 + loan.arguments.len()
-                || block.names.len() != arguments.len()
-            {
-                return Err(error_at(
-                    position,
-                    "returned loan interface has the wrong arity",
-                ));
-            }
             // Explicit authority for this loan takes the place of the default.
-            // Clauses for other arguments are independent of the returned slot.
             let receiver = parameters
                 .get(loan.receiver)
                 .ok_or_else(|| error_at(position, "missing returned loan receiver"))?;
             if stated.contains(receiver) || stated.contains("result") {
                 continue;
             }
-            let mut bindings = Vec::new();
-            for (name, input) in block.parameters_named.iter().zip(loan.inputs()) {
-                let formal = name
-                    .as_deref()
-                    .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
-                let value = match input {
-                    LoanInput::Parameter(index) => {
-                        let name = parameters
-                            .get(index)
-                            .ok_or_else(|| error_at(position, "missing returned loan parameter"))?;
-                        (formal != name).then(|| Token::Ident(name.clone()))
-                    }
-                    LoanInput::Usize(value) => Some(Token::UInt64Number(value)),
-                    input => Some(Token::RustLoanInput(Arc::new(BoundInput {
-                        input,
-                        parameters: parameters.clone(),
-                        projections: projections.clone(),
-                    }))),
-                };
-                bindings.push(value);
-            }
-            let mut contract = Vec::new();
-            write_specialized_contract(&mut contract, block, &arguments, &bindings, None)?;
-            let clauses = contract
-                .iter()
-                .position(|(t, _)| *t == Token::LBrace)
-                .expect("the library block has a contract");
-            for mut clause in split_clauses(&contract[clauses + 1..contract.len() - 1]) {
-                let Some((Token::Ident(access), _)) = clause.first_mut() else {
-                    continue;
-                };
-                match access.as_str() {
-                    "views" | "owns" | "consumes" | "produces" => {}
-                    // Only assumed interfaces can promise an opaque projection
-                    // or intact transfer. The definition must prove the returned
-                    // resource, including the source of a held view.
-                    "projects" => {
-                        *access = "produces".into();
-                        if !matches!(clause.last(), Some((Token::RustLoanSource(_), _))) {
-                            return Err(error_at(position, "missing source of a projected loan"));
+            let mut view_index = 0;
+            for clause in contracts.opening(loan, result)? {
+                if matches!(clause.first(), Some(Token::Ident(access)) if access == "views") {
+                    let key = (loan.receiver, view_index);
+                    view_index += 1;
+                    if let Some(previous) = views.insert(key, clause.clone()) {
+                        if previous != clause {
+                            return Err(error_at(
+                                position,
+                                "incompatible input views for returned loans",
+                            ));
                         }
+                        continue;
                     }
-                    "moves_out" if loan.transparent => clause[0].0 = Token::RustLoanMove,
-                    "moves_out" => *access = "produces".into(),
-                    "moves_in" => *access = "consumes".into(),
-                    _ => continue,
                 }
-                for (mut token, _) in clause {
-                    if !path.steps.is_empty()
-                        && matches!(&token, Token::Ident(name) if name == "result")
+                for mut token in clause {
+                    if let Token::RustLoanSource(label) = &mut token
+                        && matches!(result, crate::languages::rust::LoanResult::Fields(_))
                     {
-                        token = Token::RustLoanResult(Arc::new(path.clone()));
-                    }
-                    if let Token::RustLoanSource(label) = &mut token {
-                        for step in &path.steps {
-                            if let LoanStep::Field { index, .. } = step {
-                                label.push('.');
-                                label.push_str(&index.to_string());
-                            }
-                        }
+                        label.push('.');
+                        label.push_str(&loan.receiver.to_string());
                     }
                     output.push((token, position.clone()));
                 }
@@ -1007,6 +959,8 @@ fn instance(
             (block.parameters_named.len() == parameters.len()
                 && generic.as_ref().is_some_and(|generic| generic != instance))
             .then(|| Token::Ident(instance.clone()))
+            .into_iter()
+            .collect()
         })
         .collect::<Vec<_>>();
     // The instance has no body of its own: its contract is an `extern fn`'s.
@@ -1026,14 +980,14 @@ fn write_specialized_contract(
     tokens: &mut Vec<Spanned>,
     block: &Block<'_>,
     arguments: &[String],
-    values: &[Option<Token>],
+    values: &[Vec<Token>],
     parameters: Option<&[String]>,
 ) -> Result<(), ClickError> {
     let types = type_arguments(arguments)?;
     let reserved = values
         .iter()
-        .filter_map(|value| match value {
-            Some(Token::Ident(name)) => Some(name),
+        .filter_map(|value| match &value[..] {
+            [Token::Ident(name)] => Some(name),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -1051,7 +1005,14 @@ fn write_specialized_contract(
                 );
                 continue;
             }
-            Binding::Value(slot) => values.get(*slot).and_then(Option::as_ref).unwrap_or(token),
+            Binding::Value(slot) => {
+                if let Some(value) = values.get(*slot).filter(|v| !v.is_empty()) {
+                    crate::instrumentation::record_deterministic_work(value.len());
+                    tokens.extend(value.iter().cloned().map(|v| (v, position.clone())));
+                    continue;
+                }
+                token
+            }
             Binding::Local if matches!(token, Token::Ident(word) if reserved.contains(word)) => {
                 let Token::Ident(word) = token else {
                     unreachable!()

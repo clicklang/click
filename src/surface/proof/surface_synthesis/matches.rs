@@ -35,7 +35,17 @@ pub(super) fn raise_match(
             }),
         shared_declaration_variable,
         shared_declaration_type,
-        |body| raise_kernel_term(body, parameter_binding, state, bound_variables),
+        |body| {
+            // Only the literal has the source-language null conversion.
+            // A native int32 zero would change the match's result type.
+            if let Some(pointer) = body.pointer_payload()
+                && pointer.node().program_type.is_thin_pointer()
+                && pointer.export().ok()?.is_null()
+            {
+                return Some(SyntaxTerm::IntegerLiteral("0".into()));
+            }
+            raise_kernel_term(body, parameter_binding, state, bound_variables)
+        },
         |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
     )?;
     Some(SyntaxTerm::AlgebraicMatch {
@@ -61,7 +71,9 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             KernelType::Integer => BindingCarrier::Integer,
             KernelType::Algebraic(_) => BindingCarrier::Algebraic,
             KernelType::Bool => BindingCarrier::Program,
-            KernelType::Program(ty) if ty.is_bool_or_numeric() => BindingCarrier::Program,
+            KernelType::Program(ty) if ty.is_bool_or_numeric() || ty.is_pointer() => {
+                BindingCarrier::Program
+            }
             _ => return None,
         };
         return Some((carrier, *variable));

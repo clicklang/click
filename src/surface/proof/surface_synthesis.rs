@@ -3190,7 +3190,13 @@ fn synthesize_zero_based_loadable_segment(
             },
         })
     };
-    if (native_count.is_none() || matches!(base.base, AddressBase::PureFunctionApplication(_)))
+    // A specification term can read a proof binding or a recorded
+    // result. Spell the whole term under that scope.
+    if (native_count.is_none()
+        || matches!(
+            base.base,
+            AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+        ))
         && let Some(base) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
     {
@@ -11662,27 +11668,30 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         None => (semantic_base, surface_base, None),
     };
-    Some(ResourceSubject::Memory(ContractSegment {
-        element_type: None,
-        uninitialized: false,
-        state: ContractSegmentState::Current,
-        base: semantic_base,
-        start,
-        end,
-        surface: match layout {
-            Some(layout) => ContractSegmentSurface::RecordRange {
-                base: surface_base,
-                start: surface_start,
-                end: surface_end,
-                layout,
+    Some(
+        ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: semantic_base,
+            start,
+            end,
+            surface: match layout {
+                Some(layout) => ContractSegmentSurface::RecordRange {
+                    base: surface_base,
+                    start: surface_start,
+                    end: surface_end,
+                    layout,
+                },
+                None => ContractSegmentSurface::Range {
+                    base: surface_base,
+                    start: surface_start,
+                    end: surface_end,
+                },
             },
-            None => ContractSegmentSurface::Range {
-                base: surface_base,
-                start: surface_start,
-                end: surface_end,
-            },
-        },
-    }))
+        }
+        .into_observed_memory(),
+    )
 }
 
 /// Where `base` steps the bytes of a named object pointer,
@@ -16589,6 +16598,7 @@ fn synthesize_pointer_equality_operand(
             AddressBase::PureFunctionApplication(application) => {
                 application.name() != "$integer-address"
             }
+            AddressBase::Match(_) => true,
             _ => false,
         }
         && let Some(source) = synthesize_surface_pointer_expression(
@@ -16938,6 +16948,7 @@ fn synthesize_pointer_equality_operand(
     if matches!(
         value.address().base,
         AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_)
             | AddressBase::Symbolic(_)
             | AddressBase::ExternalArgument
             | AddressBase::ExternalObject(_)
@@ -18541,6 +18552,11 @@ fn synthesize_surface_pointer_expression_routes(
         let index = synthesis_element_index(pointer, &origin, 1)?;
         let index = raise_pointer_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
+    }
+    if let AddressBase::Match(source) = &pointer.base {
+        let base =
+            matches::raise_match(source.matched(), parameter_binding, state, bound_variables)?;
+        return raise_displaced_base(base, source.program_type());
     }
     // A pointer a pure function returns is that call: its base retains the
     // function and the arguments it was applied to. A kernel-internal

@@ -379,3 +379,119 @@ fn a_reconstructed_projection_never_searches_for_a_borrow() {
         assert!((4..=64).contains(&work), "width={width}, work={work}");
     }
 }
+
+#[test]
+fn an_explicit_equation_identifies_one_sibling_without_searching() {
+    use crate::kernel::{ExecutionValue, StoredResourceField, Term};
+    let samples = [16_u64, 64, 256, 1024].map(|width| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = |id| AlgebraicTerm {
+            algebraic_type: AlgebraicType::parameter("Handle".into()),
+            node: AlgebraicTermNode::Variable(Variable(id)),
+        };
+        let fact = |id| {
+            let operand = StoredAlgebraicTerm::from(value(id)).kernel_operand();
+            let field = StoredResourceField::from_program(ExecutionValue::Shared(
+                KernelTerm::program_parameter(operand),
+            ));
+            ResourceFact::own(Resource::Composite {
+                name: "sibling".into(),
+                arguments: ResourceArguments::from_stored([field]),
+            })
+        };
+        let edge = |id| {
+            Proposition::Equal(
+                Term::Algebraic(value(0).into()),
+                Term::Algebraic(value(id).into()),
+            )
+        };
+        let frame = ResourceContext::new().unchecked_with_facts((1..=width).map(fact));
+        let expected = frame
+            .unique_owned_occurrence_for_fact(&fact(width))
+            .unwrap()
+            .0;
+        // An expiry call can pass its argument in native form even when
+        // the opening stored a retained root. Test both representation
+        // directions as well as an opaque token with a second index.
+        let target = ResourceFact::own_composite(
+            "sibling".into(),
+            vec![ProgramValue::Parameter(Box::new(value(0)))],
+        );
+        let token = |id, index| {
+            ResourceFact::own_token(
+                "opaque".into(),
+                vec![
+                    ProgramValue::Parameter(Box::new(value(id))),
+                    crate::kernel::int32(index),
+                ],
+            )
+        };
+        let tokens = ResourceContext::new().unchecked_with_facts((1..=width).map(|i| token(i, 1)));
+        let selected = tokens
+            .unique_owned_occurrence_for_fact(&token(width, 1))
+            .unwrap()
+            .0;
+        let facts = PureFactContext::new().assume_proposition(edge(width));
+        let ambiguous = facts.clone().assume_proposition(edge(1));
+        let duplicate = frame.clone().unchecked_with_fact(fact(width));
+        let retained = fact(0);
+        let requested = token(0, 1);
+        let unrelated = token(0, 2);
+        let empty = PureFactContext::new();
+        let duplicates = frame.clone().unchecked_with_facts([fact(0), fact(0)]);
+        assert!(
+            duplicates
+                .unique_equal_composite_occurrence(&target, &facts)
+                .is_none()
+        );
+        let (rest, consume_work) = crate::instrumentation::measure_deterministic_work(|| {
+            frame.clone().without_fact_incrementally(&target, &facts)
+        });
+        let rest = rest.expect("consume the occurrence named by the equation");
+        assert_eq!(rest.facts().len(), width as usize - 1);
+        assert!(!rest.contains_exact_representation(&fact(width)));
+        assert!(rest.contains_exact_representation(&fact(1)));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (frame, facts, expected) in [
+                (&frame, &facts, Some(expected)),
+                (&frame, &empty, None),
+                (&frame, &ambiguous, None),
+                (&duplicate, &facts, None),
+            ] {
+                assert_eq!(
+                    frame.unique_equal_composite_occurrence(&retained, facts),
+                    expected
+                );
+                assert_eq!(
+                    frame.unique_equal_composite_occurrence(&target, facts),
+                    expected
+                );
+                assert_eq!(
+                    frame
+                        .directly_supporting_owned_entry(&target, facts)
+                        .map(|(id, _)| id),
+                    expected
+                );
+            }
+            for (target, id) in [(&requested, Some(selected)), (&unrelated, None)] {
+                assert_eq!(
+                    tokens
+                        .directly_supporting_owned_entry(target, &facts)
+                        .map(|(id, _)| id),
+                    id,
+                );
+            }
+        });
+        (work, consume_work)
+    });
+    // Each quadrupling adds tree levels. Check the marginal cost for
+    // lookups and consumption separately. Scanning the shape bucket
+    // would quadruple this increment at every step.
+    for costs in [samples.map(|(read, _)| read), samples.map(|(_, take)| take)] {
+        assert!(costs[0] > 0 && costs[3] <= 3 * costs[0], "{samples:?}");
+        let first_increment = costs[1].saturating_sub(costs[0]);
+        for pair in costs[1..].windows(2) {
+            assert!(pair[1] <= pair[0] + first_increment + 16, "{samples:?}");
+        }
+    }
+}

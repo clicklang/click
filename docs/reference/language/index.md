@@ -1842,6 +1842,25 @@ typed fields without capturing variables in nested matches. It does not unfold
 pure calls in that arm. See
 [`normalize_algebraic_match_after_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/normalize_algebraic_match_after_rewrite.md).
 
+A symbolic `match` can return a pointer. For example,
+`match s { Step::Next(p) => p, Step::Stay(q) => q }` selects one
+pointer even before the proof knows which variant `s` holds. The
+arms must agree on the pointer type. For a thin pointer, an arm
+can use the literal `0` for null. An equation such as
+`s == Step::Stay(target)` then establishes that the result is
+`target`. The [selection](https://github.com/clicklang/click/blob/master/mdtests/symbolic_pointer_matches.md)
+preserves the pointer's origin and bounds.
+
+Each arm must supply a single pointer value. A nested pointer match
+works directly. For a [pointer-valued `if`](#pure-click-functions)
+inside an arm, split on its guard first.
+
+Program reads and writes still require the corresponding memory
+permission. In [this C example](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_match_can_select_an_owned_cell.md),
+the contract gives the function a cell at the matched pointer. A
+`have` step identifies that pointer with `p` before the proof opens
+`cell(p)` and writes through `p`.
+
 Theorems can be reused by explicit application:
 
 <!-- verified-example: mdtests/pure_theorem_apply.md -->

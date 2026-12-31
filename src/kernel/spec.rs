@@ -2507,7 +2507,10 @@ fn integer_carrier_in_pointer(pointer: &Address, variable: Variable) -> bool {
     // application or registry DAG once for every fold obligation.
     matches!(
         pointer.base,
-        AddressBase::PureFunctionApplication(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+        AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_)
+            | AddressBase::Load(_)
+            | AddressBase::SliceData(_)
     ) || integer_carrier_in_pointer_offset(&pointer.offset, variable)
 }
 
@@ -4073,27 +4076,6 @@ fn symbolic_algebraic_case_witnesses_in(
     symbolic_algebraic_fields(algebraic_type, variant, || {
         budget.allocate_kernel_variable()
     })
-}
-
-/// A product has only one constructor. Bind its fields at the call,
-/// where free identities can be introduced. Reading a pointer field
-/// then needs no pointer-valued symbolic match. Symbolic addresses
-/// grant neither separation nor ownership.
-pub(super) fn symbolic_pointer_product(
-    name: TypeParameterName,
-    allocate: impl FnMut() -> ExecutionResult<Variable>,
-) -> ExecutionResult<Option<ProgramValue>> {
-    let Some((ty, constructor)) = name.pointer_product() else {
-        return Ok(None);
-    };
-    let fields = symbolic_algebraic_fields(ty, constructor, allocate)?;
-    Ok(Some(ProgramValue::Parameter(Box::new(AlgebraicTerm {
-        algebraic_type: ty.clone(),
-        node: AlgebraicTermNode::Constructor {
-            variant: constructor.name.clone(),
-            fields,
-        },
-    }))))
 }
 
 fn symbolic_algebraic_fields(
@@ -7824,16 +7806,17 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             operand.with_machine_observation_type(format)
                         } else if let Some(float) = value.float() {
                             float.retained_operand()
+                        } else if body_type.is_pointer() {
+                            // An unresolved conditional does not yet have a
+                            // complete address and provenance to project.
+                            if value.shared_pointer().is_none() {
+                                return Err(ExecutionLimit::SymbolicPointerConditional);
+                            }
+                            value.common_operand()
                         } else if body_type == ProgramType::Bool {
                             value.common_operand()
                         } else {
-                            return Err(ExecutionLimit::UnsupportedMatchArmResult {
-                                pointer: body_type.pointee_type().is_some()
-                                    || matches!(
-                                        body_type,
-                                        ProgramType::Pointer(interned!(ProgramType::Function(_)))
-                                    ),
-                            });
+                            return Err(ExecutionLimit::UnsupportedMatchArmResult);
                         };
                         lowered_arms.push(crate::kernel::KernelMatchArm::import(
                             &mut KernelTermImport::default(),
@@ -7862,7 +7845,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         SpecValue::Shared(
                             KernelMatch::from_selected_arms(scrutinee, lowered_arms)
                                 .map_err(|_| ExecutionLimit::Paths)?
-                                .into_term(),
+                                .into_program_result(),
                         )
                     };
                     paths.push(SpecExpressionPath {
@@ -7989,8 +7972,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             budget,
         )?,
         SpecExpression::Add(left, right) => {
-            let left_step_width = spec_expression_pointer_step_width(state, left);
-            let right_step_width = spec_expression_pointer_step_width(state, right);
+            let left_expr = left;
+            let right_expr = right;
             evaluate_spec_scalar_binary_paths_in(
                 expression,
                 SpecScope { state, ..scope },
@@ -7999,6 +7982,10 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    let left_step_width =
+                        spec_expression_pointer_step_width(state, left_expr, &left);
+                    let right_step_width =
+                        spec_expression_pointer_step_width(state, right_expr, &right);
                     apply_spec_arithmetic(
                         crate::kernel::MachineBinaryOp::Add,
                         left,
@@ -8024,7 +8011,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         }
         SpecExpression::Negate(right) => {
             let left = SpecExpression::value(int32(0));
-            let right_step_width = spec_expression_pointer_step_width(state, right);
+            let right_expr = right;
             evaluate_spec_scalar_binary_paths_in(
                 expression,
                 SpecScope { state, ..scope },
@@ -8033,6 +8020,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    let right_step_width =
+                        spec_expression_pointer_step_width(state, right_expr, &right);
                     if matches!(right, ProgramValue::Float32(_) | ProgramValue::Float64(_)) {
                         return apply_program_float_negate(right, facts, obligations);
                     }
@@ -8060,8 +8049,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             )?
         }
         SpecExpression::Subtract(left, right) => {
-            let left_step_width = spec_expression_pointer_step_width(state, left);
-            let right_step_width = spec_expression_pointer_step_width(state, right);
+            let left_expr = left;
+            let right_expr = right;
             evaluate_spec_scalar_binary_paths_in(
                 expression,
                 SpecScope { state, ..scope },
@@ -8070,6 +8059,10 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    let left_step_width =
+                        spec_expression_pointer_step_width(state, left_expr, &left);
+                    let right_step_width =
+                        spec_expression_pointer_step_width(state, right_expr, &right);
                     apply_spec_arithmetic(
                         crate::kernel::MachineBinaryOp::Subtract,
                         left,
@@ -8348,8 +8341,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     )?;
                 }
             };
-            let left_step_width = spec_expression_pointer_step_width(state, left);
-            let right_step_width = spec_expression_pointer_step_width(state, right);
+            let left_expr = left;
+            let right_expr = right;
             evaluate_spec_scalar_binary_paths_in(
                 expression,
                 scope,
@@ -8358,6 +8351,10 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    let left_step_width =
+                        spec_expression_pointer_step_width(state, left_expr, &left);
+                    let right_step_width =
+                        spec_expression_pointer_step_width(state, right_expr, &right);
                     if let Some(value) =
                         crate::kernel::eval::native_narrow_binary(format, op, &left, &right)
                     {
@@ -8738,6 +8735,26 @@ fn evaluate_spec_pure_function_application_paths_in(
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let name = call.name();
+    // An abstract program value (e.g. a handle in a resource) can
+    // come from a pure application as well as a parameter or match.
+    // Preserve the same typed application and its argument obligations.
+    if let KernelType::Algebraic(ty) = call.function().result() {
+        let paths = evaluate_spec_algebraic_call_in(scope, ty, call, assumptions, budget)?;
+        return Ok(paths
+            .into_iter()
+            .map(|path| {
+                path.map_value(|value| {
+                    if budget.machine_result_production_disabled {
+                        SpecValue::Native(ProgramValue::Parameter(Box::new(
+                            value.into_native_compat(),
+                        )))
+                    } else {
+                        SpecValue::Shared(value.into_kernel())
+                    }
+                })
+            })
+            .collect());
+    }
     let KernelType::Program(result_type) = *call.function().result() else {
         return Err(ExecutionLimit::Paths);
     };
@@ -9023,35 +9040,18 @@ pub(super) fn pure_pointer_result_class_from<'a>(
     if result.classes.len() > 1 {
         return (false, None);
     }
-    let mut class = result
+    let class = result
         .classes
         .first()
         .cloned()
         .map(ObjectTypeEvidence::from);
-    let mut all_null = class.is_none();
-    for index in &result.arguments {
+    let sources = result.arguments.iter().map(|index| {
         let Some(ProgramValue::Pointer(pointer)) = argument(*index) else {
-            return (false, None);
+            return None;
         };
-        if pointer.is_null() {
-            continue;
-        }
-        all_null = false;
-        let Some(argument_class) = pointer.object_origin_evidence().cloned() else {
-            return (false, None);
-        };
-        if class
-            .as_ref()
-            .is_some_and(|class| class.class != argument_class.class)
-        {
-            return (false, None);
-        }
-        class = Some(match class {
-            Some(class) => class.merge(&argument_class),
-            None => argument_class,
-        });
-    }
-    (all_null, class)
+        Some(pointer.shared())
+    });
+    ObjectTypeEvidence::common_origin(class, sources)
 }
 
 fn proves_null_argument(facts: &PureFactContext, pointer: &Address) -> bool {
@@ -9664,17 +9664,26 @@ fn spec_execution_value_paths_in(
 fn spec_expression_pointer_step_width(
     state: &ExecutionState,
     expression: &SpecExpression,
+    result: &ProgramValue,
 ) -> Option<u32> {
+    if !matches!(result, ProgramValue::Pointer(_)) {
+        return None;
+    }
     match expression {
+        // Every arm is checked against the same pointer type. This also
+        // supplies the stride when the arm is a local pattern binding.
+        SpecExpression::AlgebraicMatch { .. } => result.program_type().pointee_width(),
         SpecExpression::Value(value) => value.program_type().pointee_width(),
         SpecExpression::ObjectAddress(address) => Some(address.value_type.byte_width()),
         SpecExpression::ProgramExpression(expression) => {
             program_expression_pointer_step_width(state, expression)
         }
         SpecExpression::PointerOffset { byte_width, .. } => Some(*byte_width),
-        SpecExpression::Add(left, right) => spec_expression_pointer_step_width(state, left)
-            .or_else(|| spec_expression_pointer_step_width(state, right)),
-        SpecExpression::Subtract(left, _) => spec_expression_pointer_step_width(state, left),
+        SpecExpression::Add(left, right) => spec_expression_pointer_step_width(state, left, result)
+            .or_else(|| spec_expression_pointer_step_width(state, right, result)),
+        SpecExpression::Subtract(left, _) => {
+            spec_expression_pointer_step_width(state, left, result)
+        }
         _ => None,
     }
 }

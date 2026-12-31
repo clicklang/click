@@ -359,6 +359,7 @@ struct CarrierVariables {
     registered_loads: BTreeSet<Variable>,
     pointer_loads: BTreeSet<crate::kernel::Load>,
     pointer_applications: BTreeSet<u64>,
+    pointer_matches: BTreeSet<u64>,
     shared_machine_operands: BTreeSet<u64>,
     mathematical_integers: BTreeSet<u64>,
     pointer_terms: Option<Vec<Address>>,
@@ -2121,6 +2122,9 @@ fn collect_address_base_carriers(block: &AddressBase, variables: &mut CarrierVar
             if variables.pointer_applications.insert(application.id()) =>
         {
             collect_application_carriers(application, variables);
+        }
+        AddressBase::Match(source) if variables.pointer_matches.insert(source.term().id()) => {
+            retained_matches::collect_match_carriers(source.matched(), variables);
         }
         // A loaded pointer carries whatever its defining read's address
         // carries, as a registered load variable's offset does.
@@ -5690,6 +5694,47 @@ impl<'a> TermRewrite<'a> {
         result.filter(|_| rewrite.refusal().is_none())
     }
 
+    /// A whole typed input carries the selected producer's access
+    /// evidence too. Rewriting its components separately would discard
+    /// that evidence, even when the addresses come out the same.
+    fn whole_pointer_replacement(&mut self, value: &Pointer) -> Option<Pointer> {
+        if self.pointer_addresses_only || self.pointer_exact.is_some() {
+            return None;
+        }
+        if let AddressBase::Match(source) = &value.address().base
+            && source.is_whole_result(value.shared())
+        {
+            let rewritten = self.rewrite_match_root(source.term(), source.matched())?;
+            if let Some(selected) = rewritten.pointer_payload() {
+                return selected.export().ok();
+            }
+            // A substituted arm can change the common object-type
+            // evidence even when the scrutinee remains symbolic.
+            if &rewritten == source.term() {
+                return None;
+            }
+            return Some(source.rewritten(rewritten)?.pointer());
+        }
+        let values = self.typed_variables.as_ref()?;
+        let variable =
+            crate::kernel::primitives::structure::pointer_declaration_name(value.shared())?;
+        if self.scope.program_values.contains_key(&variable) {
+            return None;
+        }
+        let TypedProgramValueReplacement::Pointer(field) = values.program_values.get(&variable)?
+        else {
+            return None;
+        };
+        // A typed binder's class is a requirement on its replacement.
+        // A cast or an unchecked annotation cannot discharge it.
+        if value.qualifiers().is_some()
+            && !field.supports_object_class(&value.object_type_evidence()?.class)
+        {
+            return None;
+        }
+        (value.program_type() == field.program_type()).then(|| field.clone())
+    }
+
     fn value(&mut self, v: &ProgramValue) -> ProgramValue {
         if self.checked_work_exhausted() {
             return exhausted_program_value(v);
@@ -5770,6 +5815,10 @@ impl<'a> TermRewrite<'a> {
                 {
                     return ProgramValue::Pointer(v.clone());
                 }
+                if let Some(whole) = self.whole_pointer_replacement(v) {
+                    self.changed = true;
+                    return ProgramValue::Pointer(whole);
+                }
                 let shifted_source = self.pointer_value_exact.filter(|(from, to)| {
                     !self.source_disabled
                         && v.address() != from.address()
@@ -5811,6 +5860,13 @@ impl<'a> TermRewrite<'a> {
                 let shifted_replacement = shifted_replacement.filter(|_| moves_with_source);
                 let retain_view = shifted_source.is_some() && shifted_replacement.is_none();
                 let replacement = shifted_replacement.or_else(|| match &v.address().base {
+                    // Rewriting the scrutinee to a constructor selects a
+                    // complete pointer. Adopt its provenance and bounds just
+                    // as we do when substituting a bound pointer below.
+                    AddressBase::Match(source) if v.provenance() == &v.address().object_identity() => {
+                        self.rewrite_match_root(source.term(), source.matched())
+                            .and_then(|term| term.pointer_payload()?.export().ok())
+                    }
                     AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
                         (!self.scope.program_values.contains_key(variable))
                             .then_some(())
@@ -5992,7 +6048,10 @@ impl<'a> TermRewrite<'a> {
                     None if addresses_only
                         && !renaming()
                         && !v.is_wide()
-                        && matches!(v.address().base, AddressBase::PureFunctionApplication(_))
+                        && matches!(
+                            v.address().base,
+                            AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+                        )
                         && v.address() == v.provenance()
                         && v.bounds_owner() == Some(v.provenance())
                         && !v.bounds_are_known()
@@ -7129,6 +7188,22 @@ impl<'a> TermRewrite<'a> {
                 self.rewrite_registered_load(*variable)
                     .filter(|rewritten| rewritten != variable)
                     .map(AddressBase::Symbolic)
+            }
+            AddressBase::Match(source) => {
+                let Some(term) = self.rewrite_match_root(source.term(), source.matched()) else {
+                    self.unsupported_integer_scope = true;
+                    return exhausted_pointer();
+                };
+                if let Some(pointer) = term.pointer_payload() {
+                    let Ok(pointer) = pointer.written() else {
+                        self.unsupported_integer_scope = true;
+                        return exhausted_pointer();
+                    };
+                    let address = pointer.address();
+                    return address.with_offset(AddressOffset::add(address.offset.clone(), offset));
+                }
+                let rewritten = source.rewritten(term).expect("retained pointer match");
+                (rewritten.term() != source.term()).then_some(AddressBase::Match(rewritten))
             }
             AddressBase::PureFunctionApplication(application) => {
                 self.charge_rewrite_work(1);

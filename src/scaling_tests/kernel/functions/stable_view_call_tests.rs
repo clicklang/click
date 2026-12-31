@@ -1,6 +1,59 @@
 // Full-call controls for local-storage classification and escrow restoration.
 use super::*;
 
+/// Returning an unspecified product binds just the result. Even a
+/// pointer field is observed through a match when the caller selects it.
+#[test]
+fn an_opaque_product_return_does_not_enumerate_pointer_fields() {
+    let mut costs = Vec::new();
+    for n in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application(format!("Product{n}"), Vec::new()),
+            vec![AlgebraicVariantType {
+                name: "Product".into(),
+                fields: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr()); n],
+            }]
+            .into(),
+        );
+        let function = program_function(
+            ProgramType::Parameter(TypeParameterName::of(&ty)),
+            "opaque_product",
+            vec![],
+            program_skip(),
+        );
+        let environment =
+            ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
+                function: function.clone(),
+                scoped_unselected: false,
+            });
+        let state = ExecutionState::new().with_population_creation_tracking();
+        state.prepare_execution_variable_reservations();
+        let facts = PureFactContext::new();
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            execute_program_function_call_paths(
+                &state,
+                &function,
+                &[],
+                &facts,
+                ExecutionContext::apply_verified_rules(&environment),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+        });
+        assert_eq!(paths.len(), 1);
+        let FunctionOutcome::Return { value, .. } = &paths[0].outcome else {
+            panic!("expected an opaque result")
+        };
+        let Some(ProgramValue::Parameter(result)) = value.native_payload() else {
+            panic!("expected a product")
+        };
+        assert!(matches!(result.node, AlgebraicTermNode::Variable(_)));
+        costs.push(work);
+    }
+    assert!(costs.iter().all(|work| *work <= costs[0] + 8), "{costs:?}");
+}
+
 /// Identical view facts on a different borrow or backing cannot stand in
 /// for the selected input. Look up only the occurrence that was bound.
 #[test]

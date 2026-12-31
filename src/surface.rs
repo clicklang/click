@@ -90,6 +90,7 @@ mod parser;
 mod pointer_result_types;
 pub use crate::languages::{display_source_names, source_display_name};
 pub(crate) mod planning;
+mod projections;
 pub(crate) mod proof_diagnostics;
 mod source_registry;
 mod struct_values;
@@ -8525,6 +8526,29 @@ impl std::hash::Hash for RecordRangeLayout {
 }
 
 impl ContractSegment {
+    /// Observations can mention a proof binding, such as the value
+    /// returned by a call. Its projections must keep their lexical
+    /// scrutinee when elaborated, even underneath a stride cast.
+    fn into_observed_memory(self) -> ResourceSubject {
+        fn projects_value(expression: &ProgramExpression) -> bool {
+            matches!(expression, ProgramExpression::EnumProject { .. })
+                || crate::kernel::program_expression::any_child(expression, projects_value)
+        }
+
+        if matches!(self.state, ContractSegmentState::Current)
+            && !self.uninitialized
+            && projects_value(&self.base)
+            && let ContractSegmentSurface::Range { base, start, end } = self.surface
+        {
+            return ResourceSubject::SavedMemory {
+                base,
+                start,
+                end: Some(end),
+            };
+        }
+        ResourceSubject::Memory(self)
+    }
+
     pub(crate) fn is_uninitialized(&self) -> bool {
         self.uninitialized
     }

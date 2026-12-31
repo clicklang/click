@@ -1,5 +1,59 @@
 use super::*;
 
+/// A constructor selects just the matches waiting for that scrutinee.
+/// Registering one more pointer or reusing a match never walks its peers.
+#[test]
+fn pointer_match_selection_is_indexed_by_the_scrutinee() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch,
+    };
+    let samples = [16u64, 64, 256].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::UInt8.slice().ptr();
+        let mut input = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+        let [binding, field] = [985_663, 985_664].map(|id| match_pointer(ty, id));
+        let mut graph = TermClasses::default();
+        let (last, register) = measure(|| {
+            let mut last = None;
+            for i in 0..size {
+                input.node = AlgebraicTermNode::Variable(Variable(986_000 + i));
+                let scrutinee = KernelTermImport::default().algebraic(&input);
+                let result = pointer_arm(scrutinee, &binding, &binding);
+                value_node(&mut graph, &result);
+                last = Some(result);
+            }
+            last.unwrap()
+        });
+        let witness = AlgebraicTerm {
+            algebraic_type: input.algebraic_type.clone(),
+            node: AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                    field.clone(),
+                ))],
+            },
+        };
+        let result = last.pointer_payload().unwrap().export().unwrap();
+        assert!(!graph.pointer_values_equal(&result, &field));
+        let (changed, select) = measure(|| {
+            graph.add_algebraic_equality(
+                AlgebraicOperand::Written(&input),
+                AlgebraicOperand::Written(&witness),
+            )
+        });
+        assert!(changed);
+        let (equal, warm) = measure(|| graph.pointer_values_equal(&result, &field));
+        assert!(equal);
+        (register, select, warm)
+    });
+    for [(r, s, w), (register, select, warm)] in samples.array_windows() {
+        assert!(*r > 0 && *register <= 5 * r, "{samples:?}");
+        assert_eq!(s, select, "{samples:?}");
+        assert_eq!(w, warm, "{samples:?}");
+    }
+}
+
 /// Every level uses the previous open expression twice. Expanding the
 /// written occurrences would make the tree exponential. Closure instead
 /// changes one shared signature at each affected level.

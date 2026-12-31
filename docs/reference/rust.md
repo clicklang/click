@@ -3300,10 +3300,41 @@ In the [proofs](https://github.com/clicklang/click/blob/master/design/charon-tri
 `Vec<Option<Box<T>>>`. The index is ordinary data. Only the second
 field of `Found` contains the reference.
 
-The result needs one unambiguous path through its variants and fields
-to the borrowed reference. Every returning arm must preserve the
-presence or absence of that reference. Click refuses a dropped or
-substituted loan and a result with several possible reference fields.
+Each variant can have its own path to the reference. For example,
+[these helpers](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.rs)
+return `Slot<R>` with variants `Missing`, `Plain(R)` and
+`Indexed(usize, R)`. For both `R = &T` and `R = &mut T`, a hit
+must carry the original reference. A miss must carry none. The
+[proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.click)
+check callers that match the tag and callers that let the result
+expire without inspecting it. At most one path can be live in any
+variant, with the same reference type on every such path.
+
+When every variant carries a reference, the match itself can return
+that reference. For example, `lookup_mut` returns `Ok(&mut v[i])` or
+`Err(&mut v[j])`. Its [checked contract](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.click#L263-L268)
+requires only the selected index to be in bounds. It promises that
+the vector is unchanged at return and that dereferencing
+`match result { Result::Ok(p) => p, Result::Err(q) => q }` gives
+the element at that index on entry.
+
+While the tag is unknown, the match denotes one pointer. Matching
+the result lets the caller identify that pointer with the reference
+in the active arm. The ordinary index loan still governs access and
+writeback. For example, `take_selected` proves that taking the value
+from either arm updates just the selected slot in a
+`Vec<Option<Box<T>>>`. Its proof names the returned value `item`.
+The range `memory((match item { Result::Ok(x) => x, Result::Err(y) => y })[0..1])`
+denotes that one cell, with the element width from the return type.
+The shared version, `lookup`, works the same way for reads.
+The reference can also be nested inside another enum,
+as in `label_mut`. A caller can let the loan expire without inspecting
+either tag.
+
+An optional access such as `get_mut` can still be forwarded through
+a result with no missing case. See `either_mut` for a proof that
+rules out the miss.
+
 An enum can also wrap an entire optional result. For example,
 `Ok(v.get(i))` returns a `Result<Option<&T>, usize>` without opening
 the inner option.
@@ -3311,8 +3342,9 @@ the inner option.
 ### Returning borrowed elements in a tuple
 
 A tuple result can contain scalar data and independently borrowed
-fields. Each borrowed field needs its own vector parameter and a known
-origin. The element types can differ. For example, in
+fields. Each borrowed field needs a known origin. Several shared
+fields can read the same vector, even at the same index. The element
+types can differ when the vectors differ. For example, in
 `(Option<&T>, usize, Option<&U>)`, field 1 is data and fields 0 and 2
 each have their own presence test and expiry. The tuple needs no
 special resource.
@@ -3337,9 +3369,42 @@ A field may hold an enum with a named reference field, such as
 order. In the caller, a proof can match the local the Rust code
 destructured or use a tuple pattern on the whole result.
 
+### Returning two borrows of one vector
+
+The [examples](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.rs)
+use `(&v[i], i, &v[j])` for two reads and a split for two writes.
+
+```rust
+pub fn across_mut<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) -> (&mut T, &mut T) {
+    let (left, right) = v.split_at_mut(mid);
+    (&mut left[i], &mut right[j])
+}
+```
+
+Prove `mid <= v.len()`, `i < mid` and `j < v.len() - mid`. The
+references point to slots `i` and `mid + j` in the original vector.
+When the caller swaps two `Option<Box<T>>` values, each child loan
+writes its final value back into the current sequence. The parent
+recovers the vector once both halves return. The
+[proof](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.click)
+checks the whole sequence, including the elements that stayed put.
+
+Two independent mutable indexing calls on one vector cannot supply
+these permissions. Use a split to establish disjoint ranges. The
+result can also return the halves themselves in either order, with
+scalar fields between them. In `mix_mut`, the result is
+`(&mut T, &mut [T])`. It contains an element of the right half and
+the entire left half. Each half accounts for exactly one component.
+
 ### Choosing a borrowed element
 
 A boolean parameter can select which optional element loan to return.
+
+When both arms call the same method on the same receiver, the
+default contract can use the flag to select an index. For example,
+the loan from `if left { v.get_mut(i) } else { v.get_mut(j) }`
+uses `if left == true { i } else { j }` as its index. A caller
+saves the flag and indices at entry, even if it ignores the result.
 
 ```rust
 pub fn pick<T>(v: &mut Vec<T>, front: bool) -> Option<&mut T> {
