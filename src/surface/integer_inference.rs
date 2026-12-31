@@ -220,6 +220,24 @@ impl Evidence {
     }
 }
 
+/// A written type argument supplies the domain in the result positions
+/// of its operand. Source-selected predicates get this same context once
+/// their nominal receiver has been resolved.
+pub(super) fn explicit_argument_context(ty: &ClickType, argument: &T) -> bool {
+    (ty == &ClickType::Integer
+        || matches!(ty, ClickType::Program(t) if integer_conversions::machine_integer_source_type(*t)))
+        && (is_bare_numeral(argument)
+            || parser::has_narrow_arithmetic_spine(argument)
+            || matches!(
+                argument,
+                SyntaxTerm::If { .. }
+                    | SyntaxTerm::AlgebraicMatch { .. }
+                    | SyntaxTerm::Let { .. }
+                    | SyntaxTerm::Old(_)
+                    | SyntaxTerm::At { .. }
+            ))
+}
+
 /// Only the result can receive an expected type. Stop at an inner context,
 /// a cast, a call, or a native operator such as division or a shift.
 pub(super) fn contextual(expression: &T) -> bool {

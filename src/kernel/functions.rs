@@ -18417,7 +18417,32 @@ pub(super) fn bind_composite_witnesses_with_held(
         assumptions,
         None,
         None,
+        None,
     )
+}
+
+/// The witnesses that [`bind_composite_witnesses_with_held`] finds no pointer
+/// for, neither from a recorded word nor from a held child, and so names
+/// afresh. For the message of a fold that needs one of them.
+pub(super) fn undetermined_composite_witnesses(
+    definition: &CompositeResourceDefinition,
+    arguments: &[AlgebraicValue],
+    state: &mut ExecutionState,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<String> {
+    let mut undetermined = Vec::new();
+    let _ = bind_composite_witness_values(
+        definition,
+        arguments,
+        state,
+        Some(held),
+        assumptions,
+        None,
+        None,
+        Some(&mut undetermined),
+    );
+    undetermined
 }
 
 pub(super) struct AnonymousResourceWitness {
@@ -18451,6 +18476,7 @@ fn bind_composite_witness_values(
     assumptions: &PureFactContext,
     instance_scope: Option<(&ResourceInstance, Option<ResourceOccurrenceId>)>,
     mut anonymous: Option<&mut Vec<AnonymousResourceWitness>>,
+    mut undetermined: Option<&mut Vec<String>>,
 ) -> Option<Vec<ProgramValue>> {
     if definition.witnesses().is_empty() {
         return Some(Vec::new());
@@ -18503,6 +18529,11 @@ fn bind_composite_witness_values(
                     held_child_witness(definition, witness.name(), arguments, held, assumptions)
                 })
             });
+        if origin.is_none()
+            && let Some(undetermined) = undetermined.as_deref_mut()
+        {
+            undetermined.push(witness.name().to_owned());
+        }
         // A witness with no recorded origin is named by the content of the
         // instance that introduces it: the definition, the witness position,
         // the argument values, and the word's own value term. The word term
@@ -19695,6 +19726,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             None,
             &witness_assumptions,
             Some((instance, occurrence)),
+            None,
             None,
         )
         .ok_or("could not bind the instance body's witnesses")?
@@ -21058,6 +21090,7 @@ fn construct_composite_resource_body_with_source(
         None,
         matches!(&source_kind, CompositeBodySource::Opening { .. })
             .then_some(&mut anonymous_witnesses),
+        None,
     )
     .ok_or_else(|| internal("could not bind the resource witnesses"))?;
     let mut budget = ExecutionBudget::beside_live_state();

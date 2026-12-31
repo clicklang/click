@@ -68,6 +68,9 @@ fn constructor_application(ty: &ClickType) -> Option<Cow<'_, AlgebraicTypeApplic
 /// The signature of a pure function, predicate or theorem, as inference
 /// reads it.
 struct Signature {
+    /// A helper can forward an operation through its own binder. Retain the
+    /// same argument for dependency checking as for later instantiation.
+    forwards_members: bool,
     type_parameters: Vec<String>,
     parameters: Vec<ClickType>,
     result: Option<ClickType>,
@@ -76,6 +79,7 @@ struct Signature {
 impl Signature {
     fn new(type_parameters: &[String], parameters: &[FunctionParameter]) -> Self {
         Self {
+            forwards_members: false,
             type_parameters: type_parameters.to_vec(),
             parameters: parameters
                 .iter()
@@ -158,9 +162,14 @@ struct Declarations {
     bounds: Arc<bounds::Catalog>,
     imports: Option<Arc<bounds::Catalog>>,
     datatypes: BTreeMap<String, AlgebraicTypeDefinition>,
+    packability: std::sync::OnceLock<Result<crate::kernel::DatatypeDeclarations, String>>,
     variants: BTreeMap<(String, String), usize>,
     functions: BTreeMap<String, Signature>,
     predicates: BTreeMap<String, Signature>,
+    // A projected receiver may be discarded before declaration validation.
+    // Retain only the signatures needed by the ordinary operand checker.
+    operand_functions: BTreeMap<String, ClickFunctionType>,
+    operand_predicates: BTreeMap<String, PredicateDefinition>,
     theorems: BTreeMap<String, Signature>,
     /// Each library type's methods: the Click library functions over it,
     /// by the type's name, the method's name and its argument count. A name
@@ -172,6 +181,17 @@ struct Declarations {
 }
 
 impl Declarations {
+    fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
+        self.packability
+            .get_or_init(|| {
+                datatype_declarations::compile(
+                    &self.datatypes.values().cloned().collect::<Vec<_>>(),
+                )
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     /// A forwarded predicate has a Boolean value in a term position,
     /// such as a match arm or a comparison raised from a proof state.
     fn value_signature(&self, name: &str) -> Option<&Signature> {
@@ -220,6 +240,11 @@ impl ConstructorTypes {
             .map(|definition| {
                 let mut signature =
                     Signature::new(definition.type_parameters(), definition.parameters());
+                signature.forwards_members = definition
+                    .type_bounds
+                    .values()
+                    .flatten()
+                    .any(|name| !bounds::builtin(name));
                 signature.result = Some(definition.return_type().clone());
                 (definition.name().to_string(), signature)
             })
@@ -245,6 +270,9 @@ impl ConstructorTypes {
                 bounds: Default::default(),
                 imports: None,
                 datatypes,
+                packability: Default::default(),
+                operand_functions: BTreeMap::new(),
+                operand_predicates: BTreeMap::new(),
                 variants,
                 functions,
                 methods,
@@ -253,6 +281,11 @@ impl ConstructorTypes {
                     .map(|definition| {
                         let mut signature =
                             Signature::new(definition.type_parameters(), definition.parameters());
+                        signature.forwards_members = definition
+                            .type_bounds
+                            .values()
+                            .flatten()
+                            .any(|name| !bounds::builtin(name));
                         if definition.body().is_none() {
                             signature.result = Some(ClickType::Program(InterfaceType::Bool));
                         }
@@ -275,11 +308,112 @@ impl ConstructorTypes {
         }
     }
 
-    pub(super) fn with_bounds(mut self, file: &ClickFile, imports: Option<&ClickFile>) -> Self {
+    pub(super) fn with_bounds<'a>(
+        mut self,
+        file: &ClickFile,
+        imports: Option<&ClickFile>,
+        visible: impl Iterator<Item = &'a ClickFile>,
+    ) -> Self {
         let declarations = Arc::get_mut(&mut self.declarations).expect("new declaration scope");
         declarations.bounds = file.bounds.clone();
         declarations.imports = imports.map(|file| file.bounds.clone());
+        if !file.bounds.projections.is_empty() {
+            for module in visible {
+                for function in module.click_function_definitions() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    declarations.operand_functions.insert(
+                        function.name().into(),
+                        definition_validation::function_type(function),
+                    );
+                }
+                for predicate in module.predicate_definitions() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    declarations.operand_predicates.insert(
+                        predicate.name().into(),
+                        PredicateDefinition {
+                            name: predicate.name().into(),
+                            type_bounds: predicate.type_bounds.clone(),
+                            type_parameters: predicate.type_parameters().to_vec(),
+                            parameters: predicate.parameters().to_vec(),
+                            body: None,
+                        },
+                    );
+                }
+            }
+        }
         self
+    }
+
+    /// Check the member at the selected program type before substitution.
+    /// An empty guard still has a typed receiver, just like a predicate
+    /// whose definition never mentions its argument.
+    pub(super) fn projection(
+        &self,
+        name: &str,
+        arguments: &mut CallArguments,
+    ) -> Result<Option<SyntaxProposition>, ClickError> {
+        let Some(projection) = self.declarations.bounds.projections.get(name) else {
+            return Ok(None);
+        };
+        let member = projection.member.as_str();
+        self.resolve_call(CallKind::Predicate, member, arguments)?;
+        let signature = self
+            .declarations
+            .predicates
+            .get(member)
+            .ok_or_else(|| ClickError::new(format!("unknown program predicate `{member}`")))?;
+        let ([ty], [receiver]) = (arguments.types.as_ref(), arguments.values.as_mut_slice()) else {
+            return Err(ClickError::new(format!(
+                "`{member}` expects one type and one receiver"
+            )));
+        };
+        if integer_inference::explicit_argument_context(ty, receiver) {
+            self.check_calculation(receiver, ty)?;
+        }
+        let declarations = &self.declarations;
+        let variables = self.variables.borrow();
+        let program = self.program.borrow();
+        let actual = algebraic_types::validate_operand(
+            receiver,
+            algebraic_types::OperandScope {
+                catalog: &declarations.bounds,
+                datatypes: declarations.datatypes().map_err(ClickError::new)?,
+                type_bounds: &variables.type_bounds,
+                predicates: &declarations.operand_predicates,
+                definitions: &declarations.datatypes,
+                rigid_parameters: false,
+            },
+            &format!("`{member}`"),
+            |name| match name {
+                SurfaceBinder::Generated(id) => variables.names.get(id).cloned().flatten(),
+                SurfaceBinder::Written(name) => {
+                    variables.named(name).unwrap_or_else(|| program.get(name))
+                }
+            },
+            |name| program.get(name),
+            |name| declarations.operand_functions.get(name).cloned(),
+        )
+        .map_err(ClickError::new)?;
+        if actual.is_none() && !integer_inference::is_bare_numeral(receiver) {
+            return Err(ClickError::new(format!(
+                "cannot determine the type of `{}` in `{member}<{}>`",
+                diagnostics::describe_contract_expression(receiver),
+                describe_click_type(ty)
+            )));
+        }
+        generics::infer_type_substitution(
+            "predicate",
+            member,
+            &signature.type_parameters,
+            signature.parameters.iter(),
+            arguments,
+            [actual],
+        )
+        .map_err(ClickError::new)?;
+        projection
+            .apply(arguments)
+            .map(Some)
+            .map_err(ClickError::new)
     }
 
     /// Resolve a concrete predicate to its checked definition before
@@ -304,8 +438,24 @@ impl ConstructorTypes {
                     .predicate_binding(self.declarations.imports.as_deref(), &name, &substitution)
                     .map_err(ClickError::new)?
             {
-                name = target.to_owned();
-                arguments.types = Box::default();
+                // The implementation can be *less* constrained than its
+                // instance. Discharge the latter's premises before erasing
+                // the slot, including in a reveal or a resource footprint.
+                let declarations = &self.declarations;
+                for (p, ty) in target.instance.type_parameters.iter().zip(target.arguments) {
+                    if let Some(required) = target.instance.type_bounds.get(p) {
+                        generics::Evidence {
+                            catalog: &declarations.bounds,
+                            imports: declarations.imports.as_deref(),
+                            allowed: &self.variables.borrow().type_bounds,
+                            source: None,
+                        }
+                        .check(required, ty, || declarations.datatypes())
+                        .map_err(ClickError::new)?;
+                    }
+                }
+                name = target.name.to_owned();
+                arguments.types = target.arguments.into();
             }
         }
         Ok(SyntaxProposition::PredicateCall { name, arguments })
@@ -862,7 +1012,14 @@ impl ConstructorTypes {
         // Give even a single numeral its selected domain before an
         // argument validator can ask for a native type (it may have none).
         let calculation = integer_inference::contextual;
-        if !member && !explicit && !pending && !arguments.iter().any(calculation) {
+        let forward = !explicit
+            && match kind {
+                CallKind::Predicate | CallKind::Condition => self.declarations.predicates.get(name),
+                CallKind::Function => self.declarations.value_signature(name),
+                _ => None,
+            }
+            .is_some_and(|signature| signature.forwards_members);
+        if !member && !forward && !explicit && !pending && !arguments.iter().any(calculation) {
             return Ok(None);
         }
         let (kind, signature) = match kind {
@@ -908,6 +1065,7 @@ impl ConstructorTypes {
             TypeSubstitution::new()
         } else if signature.parameters.len() == arguments.len()
             && (member
+                || forward
                 || pending
                 || signature
                     .parameters
@@ -930,12 +1088,13 @@ impl ConstructorTypes {
         // A guard or match arm can be instantiated later, after lowering
         // has substituted a program pointer for a typed binder. Preserve
         // the inferred receiver here, just like a written type argument.
-        if member
-            && !explicit
-            && let [parameter] = signature.type_parameters.as_slice()
-            && let Some(ty) = substitution.get(parameter)
+        if (member || forward) && !explicit && substitution.len() == signature.type_parameters.len()
         {
-            arguments.types = Box::new([ty.clone()]);
+            arguments.types = signature
+                .type_parameters
+                .iter()
+                .map(|p| substitution[p].clone())
+                .collect();
         }
         Ok(member.then_some(substitution))
     }
@@ -1242,7 +1401,15 @@ impl ConstructorTypes {
         arity: usize,
     ) -> Vec<Option<ClickType>> {
         let unknown = || vec![None; arity];
-        let Some(application) = scrutinee.and_then(constructor_application) else {
+        // A program enum carries its fully applied logical type. Use the
+        // same substitution as a logical match, also for nested proof arms.
+        let application = scrutinee.and_then(|ty| {
+            constructor_application(ty).or_else(|| {
+                AlgebraicTypeApplication::of_enum_interface_type(ty.interface_type()?)
+                    .map(Cow::Owned)
+            })
+        });
+        let Some(application) = application else {
             return unknown();
         };
         let Some(definition) = self.declarations.datatypes.get(&application.name) else {

@@ -702,26 +702,14 @@ impl StorageTypes {
     ) -> Self {
         use StorageDeclaration::Complete;
         let mut types = Self::default();
+        // A static hides a file-scope object of its spelling only inside its
+        // own scope. A contract is read outside the body, so the file-scope
+        // objects come last and keep their spellings. Of several statics, a
+        // contract names the first, as the frame at entry does.
         let mut bind = |spelling: &str, name: &BindingName, ty| {
             types.declarations.insert(name.clone(), ty);
-            types.declarations.insert(spelling.into(), ty);
+            types.declarations.entry(spelling.into()).or_insert(ty);
         };
-        for (spelling, global) in globals {
-            bind(
-                spelling,
-                global.kernel_name(),
-                Complete(global.interface_type().to_kernel_type()),
-            );
-        }
-        for (spelling, array) in global_arrays {
-            bind(spelling, array.kernel_name(), array.into());
-        }
-        for (spelling, record) in aggregates.globals {
-            bind(spelling, record.kernel_name(), record.into());
-        }
-        for (spelling, array) in aggregates.global_arrays {
-            bind(spelling, array.kernel_name(), array.into());
-        }
         for local in static_locals.values() {
             bind(
                 local.name(),
@@ -749,6 +737,26 @@ impl StorageTypes {
                 array.kernel_name(),
                 Complete(array.interface_type().to_kernel_type()),
             );
+        }
+        let mut bind = |spelling: &str, name: &BindingName, ty| {
+            types.declarations.insert(name.clone(), ty);
+            types.declarations.insert(spelling.into(), ty);
+        };
+        for (spelling, global) in globals {
+            bind(
+                spelling,
+                global.kernel_name(),
+                Complete(global.interface_type().to_kernel_type()),
+            );
+        }
+        for (spelling, array) in global_arrays {
+            bind(spelling, array.kernel_name(), array.into());
+        }
+        for (spelling, record) in aggregates.globals {
+            bind(spelling, record.kernel_name(), record.into());
+        }
+        for (spelling, array) in aggregates.global_arrays {
+            bind(spelling, array.kernel_name(), array.into());
         }
         types
     }
@@ -1505,6 +1513,39 @@ impl ImportedFunction {
 
     pub fn shared_local_types(&self) -> std::sync::Arc<BTreeMap<BindingName, InterfaceType>> {
         self.local_type_index().clone()
+    }
+
+    /// The type of every object the body declares: its locals and statics.
+    pub fn body_object_types(&self) -> std::sync::Arc<BTreeMap<BindingName, InterfaceType>> {
+        let mut types = self.shared_local_types();
+        let statics = (self.static_locals.values())
+            .map(|local| (local.kernel_name(), local.interface_type()))
+            .chain(
+                (self.static_arrays.values())
+                    .map(|array| (array.kernel_name(), array.interface_type())),
+            )
+            .chain((self.static_aggregates.values()).map(|record| {
+                let ty = InterfaceType::struct_type(record.struct_name());
+                (record.kernel_name(), ty)
+            }))
+            .chain(
+                (self.static_aggregate_arrays.values())
+                    .map(|array| (array.kernel_name(), array.interface_type())),
+            )
+            .map(|(name, ty)| (name.clone(), ty))
+            .collect::<Vec<_>>();
+        if !statics.is_empty() {
+            std::sync::Arc::make_mut(&mut types).extend(statics);
+        }
+        types
+    }
+
+    /// Whether an object declared outside the function has this spelling.
+    pub fn declares_at_file_scope(&self, spelling: &str) -> bool {
+        self.globals.contains_key(spelling)
+            || self.global_arrays.contains_key(spelling)
+            || self.global_aggregates.contains_key(spelling)
+            || self.global_aggregate_arrays.contains_key(spelling)
     }
 
     /// The declarations visible at the end of a C function's body; see the

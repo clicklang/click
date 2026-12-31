@@ -1283,19 +1283,7 @@ impl Parser {
                 else {
                     continue;
                 };
-                if (ty == &ClickType::Integer
-                    || matches!(ty, ClickType::Program(t) if integer_conversions::machine_integer_source_type(*t)))
-                    && (integer_inference::is_bare_numeral(argument)
-                        || has_narrow_arithmetic_spine(argument)
-                        || matches!(
-                            argument,
-                            SyntaxTerm::If { .. }
-                                | SyntaxTerm::AlgebraicMatch { .. }
-                                | SyntaxTerm::Let { .. }
-                                | SyntaxTerm::Old(_)
-                                | SyntaxTerm::At { .. }
-                        ))
-                {
+                if integer_inference::explicit_argument_context(ty, argument) {
                     let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
                     *argument = self.integer_type_context(written, ty.clone())?;
                     if ty == &ClickType::Integer {
