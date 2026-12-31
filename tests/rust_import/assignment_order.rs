@@ -3,6 +3,44 @@ use super::*;
 const SIDECAR: &str = include_str!("../../design/charon-trial/assignment-order/order.click");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: six invalid applications, 1.15s with predicate selection"]
+fn a_selected_predicate_checks_its_receiver_even_without_preconditions() {
+    let p = Project::from_fixture("design/charon-trial/assignment-order");
+    let source = SIDECAR.replacen(
+        "    ensures result == a;",
+        "    requires Destruct::ready<bool>(Destruct::ready<u32>(a));\n    ensures result == a;",
+        1,
+    );
+    assert_ne!(source, SIDECAR);
+    fs::write(p.root.join("borrow.click"), &source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_rust_function(&source, &prepared, "swap").unwrap();
+    // A scalar's consuming operation has no value premises. Its typed
+    // argument still has to match, including under a quantifier.
+    for guard in [
+        "Destruct::ready<u32>(false)",
+        "forall (i: u32) { Destruct::ready<bool>(i) }",
+        "Destruct::ready<u32>(missing(a))",
+        "Destruct::ready<u32>(unknown + 1u32)",
+        "Destruct::ready<u32>()",
+        "Destruct::ready<u32>(a, b)",
+    ] {
+        let invalid = source.replace(
+            "requires Destruct::ready<bool>(Destruct::ready<u32>(a));",
+            &format!("requires {guard};"),
+        );
+        let error = verify_rust_function(&invalid, &prepared, "swap").unwrap_err();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Type,
+            "{error}"
+        );
+        assert!(error.report().contains("Destruct::ready"), "{error}");
+    }
+}
+
+#[test]
 fn a_rust_predicate_instance_can_select_another_functions_preconditions() {
     let p = Project::from_fixture("design/charon-trial/assignment-order");
     let source = SIDECAR.replacen(

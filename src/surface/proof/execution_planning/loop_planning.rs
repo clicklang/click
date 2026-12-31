@@ -488,7 +488,7 @@ fn collect_loop_exit_claims<'a>(
     use crate::surface::TacticChild;
     let mut bound = std::borrow::Cow::Borrowed(bound);
     for tactic in script {
-        match tactic {
+        match tactic.written() {
             ProofTactic::Have(have) => {
                 let mut read = BTreeSet::new();
                 crate::surface::lowering::collect_click_proposition_referenced_names(

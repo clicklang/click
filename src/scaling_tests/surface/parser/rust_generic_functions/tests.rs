@@ -171,7 +171,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
             assert_eq!(callbacks[&outer], BTreeSet::from([caller]));
         }
-        let (tokens, positions, written) = expanded.unwrap();
+        let (tokens, positions, written, selections) = expanded.unwrap();
         assert_eq!(positions.len(), tokens.len());
         let count = |name: &str| {
             tokens
@@ -180,8 +180,11 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 .count()
         };
         assert_eq!(count("drops"), 0);
-        assert_eq!(count("Pending"), 3 * n + 1);
-        assert_eq!(count("forall"), 3 * n);
+        // A method is parsed just once, even when two callers need
+        // its conditions. The callers now carry only nominal selections.
+        assert_eq!(count("Pending"), n + 1);
+        assert_eq!(count("forall"), 2 * n);
+        assert_eq!(selections.nodes.len(), 2 * n);
         assert_eq!(count("step"), n);
         assert_eq!(written.len(), 3 * n);
         assert!(
@@ -205,10 +208,8 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
 
     for n in [16, 64, 256] {
         for (guarded, nested_vectors) in [(false, false), (true, false), (false, true)] {
-            // The guarded chain writes one match per layer. In the other
-            // chain both fields share the same unguarded child, which
-            // needs just one callback and no match at any depth. Interleave
-            // collections to check reuse across separate library instances.
+            // Two fields may share a payload. Interleave collections
+            // to check reuse across separate library instances.
             let mut enums = BTreeMap::new();
             let mut instances = Instances::new();
             let mut element = String::from("Flag");
@@ -270,12 +271,23 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &mut callbacks,
                 )
             });
-            let (tokens, _, _) = expanded.unwrap();
+            let (tokens, _, _, selections) = expanded.unwrap();
             let matches = tokens
                 .iter()
                 .filter(|t| matches!(t, Token::Ident(word) if word == "match"))
                 .count();
-            assert_eq!(matches, if guarded { n } else { 0 });
+            assert_eq!(matches, 0);
+            // A shared payload is one node, even before we know whether
+            // a consuming method has value conditions.
+            assert!(selections.nodes.len() <= 2 * n + 2);
+            assert_eq!(
+                selections
+                    .nodes
+                    .values()
+                    .filter(|op| matches!(op, program_predicates::Selection::Cases { .. }))
+                    .count(),
+                n
+            );
             let callee = if nested_vectors {
                 assert_eq!(callbacks.len(), n + 1);
                 let mut inner = names::path_name(&["Vec", "drop"]);
