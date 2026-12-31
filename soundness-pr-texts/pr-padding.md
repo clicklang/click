@@ -49,7 +49,7 @@ Design check
 
 **Checked.** Merged with an earlier `master`: the gate passes (11,686 unit tests, all mdtests). It ran past its ten-minute budget, with other work on the machine. Clippy and `rustfmt` pass on this head. On earlier bases, with the same change:
 
-- The raise-lower and fact-stability audits have no new failure; 538 `design/` and `examples/` files give the same result.
+- The raise-lower and fact-stability audits have no new failure; 686 `design/` and `examples/` files give the same result as `master`, checked together with two other pending changes.
 - Generated padding programs: no wrong one accepted, where `master` accepted 208 of the first 363 and 34 of a later set.
 - 305 correct programs from earlier work on written bytes: none lost. 13,805 random programs on other subjects: no verdict differs.
 - Work over 170 examples: 0.30% more, at most 5.7% (`allocated-linked-list`). Four json-c integrations pass.
