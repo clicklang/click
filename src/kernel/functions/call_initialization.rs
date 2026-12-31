@@ -209,7 +209,12 @@ pub(super) fn call_input_initialization<'a>(
         }
         let point = state.memory_point();
         if state.memory().has_unwritten_objects()
-            && one_clause_claims_written(holder, range, assumptions)
+            && one_clause_claims_written(
+                holder,
+                range,
+                segment.and_then(MemorySegment::padding),
+                assumptions,
+            )
         {
             continue;
         }
@@ -231,7 +236,12 @@ pub(super) fn call_input_initialization<'a>(
         ) {
             continue;
         }
-        if held_range_is_written(holder, range, assumptions) {
+        if held_objects_are_written(
+            holder,
+            range,
+            segment.and_then(MemorySegment::padding),
+            assumptions,
+        ) {
             continue;
         }
         let clause = match input.clause_position {
@@ -330,7 +340,7 @@ fn held_bytes_are_written(
     };
     // The clause that holds them is one lookup, asked before their other names.
     (state.memory().may_hold_unwritten_storage()
-        && one_clause_claims_written(state, range, assumptions))
+        && one_clause_claims_written(state, range, padding, assumptions))
         || (check_range_initialization(
             state.memory(),
             &point,
@@ -339,7 +349,7 @@ fn held_bytes_are_written(
             assumptions,
             Asked::Lent(Some(lender)),
         ) && padding_is_written())
-        || held_range_is_written(state, range, assumptions)
+        || held_objects_are_written(state, range, padding, assumptions)
         || range_is_stated_defined(state, range, None, assumptions)
         || (range_is_written_as_owned(state, range, value_runs, assumptions)
             && padding_is_written())
@@ -367,7 +377,7 @@ pub(in crate::kernel) fn clause_can_be_folded_as_at_head(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
-    let padding = (!padding_under_clause_is_written(head, range, assumptions))
+    let padding = (!padding_under_clause_is_written(head, range, None, assumptions))
         .then(|| head.memory().padding_at(&range.start_pointer()))
         .flatten();
     if padding.is_none() {
@@ -1029,11 +1039,12 @@ pub(in crate::kernel) fn segment_claims_whole_cells(
 fn one_clause_claims_written(
     state: &ExecutionState,
     range: &MemoryRange,
+    padding: Option<&ObjectPadding>,
     assumptions: &PureFactContext,
 ) -> bool {
     !state.memory().holds_copied_unwritten()
         && supplier_claims_written(state, range, assumptions)
-        && padding_under_clause_is_written(state, range, assumptions)
+        && padding_under_clause_is_written(state, range, padding, assumptions)
 }
 
 fn supplier_claims_written(
@@ -1053,6 +1064,7 @@ fn supplier_claims_written(
 fn padding_under_clause_is_written(
     state: &ExecutionState,
     range: &MemoryRange,
+    padding: Option<&ObjectPadding>,
     assumptions: &PureFactContext,
 ) -> bool {
     padding_is_initialized(
@@ -1060,7 +1072,7 @@ fn padding_under_clause_is_written(
         &state.memory_point(),
         range,
         None,
-        None,
+        padding,
         assumptions,
     )
 }
@@ -1087,7 +1099,7 @@ pub(super) fn without_claims_a_call_ended(
                 }
             }
             CallInitialization::Padding { objects, rest } => {
-                for (start, count, padding) in objects {
+                for (start, count, padding) in objects.iter().filter(|object| object.2.has_gaps()) {
                     end(start, &|at| padding.gaps_from(at, *count));
                 }
                 change = rest.as_deref();
@@ -1129,7 +1141,7 @@ pub(in crate::kernel) fn with_padding_unwritten(
     }
     let mut resources = state.resources().clone();
     let mut ended = true;
-    for (start, count, padding) in objects {
+    for (start, count, padding) in objects.iter().filter(|object| object.2.has_gaps()) {
         let gaps = |at| padding.gaps_from(at, *count);
         ended &= end_claims_over(&mut resources, start, gaps, assumptions);
     }
@@ -1181,13 +1193,23 @@ pub fn held_range_is_written(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
+    held_objects_are_written(state, range, None, assumptions)
+}
+
+/// [`held_range_is_written`] for a clause over objects laid out as `padding`.
+pub fn held_objects_are_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    padding: Option<&ObjectPadding>,
+    assumptions: &PureFactContext,
+) -> bool {
     if state.memory().holds_copied_unwritten() {
         return false;
     }
     if range.is_empty_under(assumptions) {
         return true;
     }
-    if !padding_under_clause_is_written(state, range, assumptions) {
+    if !padding_under_clause_is_written(state, range, padding, assumptions) {
         return false;
     }
     let is_stored = |piece: &MemoryRange| {
@@ -1540,6 +1562,9 @@ pub(super) fn memory_range_is_initialized(
     ) && padding_is_initialized(memory, point, range, value_runs, padding, assumptions)
 }
 
+/// The longest range whose bytes are asked about one by one.
+const MAX_STATED_BYTES: u32 = 64;
+
 /// Whether the padding this proof's own clauses leave open under `range` was
 /// written, where the range claims it. A range of the same padded objects
 /// claims only their fields.
@@ -1554,7 +1579,45 @@ fn padding_is_initialized(
     if !memory.has_padded_objects() {
         return true;
     }
-    super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions)
+    let spellings = super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions);
+    let is_unknown = |start: &Address, bytes: u32| {
+        memory.may_meet_opaque_value(start, bytes, assumptions)
+            && !(0..bytes.min(MAX_STATED_BYTES + 1)).all(|byte| {
+                byte < MAX_STATED_BYTES
+                    && assumptions.has_memory_read_defined_evidence(
+                        memory,
+                        point,
+                        &start.offset_by_bytes(byte),
+                        ProgramType::UInt8,
+                    )
+            })
+    };
+    let holds_unknown_bytes = |start: &Address| {
+        if padding.is_some_and(ObjectPadding::is_all_opaque) {
+            return false;
+        }
+        let bytes = range.constant_byte_count();
+        let whole = [(0, bytes.unwrap_or(0))];
+        let runs = match (bytes, value_runs, padding) {
+            (Some(_), Some(runs), _) => runs,
+            (Some(_), None, None) => &whole,
+            // Too many objects to visit, or an unknown number.
+            (bytes, ..) => {
+                return memory.may_meet_opaque_value(start, bytes.unwrap_or(u32::MAX), assumptions)
+                    && !padding.is_some_and(|padding| memory.opaque_values_lie_in(start, padding));
+            }
+        };
+        runs.iter()
+            .flat_map(|&(offset, length)| match padding {
+                Some(padding) => padding.claimed_bytes(offset, length),
+                None => vec![(offset, length)],
+            })
+            .any(|(offset, length)| is_unknown(&start.offset_by_bytes(offset), length))
+    };
+    if spellings.iter().any(holds_unknown_bytes) {
+        return false;
+    }
+    spellings
         .iter()
         .filter(|start| memory.names_padded_objects(start))
         .all(|start| {
@@ -1858,6 +1921,9 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
     if entry.memory().holds_copied_unwritten() {
         return head;
     }
+    // Each is one value at its own type. Asked as bytes, its record still says
+    // they are not known.
+    let at_its_type = ObjectPadding::opaque_of_unknown_size(None);
     let written: Vec<_> = entry
         .resources()
         .facts()
@@ -1867,7 +1933,7 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
         .filter(|range| {
             opaque_object_is_written(entry.memory(), &entry.memory_point(), range, assumptions)
                 == Some(true)
-                && padding_under_clause_is_written(entry, range, assumptions)
+                && padding_under_clause_is_written(entry, range, Some(&at_its_type), assumptions)
         })
         .map(|range| range.clone().claimed_written(true))
         .collect();
@@ -1918,7 +1984,8 @@ pub(in crate::kernel) fn loop_body_keeps_written_records(
                 KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
             };
             let range = MemoryRange::new_wide(start.clone(), &literal(0), &literal(bytes), 1);
-            !start.base.is_local_block() && one_clause_claims_written(end, &range, assumptions)
+            !start.base.is_local_block()
+                && one_clause_claims_written(end, &range, None, assumptions)
                 || every_value_is_written(end.memory(), &point, start, bytes, assumptions)
         })
 }

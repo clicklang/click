@@ -1543,6 +1543,13 @@ fn rewrite_verified_pure_theorem_with_span(
                 "verified theorem `{theorem_name}` has no ensure {ensure_index}"
             ))
         })?;
+    if theorem.proof_kind == ProofKind::Axiom {
+        return Err(ClickError::new(format!(
+            "`{theorem_name}` is an axiom: Click accepts its clause without a proof, so there \
+             is nothing to expand"
+        ))
+        .with_kind(ClickErrorKind::Unsupported));
+    }
     let tokens = proof_source_tokens(
         click_source,
         &theorem.theorem_definition.parsed_body().implicit_proofs,

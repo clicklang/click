@@ -5975,8 +5975,7 @@ fn execute_verified_function_applications_with_suspension(
                 .consumed_inputs
                 .iter()
                 .chain(&transfer.borrowed_inputs);
-            held_with_given(
-                caller_state.resources(),
+            stated_by_given(
                 given.map(|input| &input.fact),
                 definitions,
                 &entry_state,
@@ -13134,7 +13133,7 @@ pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, FoldBlock, KeptByLoop, allocations_given_up, at_equal_fields,
     blocks_by_case, blocks_held, blocks_left_unowned, blocks_no_owner_may_hide,
     blocks_not_shown_held, blocks_of_folds, blocks_others_may_free, describe_after_marks,
-    equal_to_result, folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    equal_to_result, folds_given_back, owns_only_definite_blocks, stated_by_given, with_fold_facts,
     with_names_in_case, with_other_names,
 };
 mod heap_retirement;
@@ -13530,24 +13529,6 @@ fn apply_verified_heap_allocation_delta(
             )
         })
     };
-    // What the caller held before the call: what it keeps, and what the call
-    // was given, opened. A cell that names a freed block is mostly in the
-    // latter, and a store before the call left it alone only beside both.
-    let held_at_entry = std::cell::OnceCell::new();
-    let held_at_entry = || -> &ResourceContext {
-        held_at_entry.get_or_init(|| {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "verified call",
-                "memory held before a freeing call",
-                || {
-                    preserved_caller_resources
-                        .clone()
-                        .unchecked_with_facts(input.memory_input_facts().keys().cloned())
-                },
-            )
-        })
-    };
     // A call may retire a consumed allocation, so inspect the frame for
     // resources it would leave stale or tokens that continue it. Returned
     // projections affect continuity, but cannot be stale caller resources.
@@ -13855,7 +13836,7 @@ fn apply_verified_heap_allocation_delta(
             "kernel",
             "verified call",
             "other names of a freed block",
-            || named_by_bodies().of(&base, held_at_entry, assumptions),
+            || named_by_bodies().of(&base, assumptions),
         );
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
@@ -17077,6 +17058,7 @@ fn initialize_produced_memory(
             }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
+                memory.forget_known_bytes(spelling, byte_span);
             }
             memory.forget_written_records_by_index(&start, span, is_kept, assumptions);
             // Bytes of the clause that left the object unwritten change nothing
@@ -17159,6 +17141,13 @@ fn initialize_produced_memory(
                     .with_padding_written_under_every_name(&start, byte_span, assumptions)
                     .with_initialized_object(&start, byte_span);
             }
+        }
+        // A clause over plain cells claims each byte, whatever value is there.
+        if segment.padding().is_none()
+            && range.parameter_object().is_none()
+            && segment_claims_whole_cells(output_resource_state, segment, range)
+        {
+            memory = memory.with_known_bytes(&start, byte_span, assumptions);
         }
         if let Some(padding) = segment.padding() {
             memory = memory.with_object_padding(&start, padding.count_in(range), padding);
@@ -28694,8 +28683,8 @@ pub(super) use call_initialization::bind_raw_outputs;
 use call_initialization::clause_can_be_folded_as_written;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
-    borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,
-    returned_range_is_initialized, with_unwritten_range,
+    borrowed_range_keeps_initialization, held_objects_are_written, held_range_is_written,
+    range_is_stated_defined, returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
     clause_can_be_folded_as_at_head, dropped_memory_is_written_again, every_value_is_written,
@@ -28710,9 +28699,9 @@ pub(in crate::kernel) use call_initialization::{
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, constant_range_holds_access,
-    loop_body_loses_written_padding, padded_object_spellings, read_may_meet_unwritten_object,
-    read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
-    spellings_by_index,
+    loop_body_loses_written_padding, loop_body_stores_unknown_bytes, padded_object_spellings,
+    read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
+    read_meets_unwritten_storage_through_an_alias, spellings_by_index,
 };
 
 #[cfg(test)]

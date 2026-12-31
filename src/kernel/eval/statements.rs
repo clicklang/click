@@ -4119,8 +4119,7 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         }
-        let earlier_names =
-            names_before_kept_calls(pointer.address(), &resources, &effective_assumptions);
+        let earlier_names = names_before_kept_calls(pointer.address(), &effective_assumptions);
         let (memory, pointer_frames) = working_memory
             .free_heap_block_and_owned_pointer_frames(
                 pointer.address(),
@@ -7704,7 +7703,7 @@ pub(in crate::kernel) fn declare_aggregate_local(
             layout.size(),
         ),
     };
-    state.stage_memory(memory);
+    state.stage_memory(memory.with_opaque_values_of(&pointer, layout));
     state
         .locals
         .set_aggregate_object_at(name.clone(), layout.clone(), pointer.clone());

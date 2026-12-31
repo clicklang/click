@@ -1133,17 +1133,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     else {
                         continue;
                     };
-                    // A joined `have` reports its exact claim first, even if
-                    // the fact was already known. Keep the written operands
-                    // for expansion and use the checked claim for the rewrite.
-                    let equality = CitedPremise {
-                        kernel: equation
-                            .checked_facts()
-                            .first()
-                            .expect("a joined `have` reports its claim")
-                            .clone(),
-                        spelling: equality,
-                    };
+                    let equality = CitedPremise::from_have(&equation, equality);
                     if equation.focused_discharged() {
                         sources.push(equality);
                         return Ok(Some((equation, sources)));

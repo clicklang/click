@@ -25,10 +25,18 @@ impl BlockNamesInBodies {
         let mut names = Vec::new();
         for part in parts {
             crate::instrumentation::record_deterministic_work(1);
-            let Some((left, right)) = PureFactContext::stated_pointer_equality(&part) else {
-                continue;
+            let pointers = PureFactContext::stated_pointer_equality(&part);
+            let sides = match &pointers {
+                Some((left, right)) => [left.address(), right.address()],
+                // Pointers with one address are one name for the block.
+                None => {
+                    match crate::kernel::machine_integer::comparison::stated_equal_addresses(&part)
+                    {
+                        Some(sides) => sides,
+                        None => continue,
+                    }
+                }
             };
-            let sides = [left.address(), right.address()];
             names.extend(sides.map(Address::clone));
             // `o->p + 1 == q` names the block at `o->p` by `q - 1`.
             for (this, other) in [(sides[0], sides[1]), (sides[1], sides[0])] {
@@ -53,15 +61,36 @@ impl BlockNamesInBodies {
     }
 
     /// The other names of the block at `base`: those the bodies give it, those a
-    /// cell it was read from had before, as `names_before_kept_calls` finds them
-    /// in what `held` gives, and those either kind gives the other. A body may
-    /// speak of the cell as it was before a store that `base` was read after.
+    /// cell it was read from had before, as `names_before_kept_calls` finds them,
+    /// and those either kind gives the other. A body may speak of the cell as it
+    /// was before a store that `base` was read after.
     /// Each name of the bodies is met once.
-    pub(in crate::kernel) fn of<'a>(
+    pub(in crate::kernel) fn of(
         &self,
         base: &Address,
-        held: impl Fn() -> &'a ResourceContext,
         assumptions: &PureFactContext,
+    ) -> Vec<Address> {
+        Self::in_any(&[self], base, |name| {
+            // Only an address read from a cell had names before.
+            name.as_loaded_value()?;
+            Some(crate::kernel::eval::names_before_kept_calls(
+                name,
+                assumptions,
+            ))
+        })
+    }
+
+    /// The other names of the block at `base` that `bodies`, each read on its own,
+    /// state now: one may name the block by what another names. They say where the
+    /// block is, so none is a name from before. One lookup for each name in each.
+    pub(in crate::kernel) fn stated_in_any(bodies: &[&Self], base: &Address) -> Vec<Address> {
+        Self::in_any(bodies, base, |_| None)
+    }
+
+    fn in_any(
+        bodies: &[&Self],
+        base: &Address,
+        before: impl Fn(&Address) -> Option<Vec<Address>>,
     ) -> Vec<Address> {
         // A name the walk found ends there: its own walk would only go on where
         // this one stopped, past the number of steps it is allowed.
@@ -72,17 +101,18 @@ impl BlockNamesInBodies {
         while let Some((name, walks)) = names.get(next).cloned() {
             next += 1;
             let mut found = Vec::new();
-            if !self.by_class.is_empty() {
-                let class = self.stated.numeric_address_class(&name);
-                if classes.insert(class) {
-                    let stated = self.by_class.get(&class).into_iter().flatten();
+            for (place, body) in bodies.iter().enumerate() {
+                if body.by_class.is_empty() {
+                    continue;
+                }
+                crate::instrumentation::record_deterministic_work(1);
+                let class = body.stated.numeric_address_class(&name);
+                if classes.insert((place, class)) {
+                    let stated = body.by_class.get(&class).into_iter().flatten();
                     found.extend(stated.map(|name| (name.clone(), true)));
                 }
             }
-            // Only an address read from a cell had names before.
-            if walks && name.as_loaded_value().is_some() {
-                let before =
-                    crate::kernel::eval::names_before_kept_calls(&name, held(), assumptions);
+            if walks && let Some(before) = before(&name) {
                 found.extend(before.into_iter().map(|name| (name, false)));
             }
             for (name, walks) in found {

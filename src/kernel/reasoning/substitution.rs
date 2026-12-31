@@ -7760,6 +7760,8 @@ fn substitute_bitvector_variable_in_memory_contents(
                 &memory.heap.padded_objects,
                 |start| substitution.pointer(start),
             ),
+            // Bytes under a renamed object are only refused.
+            known_bytes: Default::default(),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
@@ -8257,6 +8259,8 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 &memory.heap.padded_objects,
                 |start| substitute_pointer_variable_in_pointer(start, from, to),
             ),
+            // Bytes under a renamed object are only refused.
+            known_bytes: Default::default(),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations

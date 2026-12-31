@@ -353,18 +353,52 @@ in a `fact`
 `mdtests/a_pointer_named_through_a_witness_stays_usable_after_a_call_that_keeps_it.md`).
 A name stated only as one side of an `or`, or under a condition as in
 `fact o->k == 0 implies o->p == q`, is not followed.
-In a case that is not known, a name is followed only for a pointer in the first field
-of a struct, and not one that the case gives only through a resource inside it, as
-`owns blk(o->p, q)` where the body of `blk` states the equality.
+A name is followed through the resources inside a body too, as with `owns blk(o->p, q)`
+where the body of `blk` states `p == q`, also in a case that is not known, and
+`fact address(o->p) == address(q)` names a block as `fact o->p == q` does
+(`mdtests/a_pointer_named_by_a_resource_inside_one_case_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_pointer_named_by_a_resource_inside_a_known_case_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_pointer_named_by_a_resource_inside_one_case_stays_usable_after_a_call_that_keeps_it.md`,
+`mdtests/a_pointer_a_resource_names_by_its_address_is_not_usable_after_a_call_frees_its_block.md`,
+`mdtests/a_pointer_in_a_later_field_named_in_one_case_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_pointer_in_a_later_field_named_in_one_case_stays_usable_after_a_call_that_keeps_it.md`).
+After a loop, a name shows that a block is still held only if the resource held then
+states it
+(`mdtests/a_pointer_a_resource_names_in_one_case_is_not_usable_after_a_loop_may_replace_its_block.md`,
+`mdtests/a_pointer_a_resource_names_in_one_case_stays_usable_after_a_loop_that_keeps_it.md`).
 
-The names the block had before stores to other memory are freed as well, when the
-caller held the cell apart from the bytes written until the call took it
-(`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_frees_its_block.md`,
+The names the block had before a store are freed as well, unless the store is
+shown to have written the cell: it may have left the cell alone
+(`mdtests/a_pointer_read_before_a_store_to_folded_memory_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_a_store_to_folded_memory_outlives_another_box.md`,
+`mdtests/a_pointer_a_store_replaced_in_a_box_outlives_the_new_block.md`,
+`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_frees_its_block.md`,
 `mdtests/a_pointer_read_before_a_store_stays_usable_after_a_call_frees_another_block.md`).
 This holds for the names the `fact`s give too
 (`mdtests/a_pointer_a_field_names_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
 `mdtests/a_pointer_a_field_names_stays_usable_after_a_store_and_a_call_that_frees_another.md`,
 `mdtests/a_second_name_read_before_a_call_and_a_store_is_not_usable_after_the_free.md`).
+Where only the caller's own `requires b->r == b->p` names the block, and the cell
+`b->r` is inside a folded resource while the function stores to another object of the
+same struct, the link is lost and `b->r` is still accepted after the free. This is a
+gap.
+
+A `fact` may also say where the block lies from another object, as
+`fact o->r + 1 == o->p` does. A pointer to that object outside the block stays
+usable. One at the block's start or end does too where something held shows the
+object there
+(`mdtests/a_neighbour_before_a_block_stays_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/a_neighbour_after_a_block_stays_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/the_end_of_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/a_pointer_inside_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`).
+If only a resource still folded shows it, and the function stored to other memory
+between the read of the pointer and the call, unfold that resource before the store.
+A pointer to the end of a live object is refused where the freed block starts at
+that address, unless the C forms it from the pointer the object is held under. A
+distance that is not a constant, as in `fact o->p + o->k == o->r`, gives the block no
+other name. Nor does a second `fact` about the other object, as `fact o->t == o->r` beside
+`fact o->p + 1 == o->r` for a pointer known only as `o->t`. These are gaps, and such
+a pointer is still accepted after the free.
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
@@ -472,7 +506,7 @@ state when no pass replaces the block
 A pointer read from a cell is still followed to its block when the cell was
 inside a folded resource that later calls were not given. When `b->p` is freed,
 the values read from it before those calls count as freed too, also past stores
-to other memory the function owns
+not shown to have written the cell
 (`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
 `mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
 The resource may own the cell by any clause that places it from the resource's
@@ -528,8 +562,6 @@ This does not yet cover:
 - a value read from a cell before more than 16 calls, stores, loops and branch
   joins, counted over all arms, during which a folded resource held the cell.
   Older values than that stay usable after the free;
-- a cell held before a store through another folded resource, when that one is
-  folded again at the free;
 - a value read from a cell of a folded resource before another block was freed;
 - a pointer that moved from the cell of one folded resource to the cell of
   another between two calls, and is freed through the second;

@@ -156,6 +156,15 @@ impl LayoutOffset {
     }
 }
 
+/// Where in an object of a symbolic layout some bytes lie.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PlaceInLayout {
+    /// In a field at an `offsetof` term.
+    Field(u32),
+    /// This many bytes into the fixed prefix.
+    Prefix(u32),
+}
+
 /// A size: a number, or the `sizeof` term of a symbolic layout.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum LayoutSize {
@@ -351,6 +360,41 @@ impl SymbolicLayoutName {
     /// places.
     pub fn value_type(self) -> TypeParameterName {
         self.entry().value_type
+    }
+
+    /// The layout of the struct whose values have type `value_type`.
+    pub(crate) fn of_value_type(value_type: TypeParameterName) -> Option<Self> {
+        let size: Arc<str> = value_type.size_call_name().into();
+        with_registry(|registry| match registry.terms.get(&size) {
+            Some(&(layout, None)) => Some(layout),
+            _ => None,
+        })
+    }
+
+    /// Where an access of `width` bytes at `pointer` lies in an object of this
+    /// layout at `object`, both offsets of one base: `None` when the terms do
+    /// not say, or put it outside one field and the fixed prefix.
+    pub(crate) fn place_in_object(
+        self,
+        object: Option<&super::AddressOffset>,
+        pointer: &super::AddressOffset,
+        width: u32,
+    ) -> Option<PlaceInLayout> {
+        let is_object = |offset: Option<&super::AddressOffset>| match (object, offset) {
+            (Some(object), Some(offset)) => object == offset,
+            (Some(one), None) | (None, Some(one)) => one.as_const() == Some(0),
+            (None, None) => true,
+        };
+        if let Some((rest, layout, field)) = Self::field_displacement(pointer) {
+            return (layout == self
+                && is_object(rest)
+                && self.field_offset(field).bytes().is_none()
+                && self.within_field(field, AccessExtent::Bytes(width)))
+            .then_some(PlaceInLayout::Field(field));
+        }
+        let offset = Self::constant_displacement(object, pointer)?;
+        self.within_prefix(offset, AccessExtent::Bytes(width))
+            .then_some(PlaceInLayout::Prefix(offset))
     }
 
     /// The struct type's name, as Surface spells it.
