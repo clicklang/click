@@ -7722,7 +7722,14 @@ impl SymbolicMemory {
             .iter()
             .find_map(|spelling| {
                 let candidates = AliasCandidates::only_block(&spelling.base);
+                // A caller's pointers all share one base, so the first block written
+                // from the same pointer is the one asked. Few share another base.
+                let asked = match spelling.base {
+                    AddressBase::ExternalArgument => 1,
+                    _ => usize::MAX,
+                };
                 Self::heap_allocations_reaching(&candidates, blocks, spelling, true, assumptions)
+                    .take(asked)
                     .find(|(base, size)| {
                         FreedPlace::of(spelling, base, size.as_ref(), assumptions)
                             .is_some_and(&is_not_live)

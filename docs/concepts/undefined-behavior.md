@@ -349,6 +349,10 @@ object there
 `mdtests/a_pointer_inside_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`).
 If only a resource still folded shows it, and the function stored to other memory
 between the read of the pointer and the call, unfold that resource before the store.
+A pointer to the end of a live object is refused where the freed block starts at
+that address, unless the C forms it from the pointer the object is held under. A
+distance that is not a constant, as in `fact o->p + o->k == o->r`, gives the block no
+other name: this is a gap, and such a pointer is still accepted after the free.
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
