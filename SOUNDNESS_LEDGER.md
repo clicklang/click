@@ -5236,3 +5236,4 @@ generated in resource bodies. Speed not measured.
 - 00:28 (real, 12-31): #8315 (330) merged. Final list: `consumes T(x);` meaning the clauses of a struct's owning fields at trusted generic functions, ~50 lines (20's estimate, unbuilt).
 - 00:35 (real, 12-31): #8316 (523) merged; master 76ea823d2f. 7: 587+588 full round again on newest master after a scaling fix, ~3 h. 14 moves #7710 onto it.
 - 00:47 (real, 12-31): #8318 opened for 579 (3's 1686fd7c6b + master 76ea823d2f = cd2a37a09f).
+- 00:59 (real, 12-31): **padding** (1): 21c1f31256 clean everywhere (0 of 304 correct lost, 311 of 314 wrong refused, other 3 on master too); conflict with a999562d87 in loops.rs resolved locally as 83f762f432, gate running, then hash + text; no second audits. 23 has the hash.
