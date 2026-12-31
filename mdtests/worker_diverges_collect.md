@@ -1,4 +1,4 @@
-# Joining a potentially blocking worker through a helper
+# Collectors can delegate a potentially blocking join when both admit divergence
 
 ```c filename=spin.c
 #include <pthread.h>
@@ -11,10 +11,12 @@ void *spin(void *p) {
 
 int collect(pthread_t t) { return pthread_join(t, NULL); }
 
+int delegate(pthread_t t) { return collect(t); }
+
 int run(void *p) {
     pthread_t t;
     if (pthread_create(&t, NULL, spin, p) != 0) return 0;
-    collect(t);
+    delegate(t);
     return 1;
 }
 ```
@@ -38,6 +40,15 @@ int32 collect(pthread_t t) diverges {
     ensures result == 0;
 } by {
     step(pthread_join, { child: child });
+    step();
+    close();
+}
+
+int32 delegate(pthread_t t) diverges {
+    consumes child: completion(t);
+    ensures result == 0;
+} by {
+    step(collect, { child: child });
     step();
     close();
 }

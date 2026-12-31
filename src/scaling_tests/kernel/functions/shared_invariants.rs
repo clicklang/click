@@ -33,7 +33,11 @@ fn shared_definitions() -> (
         arguments: vec![SpecExpression::ProgramExpression(argument())],
         field_bindings: vec![ResourceChildField::Parent(0)],
     }]);
-    let leaf = definition("leaf").with_sealed(true);
+    // Compute the same fixed-footprint information as Surface before it
+    // admits a `shares` clause. Raw definitions have conservative defaults.
+    let mut definitions = [invariant, definition("leaf").with_sealed(true)];
+    crate::kernel::propagate_body_reach(&mut definitions);
+    let [invariant, leaf] = definitions;
     (schema, invariant, leaf)
 }
 
