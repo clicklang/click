@@ -360,6 +360,14 @@ no range held, the contract states the position, as in
 such as `container_of`'s, back from a member, needs the enclosing struct held or
 its position stated; the member's own bytes do not show it.
 
+Two correct shapes need a line. After `int *b = id(a + n);`, where the call returns
+its argument, a step back by bytes that is no whole element is refused: state
+the position, as in `requires defined(((a + n) as (uint8*)) - 1);`. A
+step in elements by an `unsigned long` `n` and then in bytes by `(long)n` may not
+find its bound: add `have to_integer(n as int64) == to_integer(n);` and the bound over
+Integers, as in `have to_integer(n) * 3 <= to_integer(k) * 2;`, or step by `n` without
+the cast.
+
 An index between 0 and `n` keeps a byte pointer in `p[0..n]` without the product
 (`mdtests/a_byte_offset_below_an_element_count_stays_in_the_range.md`). For a step
 from a stated position, compare the two offsets over Integers when the bound is
