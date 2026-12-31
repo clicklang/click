@@ -125,8 +125,8 @@ struct FoldCase<'a> {
 }
 
 /// The facts of an arm that is one of several, of a body whose condition is not
-/// known to hold, or of a resource that only such a body owns. They hold if the fold owns a block in that case, so they
-/// may name the block, and nothing else.
+/// known to hold, or of a resource inside a body. They hold if the fold owns a
+/// block in that case, so they may name the block, and nothing else.
 struct CaseFacts<'a> {
     /// Those of the bodies around it.
     around: Option<std::rc::Rc<CaseFacts<'a>>>,
@@ -278,6 +278,13 @@ impl<'a> FoldCase<'a> {
                 .conditions
                 .iter()
                 .all(|condition| condition.undecided.is_none())
+    }
+
+    /// Whether what the body being read states is among the caller's facts: it is
+    /// that of a resource with known fields, and the fold is known to be in this
+    /// case. The body of a resource inside it is not opened to the caller.
+    fn is_open_to_the_caller(&self) -> bool {
+        self.at_instance && self.is_known()
     }
 
     /// The case of a resource at `place` in the body being read.
@@ -945,8 +952,7 @@ fn read_fold<'a>(
         .filter(|(_, value)| value.is_none())
         .map(|(parameter, _)| parameter.binding_name().clone())
         .collect();
-    // What holds in every case is among the caller's facts.
-    if !case.is_known() {
+    if !case.is_open_to_the_caller() {
         case = case.stating(
             definition,
             (&definition.contains, &definition.facts),
@@ -961,7 +967,7 @@ fn read_fold<'a>(
             let mut every = definition.matched.iter().flat_map(|matched| &matched.arms);
             let place = every.position(|other| std::ptr::eq(other, arm));
             let mut case = case.in_arm(place.unwrap_or_default(), open);
-            if !case.is_known() {
+            if !case.is_open_to_the_caller() {
                 let bound = arm.bindings.iter().map(BindingName::from);
                 let bound = bound.chain(unknown.iter().cloned()).collect();
                 case = case.stating(definition, (&arm.contains, &arm.facts), bound, &unread);
