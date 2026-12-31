@@ -5816,7 +5816,8 @@ fn integer_position_order(
 
 /// The held range that bounds a byte position formed from `operand`, whatever
 /// its element width: the one range based at the operand, or else at its
-/// object's start, or else at the one pointer a fact equates with the operand.
+/// object's start, or else at the one pointer a fact equates with the operand, or
+/// at that pointer's object's start.
 /// Each is a lookup in the base index; where several ranges share a base none
 /// is chosen, and the rest of the block is not read.
 fn exact_held_range_membership(
@@ -5852,7 +5853,7 @@ fn exact_held_range_membership(
     }
     let mut aliases = assumptions.exact_pointer_aliases(operand);
     if let (Some(alias), None) = (aliases.next(), aliases.next())
-        && let Some(range) = single(alias)
+        && let Some(range) = single(alias).or_else(|| single(&alias.object_base()))
         && assumptions.access_provenance_matches_bytes(value.access_provenance(), operand, 0, range)
         && let Some(displacement) = position.offset_from_base(operand)
     {
