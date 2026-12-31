@@ -1637,9 +1637,17 @@ pub fn check_produced_view_source(
         let viewed = if resource.is_view() {
             resource
         } else {
-            let (occurrence, _) = exit
-                .resources()
+            let resources = exit.resources();
+            let occurrence = resources
                 .unique_owned_occurrence_for_fact(resource)
+                .map(|(occurrence, _)| occurrence)
+                .or_else(|| {
+                    if forwarded {
+                        resources.unique_equal_composite_occurrence(resource, assumptions)
+                    } else {
+                        None
+                    }
+                })
                 .ok_or_else(|| {
                     returned_borrow_error(resource, ReturnedBorrowReason::MissingOutput)
                 })?;
@@ -4706,16 +4714,22 @@ fn execute_verified_function_applications_with_suspension(
                 });
             let may_be_empty =
                 fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
-            let result = stated
-                .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(
-                        interface,
-                        result_identity,
-                        fresh,
-                        may_be_empty,
-                    )
-                })
-                .with_pointer_object_class(interface.return_object_type_guarantee.clone());
+            let result = if let Some(stated) = stated {
+                stated
+            } else if let ProgramType::Parameter(name) = interface.return_type()
+                && let Some(product) =
+                    super::spec::symbolic_pointer_product(name, || variables.next_in(budget))?
+            {
+                product
+            } else {
+                symbolic_contract_result_with_freshness(
+                    interface,
+                    result_identity,
+                    fresh,
+                    may_be_empty,
+                )
+            }
+            .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
                 let (all_null, evidence) = super::spec::pure_pointer_result_class_from(
                     application.pointer_result,
@@ -5292,6 +5306,14 @@ fn execute_verified_function_applications_with_suspension(
             .as_ref()
             .expect("the checked transition records post outputs")
             .clone();
+        let (return_resources, claims_ended) = call_initialization::without_claims_a_call_ended(
+            return_resources,
+            initialization.as_ref(),
+            &effective_assumptions,
+        );
+        if !claims_ended {
+            post_state.stage_memory(post_state.memory().clone().distrusting_written_claims());
+        }
 
         // Lower the ensures before reconciling allocation ownership so the
         // transition can prove exact continuity when the contract states it.
@@ -5967,7 +5989,7 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact)
         };
-        let given_up = blocks_of_folds(
+        let given_up = blocks_by_case(
             consumed().filter(|fact| !owns_only_definite_blocks(fact, definitions)),
             definitions,
             &entry_state,
@@ -5975,7 +5997,7 @@ fn execute_verified_function_applications_with_suspension(
         );
         if !given_up.is_empty() {
             let unowned = blocks_left_unowned(
-                given_up,
+                given_up.iter().map(FoldBlock::to_owned_block).collect(),
                 allocations_given_up(
                     consumed(),
                     interface.composite_resource_definitions(),
@@ -5990,7 +6012,7 @@ fn execute_verified_function_applications_with_suspension(
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
             post_state.note_possibly_freed(with_other_names(
-                unowned,
+                with_names_in_case(unowned, &given_up, &effective_assumptions),
                 held_when_called,
                 Some(&transfer.caller_resources_after_requirements),
                 &effective_assumptions,
@@ -13109,11 +13131,11 @@ mod block_names_in_bodies;
 use block_names_in_bodies::BlockNamesInBodies;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
-    blocks_held, blocks_left_unowned, blocks_no_owner_may_hide, blocks_not_shown_held,
-    blocks_of_folds, blocks_others_may_free, describe_after_marks, equal_to_result,
-    folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
-    with_other_names,
+    AllocationsByAddress, FoldBlock, KeptByLoop, allocations_given_up, at_equal_fields,
+    blocks_by_case, blocks_held, blocks_left_unowned, blocks_no_owner_may_hide,
+    blocks_not_shown_held, blocks_of_folds, blocks_others_may_free, describe_after_marks,
+    equal_to_result, folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    with_names_in_case, with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -28668,18 +28690,22 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
+#[cfg(test)]
+use call_initialization::clause_can_be_folded_as_written;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
     borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,
     returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
-    clause_can_be_folded_as_written, dropped_memory_is_written_again, every_value_is_written,
-    family_hides_unwritten_bytes, handed_over_bytes, holds_unwritten_clause,
+    clause_can_be_folded_as_at_head, dropped_memory_is_written_again, every_value_is_written,
+    family_hides_unwritten_bytes, handed_over_bytes, has_padded_clause, holds_unwritten_clause,
     iterated_elements_are_written, loop_body_keeps_written_records,
     new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes, segment_claims_whole_cells,
-    with_folded_body_initialization, with_opaque_objects_claimed_written,
-    without_drops_written_again, without_given_written_records, without_hidden_written_records,
+    with_bytes_written_as_in, with_folded_body_initialization, with_folded_body_records,
+    with_folded_padding_unwritten, with_opaque_objects_claimed_written, with_padding_unwritten,
+    without_claims_an_assignment_ended, without_drops_written_again, without_given_written_records,
+    without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

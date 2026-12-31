@@ -339,3 +339,43 @@ fn shared_pointer_load_footprints_keep_depth_refusal_without_tree_expansion() {
         assert!(pair[1] <= pair[0] * 3 + 10, "{costs:?}");
     }
 }
+
+#[test]
+fn a_reconstructed_projection_never_searches_for_a_borrow() {
+    for width in [16_u32, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let head = |i: u32| {
+            ResourceFact::own_composite("projection".into(), vec![crate::kernel::int32(i)])
+        };
+        let target = head(0);
+        let frame = ResourceContext::new()
+            .unchecked_with_facts(
+                (0..width)
+                    .map(|i| ResourceFact::own_composite(format!("unrelated{i}"), Vec::new())),
+            )
+            .unchecked_with_fact(target.clone());
+        let occurrence = frame.unique_owned_occurrence_for_fact(&target).unwrap().0;
+        let ambiguous = frame.clone().unchecked_with_facts((1..=width).map(head));
+        let duplicated = frame.clone().unchecked_with_fact(target.clone());
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                frame.unique_equal_composite_occurrence(&target, &facts),
+                Some(occurrence),
+            );
+            assert!(
+                frame
+                    .unique_equal_composite_occurrence(&head(1), &facts)
+                    .is_none()
+            );
+            for context in [&ambiguous, &duplicated] {
+                assert!(
+                    context
+                        .unique_equal_composite_occurrence(&target, &facts)
+                        .is_none()
+                );
+            }
+        });
+        assert!((4..=64).contains(&work), "width={width}, work={work}");
+    }
+}

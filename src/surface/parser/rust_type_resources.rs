@@ -618,6 +618,23 @@ impl<'decl> Ownership<'decl> {
         }
     }
 
+    /// The fields of the struct `name` that own something, with their types,
+    /// also where a destructor contract carries them; `None` for another type.
+    pub(super) fn owning_fields(&self, name: &str) -> Option<Vec<(String, String)>> {
+        let ValueShape::Record(layout) = self.shape(name, false)? else {
+            return None;
+        };
+        Some(
+            layout
+                .fields_in_order()
+                .into_iter()
+                .filter_map(|(field, layout)| Some((field, layout.rust_type()?)))
+                .filter(|(_, ty)| !matches!(self.owned(ty), None | Some(Owned::Nothing)))
+                .map(|(field, ty)| (field.to_owned(), ty.to_owned()))
+                .collect(),
+        )
+    }
+
     /// An explicitly modeled recursive record keeps its own invariant.
     /// Its owning fields are described by that invariant, not added a
     /// second time by the implicit field rule.

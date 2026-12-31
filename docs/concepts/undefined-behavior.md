@@ -337,8 +337,25 @@ every name the resource's `fact`s give it. With `fact o->p == q`, a pointer know
 to be the field `q` is refused too
 (`mdtests/a_pointer_known_by_a_resource_field_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_known_by_a_resource_field_stays_usable_after_a_call_frees_another.md`).
+A `fact` in one arm of a `match`, or in a body under an `if`, names a block that the
+resource owns in that case, also when the case is not known
+(`mdtests/a_pointer_a_resource_names_in_one_case_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_pointer_a_resource_names_under_an_if_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_block_owned_at_a_field_in_one_case_is_not_usable_after_a_call_may_free_it.md`),
+but not a block that the function holds beside the resource, or one that the
+contract keeps, as with `ensures h.item == old(h.item)`
+(`mdtests/a_pointer_a_resource_names_in_one_case_stays_usable_when_the_caller_owns_its_block.md`,
+`mdtests/a_pointer_a_resource_names_in_one_case_stays_usable_after_a_call_that_keeps_it.md`).
+A `let` witness counts as the pointer that the body equates it with, in `where` or
+in a `fact`
+(`mdtests/a_pointer_a_resource_with_a_witness_names_is_not_usable_after_a_call_takes_it.md`,
+`mdtests/a_pointer_named_through_a_witness_is_not_usable_after_a_call_may_replace_it.md`,
+`mdtests/a_pointer_named_through_a_witness_stays_usable_after_a_call_that_keeps_it.md`).
 A name stated only as one side of an `or`, or under a condition as in
 `fact o->k == 0 implies o->p == q`, is not followed.
+In a case that is not known, a name is followed only for a pointer in the first field
+of a struct, and not one that the case gives only through a resource inside it, as
+`owns blk(o->p, q)` where the body of `blk` states the equality.
 
 The names the block had before stores to other memory are freed as well, when the
 caller held the cell apart from the bytes written until the call took it
