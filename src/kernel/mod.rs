@@ -56,6 +56,7 @@ mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::interface_join_instance_fields;
+pub use functions::owned_field_holding;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
@@ -223,7 +224,8 @@ pub use eval::with_load_variable_registry_capacity;
 pub use eval::written_read_operand;
 pub use eval::{ScalarReadObservation, scalar_read_observation};
 pub use eval::{
-    UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
+    UndefinedBehaviorSite, is_known_freed_at, locate_freed_pointer, locate_undefined_behavior,
+    locate_undefined_behavior_in_condition,
 };
 pub use eval::{load_term_access_extent_at, load_term_access_width_at};
 pub use eval::{registered_load_for_variable, registered_load_point_for_variable};
