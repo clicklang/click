@@ -8840,6 +8840,10 @@ impl SymbolicMemory {
             others.iter().map(|memory| &memory.heap.sealed_allocations),
         )
         .map_err(|base| format!("interface arms disagree on allocation size at {base:?}"))?;
+        let known_bytes = super::object_padding::join_known_bytes(
+            &first.heap.known_bytes,
+            others.iter().map(|memory| &memory.heap.known_bytes),
+        );
 
         let uninitialized_allocations = union_of_arm_sets(
             &first.heap.uninitialized_allocations,
@@ -9062,6 +9066,7 @@ impl SymbolicMemory {
             uninitialized_objects,
             dropped_objects,
             padded_objects,
+            known_bytes,
             initialized,
             zeroed_allocations,
             zeroed_prefix_allocations,
@@ -9295,6 +9300,11 @@ impl SymbolicMemory {
             }
             initialization => (&[][..], initialization),
         };
+        // A copy may bring such values with it. What its clauses claim written
+        // is recorded after this.
+        if initialization.is_some() && !self.heap.known_bytes.is_empty() {
+            Arc::make_mut(&mut self.heap).known_bytes = Default::default();
+        }
         match initialization {
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {

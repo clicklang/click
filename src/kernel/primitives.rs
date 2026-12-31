@@ -413,10 +413,10 @@ mod object_padding;
 mod observed_population_families;
 pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
-pub use object_padding::{ObjectPadding, UnsizedObject};
 pub(in crate::kernel) use object_padding::{
-    PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
+    KnownByteMap, PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
 };
+pub use object_padding::{ObjectPadding, UnsizedObject};
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
 pub(in crate::kernel) mod held_since;
@@ -10609,6 +10609,8 @@ pub(super) struct HeapMemory {
     /// The padding of objects a clause names, unwritten until a store meets
     /// it; see [`object_padding`].
     pub(super) padded_objects: PaddedObjectMap,
+    /// Which of the bytes those objects leave unknown a call has written.
+    pub(super) known_bytes: KnownByteMap,
     /// Some byte copy may have replaced written bytes by unwritten ones, so
     /// no held clause is evidence that its bytes are still written.
     pub(super) holds_copied_unwritten: bool,
@@ -10717,6 +10719,10 @@ impl std::hash::Hash for HeapMemory {
         if self.holds_copied_unwritten {
             "holds_copied_unwritten".hash(state);
         }
+        if !self.known_bytes.is_empty() {
+            "known_bytes".hash(state);
+            self.known_bytes.hash(state);
+        }
     }
 }
 
@@ -10735,6 +10741,7 @@ impl HeapMemory {
             uninitialized_objects,
             dropped_objects: _,
             padded_objects: _,
+            known_bytes: _,
             initialized: _,
             zeroed_allocations: _,
             zeroed_prefix_allocations: _,
@@ -10774,6 +10781,7 @@ impl HeapMemory {
             uninitialized_objects,
             dropped_objects,
             padded_objects,
+            known_bytes,
             initialized,
             zeroed_allocations,
             zeroed_prefix_allocations,
@@ -10809,6 +10817,7 @@ impl HeapMemory {
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
             && dropped_objects.eq_relative_to(&other.dropped_objects, &base.dropped_objects)
             && padded_objects.eq_relative_to(&other.padded_objects, &base.padded_objects)
+            && known_bytes.eq_relative_to(&other.known_bytes, &base.known_bytes)
             && initialized.eq_relative_to(&other.initialized, &base.initialized)
             && zeroed_allocations
                 .eq_relative_to(&other.zeroed_allocations, &base.zeroed_allocations)

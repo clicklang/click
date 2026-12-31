@@ -532,6 +532,13 @@ clause of the loop names one there, its bytes are unknown at the head. A pass
 that puts one over bytes the head holds as written is refused; declare the
 memory at the value's type in the loop, as `owns *p`.
 
+A call that produces such bytes as written, as `memset` and `memcpy` do, makes
+them known when their offset and length are constants. A clause over them then
+needs no `defined` evidence. They stay known until such a value may be stored
+over them: a store, a clause at the value's own type or a copy. One in any other
+object ends it too, since the two may be the same storage by another name. A
+loop starts with none known, and a join keeps those every path knows.
+
 A contract with a raw view and a raw writable range can move unwritten
 bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#snapshots-and-copies)
 such as the one in `memcpy`, each destination byte is written where its source byte

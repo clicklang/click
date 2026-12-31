@@ -17077,6 +17077,7 @@ fn initialize_produced_memory(
             }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
+                memory.forget_known_bytes(spelling, byte_span);
             }
             memory.forget_written_records_by_index(&start, span, is_kept, assumptions);
             // Bytes of the clause that left the object unwritten change nothing
@@ -17159,6 +17160,13 @@ fn initialize_produced_memory(
                     .with_padding_written_under_every_name(&start, byte_span, assumptions)
                     .with_initialized_object(&start, byte_span);
             }
+        }
+        // A clause over plain cells claims each byte, whatever value is there.
+        if segment.padding().is_none()
+            && range.parameter_object().is_none()
+            && segment_claims_whole_cells(output_resource_state, segment, range)
+        {
+            memory = memory.with_known_bytes(&start, byte_span, assumptions);
         }
         if let Some(padding) = segment.padding() {
             memory = memory.with_object_padding(&start, padding.count_in(range), padding);
