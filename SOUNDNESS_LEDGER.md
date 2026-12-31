@@ -5292,3 +5292,4 @@ generated in resource bodies. Speed not measured.
 - 08:09 (real, 12-31): raise-lower on master db01aeb078 = 23 (was 22; the new one comes with #8326/#8327 or so), fact-stability 0; same with #8329.
 - 08:09 (real, 12-31): 23rd raise-lower line is from #8327 (a_narrowed_difference_is_raised_at_its_own_sign.md, second line). 20 looks at the 5 new lines, <= 3 h, repairs if small.
 - 08:19 (real, 12-31): #8330 merged. 592 (7): **f390cc1f78 must NOT land** (gate: 4 mdtests, uses after a loop that may replace the block accepted). New head ac3461acaa with #8328; also closes the same fault on master for loops over a resource with an open case (since #8325; 6 of 8 wrong accepted). Round restarted; 3 and 23 run their sets on it.
+- 08:27 (real, 12-31): #8332 opened (byte steps, bbed02db42 + master; 23: 3,493 wrong refused, +111, 0 lost). 374 almost done at 23; 23 then runs 592's ac3461acaa.
