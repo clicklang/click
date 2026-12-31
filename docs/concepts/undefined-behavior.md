@@ -353,6 +353,9 @@ in a `fact`
 `mdtests/a_pointer_named_through_a_witness_stays_usable_after_a_call_that_keeps_it.md`).
 A name stated only as one side of an `or`, or under a condition as in
 `fact o->k == 0 implies o->p == q`, is not followed.
+Nor is a name that an arm gives only through a resource inside it, as `owns blk(o->p, q)`
+where the body of `blk` states the equality, or through a second cell, as
+`fact o->t == q` beside `fact o->p == o->t`.
 
 The names the block had before stores to other memory are freed as well, when the
 caller held the cell apart from the bytes written until the call took it
