@@ -1198,7 +1198,7 @@ impl Elaborator<'_> {
         {
             return self.saved_memory_element_width(expression, &typing.at_call(selector));
         }
-        if matches!(base, SyntaxTerm::RegionResult(_))
+        if crate::surface::tuples::recorded_result(base)
             && let Some(ProgramType::Parameter(name)) =
                 self.contract_pointer_element_type(base, typing)
             && !name.has_abstract_size()

@@ -18219,9 +18219,10 @@ impl Parser {
     // assignments. Casting it or offsetting its address needs no `at` scope.
     fn is_recorded_pointer_source(expression: &SyntaxTerm) -> bool {
         match expression {
-            SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionResult(_)
-            | SyntaxTerm::RegionParameter { .. } => true,
+            SyntaxTerm::RegionAllocation(_) | SyntaxTerm::RegionParameter { .. } => true,
+            SyntaxTerm::RegionResult(_) | SyntaxTerm::AlgebraicMatch { .. } => {
+                crate::surface::tuples::recorded_result(expression)
+            }
             SyntaxTerm::MemoryLoad {
                 pointer,
                 value_type,

@@ -8190,7 +8190,8 @@ fn describe_indexed_place(base: &str, index: &str, explicit_local: bool) -> Stri
 }
 
 fn describe_indexed_pointer(base: &str, index: &str) -> String {
-    if base.starts_with(['&', '*', '-', '!', '~']) {
+    // The brackets select from the result of the entire match.
+    if base.starts_with(['&', '*', '-', '!', '~']) || base.starts_with("match ") {
         format!("({base})[{index}]")
     } else {
         format!("{base}[{index}]")

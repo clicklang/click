@@ -20,6 +20,9 @@
 
 use super::*;
 
+mod call_fields;
+pub(super) use call_fields::CallFields;
+
 pub(crate) use crate::program_types::tuples::{MAX_ARITY, PREFIX, program_kernel_type, type_name};
 
 /// The arity of tuple datatype `name`, when it is one.
@@ -139,6 +142,17 @@ pub(crate) fn projected_index(arms: &[AlgebraicMatchArm]) -> Option<usize> {
     arm.bindings
         .iter()
         .rposition(|binding| binding.written() == Some(body))
+}
+
+/// A projection only selects part of a saved result. Its pointer still
+/// denotes the recorded value, with the stride of its declared field.
+pub(super) fn recorded_result(mut term: &SyntaxTerm) -> bool {
+    while let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = term
+        && projected_index(arms).is_some()
+    {
+        term = scrutinee;
+    }
+    matches!(term, SyntaxTerm::RegionResult(_))
 }
 
 /// `(a, b)`, `(a,)` or `()` from the spelled components.

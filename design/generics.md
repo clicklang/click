@@ -516,6 +516,13 @@ type. The pointer carries no permission or guarantee of separation.
 These still have to follow from the contract. A result with several
 variants keeps its unknown tag until a match selects an arm.
 
+The [call record](../src/surface/tuples/call_fields.rs) keeps the
+projection that introduced each symbolic component. For example, the
+pointer from a call returning `(usize, &mut T)` can be named with
+`match statement(0).call(f, 0).result { (_0, _1) => _1 }` even before
+destructuring binds the Rust local. The pattern retains the arity.
+Each branch keeps its own call occurrences.
+
 In `mixed(a, b, n)`, the first field uses `n` and the second uses `n + 1`.
 The caller saves `n` once. The second expiry is its last use. For a
 choice, each arm has its own last use. A nested mutable slice takes

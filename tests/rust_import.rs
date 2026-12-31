@@ -5186,7 +5186,7 @@ fn charon_optional_vector_loans_keep_bounds_and_backing() {
 }
 
 #[cfg(not(feature = "fast-gate"))]
-fn assert_returned_loans(p: Project, source: &str, mutations: &[(&str, &str, &str)]) {
+fn assert_returned_loans(p: &Project, source: &str, mutations: &[(&str, &str, &str)]) {
     fs::write(p.root.join("borrow.click"), source).unwrap();
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(source, &prepared)
@@ -5216,7 +5216,7 @@ fn charon_structural_loan_paths_keep_the_opening_and_writeback() {
     let source = include_str!("../design/charon-trial/structural-loans/slots.click");
     let p = Project::from_fixture("design/charon-trial/structural-loans");
     assert_returned_loans(
-        p,
+        &p,
         source,
         &[
             ("slots::lookup", "ensures", "views *v; ensures"),
@@ -5279,7 +5279,7 @@ fn charon_borrowed_result_wrappers_preserve_unopened_slots() {
     );
     p.refresh().unwrap();
     assert_returned_loans(
-        p,
+        &p,
         r#"import click::rust::vec;
            verifying "borrow.rs";
            fn borrow::enclose<T>(v: &Vec<T>, i: usize) -> Result<Option<&T>, usize> {
@@ -5371,7 +5371,7 @@ fn charon_projected_result_keeps_the_instantiated_field_schema() {
     );
     p.refresh().unwrap();
     assert_returned_loans(
-        p,
+        &p,
         r#"import click::rust::vec;
            verifying "borrow.rs";
            fn borrow::lookup<T>(v: &mut Vec<T>, i: usize) -> borrow::Entry<T> {
@@ -5436,9 +5436,7 @@ fn charon_tuple_reference_result_retains_its_pointee() {
         &["borrow::occupied", "borrow::take"],
     );
     p.refresh().unwrap();
-    assert_returned_loans(
-        p,
-        r#"import click::rust::vec;
+    let source = r#"import click::rust::vec;
            verifying "borrow.rs";
 
            fn borrow::lookup<T>(a: &Vec<T>, i: usize) -> (usize, &T) {
@@ -5464,7 +5462,10 @@ fn charon_tuple_reference_result_retains_its_pointee() {
                requires i < a.len();
                ensures result == old(a[i]);
                ensures *a == vec::set(old(*a), i, Option<Box<T>>::None);
-           }"#,
+           }"#;
+    assert_returned_loans(
+        &p,
+        source,
         &[
             ("borrow::lookup", "result.0 == i", "result.0 == 0u64"),
             (
@@ -5479,6 +5480,53 @@ fn charon_tuple_reference_result_retains_its_pointee() {
             ),
         ],
     );
+
+    // The location and expiry do not imply what the pointer holds.
+    // Removing the callee's guarantee must break the caller's proof.
+    let unpromised = source.replace("ensures *result.1 == old(a[i]);", "");
+    let prepared = p.prepared().unwrap();
+    let error = verify_rust_proof_after(&unpromised, &prepared, "fn borrow::take<")
+        .expect_err("a caller needs the promised element value");
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{}",
+        error.report()
+    );
+
+    // Reparse the actual text as well as lowering the raised AST. The
+    // tuple pattern supplies the arity before the result's type is known.
+    let records = check_project_round_trip(&p, "borrow.click");
+    let mut raised = records
+        .lines()
+        .filter(|row| row.contains("(in borrow::occupied)"))
+        .filter_map(|row| row.split('\t').nth(7));
+    let index = raised
+        .clone()
+        .find(|text| text.ends_with(".result { (_0, _1) => _0 } == i"))
+        .expect("the position from the returned tuple");
+    let view = raised
+        .find(|text| {
+            text.starts_with("viewable(memory(") && text.contains(".result { (_0, _1) => _1 }")
+        })
+        .expect("the reference from the returned tuple");
+    let mut replay = source.to_owned();
+    let caller = "fn borrow::occupied<";
+    let start = replay.find(caller).unwrap();
+    let after = start + replay[start..].find('}').unwrap() + 1;
+    replay.insert_str(
+        after,
+        &format!(
+            " by {{
+        step_until(statement(0).call(0).entry);
+        step();
+        have {index};
+        have {view};
+    }}"
+        ),
+    );
+    verify_rust_proof_after(&replay, &prepared, caller)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
 }
 
 #[test]
@@ -5502,7 +5550,7 @@ fn charon_product_loan_paths_skip_data_and_keep_their_element_types() {
     );
     p.refresh().unwrap();
     assert_returned_loans(
-        p,
+        &p,
         r#"import click::rust::vec;
            verifying "borrow.rs";
            fn borrow::assemble<T, U>(a: &mut Vec<T>, b: &mut Vec<U>, c: &mut Vec<T>, i: usize)
@@ -8635,7 +8683,11 @@ fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
 
 #[cfg(not(feature = "fast-gate"))]
 fn check_rust_round_trip(directory: &str, sidecar: &str) -> String {
-    let p = Project::from_fixture(directory);
+    check_project_round_trip(&Project::from_fixture(directory), sidecar)
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_project_round_trip(p: &Project, sidecar: &str) -> String {
     // `Project::cli` leaves audits out unless the whole nightly suite runs.
     let output = Command::new(env!("CARGO_BIN_EXE_click"))
         .args(["audit", "raise-lower", "--records"])
