@@ -1841,6 +1841,12 @@ impl<'a> TermRewrite<'a> {
                 observation: observation.clone(),
                 value: Box::new(self.rewrite_program_expression(value)?),
             },
+            ProgramExpression::EnumProject { projection, value } => {
+                ProgramExpression::EnumProject {
+                    projection: projection.clone(),
+                    value: Box::new(self.rewrite_program_expression(value)?),
+                }
+            }
             ProgramExpression::EnumConstruct {
                 enum_type,
                 variant,

@@ -196,7 +196,7 @@ fn loans::shared_loop<T>(v: &Vec<Option<Box<T>>>) -> bool {
     ensures result == false implies old(v.len()) == 0u64;
 } by {
     step_until(loop(0).entry);
-    have separate(memory((&iter as (uint8*))[0..sizeof(Iter<Option<Box<T>>>)]), memory(*v));
+    have separate(memory((&iter as (uint8*))[0u64..sizeof(Iter<Option<Box<T>>>)]), memory(*v)) by close();
     loop {
         decreases vec::remaining(iter);
         invariant vec::remaining(iter) <= old(v.len());

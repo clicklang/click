@@ -462,19 +462,66 @@ result and entry snapshot to its expiry companion. The
 [library mapping](../src/languages/rust/standard_library.rs) binds those
 declarations to resolved methods. The [Click interfaces](../library/rust/borrowed.interface.click)
 specify what that companion restores. [ReturnedLoan](../src/languages/rust/loans.rs)
-binds these operations to a receiver and argument expressions in the
-current function. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
-composes those bindings at each forwarding call. Only the definition
-needs the MIR blocks that open a loan and retire unused siblings.
+binds these operations to a receiver, argument expressions and a path
+in the current function's result. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
+composes those bindings at each definition. Callers need only the
+contract and the resolved description. The MIR blocks that open a loan
+and retire unused siblings stay in the definition.
 
-`LoanResult` distinguishes three cases. The shape determines the
-contract defaults, which captures can be shared, and their last uses.
+**Separate where a reference lives from where it came from.** In
+[`find_mut`](charon-trial/structural-loans/slots.rs), the origin is still
+`v.get_mut(i)` after two changes of result type. The path selects field
+1 of `MaybeRef::Found`. Both the default resource and the expiry take the
+same argument the opening protocol expects. Here it is `Some(p)` for
+`Found(n, p)` and `None` for `Missing`. Neither needs the intermediate
+`Result`. For a nested path, a miss at any level skips the remaining
+fields. A whole result needs no reconstruction. A field that already
+holds the entire opening result passes that value through. In
+`Ok(v.get(i))` only the outer tag needs a match.
+
+At expiry the [program expression](../src/kernel/spec/enum_projection.rs)
+evaluates the saved result once and builds the same exhaustive logical
+match as the contract. An unknown tag stays symbolic. There is no
+extra program branch, load or permission. An ordinary proof can name
+the same match, including in `contains` facts about its resource.
+
+The [field index](../src/languages/rust/lowering/returned_loans/shapes.rs)
+uses the imported variant declarations while a reference and a box
+are still distinct. The [definition check](../src/languages/rust/lowering/returned_loans/repack.rs)
+follows the tested discriminant and the returned field to the same
+opening. Its [proof](charon-trial/structural-loans/slots.click) still
+owes the original resource and backing, including on a miss. A tag
+carrying ordinary data, such as `Err(i)`, needs no reference permission.
+
+`LoanResult` describes which origins are live together. The shape
+determines the contract defaults, shared captures and their last uses.
 
 | Result | Contract | Expiry |
 | --- | --- | --- |
 | Whole loan, including [siblings from one split](charon-trial/split-loans/halves.click) | One method's resource clauses | One call, with the whole result when the method needs it |
-| [Fields from independent vectors](charon-trial/computed-origins/ranges.click) | Each loan has its own result field and private view labels | Both calls run, each with its own receiver |
+| [Fields from independent vectors](charon-trial/computed-origins/ranges.click) | Each loan has its own result field and private view labels | Each loan expires against its own receiver |
 | [Choice of two loans](charon-trial/conditional-loans/pick.click) | One shared projection or explicit conditional ownership | The saved boolean selects one call |
+
+A field can itself contain an enum. In `(usize, Entry<'_, T>)`, the
+path starts at field 1. Inside `Entry::Present { label, at }`, only
+`at` carries the reference. An ordinary `match result.1` sees the
+imported field type, including the concrete pointee when `T` is
+`Option<Box<U>>`. Skipping the label never changes the field number.
+
+For a direct reference in a tuple, the caller needs a pointer it can
+dereference. If a contract leaves a product with a thin pointer field
+unspecified, the [kernel](../src/kernel/spec.rs) binds symbolic fields
+of its sole constructor. The field declaration supplies the pointee
+type. The pointer carries no permission or guarantee of separation.
+These still have to follow from the contract. A result with several
+variants keeps its unknown tag until a match selects an arm.
+
+The [call record](../src/surface/tuples/call_fields.rs) keeps the
+projection that introduced each symbolic component. For example, the
+pointer from a call returning `(usize, &mut T)` can be named with
+`match statement(0).call(f, 0).result { (_0, _1) => _1 }` even before
+destructuring binds the Rust local. The pattern retains the arity.
+Each branch keeps its own call occurrences.
 
 In `mixed(a, b, n)`, the first field uses `n` and the second uses `n + 1`.
 The caller saves `n` once. The second expiry is its last use. For a

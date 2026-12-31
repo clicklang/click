@@ -2,6 +2,7 @@ use super::borrows::{
     CheckedBorrowCallEvidenceSequence, concat_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence,
 };
+use super::functions::with_padding_unwritten;
 use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{
@@ -1901,6 +1902,8 @@ fn join_loop_exits(
         }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
+    // Padding one exit may leave unwritten, the common successor may.
+    ExecutionState::share_padded_objects(exits.iter_mut().map(|exit| &mut exit.0).collect());
     let exit_state = exits.first()?.0.clone();
     let states = exits
         .iter()
@@ -6310,8 +6313,9 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
         );
     }
-    let may_leave_a_block = statement_may_make_a_block(body, environment)
-        && loop_may_hold_a_block(entry_state, resource_specs, definitions);
+    let effects = BodyEffects::of(body, environment);
+    let may_leave_a_block =
+        effects.makes_a_block && loop_may_hold_a_block(entry_state, resource_specs, definitions);
     let kept = kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()).map(
         |kept| match may_leave_a_block {
             true => kept.opening_folded(definitions),
@@ -6670,7 +6674,39 @@ pub(super) fn prepare_loop_top_state(
     top_state =
         super::functions::without_hidden_written_records(top_state, definitions, assumptions);
     let held = top_state.resources().clone();
-    top_state = super::functions::with_folded_body_initialization(
+    // The head stands for every pass, so padding a pass may leave unwritten is
+    // not known written here, whatever the function wrote before the loop.
+    if effects.loses_padding {
+        // A pass that loses the padding of a struct it holds open is refused
+        // where it ends. One it folded shows nothing there.
+        top_state = super::functions::with_folded_padding_unwritten(
+            top_state,
+            held.facts().iter(),
+            definitions,
+            assumptions,
+        );
+        let known = top_state.clone();
+        let pass = PassPadding::of(body, top_state.clone(), environment, assumptions, budget)?;
+        // What it only loses on its way out of the loop, the next pass keeps.
+        if pass.path.loses {
+            if effects.handles_a_padded_struct {
+                top_state = with_declared_padding_unwritten(
+                    top_state,
+                    &head_state,
+                    &ordinary_specs,
+                    assumptions,
+                    budget,
+                )?;
+            }
+            top_state = super::functions::with_bytes_written_as_in(
+                with_padding_unwritten(top_state, &pass.assigned, assumptions),
+                &known,
+                &pass.written_last(),
+                assumptions,
+            );
+        }
+    }
+    top_state = super::functions::with_folded_body_records(
         top_state,
         held.facts().iter(),
         definitions,
@@ -6992,6 +7028,11 @@ fn with_arm_views_preserving_support(
 #[cfg(test)]
 mod written_automatic_objects_tests {
     include!("../scaling_tests/kernel/loops/written_automatic_objects_tests.rs");
+}
+
+#[cfg(test)]
+mod struct_padding_tests {
+    include!("../scaling_tests/kernel/loops/struct_padding.rs");
 }
 
 #[cfg(test)]
@@ -7985,24 +8026,26 @@ fn loop_body_loses_written_claim(
 ) -> bool {
     // Where the head's clauses are no evidence, nothing can be lost.
     !head.memory().holds_copied_unwritten()
-        && loses_written_claim_of(head.resources(), end, definitions, assumptions)
+        && loses_written_claim_of(head, end, definitions, assumptions)
 }
 
-/// Whether `end` no longer shows some bytes written that a clause of `held`
+/// Whether `end` no longer shows some bytes written that a clause of `head`
 /// claims are. Visits the clauses that differ. What `end` holds in pieces is
 /// shown written as a `fold` of the whole clause there would show it.
 fn loses_written_claim_of(
-    held: &ResourceContext,
+    head: &ExecutionState,
     end: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
-    held.claims_missing_from(end.resources())
+    head.resources()
+        .claims_missing_from(end.resources())
         .filter_map(ResourceFact::memory_own_range)
         .any(|range| {
             let shown = |written: MemoryRange| {
                 super::functions::held_range_is_written(end, &written, assumptions)
-                    || super::functions::clause_can_be_folded_as_written(
+                    || super::functions::clause_can_be_folded_as_at_head(
+                        head,
                         end,
                         &written,
                         definitions,
@@ -9663,33 +9706,778 @@ fn statement_may_call_or_free(statement: &ProgramStatement) -> bool {
     }
 }
 
-/// Whether running `statement` can produce an allocation: it allocates, or calls
-/// a function not known to return none.
-fn statement_may_make_a_block(
-    statement: &ProgramStatement,
-    environment: Option<&ExecutionEnvironment>,
-) -> bool {
-    match statement {
-        ProgramStatement::Call {
-            function_name,
-            callee: None,
-            dispatch: crate::kernel::CallDispatch::Direct,
-            ..
-        }
-        | ProgramStatement::CallResult {
-            function_name,
-            callee: None,
-            dispatch: crate::kernel::CallDispatch::Direct,
-            ..
-        } => !environment.is_some_and(|environment| returns_no_block(environment, function_name)),
-        ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. } => true,
-        _ => any_statement_child(statement, |child| {
-            statement_may_make_a_block(child, environment)
-        }),
+/// What running a loop's body may do that its head must allow for.
+#[derive(Clone, Copy, Default)]
+struct BodyEffects {
+    /// Produce an allocation: it allocates, or calls a function not known to
+    /// return none.
+    makes_a_block: bool,
+    /// Leave padding unwritten that was written before: it copies a whole
+    /// struct, or calls a function that may.
+    loses_padding: bool,
+    /// The same by a copy of a whole struct, or a call whose contract names one.
+    handles_a_padded_struct: bool,
+}
+
+impl BodyEffects {
+    const ALL: Self = Self {
+        makes_a_block: true,
+        loses_padding: true,
+        handles_a_padded_struct: true,
+    };
+
+    fn of(statement: &ProgramStatement, environment: Option<&ExecutionEnvironment>) -> Self {
+        let mut effects = Self::default();
+        effects.add(statement, environment);
+        effects
     }
+
+    fn all(self) -> bool {
+        self.makes_a_block && self.loses_padding && self.handles_a_padded_struct
+    }
+
+    /// Adds what `statement` may do. A call through a pointer may do anything.
+    /// Every statement is listed, so that a new one is placed here.
+    fn add(&mut self, statement: &ProgramStatement, environment: Option<&ExecutionEnvironment>) {
+        match statement {
+            ProgramStatement::Call {
+                function_name,
+                callee: None,
+                dispatch: crate::kernel::CallDispatch::Direct,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                callee: None,
+                dispatch: crate::kernel::CallDispatch::Direct,
+                ..
+            } => {
+                crate::instrumentation::record_deterministic_work(1);
+                self.makes_a_block = self.makes_a_block
+                    || !environment.is_some_and(|known| returns_no_block(known, function_name));
+                self.handles_a_padded_struct = self.handles_a_padded_struct
+                    || may_handle_a_padded_struct(environment, function_name);
+                self.loses_padding = self.loses_padding
+                    || self.handles_a_padded_struct
+                    || may_return_unwritten_bytes(environment, function_name);
+            }
+            ProgramStatement::CallConstruct { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. } => *self = Self::ALL,
+            ProgramStatement::CopyAggregate { .. } => {
+                self.loses_padding = true;
+                self.handles_a_padded_struct = true;
+            }
+            ProgramStatement::HeapAllocate { .. } => self.makes_a_block = true,
+            ProgramStatement::Seq(_)
+            | ProgramStatement::If { .. }
+            | ProgramStatement::Switch { .. }
+            | ProgramStatement::Loop { .. }
+            | ProgramStatement::TryCatchInt32 { .. }
+            | ProgramStatement::UnwindCleanup { .. } => {
+                any_statement_child(statement, |child| {
+                    self.add(child, environment);
+                    self.all()
+                });
+            }
+            // Each writes scalars, a new object or an ended one, or nothing.
+            ProgramStatement::Skip
+            | ProgramStatement::Break
+            | ProgramStatement::Continue
+            | ProgramStatement::Goto { .. }
+            | ProgramStatement::Declare { .. }
+            | ProgramStatement::DeclareAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. }
+            | ProgramStatement::Assign { .. }
+            | ProgramStatement::BuiltinConstantP { .. }
+            | ProgramStatement::CreateClosure { .. }
+            | ProgramStatement::StepValue { .. }
+            | ProgramStatement::HeapFree { .. }
+            | ProgramStatement::AssertSeparate { .. }
+            | ProgramStatement::Assert { .. }
+            | ProgramStatement::Return(_)
+            | ProgramStatement::Throw(_)
+            | ProgramStatement::ThrowOpaque(_)
+            | ProgramStatement::Store { .. }
+            | ProgramStatement::TypedStore { .. }
+            | ProgramStatement::Update { .. }
+            | ProgramStatement::LoopTest { .. }
+            | ProgramStatement::EndAutomaticLifetimes { .. }
+            | ProgramStatement::DeclareStatic { .. } => {}
+        }
+    }
+}
+
+/// The struct a statement assigns whole, and its padding.
+fn padded_struct_copy(statement: &ProgramStatement) -> Option<(&ProgramExpression, ObjectPadding)> {
+    let ProgramStatement::CopyAggregate { target, layout, .. } = statement else {
+        return None;
+    };
+    let gaps = super::functions::padding_gaps(layout);
+    Some((
+        target,
+        ObjectPadding::of_gaps(layout.size().bytes()?, gaps)?,
+    ))
+}
+
+/// The values one pointer may have, and for each whether an index the head does
+/// not know is in range set it. Such a value is the pointer the index is added to.
+type PassPointers = Vec<(Pointer, bool)>;
+
+/// Bytes by the block they are in, each stretch from its offset there on.
+type BytesInBlocks = BTreeMap<(Address, i64), u32>;
+
+/// What one way through part of a pass did to padding.
+#[derive(Default)]
+struct PassPath {
+    loses: bool,
+    /// The bytes it wrote since it last lost any.
+    written: BytesInBlocks,
+}
+
+impl PassPath {
+    fn place(start: &Address) -> (Address, i64) {
+        match start.offset.as_const() {
+            Some(offset) => (start.with_offset(AddressOffset::constant(0)), offset),
+            None => (start.clone(), 0),
+        }
+    }
+
+    fn write(&mut self, start: &Address, bytes: u32) {
+        let held = self.written.entry(Self::place(start)).or_default();
+        *held = bytes.max(*held);
+    }
+
+    fn wrote(&self, (block, offset): &(Address, i64), bytes: u32) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let before = self.written.range(..=(block.clone(), *offset));
+        before.last().is_some_and(|((held, start), length)| {
+            held == block && offset + i64::from(bytes) <= start + i64::from(*length)
+        })
+    }
+}
+
+/// One of the ways on from a branch: what it did, and the pointers it set.
+#[derive(Default)]
+struct PassArm {
+    path: PassPath,
+    named: BTreeMap<BindingName, PassPointers>,
+}
+
+/// What a pass does to padding, by the names its pointers have at the head.
+/// This only chooses what the head forgets: a pass that loses padding the head
+/// keeps is refused where it ends.
+struct PassPadding<'a> {
+    names: ExecutionState,
+    environment: Option<&'a ExecutionEnvironment>,
+    /// The structs in locals and heap blocks that it assigns whole or copies
+    /// the bytes of a struct over.
+    assigned: Vec<(Address, Option<u32>, ObjectPadding)>,
+    path: PassPath,
+    /// The way from the start of the innermost loop to here has lost some.
+    lost_on_the_way: bool,
+    /// A jump took such a way to where what is written later does not count:
+    /// the head of the innermost loop, or the end of a loop or `switch`.
+    jumped: bool,
+    broke: bool,
+    /// Inside another loop or a `switch`, whose `break` does not end the pass.
+    nested: bool,
+    /// The branches it is inside, and for a case of a `switch` how many there
+    /// are around the case: a `break` there ends the case and nothing else.
+    depth: usize,
+    case_depth: Option<usize>,
+    ended_case: bool,
+    /// The pointers it set.
+    pointers: BTreeMap<BindingName, PassPointers>,
+    /// What each of them was before, for the other arms of a branch.
+    renamed: Vec<(BindingName, Option<PassPointers>)>,
+}
+
+impl<'a> PassPadding<'a> {
+    /// How many values a pointer set in several arms keeps apart. The structs
+    /// it may point to past them keep their padding at the head.
+    const POINTER_LIMIT: usize = 4;
+
+    fn of(
+        body: &ProgramStatement,
+        names: ExecutionState,
+        environment: Option<&'a ExecutionEnvironment>,
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<Self> {
+        let mut pass = Self {
+            names,
+            environment,
+            assigned: Vec::new(),
+            path: PassPath::default(),
+            lost_on_the_way: false,
+            jumped: false,
+            broke: false,
+            nested: false,
+            depth: 0,
+            case_depth: None,
+            ended_case: false,
+            pointers: BTreeMap::new(),
+            renamed: Vec::new(),
+        };
+        collect_pass_padding(body, &mut pass, assumptions, budget)?;
+        if pass.jumped {
+            pass.lose();
+        }
+        Ok(pass)
+    }
+
+    fn lose(&mut self) {
+        self.path.loses = true;
+        self.path.written.clear();
+        self.lost_on_the_way = true;
+    }
+
+    /// The bytes every way to the end of the pass wrote since it lost any.
+    fn written_last(&self) -> Vec<(Address, u32)> {
+        let written = self.path.written.iter();
+        written
+            .map(|((block, offset), bytes)| {
+                let start = match block.offset.as_const() {
+                    Some(_) => block.with_offset(AddressOffset::constant(*offset)),
+                    None => block.clone(),
+                };
+                (start, *bytes)
+            })
+            .collect()
+    }
+
+    fn name(&mut self, name: BindingName, mut values: PassPointers) {
+        let Some((pointer, _)) = values.first() else {
+            return;
+        };
+        let pointer = ProgramValue::Pointer(pointer.clone());
+        self.names = self.names.clone().with_local(name.clone(), pointer);
+        values.truncate(Self::POINTER_LIMIT);
+        let before = self.pointers.insert(name.clone(), values);
+        self.renamed.push((name, before));
+    }
+
+    /// Runs one arm of a branch by `run`, which says whether it goes on past
+    /// the branch, and takes back the names it set. `None` if it does not go on.
+    fn arm(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> ExecutionResult<bool>,
+    ) -> ExecutionResult<Option<PassArm>> {
+        let before = std::mem::take(&mut self.path);
+        let (names, lost) = (self.names.clone(), self.lost_on_the_way);
+        let (renamed, assigned) = (self.renamed.len(), self.assigned.len());
+        self.depth += 1;
+        let goes_on = run(self)?;
+        self.depth -= 1;
+        let path = std::mem::replace(&mut self.path, before);
+        self.names = names;
+        self.lost_on_the_way = lost;
+        let mut named = BTreeMap::new();
+        for (name, before) in self.renamed.split_off(renamed).into_iter().rev() {
+            let after = match before {
+                Some(before) => self.pointers.insert(name.clone(), before),
+                None => self.pointers.remove(&name),
+            };
+            // The last value is met first.
+            if let Some(after) = after {
+                named.entry(name).or_insert(after);
+            }
+        }
+        if !goes_on && !self.jumped && !self.broke {
+            // The loop's exit, not its next pass, has what it left.
+            self.assigned.truncate(assigned);
+        }
+        Ok(goes_on.then_some(PassArm { path, named }))
+    }
+
+    /// Goes on from the arms of a branch that do. False if there is none.
+    fn join(&mut self, arms: Vec<PassArm>) -> bool {
+        let loses = arms.iter().any(|arm| arm.path.loses);
+        let smallest = arms
+            .iter()
+            .filter(|arm| arm.path.loses || !loses)
+            .min_by_key(|arm| arm.path.written.len());
+        let Some(smallest) = smallest else {
+            return false;
+        };
+        // An arm that lost nothing left what an earlier way through lost, and
+        // else everything, as it was.
+        let lost_before = self.path.loses;
+        let written = smallest.path.written.iter().filter(|(place, bytes)| {
+            arms.iter().all(|arm| {
+                arm.path.wrote(place, **bytes)
+                    || !arm.path.loses && loses && (!lost_before || self.path.wrote(place, **bytes))
+            })
+        });
+        let written = written
+            .map(|(place, bytes)| (place.clone(), *bytes))
+            .collect::<Vec<_>>();
+        if loses {
+            self.lose();
+        }
+        for (place, bytes) in written {
+            let held = self.path.written.entry(place).or_default();
+            *held = bytes.max(*held);
+        }
+        let names = arms.iter().flat_map(|arm| arm.named.keys().cloned());
+        for name in names.collect::<BTreeSet<_>>() {
+            let before = self.pointers.get(&name).cloned().or_else(|| {
+                let pointer = self.names.locals().get(&name)?.pointer()?.clone();
+                Some(vec![(pointer, false)])
+            });
+            let mut values = PassPointers::new();
+            for arm in &arms {
+                let after = arm.named.get(&name).or(before.as_ref());
+                for value in after.into_iter().flatten() {
+                    if !values.contains(value) {
+                        values.push(value.clone());
+                    }
+                }
+            }
+            self.name(name, values);
+        }
+        true
+    }
+
+    /// Where `expression` may point, and whether by an index the head does not
+    /// know is in range. The pointer it is added to then stands for all the
+    /// structs of the array.
+    fn structs_at(
+        &self,
+        expression: &ProgramExpression,
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<PassPointers> {
+        let mut root = expression;
+        while let ProgramExpression::Cast { expression, .. }
+        | ProgramExpression::Add(expression, _) = root
+        {
+            root = expression;
+        }
+        let set = match root {
+            ProgramExpression::Variable(name) => self.pointers.get_key_value(name),
+            _ => None,
+        };
+        let Some((name, values)) = set else {
+            return structs_named(&self.names, expression, false, assumptions, budget);
+        };
+        let mut found = PassPointers::new();
+        for (pointer, indexed) in values {
+            let pointer = ProgramValue::Pointer(pointer.clone());
+            let names = self.names.clone().with_local(name.clone(), pointer);
+            found.extend(structs_named(
+                &names,
+                expression,
+                *indexed,
+                assumptions,
+                budget,
+            )?);
+        }
+        Ok(found)
+    }
+
+    /// Notes the bytes a call returns written, by the ranges its contract names.
+    fn note_written_by_call(
+        &mut self,
+        name: &str,
+        arguments: &[ProgramExpression],
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<()> {
+        let Some(interface) = contract_of(self.environment, name) else {
+            return Ok(());
+        };
+        let returned = interface.resource_ensures().iter().filter(|clause| {
+            clause.guard().is_none()
+                && clause.term().memory_segment().is_some_and(|segment| {
+                    !segment.is_uninitialized() && segment.padding().is_none()
+                })
+        });
+        let returned = returned.collect::<Vec<_>>();
+        if returned.is_empty() {
+            return Ok(());
+        }
+        let mut values = Vec::new();
+        for argument in arguments {
+            let set = match argument {
+                ProgramExpression::Variable(name) => self.pointers.get(name),
+                _ => None,
+            };
+            let known = set.is_none_or(|values| matches!(values.as_slice(), [(_, false)]));
+            let paths =
+                evaluate_program_expression_paths(&self.names, argument, assumptions, budget)?;
+            match paths.as_slice() {
+                [path] if known && let ExpressionOutcome::Value(value) = &path.outcome => {
+                    values.push(value.clone());
+                }
+                _ => return Ok(()),
+            }
+        }
+        let names = super::functions::contract_interface_argument_views(
+            &self.names,
+            interface,
+            &values,
+            false,
+        );
+        for clause in returned {
+            let fact = super::functions::evaluate_function_resource_spec(
+                &names,
+                clause,
+                assumptions,
+                budget,
+            )?;
+            if let Ok(fact) = fact
+                && let Some((start, bytes)) = fact
+                    .memory_own_range()
+                    .and_then(MemoryRange::constant_bytes)
+            {
+                self.path.write(&start, bytes);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// [`PassPadding::structs_at`] by what `names` says of the names.
+fn structs_named(
+    names: &ExecutionState,
+    mut expression: &ProgramExpression,
+    mut indexed: bool,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<PassPointers> {
+    loop {
+        let paths = evaluate_program_expression_paths(names, expression, assumptions, budget)?;
+        // The pass proves that no path with undefined behavior is taken.
+        let values = paths.into_iter().filter_map(|path| match path.outcome {
+            ExpressionOutcome::Value(value) => Some(value),
+            _ => None,
+        });
+        let pointers = values
+            .map(|value| match value {
+                ProgramValue::Pointer(pointer) => Some((pointer, indexed)),
+                _ => None,
+            })
+            .collect::<Option<PassPointers>>();
+        if let Some(pointers) = pointers.filter(|pointers| !pointers.is_empty()) {
+            return Ok(pointers);
+        }
+        expression = match expression {
+            ProgramExpression::Cast { expression, .. } => expression,
+            ProgramExpression::Add(pointer, _) => {
+                indexed = true;
+                pointer
+            }
+            _ => return Ok(PassPointers::new()),
+        };
+    }
+}
+
+/// Runs `statement` for its effect on `pass`. False where the pass does not go
+/// on to the next statement.
+fn collect_pass_padding(
+    statement: &ProgramStatement,
+    pass: &mut PassPadding<'_>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => {
+            if let Some((target, padding)) = padded_struct_copy(statement) {
+                pass.lose();
+                for (target, indexed) in pass.structs_at(target, assumptions, budget)? {
+                    let memory = pass.names.memory();
+                    let object = memory.assigned_struct_in_own_block(
+                        target.address(),
+                        indexed,
+                        padding.clone(),
+                    );
+                    pass.assigned.extend(object);
+                }
+            }
+        }
+        ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::CallConstruct { .. } => {
+            let environment = pass.environment;
+            if BodyEffects::of(statement, environment).loses_padding {
+                pass.lose();
+            }
+            if let ProgramStatement::Call {
+                function_name,
+                arguments,
+                callee: None,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                arguments,
+                callee: None,
+                ..
+            } = statement
+            {
+                pass.note_written_by_call(function_name, arguments, assumptions, budget)?;
+            }
+        }
+        ProgramStatement::Store { pointer, .. } | ProgramStatement::TypedStore { pointer, .. } => {
+            let stored = match statement {
+                ProgramStatement::TypedStore { value_type, .. } => Some(*value_type),
+                _ => crate::kernel::eval::program_expression_pointee_type(&pass.names, pointer),
+            };
+            if let Some(stored) = stored.filter(|stored| !stored.is_aggregate())
+                && let [(pointer, false)] =
+                    pass.structs_at(pointer, assumptions, budget)?.as_slice()
+            {
+                pass.path.write(pointer.address(), stored.byte_width());
+            }
+        }
+        ProgramStatement::Declare {
+            name,
+            program_type,
+            initializer: Some(value),
+            ..
+        } if program_type.pointee_type().is_some() => {
+            let pointers = pass.structs_at(value, assumptions, budget)?;
+            pass.name(name.binding().clone(), pointers);
+        }
+        ProgramStatement::Assign {
+            name, expression, ..
+        } => {
+            // Integers have no address to assign through.
+            let may_point = pass
+                .names
+                .locals()
+                .get(name)
+                .is_none_or(|value| value.pointer().is_some());
+            if may_point {
+                let pointers = pass.structs_at(expression, assumptions, budget)?;
+                pass.name(name.clone(), pointers);
+            }
+        }
+        ProgramStatement::Seq(items) => {
+            for item in items.iter() {
+                if !collect_pass_padding(item, pass, assumptions, budget)? {
+                    return Ok(false);
+                }
+            }
+        }
+        ProgramStatement::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let mut arms = Vec::new();
+            for branch in [then_branch, else_branch] {
+                arms.extend(
+                    pass.arm(|pass| collect_pass_padding(branch, pass, assumptions, budget))?,
+                );
+            }
+            return Ok(pass.join(arms));
+        }
+        ProgramStatement::Return(_) => return Ok(false),
+        ProgramStatement::Break => {
+            if pass.case_depth == Some(pass.depth) {
+                pass.ended_case = true;
+            } else if pass.nested {
+                pass.broke |= pass.lost_on_the_way;
+            }
+            return Ok(false);
+        }
+        ProgramStatement::Continue | ProgramStatement::Goto { .. } => {
+            pass.jumped |= pass.lost_on_the_way;
+            return Ok(false);
+        }
+        ProgramStatement::Switch { cases, .. } => {
+            let around = (pass.broke, pass.nested, pass.case_depth);
+            (pass.broke, pass.nested, pass.case_depth) = (false, true, Some(pass.depth + 1));
+            let mut ends = Vec::new();
+            if cases.iter().all(|case| case.value.is_some()) {
+                ends.push(PassArm::default());
+            }
+            let mut falls_through = None;
+            for case in cases {
+                let into = falls_through.take();
+                let mut ended = false;
+                let arm = pass.arm(|pass| {
+                    if let Some(into) = into {
+                        pass.join(vec![into, PassArm::default()]);
+                    }
+                    pass.ended_case = false;
+                    let goes_on = collect_pass_padding(&case.body, pass, assumptions, budget)?;
+                    ended = std::mem::take(&mut pass.ended_case);
+                    Ok(goes_on || ended)
+                })?;
+                if ended {
+                    ends.extend(arm);
+                } else {
+                    falls_through = arm;
+                }
+            }
+            ends.extend(falls_through);
+            let broke = std::mem::replace(&mut pass.broke, around.0);
+            (pass.nested, pass.case_depth) = (around.1, around.2);
+            let goes_on = pass.join(ends);
+            if broke {
+                pass.lose();
+            }
+            return Ok(goes_on || broke);
+        }
+        ProgramStatement::Loop { .. }
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. } => {
+            // Only some ways run what is inside, a loop's body any number of
+            // times.
+            let is_loop = matches!(statement, ProgramStatement::Loop { .. });
+            let around = (pass.jumped, pass.broke, pass.nested, pass.case_depth);
+            if is_loop {
+                (pass.jumped, pass.broke, pass.nested) = (false, false, true);
+            }
+            pass.case_depth = None;
+            let inside = pass.arm(|pass| {
+                pass.lost_on_the_way &= !is_loop;
+                crate::kernel::api::try_for_each_statement_child(
+                    statement,
+                    crate::kernel::api::StatementOrder::Structural,
+                    |child| collect_pass_padding(child, pass, assumptions, budget).map(|_| ()),
+                )?;
+                if if is_loop {
+                    pass.jumped || pass.broke
+                } else {
+                    pass.path.loses
+                } {
+                    pass.lose();
+                }
+                Ok(true)
+            })?;
+            if is_loop {
+                (pass.jumped, pass.broke, pass.nested) = (around.0, around.1, around.2);
+            }
+            pass.case_depth = around.3;
+            pass.join(inside.into_iter().chain([PassArm::default()]).collect());
+        }
+        _ => {}
+    }
+    Ok(true)
+}
+
+/// Whether `may` holds for the contract of `name`. An unknown one may.
+fn contract_may(
+    environment: Option<&ExecutionEnvironment>,
+    name: &str,
+    may: impl FnOnce(&FunctionContractInterface) -> bool,
+) -> bool {
+    contract_of(environment, name).is_none_or(may)
+}
+
+fn contract_of<'a>(
+    environment: Option<&'a ExecutionEnvironment>,
+    name: &str,
+) -> Option<&'a FunctionContractInterface> {
+    let environment = environment.filter(|known| known.declares_no_function_contract())?;
+    let verified = environment.get_verified_function_rule(name);
+    let function = verified.map(|rule| &rule.function).or_else(|| {
+        environment
+            .get_external_function_rule(name)
+            .map(|rule| &rule.function)
+    })?;
+    Some(function.contract_interface())
+}
+
+/// Whether `clause` names a resource whose body `may`. An abstract one may.
+fn resource_body_may(
+    interface: &FunctionContractInterface,
+    clause: &ResourceSpec,
+    may: impl FnOnce(&CompositeResourceDefinition) -> bool,
+) -> bool {
+    clause
+        .contained_definition_name()
+        .and_then(|family| interface.composite_resource_definition(family))
+        .is_none_or(|definition| definition.owns_an_abstract_resource() || may(definition))
+}
+
+/// Whether a clause of the contract of `name` names a struct with padding,
+/// itself or in the body of a resource. A clause that only views the struct
+/// gives no authority to write it; a viewed resource may still hand some out.
+fn may_handle_a_padded_struct(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
+    contract_may(environment, name, |interface| {
+        let taken = interface.resource_requires().iter();
+        taken.chain(interface.resource_ensures()).any(|clause| {
+            clause.term().memory_segment().map_or_else(
+                || {
+                    resource_body_may(
+                        interface,
+                        clause,
+                        CompositeResourceDefinition::may_leave_padding,
+                    )
+                },
+                |segment| segment.padding().is_some() && !clause.is_view(),
+            )
+        })
+    })
+}
+
+/// Whether `name` may hand back bytes unwritten that its caller wrote: it
+/// produces them so, or copies unwritten bytes over them as `memcpy` may. Any
+/// other borrow of `uninitialized` memory takes no initialization away.
+fn may_return_unwritten_bytes(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
+    contract_may(environment, name, |interface| {
+        interface.has_raw_outputs()
+            || interface.resource_ensures().iter().any(|clause| {
+                clause.term().memory_segment().map_or_else(
+                    || {
+                        resource_body_may(
+                            interface,
+                            clause,
+                            CompositeResourceDefinition::may_hold_unwritten,
+                        )
+                    },
+                    |segment| {
+                        segment.is_uninitialized() && clause.role() != ResourceTransferRole::Borrow
+                    },
+                )
+            })
+    })
+}
+
+/// `state`, a loop head, with the padding unwritten that the loop's own memory
+/// clauses `specs` name, evaluated at `names`. A loop without clauses holds
+/// what the function does, so there it is the padding of every object a clause
+/// of the function named.
+fn with_declared_padding_unwritten(
+    state: ExecutionState,
+    names: &ExecutionState,
+    specs: &[ResourceSpec],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    if specs.is_empty() {
+        let objects = state.memory().padded_clause_objects();
+        return Ok(with_padding_unwritten(state, &objects, assumptions));
+    }
+    let mut objects = Vec::new();
+    for spec in specs {
+        let Some(padding) = spec
+            .term()
+            .memory_segment()
+            .and_then(|segment| segment.padding())
+        else {
+            continue;
+        };
+        // A clause that cannot be evaluated is refused where it is declared.
+        if let Ok(fact) =
+            super::functions::evaluate_function_resource_spec(names, spec, assumptions, budget)?
+            && let Some(range) = fact.memory_range()
+        {
+            objects.extend(super::functions::opened_padding(
+                range,
+                padding,
+                assumptions,
+            ));
+        }
+    }
+    Ok(with_padding_unwritten(state, &objects, assumptions))
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract

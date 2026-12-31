@@ -65,8 +65,8 @@ fn sibling_halves_have_one_expiry_for_the_whole_tuple() {
     assert_eq!(loan.backing(Some(0)), loan.backing(Some(1)));
 }
 
-/// Simulate the two independent results of mixed(a, n, b) with
-/// midpoints n and n+1. Only the second expiry consumes n and the pair.
+/// Simulate mixed(a, n, b) returning (left, n, right), with midpoints
+/// n and n+1. Only the second expiry consumes n and the whole tuple.
 #[test]
 fn projected_expiries_and_contracts_select_the_same_backings() {
     let method = vector_method("Vec::split_at_mut::half", half());
@@ -81,21 +81,33 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
         )
         .unwrap(),
     ];
-    let plan = LoanResult::Fields([left, right]);
+    let mut left = left;
+    for (index, origin) in [(0, &mut left), (2, &mut right)] {
+        origin
+            .loan
+            .path
+            .steps
+            .push(LoanStep::Field { arity: 3, index });
+    }
+    let plan = LoanResult::Fields(vec![left, right]);
     let contract = plan.clone().map(|origin| origin.loan);
     let mut wrapper = method.clone();
     wrapper.parameters.push(method.parameters[0].clone());
+    wrapper.return_type = Type::Tuple {
+        components: vec![half(), Type::Usize, half()],
+    };
     let loan = bind(&plan, &wrapper);
     let saved = |i: usize| operand(loan.captures[i].unwrap());
     let mut calls = Vec::new();
-    for (path, binding) in contract.contract_bindings() {
-        let LoanPath::Field(index) = path else {
+    for (position, binding) in contract.contract_bindings().enumerate() {
+        let [LoanStep::Field { index, .. }] = binding.path.steps[..] else {
             panic!("a projected loan")
         };
-        assert_eq!(binding.receiver, [0, 2][index]);
+        assert_eq!(index, [0, 2][position]);
+        assert_eq!(binding.receiver, index);
         let (_, root) = loan.backing(Some(index)).unwrap();
         assert_eq!(operand(root), saved(binding.receiver));
-        let (receiver, before) = loan.snapshots[index];
+        let (receiver, before) = loan.snapshots[position];
         assert_eq!(receiver, binding.receiver);
         let (mid, pair) = if index == 0 {
             (
@@ -116,7 +128,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
         };
         let slot = ProgramExpression::EnumField {
             value: Box::new(pair),
-            variant: crate::program_types::tuples::type_name(2),
+            variant: crate::program_types::tuples::type_name(3),
             index,
         };
         calls.push(program_call(
@@ -125,6 +137,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
         ));
     }
     assert!(loan.backing(None).is_err());
+    assert!(loan.backing(Some(1)).is_err());
     assert_eq!(
         loan.finish(),
         calls.into_iter().reduce(program_seq).unwrap()

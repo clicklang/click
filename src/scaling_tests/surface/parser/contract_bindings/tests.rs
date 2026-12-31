@@ -86,3 +86,73 @@ fn explicit_resource_clauses_do_not_rescan_other_parameters() {
         );
     }
 }
+
+#[test]
+fn an_extern_contract_checks_each_owned_argument_and_field_once() {
+    use crate::languages::{
+        c::syntax::LongRank,
+        interface::{InterfaceType, RecordLayout},
+    };
+    use crate::surface::parser::{
+        rust_reference_authority::derive_reference_authority, rust_type_resources::Ownership,
+    };
+    use std::{collections::BTreeSet, fmt::Write};
+    let cell = "Box<u64>";
+    let mut boxed = "Box".to_string();
+    crate::languages::rust::names::push_type_argument(&mut boxed, "u64");
+    let slot = crate::languages::rust::names::path_name(&["m", "Slot"]);
+    for n in [16usize, 64, 256] {
+        let bytes = u32::try_from(8 * n).unwrap();
+        let fields = (0..n)
+            .map(|i| {
+                let offset = u32::try_from(8 * i).unwrap();
+                (
+                    format!("f{i}"),
+                    InterfaceType::UInt64(LongRank::Long),
+                    offset,
+                    8,
+                )
+            })
+            .collect();
+        let mut layout = RecordLayout::from_explicit_fields(fields, bytes, 8).unwrap();
+        for i in 0..n {
+            layout = layout.with_rust_field_type(&format!("f{i}"), boxed.clone());
+        }
+        let structs = BTreeMap::from([(slot.clone(), layout)]);
+        // The last clause names no owner, so the check reaches it.
+        for silent in [false, true] {
+            let mut text = "extern fn f(w: m::Slot".to_string();
+            for i in 0..n {
+                write!(text, ", b{i}: {cell}").unwrap();
+            }
+            text.push_str(") {");
+            for i in 0..n {
+                write!(text, "consumes {cell}(w.f{i});").unwrap();
+                if !silent || i + 1 < n {
+                    write!(text, "consumes {cell}(b{i});").unwrap();
+                }
+            }
+            text.push('}');
+            let (tokens, positions) = tokenizer::tokenize(&text, None).unwrap();
+            let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+            let instances = BTreeMap::new();
+            let ownership = Ownership::new(&source, &structs, &instances, BTreeSet::new());
+            let (result, work) = measure_deterministic_work(|| {
+                derive_reference_authority(
+                    &source,
+                    &BTreeSet::new(),
+                    &structs,
+                    &BTreeMap::new(),
+                    &ownership,
+                )
+                .map(|_| ())
+            });
+            assert_eq!(result.is_err(), silent, "n={n}");
+            assert!(
+                (source.len() / 4..=2 * source.len()).contains(&work),
+                "n={n}, silent={silent}, tokens={}, work={work}",
+                source.len()
+            );
+        }
+    }
+}

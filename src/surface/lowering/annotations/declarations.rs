@@ -463,6 +463,28 @@ impl Declarations<'_> {
             );
         }
         match expression {
+            ProgramExpression::EnumField {
+                value,
+                variant,
+                index,
+            } => {
+                // A projected pointer steps by the type of its declared
+                // referent, even before the caller has bound the result.
+                let ty = match value.as_ref() {
+                    ProgramExpression::Variable(name) => self.program_name_type(name, typing)?,
+                    ProgramExpression::Value(value) => value.program_type(),
+                    ProgramExpression::EnumConstruct { enum_type, .. } => {
+                        ProgramType::Parameter(*enum_type)
+                    }
+                    _ => return None,
+                };
+                let ProgramType::Parameter(ty) = ty else {
+                    return None;
+                };
+                ty.algebraic_type()
+                    .program_field_type(variant, *index)?
+                    .pointee_type()
+            }
             ProgramExpression::Value(literal_value)
                 if let Some(pointer) = literal_value.value().pointer() =>
             {

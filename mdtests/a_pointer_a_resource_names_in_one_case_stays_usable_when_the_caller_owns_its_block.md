@@ -1,0 +1,62 @@
+# A pointer a resource names in one case stays usable when the caller owns its block
+
+The caller owns `*z` beside the resource, so the resource is in the case that owns
+no block.
+
+```c filename=t.c
+struct node { int value; };
+struct owner { struct node *item; };
+void may(struct owner *o);
+int f(struct owner *a, struct node *z) {
+    int u = 0;
+    may(a);
+    u = z == 0;
+    return u;
+}
+```
+
+```click
+verifying "t.c";
+
+spec enum Maybe { None, Some(int32) }
+
+resource opt(o: struct owner*) {
+    field m: Maybe;
+    field item: struct node*;
+    match m {
+        Maybe::None => {
+            owns *o;
+            fact o->item == item;
+            fact o->item == 0;
+        },
+        Maybe::Some(v) => {
+            owns *o;
+            fact o->item == item;
+            owns *(o->item);
+            owns allocation(o->item, 4);
+        }
+    }
+}
+
+extern void may(struct owner* o) {
+    owns held: opt(o);
+}
+
+int32 f(struct owner* a, struct node* z) {
+    owns first: opt(a);
+    owns *z;
+    requires first.item == z;
+    requires z != 0;
+    ensures 0 == 0;
+} by {
+    step();
+    step();
+    step(may, { held: first });
+    step_until(function.exit);
+    close();
+}
+```
+
+```expect
+pass
+```
