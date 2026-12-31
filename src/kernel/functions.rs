@@ -20257,7 +20257,14 @@ pub fn select_opened_instance(
         hides_pointer: resource_hides_pointer(resource.resource(), definitions),
     });
     if opened.instance_mark().hides_pointer {
-        state.list_instance(identity);
+        // Before the function's first step, a held instance came from the caller,
+        // as those not opened yet do.
+        let origin = if held.is_some() && state.in_function_entry_setup() {
+            InstanceOrigin::New
+        } else {
+            InstanceOrigin::Unknown
+        };
+        state.list_instance(identity, origin);
     }
     if let (Some((definition, arguments)), Some(key)) = (hiding, key) {
         state.select_instance(key, identity);

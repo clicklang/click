@@ -1765,12 +1765,16 @@ impl PathLink {
         }
     }
 
-    /// Lists `instance` among those of this path. Unless its origin was
-    /// recorded, nothing is known about it.
-    pub(in crate::kernel) fn list_instance(&mut self, instance: super::HeldInstance) {
+    /// Lists `instance` among those of this path, with `origin` unless one was
+    /// recorded.
+    pub(in crate::kernel) fn list_instance(
+        &mut self,
+        instance: super::HeldInstance,
+        origin: InstanceOrigin,
+    ) {
         let listed = (self.3.as_ref()).is_some_and(|names| names.origins.contains_key(&instance));
         if !listed && instance.place().is_none() {
-            self.record_origin(instance, InstanceOrigin::Unknown);
+            self.record_origin(instance, origin);
         }
     }
 

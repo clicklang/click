@@ -16265,8 +16265,12 @@ impl ExecutionState {
     }
 
     /// See [`super::program_point::PathLink::list_instance`].
-    pub(in crate::kernel) fn list_instance(&mut self, instance: super::HeldInstance) {
-        self.state_at_mut().point.list_instance(instance);
+    pub(in crate::kernel) fn list_instance(
+        &mut self,
+        instance: super::HeldInstance,
+        origin: super::program_point::InstanceOrigin,
+    ) {
+        self.state_at_mut().point.list_instance(instance, origin);
     }
 
     /// See [`super::program_point::PathLink::record_origin`].
