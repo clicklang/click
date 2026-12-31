@@ -1167,7 +1167,7 @@ type OperationIdentity = (
 );
 
 /// The identities [`ProofSearch::prove_operation_identities`] proved.
-struct ProvedIdentities<'a> {
+pub(in crate::surface::proof) struct ProvedIdentities<'a> {
     proof: Proof<'a>,
     /// The identities and their bounds, each as the fact its `have` added. An
     /// identity of two observations in one format is added as their machine
