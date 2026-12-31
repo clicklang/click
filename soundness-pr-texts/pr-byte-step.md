@@ -24,7 +24,9 @@ Design check
 - On an earlier `master`: `scripts/check.sh` passes (11,680 unit tests, all mdtests); it ran past its ten-minute budget. Clippy and `rustfmt` pass on this head.
 - Generated programs, compared with a build of #8315. 1,469 wrong byte steps: none accepted. Of the correct ones, 21 are gained and none is lost.
 - Audits: fact-stability has 0 failing of 620,017. Raise-lower has 22 failing of 213,057; 18 are known from an earlier `master`, and the other 4 fail the same without this change.
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
 SECOND
+
 **Not run.** The nightly suite.
 
 **Known limits.** #8315 made Click refuse two correct shapes that it accepted before. Both still need a line; `docs/concepts/memory-model.md` now names them.
