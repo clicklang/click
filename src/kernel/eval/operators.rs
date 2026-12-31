@@ -4407,12 +4407,25 @@ fn pointer_offset_by_elements_paths(
     let mut guards = Vec::new();
     let mut owed = Vec::new();
 
+    // A pointer the program may move over its whole allocation (a byte cast,
+    // or `void *` arithmetic) is judged by its exact byte position, and a
+    // position nothing shows is refused. A specification's `p + i` only
+    // names an address.
+    let executed = !assumptions.claims_member_coverage()
+        && !assumptions.should_assume_entry_clause_spans()
+        && !crate::kernel::eval::SpecificationAccessScope::is_active();
+    let executed_bytes = executed
+        && displaces
+        && !state.memory().has_block(&checked.base)
+        && assumptions.pointer_domain(&value) == crate::kernel::assumptions::PointerDomain::Root;
+
     // Pointer offsets are exact i64 terms, but the source index is a signed
     // int32. Once a pointer has a known element index, the next addition must
     // stay in that signed domain when its next operand is also int32. A
     // wide operand needs a wide addition guard instead. This catches the cumulative case
     // `data + INT_MAX + 1`, even though each individual source operand is a
-    // valid int32.
+    // valid int32. A byte position judged exactly owes no such bound: the pointer
+    // may have come here in larger elements, whose byte count fits no int32.
     // An unsigned 64-bit operand decided to be at most `INT_MAX` cannot
     // overflow the sum with a signed 32-bit index, so it owes no guard:
     // the guard below reads the operand as signed, which order facts over
@@ -4423,6 +4436,7 @@ fn pointer_offset_by_elements_paths(
         && index != written_zero
         && offset.written_literal_bits() != Some((MachineIntegerType::Int32, 0))
         && !small_unsigned
+        && !executed_bytes
     {
         let index_view = MachineOperandView::Shared(&index);
         let condition = if wide {
@@ -4454,18 +4468,6 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    //
-    // A pointer the program may move over its whole allocation (a byte cast,
-    // or `void *` arithmetic) is judged by its exact byte position, and a
-    // position nothing shows is refused. A specification's `p + i` only
-    // names an address.
-    let executed = !assumptions.claims_member_coverage()
-        && !assumptions.should_assume_entry_clause_spans()
-        && !crate::kernel::eval::SpecificationAccessScope::is_active();
-    let executed_bytes = executed
-        && displaces
-        && !state.memory().has_block(&checked.base)
-        && assumptions.pointer_domain(&value) == crate::kernel::assumptions::PointerDomain::Root;
     // Any other pointer asks first for the range an access there would use: one
     // lookup, also when the range is written over an equal pointer. Under the
     // pointer's own name a call may have given back only a part of the object.
@@ -5218,6 +5220,11 @@ fn address_base_bounds(
         && let Some(guards) = strided_block_bounds(&pointer.offset, block_size)
     {
         return Some(guards);
+    }
+    // A call's result steps on from the place it was given, so its offset is a
+    // sum. The index is bounded itself; the sum would owe that it fits an int32.
+    if claim && block_size.word32_constant().is_some() {
+        return byte_block_bounds(pointer, block_size);
     }
 
     let offset = if byte_width == 1 {
