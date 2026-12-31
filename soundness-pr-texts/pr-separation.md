@@ -22,7 +22,8 @@ Design check
 
 - New test `rust_vec_iterator_is_separate_from_its_vec_over_its_own_size`: the iterator's whole size is accepted and `[0..8]` is refused. Without the fix it fails with the old error.
 - `scripts/check.sh` passes on an earlier `master` (11,704 + 5 tests); Clippy and `rustfmt` pass on this head.
-SECOND
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
+
 **Not run.** The raise-lower, fact-stability and expansion audits over all mdtests, and the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
