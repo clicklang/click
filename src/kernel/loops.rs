@@ -6344,6 +6344,7 @@ pub(super) fn prepare_loop_top_state(
         },
         &moved.assigned,
     )?;
+    top_state.note_loop_entered(entry_state);
     if statement_may_call_or_free(body) {
         top_state.joined_paths = Default::default();
     }

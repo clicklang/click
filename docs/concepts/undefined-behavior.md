@@ -309,6 +309,16 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A loop that may write the cell may also leave it alone, or not run. After such a loop,
+and at the start of each pass, a pointer read from the cell counts as freed if the one
+the cell held before the loop was freed there
+(`mdtests/a_cell_freed_before_a_loop_is_not_read_as_if_a_pass_replaced_it.md`). An
+invariant that says what the cell holds once a pass has run, such as
+`i < n or a[0] == p`, lets it be read where the loop is known to have run
+(`mdtests/a_cell_freed_before_a_loop_is_read_once_a_pass_replaced_it.md`). A cell whose
+block a pass frees is not covered, nor is one that a loop may have written and whose
+block is freed after the loop: known unsound gaps.
+
 A cell of a resource still held folded is tied to the block by the resource's own
 `fact`s as well: under `fact q->next == t`, `q->next` is refused once the block at
 `t` is freed, by this function or one it calls
@@ -437,6 +447,10 @@ them may have freed counts as freed
 `mdtests/a_pointer_stays_usable_after_a_loop_that_keeps_its_block_on_its_way_out.md`,
 `mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
+If the resource has a field that holds the pointer, the refusal gives the invariant to
+state when no pass replaces the block
+(`mdtests/a_use_after_a_loop_names_the_invariant_that_keeps_its_block.md`,
+`mdtests/a_loop_that_states_it_keeps_a_block_leaves_its_pointer_usable.md`).
 
 A pointer read from a cell is still followed to its block when the cell was
 inside a folded resource that later calls were not given. When `b->p` is freed,
