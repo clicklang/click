@@ -5274,3 +5274,4 @@ generated in resource bodies. Speed not measured.
 - 04:42 (real, 12-31): byte steps 28478ff365: Clippy ok, 688 files same; waits only for 23's 2,461 programs.
 - 04:59 (real, 12-31): #8325 merged. Narrow repair = 1dcd647a0c (7), read, + master 071d634400 = d23adcd205 in my p-nar; Clippy + sweep running, then opened (pr-narrow.md). #7710 delayed: raise-lower showed ~22 unnameable facts, 14 fixes and recounts.
 - 05:04 (real, 12-31): **byte steps 4a9b322ff7 held**: 23: 0 of 3,493 wrong, 111 gained, 3 lost, but two steps with the second back from a call's result in a known block lose 80 of 724 aimed (43 plain int*). 1 limits the rule to byte steps. 23 on lacker's merges: still no false statement (#8294 threads not tested yet).
+- 05:17 (real, 12-31): #8326 opened for the #8319 repair (d23adcd205; Clippy ok, sweep same).

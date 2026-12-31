@@ -40,7 +40,7 @@ Design check
   The four correct ones that are still refused convert `x + 1` to `uint32`, and were refused before #8319 too.
 
 **Checked.** On an earlier `master` the fast gate passes (11,688 tests, with #8319's tests and the search boundary tests), as does the nightly mdtest above. `click audit` on it and on the first new test finds nothing. Clippy and `rustfmt` pass on this head.
-SECOND
+ 688 `design/` and `examples/` files give the same result as an earlier `master`.
 **Not run.** The audits over all mdtests, and the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
