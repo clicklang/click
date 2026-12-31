@@ -8336,6 +8336,11 @@ fn resource_clause_to_resource_spec_with_metadata(
                             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)),
                             Some(Contract(lower)),
                         ) => lower(inner, result_type)?,
+                        (_, Some(Contract(lower))) if let Some(typed) =
+                            crate::surface::lowering::resource_argument_match(inner, *ty)? =>
+                        {
+                            lower(&typed, result_type)?
+                        }
                         (_, scope) if resource_argument_has_call(inner) => {
                             let Some(Contract(lower)) = scope else {
                                 return Err(ClickError::new(

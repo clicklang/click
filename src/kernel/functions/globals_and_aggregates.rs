@@ -1250,7 +1250,7 @@ pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32
 
 /// The padding bytes a struct assignment leaves written, whichever object's
 /// each one keeps. A local's own padding starts unwritten and assignment
-/// writes none of it.
+/// writes none of it, and nothing is known of the padding a call returns.
 fn padding_written_on_both_sides(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
@@ -1262,6 +1262,7 @@ fn padding_written_on_both_sides(
     /// Longer gaps are taken as unwritten.
     const GAP_LIMIT: u32 = 64;
     if destination.base.is_local_block()
+        || matches!(source.base, AddressBase::Temporary(_))
         || super::unwritten_overlap::base_spellings(destination, assumptions)
             .iter()
             .any(|name| name.base.is_local_block())

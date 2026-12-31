@@ -54,6 +54,38 @@ impl AlgebraicVariables {
         })
     }
 
+    // A program enum already has its instantiated fields, including
+    // pointers to other program datatypes. Keep that schema when looking
+    // through a tuple. A logical application on its own cannot recover
+    // the program type of the pointee.
+    fn program_match_type(&self, term: &SyntaxTerm) -> Option<crate::kernel::AlgebraicType> {
+        let ty = match term {
+            SyntaxTerm::ProgramExpression(
+                program @ (ProgramExpression::Variable(_) | ProgramExpression::TypedLoad { .. }),
+            ) => infer_program_expression_type(program, self)?,
+            SyntaxTerm::Binding(name) => *self.get(name)?,
+            SyntaxTerm::ProgramBinding(name) => self.program_type(name)?.interface_type()?,
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => return self.program_match_type(inner),
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+                if crate::surface::tuples::projected_index(arms).is_some() =>
+            {
+                let tuple = self.program_match_type(scrutinee)?;
+                InterfaceType::from(crate::surface::tuples::projected_program_type(
+                    &tuple, arms,
+                )?)
+            }
+            _ => return None,
+        };
+        let InterfaceType::Parameter(ty) = ty else {
+            return None;
+        };
+        ty.is_enum().then(|| ty.algebraic_type())
+    }
+
     // A definition can go unused. Check its integer observations now,
     // even when there is no explicit calculation or static query.
     fn definition(parameters: &[FunctionParameter]) -> Self {
@@ -2044,6 +2076,7 @@ impl AlgebraicValidator<'_> {
                     .map(|variant| (variant.name(), variant))
                     .collect();
                 crate::instrumentation::record_deterministic_work(variants.len());
+                let program = variables.program_match_type(scrutinee);
                 let mut has_integer_arm = false;
                 for arm in arms {
                     crate::instrumentation::record_deterministic_work(1);
@@ -2056,7 +2089,14 @@ impl AlgebraicValidator<'_> {
                     for (binding_index, (binding, field)) in
                         arm.bindings.iter().zip(variant.fields()).enumerate()
                     {
-                        let ty = instantiate_field_type(definition, &algebraic_type, field)?;
+                        let ty = match_field_type(
+                            definition,
+                            &algebraic_type,
+                            field,
+                            program.as_ref(),
+                            &arm.variant,
+                            binding_index,
+                        )?;
                         variables.bind(binding, ty.clone());
                         match ty {
                             ClickType::Resource => {
@@ -2262,6 +2302,7 @@ impl AlgebraicValidator<'_> {
                 definition.name()
             )));
         }
+        let program = variables.program_match_type(scrutinee);
         let mut seen = BTreeSet::new();
         let mut result_type: Option<ClickType> = None;
         for arm in arms {
@@ -2313,7 +2354,14 @@ impl AlgebraicValidator<'_> {
                         arm.variant
                     )));
                 }
-                match instantiate_field_type(definition, &algebraic_type, field)? {
+                match match_field_type(
+                    definition,
+                    &algebraic_type,
+                    field,
+                    program.as_ref(),
+                    &arm.variant,
+                    binding_index,
+                )? {
                     ClickType::Resource => {
                         return Err(ClickError::new("Resource is not an algebraic field type"));
                     }
@@ -3149,22 +3197,16 @@ impl AlgebraicValidator<'_> {
             | SyntaxTerm::MemoryLoad { value_type, .. } => Ok(
                 AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::from(*value_type)),
             ),
-            // So does `*r` for a reference `r` to one.
-            SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer))
-                if matches!(pointer.as_ref(), ProgramExpression::Variable(name)
-                if matches!(name.named().and_then(|name| variables.get(name)), Some(InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))))) =>
+            // So does a load through a reference to one, whether
+            // named by a binding or projected from a product.
+            SyntaxTerm::ProgramExpression(program @ ProgramExpression::Load(pointer))
+                if matches!(
+                    pointer.as_ref(),
+                    ProgramExpression::Variable(_) | ProgramExpression::EnumField { .. }
+                ) =>
             {
-                let ProgramExpression::Variable(name) = pointer.as_ref() else {
-                    unreachable!()
-                };
-                let Some(InterfaceType::Pointer(interned!(InterfaceType::Parameter(enum_type)))) =
-                    name.named().and_then(|name| variables.get(name))
-                else {
-                    unreachable!()
-                };
-                Ok(AlgebraicTypeApplication::of_enum_interface_type(
-                    InterfaceType::Parameter(*enum_type),
-                ))
+                Ok(infer_program_expression_type(program, variables)
+                    .and_then(AlgebraicTypeApplication::of_enum_interface_type))
             }
             SyntaxTerm::QualifiedC { .. }
             | SyntaxTerm::CUnary { .. }
@@ -4169,6 +4211,24 @@ impl GenericValidator<'_> {
             | SyntaxProposition::Loadable { .. } => Ok(()),
         }
     }
+}
+
+fn match_field_type(
+    definition: &AlgebraicTypeDefinition,
+    application: &AlgebraicTypeApplication,
+    field: &AlgebraicFieldType,
+    program: Option<&crate::kernel::AlgebraicType>,
+    variant: &str,
+    index: usize,
+) -> Result<ClickType, ClickError> {
+    if let AlgebraicFieldType::C { interface_type, .. } = field
+        && interface_type.is_thin_pointer()
+        && let Some(ty) = program.and_then(|schema| schema.program_field_type(variant, index))
+        && ty.is_thin_pointer()
+    {
+        return Ok(ClickType::Program(InterfaceType::from(ty)));
+    }
+    instantiate_field_type(definition, application, field)
 }
 
 pub(in crate::surface) fn instantiate_field_type(

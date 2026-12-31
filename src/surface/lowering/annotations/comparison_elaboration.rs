@@ -4734,13 +4734,15 @@ impl Elaborator<'_> {
                 }
                 None => unelaborated("C name"),
             },
-            // A generated binder bound to a native value, by the clause or
-            // an enclosing scope, is read at that value's type.
+            // A generated binder can carry a native field or forward an
+            // entire nested enum from a match. The latter is bound in the
+            // algebraic scope and has the enum's program representation.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 name @ crate::kernel::BindingName::Generated(_),
             )) if typing
                 .program_binding_click_type(&name)
-                .is_some_and(|click_type| click_type.interface_type().is_some()) =>
+                .is_some_and(|click_type| click_type.interface_type().is_some())
+                || matches!(typing.binding_click_type(&name), Some(ClickType::Algebraic(ty)) if !ty.rigid) =>
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
@@ -6414,6 +6416,15 @@ impl Elaborator<'_> {
                         let Some(ty) = parameter else {
                             return self.program_operand(argument, typing);
                         };
+                        // A containment fact can name the entire match
+                        // that supplied a resource, even after its tag
+                        // became known. Give its arms the same carrier
+                        // as at the function boundary.
+                        if let Some(typed) =
+                            crate::surface::lowering::resource_argument_match(argument, ty).ok()?
+                        {
+                            return Some(self.native_surface_term(typed, typing));
+                        }
                         if crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
                             || crate::surface::validation::literal_at(argument, ty).is_some()
                         {

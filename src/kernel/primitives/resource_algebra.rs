@@ -4808,6 +4808,32 @@ impl ResourceContext {
         Some((self.occurrence(entry), self.fact(entry)))
     }
 
+    /// A projection can return a reconstructed value equal to the argument
+    /// of its held composite. Only its original occurrence carries the hold.
+    /// Without an exact key, require a singleton (family, name, arity)
+    /// bucket and check the entire head including quantity and argument state.
+    /// Never choose between occurrences by testing which has a useful hold.
+    pub(in crate::kernel) fn unique_equal_composite_occurrence(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceOccurrenceId> {
+        let ResourceFact::Own(wanted @ Resource::Composite { .. }, quantity) = required else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let candidates = self.direct_match_candidate_positions(required)?;
+        if candidates.len() != 1 {
+            return None;
+        }
+        let entry = *candidates.iter().next()?;
+        let ResourceFact::Own(available, held) = self.fact(entry) else {
+            return None;
+        };
+        (quantity == held && exact_resources_proven_equal(available, wanted, assumptions))
+            .then(|| self.occurrence(entry))
+    }
+
     /// Whether exactly one owned occurrence of a fact is held, for a caller
     /// that needs neither its identity nor the retained fact.
     pub(in crate::kernel) fn holds_unique_owned_fact(&self, required: &ResourceFact) -> bool {
@@ -6673,6 +6699,65 @@ impl ResourceContext {
             }
         }
         found_owner
+    }
+
+    /// Ends the claims that the bytes in `gaps`, spans of offsets into the block
+    /// of `start`, are written, on every clause over that block. False where
+    /// the clauses are too many to visit or their owner goes by another name,
+    /// and may still claim them.
+    #[must_use]
+    pub(in crate::kernel) fn end_claims_in_block(
+        &mut self,
+        start: &Address,
+        gaps: &[(i64, i64)],
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let block = start.with_offset(AddressOffset::constant(0));
+        let index = &self.storage.index;
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(owners) = index.owned_memory_by_root.get(&memory_base_root(&block)) else {
+            let asked = MemoryRange::of_access(start, crate::kernel::AccessExtent::Bytes(1));
+            return self
+                .supplier_and_claim(&ResourceFact::view_memory(asked), assumptions)
+                .is_none_or(|(supplier, _)| {
+                    supplier
+                        .memory_range()
+                        .is_none_or(|held| matches!(held.written, WrittenPart::Unknown))
+                });
+        };
+        if owners.len() > Self::BASE_ENTRY_LIMIT {
+            return false;
+        }
+        // A view of an owner's bytes repeats its claim.
+        let mut entries = BTreeSet::new();
+        for owner in owners.iter() {
+            let beside = self
+                .fact(*owner)
+                .memory_range()
+                .and_then(|range| index.memory_by_base.get(range.base()));
+            let Some(beside) = beside.filter(|held| held.len() <= Self::BASE_ENTRY_LIMIT) else {
+                return false;
+            };
+            entries.extend(beside.iter().copied());
+        }
+        for entry in entries {
+            crate::instrumentation::record_deterministic_work(1);
+            let mut fact = self.fact(entry).clone();
+            let (ResourceFact::Own(Resource::Memory(range), _)
+            | ResourceFact::View(Resource::Memory(range))) = &mut fact
+            else {
+                continue;
+            };
+            if matches!(range.written, WrittenPart::Unknown) {
+                continue;
+            }
+            range.written = range.claim_without_bytes(gaps, assumptions);
+            let storage = std::sync::Arc::make_mut(&mut self.storage);
+            storage.facts.insert(entry, fact);
+            // A materialized listing would hold the entry with its claim.
+            storage.materialized = std::sync::OnceLock::new();
+        }
+        true
     }
 
     /// This context of clauses both `left` and `right` hold, taken from

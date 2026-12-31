@@ -117,6 +117,7 @@ fn propagate_population_reach_with(
     }
     propagate_allocation_ownership_with(definitions, dependents);
     propagate_unwritten_bytes_with(definitions, dependents);
+    propagate_padding_with(definitions, dependents);
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -159,6 +160,29 @@ fn propagate_unwritten_bytes_with(
         .any(|definition| definition.may_hold_unwritten);
     for definition in definitions {
         definition.beside_unwritten = beside_unwritten;
+    }
+}
+
+/// Marks each definition whose body, in any arm, has a plain clause over
+/// structs with padding, or contains or names a definition so marked.
+fn propagate_padding_with(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    let mut leaving = VecDeque::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        definition.may_leave_padding = super::functions::has_padded_clause(definition);
+        if definition.may_leave_padding {
+            leaving.push_back(index);
+        }
+    }
+    while let Some(child) = leaving.pop_front() {
+        for &parent in &dependents[child] {
+            if !definitions[parent].may_leave_padding {
+                definitions[parent].may_leave_padding = true;
+                leaving.push_back(parent);
+            }
+        }
     }
 }
 

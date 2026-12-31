@@ -1197,6 +1197,79 @@ pub(super) fn open_composite_memory_initialization(
     ))
 }
 
+/// Adds to `padding` the padded objects the body of the folded `resource`
+/// names. The resources a composite nests are read through it, so their bodies
+/// count too; `open` holds the definitions being visited, and none is visited
+/// inside itself, since the tail of a recursive one is read only once it is
+/// unfolded. The clauses of a guarded body count whatever its guard says: that
+/// can only forget padding.
+pub(super) fn folded_body_padding(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+    open: &mut Vec<usize>,
+    padding: &mut Vec<(Address, Option<u32>, ObjectPadding)>,
+) {
+    let name = match resource {
+        Resource::Composite { name, .. } => name.as_str(),
+        Resource::Instance(instance) => instance.name(),
+        _ => return,
+    };
+    let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name)) else {
+        return;
+    };
+    crate::instrumentation::record_deterministic_work(1);
+    if !definitions[index].may_leave_padding() || open.contains(&index) {
+        return;
+    }
+    let mut add = |segment: &MemorySegment, range: &MemoryRange| {
+        if let Some(objects) = segment.padding() {
+            padding.extend(call_initialization::opened_padding(
+                range,
+                objects,
+                assumptions,
+            ));
+        }
+    };
+    if let Resource::Instance(instance) = resource {
+        let children = instance_body_memory_children(instance, definitions, state, assumptions);
+        for (segment, range) in instance_child_segments(&definitions[index], &children) {
+            add(segment, range);
+        }
+        return;
+    }
+    let Ok((definition, names)) =
+        bind_composite_resource_body(resource, definitions, state, assumptions)
+    else {
+        return;
+    };
+    let Ok(clauses) = selected_body_clauses(definition, &names, assumptions) else {
+        return;
+    };
+    let Ok(children) =
+        lower_composite_resource_contained(resource, definitions, state, assumptions)
+    else {
+        return;
+    };
+    for (segment, range) in call_initialization::child_segments(clauses, memory_children(&children))
+    {
+        add(segment, range);
+    }
+    open.push(index);
+    for child in children.iter().filter(|child| child.is_own()) {
+        folded_body_padding(
+            child.resource(),
+            definitions,
+            state,
+            assumptions,
+            open,
+            padding,
+        );
+    }
+    open.pop();
+}
+
 /// [`open_composite_body_initialization`] for the children
 /// [`instance_body_memory_children`] returned.
 pub fn open_instance_body_initialization(
@@ -1212,7 +1285,21 @@ pub fn open_instance_body_initialization(
         return state;
     };
     let definition = &definitions[index];
-    let segments = children.iter().filter_map(|(variant, index, child)| {
+    call_initialization::open_body_initialization(
+        state,
+        instance_child_segments(definition, children),
+        definition.beside_unwritten,
+        assumptions,
+    )
+}
+
+/// The clause and range of each of `children`, as
+/// [`instance_body_memory_children`] returned them.
+fn instance_child_segments<'a>(
+    definition: &'a CompositeResourceDefinition,
+    children: &'a [(Option<String>, usize, ResourceFact)],
+) -> impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)> {
+    children.iter().filter_map(|(variant, index, child)| {
         let clauses = match (variant, &definition.matched) {
             (Some(variant), Some(body)) => {
                 &body
@@ -1227,13 +1314,7 @@ pub fn open_instance_body_initialization(
             clauses.get(*index)?.term().memory_segment()?,
             child.memory_range()?,
         ))
-    });
-    call_initialization::open_body_initialization(
-        state,
-        segments,
-        definition.beside_unwritten,
-        assumptions,
-    )
+    })
 }
 
 /// What opening `composite` exposes, or folding it packs, at `state`, where

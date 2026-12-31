@@ -435,7 +435,18 @@ states its authority itself, and nothing is derived for it: `views
 parent.right` on a `&mut Pair` promises the caller the field is not written.
 `owns` through a shared reference is refused. A trait method, an explicit
 `extern` or `contract` declaration and a reference to a struct containing a
-box, pointer or array keep their written clauses. Click specializes a generic
+box, pointer or array keep their written clauses. Click trusts an
+`extern fn`, so it must have a `consumes` clause for each owning value it
+takes: a `Box`, `Vec`, owning enum or struct, or a type parameter without a
+`Copy` bound. Without one the caller would keep what it moved. `views` or
+`owns` of the value, or a clause under an `if`, does not count. Write
+`consumes Box<u64>(b);`, or for a struct with a destructor contract a clause
+at each owning field
+([`extern-owned-arguments`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/extern-owned-arguments/handover.click)).
+A generic `extern fn` cannot take such a struct by value, since
+`consumes T(x);` states nothing about its fields; a verified generic function
+can.
+Click specializes a generic
 function's transfers at the type arguments of each call.
 Lifetimes may be written or
 left out, `fn pick<'a>(value: &'a u32) -> u32`; the contract does not use
@@ -3185,12 +3196,14 @@ mutable wrappers.
 See the [split contracts](library/index.md#split-vector-loans) and
 [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
 
-### Returning halves from two vectors
+### Returning slices from independent vectors
 
-A pair of generic slices may borrow from two distinct vector parameters.
-Both fields must have the same element type and mutability. Each field
-keeps its own vector and midpoint, even when the calls run in the
-opposite order.
+A tuple can return generic slices from distinct vector parameters.
+Each slice keeps its own element type, vector and midpoint, even when
+the order of the calls differs from the order of the fields. Integer
+and `bool` fields can appear between slices. For example, in
+`(&mut [T], usize, &mut [U], &mut [T])`, only fields 0, 2 and 3
+carry loans.
 
 ```rust
 pub fn select_mut<'a, T>(
@@ -3239,6 +3252,70 @@ The inner `Option<Box<T>>` reports whether that slot holds a box.
 The [contracts](library/index.md#optional-vector-elements) apply to
 direct vector access through the compiler's temporary slice conversion.
 Returning an item from a local iterator's `next()` is unsupported.
+
+### Returning an element in another enum
+
+A wrapper can reconstruct an optional loan or return the same reference
+inside a different enum. Both shared and mutable references work.
+
+```rust
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Result<&mut T, usize> {
+    match v.get_mut(i) {
+        Some(p) => Ok(p),
+        None => Err(i),
+    }
+}
+```
+
+On success, the caller can edit the element through `p`. The original
+index determines which slot gets the final value. On failure, `Err(i)`
+carries the index and the vector stays unchanged. The wrapper proves
+any guarantees about the index, bounds and element value in its own
+contract.
+
+The [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/structural-loans/slots.rs)
+also return `MaybeRef<R>` with variants `Missing` and `Found(usize, R)`.
+In the [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/structural-loans/slots.click),
+`occupied` reads a shared slot and `take` empties a mutable slot of
+`Vec<Option<Box<T>>>`. The index is ordinary data. Only the second
+field of `Found` contains the reference.
+
+The result needs one unambiguous path through its variants and fields
+to the borrowed reference. Every returning arm must preserve the
+presence or absence of that reference. Click refuses a dropped or
+substituted loan and a result with several possible reference fields.
+An enum can also wrap an entire optional result. For example,
+`Ok(v.get(i))` returns a `Result<Option<&T>, usize>` without opening
+the inner option.
+
+### Returning borrowed elements in a tuple
+
+A tuple result can contain scalar data and independently borrowed
+fields. Each borrowed field needs its own vector parameter and a known
+origin. The element types can differ. For example, in
+`(Option<&T>, usize, Option<&U>)`, field 1 is data and fields 0 and 2
+each have their own presence test and expiry. The tuple needs no
+special resource.
+
+A tuple can also hold a reference directly.
+
+```rust
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> (usize, &mut T) {
+    (i, &mut v[i])
+}
+```
+
+Use `requires i < v.len();` for the indexing operation. The guarantees
+`ensures result.0 == i;` and `ensures *result.1 == old(v[i]);`
+describe the position and the initial value at the reference. After
+the caller writes through the second field, expiry updates slot `i`.
+
+A field may hold an enum with a named reference field, such as
+`Entry::Present { label: i, at: p }`. In a result of type
+`(usize, Entry<'_, T>)`, use `result.0` for the scalar and
+`match result.1 { ... }` for the enum. Match its fields in declaration
+order. In the caller, a proof can match the local the Rust code
+destructured or use a tuple pattern on the whole result.
 
 ### Choosing a borrowed element
 
@@ -3417,10 +3494,9 @@ helper, as in `take_stride`.
 A Rust tuple of 1 to 12 components is a value of Click's tuple datatype at
 its components' types ([grammar](language/grammar.md#tuples)): the program's
 `(x, y)` is the contract's `(x, y)`, and its `t.0` is the contract's `t.0`.
-A body builds a tuple, copies it whole, destructures it with `let (a, b) =
-t` and reads its fields; a component is an integer, a `bool`, a shared
-or mutable slice or a shared reference to an integer, `(k, &xs[k])`, whose
-`*t.1` reads the element. A function takes and returns a tuple of
+A body builds a tuple, copies it whole, destructures it with
+`let (a, b) = t` and reads its fields. For example, in `(k, &xs[k])`
+the expression `*t.1` reads the element. A function takes and returns a tuple of
 integers, `bool`s and slices including `&str`, and its contract spells it in Rust
 syntax: `fn swap(p: (u32, u32)) -> (u32, u32)` with `ensures result ==
 (p.1, p.0)`, or `-> (&[u8], &[u8])` with `ensures result == (bytes[..mid],
@@ -3429,16 +3505,17 @@ bytes[mid..])` ([shared slice splitting](#shared-slice-splitting)), and
 ([mutable slice splitting](#mutable-slice-splitting)). A field of a parameter whose
 value is not known is its projection, so a body's `p.0` and the contract's
 `p.0` are one value, which diagnostics print as `p.0`. The `()` type is
-the unit. `design/charon-trial/tuples/` checks construction, copies,
-destructuring, parameters, results and `bool` components.
+the unit. Results can also contain [slices from independent vectors](#returning-slices-from-independent-vectors)
+and [borrowed elements](#returning-borrowed-elements-in-a-tuple)
+alongside scalar fields. `design/charon-trial/tuples/` checks construction,
+copies, destructuring, parameters, results and `bool` components.
 
 The pair an enumerated slice iterator yields is the tuple `(usize, &T)`:
 `for entry in xs.iter().enumerate()` binds it, and `entry.0` and `*entry.1`
-read the index and the element. A tuple component that is an enum, a tuple
-or a mutable reference, a borrow of a scalar parameter in a tuple, and a
-tuple of sized references at a function boundary, are refused. The pair
-of borrows `assert_eq!` builds is still read by its panic form, not as a
-tuple value.
+read the index and the element. Click refuses tuple parameters containing
+sized references, a returned borrow of a scalar parameter inside a tuple,
+nested tuple components and enum components without a loan. The pair of
+borrows `assert_eq!` builds belongs to its panic check.
 
 ## Enums and `match`
 
@@ -3446,7 +3523,8 @@ The import declares a corresponding `spec enum` for the sidecar.
 For example, `Shape` below is
 `spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields
 can hold a supported integer, `bool`, a type parameter, a box, a vector,
-another imported enum or a supported record by value.
+another imported enum, a supported record by value or a
+[borrowed element](#returning-an-element-in-another-enum).
 The sidecar reads a struct variant's fields in declaration order.
 For example, `Shape::Rect { width, height }` is
 `Shape::Rect(width, height)`. Contracts use the enum's constructors, equality
