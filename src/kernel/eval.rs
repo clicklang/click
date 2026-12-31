@@ -26,8 +26,8 @@ pub(in crate::kernel) use statements::{
     uint64_allocation_size_bytes_are_exact, without_read_step_results,
 };
 pub use undefined_site::{
-    UndefinedBehaviorSite, locate_freed_pointer, locate_undefined_behavior,
-    locate_undefined_behavior_in_condition, owned_field_holding,
+    UndefinedBehaviorSite, is_known_freed_at, locate_freed_pointer, locate_undefined_behavior,
+    locate_undefined_behavior_in_condition,
 };
 
 thread_local! {

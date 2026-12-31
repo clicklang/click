@@ -3210,7 +3210,8 @@ fn execute_step_from_frontier_position_selecting_path(
                         &known,
                         &kind,
                         &execution.presentation.recorded_states,
-                        function_block,
+                        function,
+                        parameter_binding,
                     );
                 let required = kind.required_goal().cloned();
                 let refusal_kind =
@@ -4254,7 +4255,8 @@ fn apply_certified_statement_successor(
                 &known,
                 &kind,
                 &execution.presentation.recorded_states,
-                function_block,
+                function,
+                parameter_binding,
             );
             let required = kind.required_goal().cloned();
             let refusal_kind = crate::surface::diagnostics::undefined_behavior_refusal_kind(&kind);

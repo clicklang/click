@@ -37,9 +37,11 @@ resource held(b: struct box*) {
 }
 
 resource other(e: struct bex*) {
+    field r: int32*;
     owns *e;
     owns e->p[0..1];
     owns allocation(e->p, 4);
+    fact e->p == r;
 }
 
 extern void look(struct box* b) {
@@ -48,12 +50,12 @@ extern void look(struct box* b) {
 }
 
 extern void refill(struct bex* e) {
-    owns other(e);
+    owns o: other(e);
 }
 
 int32 f(struct box* b, struct bex* e, int32 n, int32 s) {
     owns hb: held(b);
-    owns other(e);
+    owns oe: other(e);
     requires n >= 0;
     ensures 0 == 0;
 } by {
@@ -63,7 +65,7 @@ int32 f(struct box* b, struct bex* e, int32 n, int32 s) {
     step_until(loop(0).entry);
     loop {
         owns hb: held(b);
-        owns other(e);
+        owns oe: other(e);
         invariant 0 <= i and i <= n;
         decreases n - i;
     }

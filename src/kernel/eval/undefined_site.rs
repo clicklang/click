@@ -61,13 +61,13 @@ pub fn locate_undefined_behavior_in_condition(
 }
 
 /// The first pointer operand of `site`, or `site` itself, whose value at `state`
-/// is into a freed allocation, with that value and the allocation's base. Like
-/// the rest of this file, it runs only to word a refusal.
+/// is into a freed allocation, with that value. Like the rest of this file, it
+/// runs only to word a refusal.
 pub fn locate_freed_pointer<'a>(
     state: &ExecutionState,
     site: &'a ProgramExpression,
     assumptions: &PureFactContext,
-) -> Option<(&'a ProgramExpression, Address, Address)> {
+) -> Option<(&'a ProgramExpression, Address)> {
     let mut candidates = Vec::new();
     unconditional_operands(site, &mut candidates);
     candidates.push(site);
@@ -79,41 +79,18 @@ pub fn locate_freed_pointer<'a>(
                 return None;
             };
             let address = value.pointer()?.address().clone();
-            let block = freed_allocation_at(state, &address, assumptions)?;
-            Some((operand, address, block))
+            is_known_freed_at(state, &address, assumptions).then_some((operand, address))
         })
     })
 }
 
-/// The owned resource at `state` that has a field known to hold `address`, and
-/// that field's name.
-pub fn owned_field_holding<'a>(
-    state: &'a ExecutionState,
+/// Whether `address` is into an allocation that counts as freed at `state`.
+pub fn is_known_freed_at(
+    state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-) -> Option<(&'a crate::kernel::ResourceInstance, &'a str)> {
-    let owned = state
-        .resources()
-        .facts()
-        .iter()
-        .filter(|fact| fact.is_own());
-    let instances = owned.filter_map(|fact| match fact.resource() {
-        Resource::Instance(instance) => Some(instance),
-        _ => None,
-    });
-    instances.into_iter().find_map(|instance| {
-        let fields = instance.schema().fields().iter().enumerate();
-        fields.into_iter().find_map(|(index, (name, _))| {
-            let Some(crate::kernel::ResourceFieldValue::Program(value)) =
-                instance.fields().get(index)
-            else {
-                return None;
-            };
-            let held = value.pointer()?.address();
-            let same = assumptions.addresses_known_equal(held, address);
-            same.then_some((instance, name.as_str()))
-        })
-    })
+) -> bool {
+    freed_allocation_at(state, address, assumptions).is_some()
 }
 
 /// The expressions `statement` evaluates itself, each with whether its value

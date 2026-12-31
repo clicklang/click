@@ -11062,6 +11062,47 @@ fn evaluated_plain_body(
     Some(expanded)
 }
 
+/// The owned resource at `state` with a field that holds `address`, by what the
+/// resource bodies state there, with its instance and the field's name. It runs
+/// only to word a refusal.
+pub fn owned_field_holding<'a>(
+    state: &'a ExecutionState,
+    address: &Address,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Option<(&'a ResourceFact, crate::kernel::InstanceId, &'a str)> {
+    let mut stated = Vec::new();
+    let every = |_: &CompositeResourceDefinition| true;
+    let (resources, read) = (state.resources(), || state.clone());
+    with_instances_opened(
+        resources,
+        definitions,
+        every,
+        read,
+        assumptions,
+        Some(&mut stated),
+    );
+    let stated = stated
+        .into_iter()
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
+    let owned = resources.facts().iter().filter(|fact| fact.is_own());
+    owned.into_iter().find_map(|fact| {
+        let Resource::Instance(instance) = fact.resource() else {
+            return None;
+        };
+        let fields = instance.schema().fields().iter().enumerate();
+        fields.into_iter().find_map(|(index, (name, _))| {
+            let Some(crate::kernel::ResourceFieldValue::Program(value)) =
+                instance.fields().get(index)
+            else {
+                return None;
+            };
+            let same = stated.addresses_known_equal(value.pointer()?.address(), address);
+            same.then_some((fact, instance.identity(), name.as_str()))
+        })
+    })
+}
+
 /// `resources` with each owned instance of a definition that `opens` accepts
 /// replaced by what its body owns, read at `state`. An instance whose body is
 /// not decided stays folded. What the opened bodies state is added to `facts`
