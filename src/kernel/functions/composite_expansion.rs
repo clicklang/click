@@ -358,16 +358,15 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             | Resource::Publication(_)
             | Resource::Iterated(_) => continue,
         };
-        if fact.is_own() {
+        // Definition facts describe a unit. A possibly empty population has
+        // no body to project, even if its descriptor names one.
+        if fact.has_proven_positive_quantity(assumptions) {
             populations.insert((name.clone(), arguments.clone()));
         }
     }
     let mut propositions = Vec::<Proposition>::new();
     for (name, arguments) in populations {
-        let Some(definition) = definitions
-            .iter()
-            .find(|definition| definition.name() == name)
-        else {
+        let Some(definition) = resource_definition(definitions, &name) else {
             continue;
         };
         let internal =
@@ -407,9 +406,9 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             .clone()
             .allow_symbolic_contract_loads()
             .prefer_symbolic_external_loads()
-            // Opening a held composite assumes the body its fold established.
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains();
+            // A count can read through the witness just bound above. Its
+            // well-formedness belongs to this opening, not the outer entry.
+            .project_held_resource_body();
         if evaluate_composite_resource_body_condition(
             definition,
             &population_state,
@@ -647,8 +646,7 @@ fn composite_resource_relation_propositions(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     let mut child_facts = Vec::new();
     let mut children = Vec::new();
     let body_active = evaluate_composite_resource_body_condition(
@@ -746,8 +744,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     if !evaluate_composite_resource_body_condition(
         definition,
         &state,
