@@ -8576,7 +8576,7 @@ impl Parser {
                         let mut ty = InterfaceType::Parameter(
                             crate::kernel::TypeParameterName::intern(name),
                         );
-                        if self.peek() == Some(&Token::Star) {
+                        while self.peek() == Some(&Token::Star) {
                             self.position += 1;
                             ty = ty.ptr();
                         }
