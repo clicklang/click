@@ -54,6 +54,9 @@ pub(super) fn propagate_footprint_reads(
 struct OwnedCells<'a, 'outer> {
     cells: HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>,
     outer: Option<&'outer OwnedCells<'a, 'outer>>,
+    /// When only the arguments are stable, even a load-free model field
+    /// can change between two observations of the same resource.
+    parameters: Option<BTreeSet<&'a super::BindingName>>,
 }
 
 impl<'a> OwnedCells<'a, '_> {
@@ -139,7 +142,11 @@ fn root_and_offset(mut pointer: &super::ProgramExpression) -> (&super::ProgramEx
 fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCells<'a, '_>) -> bool {
     use super::ProgramExpression as E;
     match expression {
-        E::Value(_) | E::Variable(_) => true,
+        E::Value(_) => true,
+        E::Variable(name) => owned
+            .parameters
+            .as_ref()
+            .is_none_or(|names| names.contains(name)),
         E::Add(a, b) | E::Subtract(a, b) | E::Multiply(a, b) => {
             fixed_program(a, owned) && fixed_program(b, owned)
         }
@@ -354,8 +361,24 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
     }
 }
 
-/// The identity of a loaned cell cannot depend on the bytes that
-/// another participant can change while the invariant is closed.
+/// Fixed children are reserved for the entire loan. Only the resource
+/// arguments and constants are available before the first sample.
+pub(super) fn fixed_child_argument<'a>(
+    parameters: &'a [super::ProgramParameter],
+) -> impl Fn(&'a super::SpecExpression) -> bool {
+    let inputs = OwnedCells {
+        parameters: Some(
+            parameters
+                .iter()
+                .map(|parameter| parameter.binding_name())
+                .collect(),
+        ),
+        ..OwnedCells::default()
+    };
+    move |argument| fixed_spec(argument, &inputs)
+}
+
+/// A folded unit can use its fields but cannot read through an old pointer.
 pub(super) fn state_free_argument(argument: &super::SpecExpression) -> bool {
     fixed_spec(argument, &OwnedCells::default())
 }
@@ -462,8 +485,8 @@ fn body_reads_only_owned_cells(
     ) && definition.matched.iter().all(|body| {
         body.arms.iter().all(|arm| {
             let mut inside = OwnedCells {
-                cells: HashMap::new(),
                 outer: Some(&owned),
+                ..OwnedCells::default()
             };
             clauses_read_only_owned_cells(&arm.contains, &arm.children, names, &mut inside)
         })

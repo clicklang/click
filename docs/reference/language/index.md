@@ -2744,9 +2744,13 @@ can be empty. Click never follows old pointers to predict which links
 will belong to the next acquisition. The same rule applies to a
 [buffer with a stored length](https://github.com/clicklang/click/blob/master/mdtests/shared_buffer.md).
 
-Keep each atomic cell at a fixed address. The shared resource's own
-clauses must be evaluable from its parameters and fresh model. A folded
-payload can use earlier owned cells to locate more initialized storage.
+Give each named atomic child an address determined by the resource
+arguments. Click reserves these bytes before any opening, so a
+[sampled pointer](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_address.md)
+cannot identify the child, even if the invariant relates that pointer
+to an argument. The shared resource's other clauses can use its
+parameters and fresh model. A folded payload can use earlier owned
+cells to locate more initialized storage.
 An unknown extent invalidates old reads outside the retained frame.
 At a call the verified helper's frame rule covers the folded remainder.
 A [bare external declaration](https://github.com/clicklang/click/blob/master/mdtests/shared_stack_external.md)

@@ -2576,12 +2576,10 @@ impl CompositeResourceDefinition {
         if self.children.is_empty() {
             return Err("`shares` needs a child for the atomic operation");
         }
+        let fixed = super::super::owned_footprint_reach::fixed_child_argument(&self.parameters);
         for child in &self.children {
             crate::instrumentation::record_deterministic_work(1);
-            if !child
-                .arguments
-                .iter()
-                .all(super::super::owned_footprint_reach::state_free_argument)
+            if !child.arguments.iter().all(&fixed)
                 || !definitions
                     .binary_search_by(|d| d.name().cmp(&child.resource))
                     .is_ok_and(|index| definitions[index].is_sealed())
