@@ -544,6 +544,34 @@ impl<'a> ProofScope<'a> {
         self.join_inner(None)
     }
 
+    /// Return the exact claim checked by this `have` alongside its
+    /// successor, even when the parent already contained that fact.
+    pub(in crate::surface::proof) fn join_cited(
+        self,
+    ) -> Result<
+        (
+            Proof<'a>,
+            crate::surface::proof::smart_closures::CitedPremise,
+        ),
+        ClickError,
+    > {
+        let ProofScopeStructure::Have {
+            kernel,
+            proposition,
+            ..
+        } = self.structure.as_ref()
+        else {
+            return Err(self
+                .root
+                .step_error("only a have scope produces a citation"));
+        };
+        let citation = crate::surface::proof::smart_closures::CitedPremise {
+            kernel: kernel.clone(),
+            spelling: proposition.clone(),
+        };
+        Ok((self.join()?, citation))
+    }
+
     pub(in crate::surface::proof) fn join_proposition_interface_arm(
         mut self,
         body: Proof<'a>,
