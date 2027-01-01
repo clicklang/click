@@ -2007,29 +2007,31 @@ impl CheckedResourceRewrite {
         definition: &CompositeResourceDefinition,
     ) -> Result<(), String> {
         if definition.population_reach == crate::kernel::primitives::PopulationReach::Managed {
-            // An admissible shared body moves its payload as an opaque head.
-            // The sealed atomic child has no user-visible body to inspect.
-            if crate::kernel::owned_footprint_reach::supports_shared_input(
-                definition.name(),
-                function.composite_resource_definitions(),
-            ) {
-                return Ok(());
-            }
-            let memory_only = |spec: &crate::kernel::ResourceSpec| {
-                matches!(
-                    spec.term(),
-                    crate::kernel::ResourceTerm::Memory(_)
-                        | crate::kernel::ResourceTerm::Token { .. }
-                        | crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                )
+            // A folded head moves intact. A direct control keeps its
+            // authority hidden until its own checked unfolding.
+            let memory_only = |spec: &crate::kernel::ResourceSpec| match spec.term() {
+                crate::kernel::ResourceTerm::Memory(_)
+                | crate::kernel::ResourceTerm::Token { .. }
+                | crate::kernel::ResourceTerm::PopulationAuthority { .. } => true,
+                crate::kernel::ResourceTerm::Composite { name, .. } => {
+                    !definition.owns_population_authority()
+                        && spec.access() == crate::kernel::ResourceAccessMode::Own
+                        && function
+                            .proof_composite_resource_definition(name)
+                            .is_some_and(|body| {
+                                !body.reaches_population()
+                                    || body.has_empty_body()
+                                    || body.has_fixed_payload_body()
+                            })
+                }
+                _ => false,
             };
-            // A named child is admitted when its own definition reaches no
-            // population, so it cannot hide a member or an authority; the
-            // exchange then moves only memory, tokens, and this body's own
-            // authority, which the ledger equality below checks.
+            // A child moves as a whole, including a sealed child whose
+            // definition is unavailable for proof steps. It must not hide
+            // any member or authority.
             let ordinary_child = |child: &crate::kernel::ResourceChildSpec| {
                 function
-                    .proof_composite_resource_definition(&child.resource)
+                    .composite_resource_definition(&child.resource)
                     .is_some_and(|child| !child.reaches_population())
             };
             if !definition.children.iter().all(ordinary_child)

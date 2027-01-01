@@ -300,3 +300,43 @@ fn shared_worker_scales_with_the_selected_loan() {
         );
     }
 }
+
+#[test]
+fn opening_refreshes_selected_ranges_without_walking_the_retained_frame() {
+    let sample = |selected: u64, unrelated: u64| {
+        let _session = VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        let ranges = |first: u64, count: u64| {
+            (first..first + count).fold(ResourceContext::new(), |frame, id| {
+                frame.unchecked_with_fact(ResourceFact::own_memory(
+                    MemoryRange::new_with_element_width(
+                        Address::new(AddressBase::Heap(id), AddressOffset::constant(0)),
+                        &KernelTerm::int32_literal(0),
+                        &KernelTerm::int32_literal(1),
+                        if id % 2 == 0 { 1 } else { 4 },
+                    ),
+                ))
+            })
+        };
+        let state = ExecutionState::new().with_resource_context(ranges(1000, unrelated));
+        let body = ranges(1, selected);
+        let mut facts = Vec::new();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            refresh_memory(
+                &state,
+                &body,
+                &[],
+                Variable(999_991),
+                &mut assumptions,
+                &mut facts,
+            )
+        });
+        assert!(result.unwrap().memory().has_call_memory_havoc());
+        assert!(facts.is_empty());
+        work
+    };
+    let frame = [4, 16, 64].map(|n| sample(2, n));
+    let body = [4, 16, 64].map(|n| sample(n, 2));
+    assert!(frame[0] > 0 && frame[2] <= 2 * frame[0] + 32, "{frame:?}");
+    assert!(body[2] <= 24 * body[0] + 32, "{body:?}");
+}

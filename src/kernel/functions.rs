@@ -11637,6 +11637,9 @@ struct OwnedFootprintDerivation<'a> {
     /// The call's contract moves a resource in or out, which promises to
     /// leave what the abstract owners it receives already hold unchanged.
     keeps_held_memory: bool,
+    /// Excluding an owner by overlap needs a footprint it must own.
+    /// The normal write summary can conservatively include optional bytes.
+    exact_unit: bool,
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
@@ -11677,6 +11680,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             state,
             assumptions,
             keeps_held_memory: false,
+            exact_unit: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
             evaluation_assumptions: assumptions
@@ -11699,6 +11703,14 @@ impl<'a> OwnedFootprintDerivation<'a> {
     fn derive(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
         self.pending.push(OwnedFootprintTask::Fact(fact.clone()));
         self.finish()
+    }
+
+    /// Project one unit without assuming its quantity is positive. Every
+    /// included byte must belong to that unit in every admissible state.
+    fn unit_ranges(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
+        self.exact_unit = true;
+        self.derive(fact)
+            .filter(|ranges| !ranges.iter().any(MemoryRange::is_unnamed_footprint))
     }
 
     /// The footprint of an instance of `name`, given the fields that `known`
@@ -11801,6 +11813,17 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// every definition on a cycle of families; in a set assembled otherwise,
     /// a cycle through several families is cut by the work bound.
     fn enters(&mut self, definition: &CompositeResourceDefinition) -> bool {
+        if self.exact_unit
+            && (definition.footprint_reads_memory
+                || !definition.footprint_reads_only_owned_cells
+                || definition.has_conditional_body()
+                || definition.may_hold_unwritten
+                || definition.may_own_allocation
+                || !definition.resource_parameters.is_empty())
+        {
+            self.reaches_unnamed = true;
+            return false;
+        }
         if self.mutex_storage_bytes.is_some() && !definition.contains_mutex_authority {
             return false;
         }
@@ -12146,6 +12169,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 &fact,
                 &self.evaluation_assumptions,
             );
+            if self.exact_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
+                if fact.has_proven_zero_quantity(self.assumptions) {
+                    continue;
+                }
+                if !fact.has_proven_positive_quantity(self.assumptions) {
+                    self.reaches_unnamed = true;
+                    continue;
+                }
+            }
             if fact.is_own() {
                 self.pending.push(OwnedFootprintTask::Fact(fact));
             }
@@ -20515,80 +20547,21 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
         }
     }
-    let assumptions = &opening_assumptions;
-    // The environment can change the bytes held inside an invariant, but
-    // cannot change the participant's disjoint frame. A live owner of the
-    // first element excludes a nonempty prefix. For a counted member,
-    // each unit needs the entire footprint, so any overlap excludes it.
     let refreshed;
-    let separated;
-    let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
-        && let Some(member) = body.facts().iter().find(|fact| match fact.resource() {
-            Resource::Memory(_) => true,
-            Resource::Composite { name, .. } => shared_invariants::has_storage(name, definitions),
-            _ => false,
-        }) {
-        let zero = KernelTerm::int32_literal(0);
-        let (ranges, bounds, excluded) = if let Some(range) = member.memory_own_range() {
-            (
-                vec![range.clone()],
-                [range.start_operand(), range.end_operand()],
-                state
-                    .resources
-                    .memory_write_range(range.base(), range.element_width(), assumptions)
-                    .is_some(),
-            )
-        } else {
-            let count = member
-                .owned_quantity_stored()
-                .ok_or("a shared member must be owned")?;
-            let ranges = checked_owned_memory_ranges(member, definitions, state, assumptions)
-                .filter(|ranges| {
-                    !ranges.is_empty() && !ranges.iter().any(MemoryRange::is_unnamed_footprint)
-                })
-                .ok_or("a shared member requires a known footprint")?;
-            let frontier: Vec<_> = ranges
-                .iter()
-                .cloned()
-                .map(ResourceFact::own_memory)
-                .collect();
-            let excluded = shared_invariants::excludes_unit(
-                &state.resources,
-                &frontier,
-                definitions,
-                state,
-                assumptions,
-            )?;
-            (
-                ranges,
-                [count.operand_view(), MachineOperandView::Shared(&zero)],
-                excluded,
-            )
-        };
-        if excluded {
-            let empty = Proposition::condition_is(
-                StoredConditionTerm::word32_compare_views(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    bounds,
-                ),
-                true,
-            );
-            separated = assumptions.clone().assume_proposition(empty.clone());
-            opening_facts.push(empty);
-            (state, &separated)
-        } else {
-            let memory =
-                state
-                    .memory()
-                    .clone()
-                    .with_call_memory_havoc(marker, &ranges, assumptions, None);
-            refreshed = state.clone().with_memory(memory);
-            (&refreshed, assumptions)
-        }
+    let state = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation {
+        refreshed = shared_invariants::refresh_memory(
+            state,
+            &body,
+            definitions,
+            marker,
+            &mut opening_assumptions,
+            &mut opening_facts,
+        )?;
+        &refreshed
     } else {
-        (state, assumptions)
+        state
     };
+    let assumptions = &opening_assumptions;
     if !unfold
         && call_initialization::unwritten_body_range(
             state,
