@@ -7080,10 +7080,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         operator: ComparisonOperator::Equal,
                         right,
                     };
-                    let Ok(scope) = search_input
-                        .driver()
-                        .open_have_kernel(search_input.goal()?.clone(), equality)
+                    // Use the first *available* order, which can be
+                    // mirrored or the second bound when zero is implicit.
+                    // Its spelling and our equality must agree on the sides.
+                    let Some((order, _, operands, _)) =
+                        cited[0].kernel.machine_comparison_operands()
                     else {
+                        continue;
+                    };
+                    let claim = Proposition::condition_is(
+                        StoredConditionTerm::written_machine_comparison(
+                            CompareRelation::Equal.fact_format(order),
+                            CompareRelation::Equal,
+                            operands,
+                        ),
+                        true,
+                    );
+                    let Ok(scope) = search_input.driver().open_have_kernel(claim, equality) else {
                         continue;
                     };
                     if let Some(closed) = scope

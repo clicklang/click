@@ -2153,6 +2153,20 @@ mod tests {
         );
     }
     #[test]
+    fn signed_add_and_subtract_replay_with_weakening() {
+        check(
+            "x: int32, y: int32",
+            "requires to_integer(x) <= 5; requires 2 <= to_integer(y);",
+            "to_integer(x) - to_integer(y) <= 4",
+        );
+        check(
+            "x: int32, y: int32",
+            "requires 1 <= to_integer(x); requires 2 <= to_integer(y);",
+            "2 <= to_integer(x) + to_integer(y)",
+        );
+    }
+
+    #[test]
     fn signed_interval_mask_expands_ordinary() {
         check("x: int32", "", "(x & 255) <= 255");
     }

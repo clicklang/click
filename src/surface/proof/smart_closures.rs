@@ -5547,6 +5547,49 @@ mod native_observation_tests {
     }
 
     #[test]
+    fn single_rewrite_uses_the_selected_equality_without_lowering() {
+        with_goal(
+            "theorem one(x: int32, y: int32) { requires x == y; ensures x <= y; }",
+            |root, premises| {
+                let (closed, count) = count_lowerings(|| {
+                    ProofSearch::try_single_rewrite_closure(
+                        root,
+                        std::slice::from_ref(&premises[0].kernel),
+                    )
+                });
+                let proof = closed
+                    .unwrap()
+                    .expect("rewrite leaves a reflexive comparison");
+                assert!(proof.is_complete());
+                assert_eq!(count, 0);
+                assert!(matches!(
+                    proof.certificate().steps(),
+                    [ProofStep::Rewrite(_), ProofStep::CloseByFact]
+                ));
+            },
+        );
+    }
+
+    #[test]
+    fn deduce_only_elaborates_written_premises_at_dispatch() {
+        with_goal(
+            "theorem direct(x: int32, y: int32) { requires x <= y; ensures x <= y; }",
+            |root, premises| {
+                let (typed, typed_count) = count_lowerings(|| {
+                    ProofSearch::try_deduce(root, SelectedPremises::Cited(premises))
+                });
+                let (written, written_count) = count_lowerings(|| {
+                    root.driver()
+                        .try_deduce(std::slice::from_ref(&premises[0].spelling))
+                });
+                assert_eq!((typed_count, written_count), (0, 1));
+                assert!(typed.unwrap().is_complete());
+                assert!(written.unwrap().is_complete());
+            },
+        );
+    }
+
+    #[test]
     fn a_conditional_rewrite_reuses_the_checked_arm_even_when_already_known() {
         with_goal(
             "theorem branch(flag: Bool, x: int32, y: int32) {

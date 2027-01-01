@@ -296,7 +296,19 @@ fn program_value(input: &Proof<'_>, e: &E) -> Option<crate::kernel::StoredProgra
     input.capture_program_argument(e).ok()
 }
 
-impl Words<'_, '_> {
+impl<'p, 'a> Words<'p, 'a> {
+    fn new(input: &'p Proof<'a>) -> Self {
+        Self {
+            input,
+            alignments: Vec::new(),
+            steps: Vec::new(),
+            written_steps: 0,
+            aliases: Vec::new(),
+            active_aliases: std::collections::HashSet::new(),
+            normalizing: Vec::new(),
+        }
+    }
+
     fn charge(&self, depth: usize) -> Result<(), ClickError> {
         if depth > 128
             || self.written_steps > 4096
@@ -1211,15 +1223,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let (left, right) = (observe_word(left), observe_word(right));
         let (left, right) = (&left, &right);
-        let mut words = Words {
-            input,
-            alignments: Vec::new(),
-            steps: Vec::new(),
-            written_steps: 0,
-            aliases: Vec::new(),
-            active_aliases: std::collections::HashSet::new(),
-            normalizing: Vec::new(),
-        };
+        let mut words = Words::new(input);
         for premise in premises {
             let k = premise.kernel.clone();
             if !input.facts().listed_premise_available(&k, &[], false) {
@@ -1350,6 +1354,35 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_word_laws_replay_the_same_native_comparisons() {
+        native_observation_tests::with_goal(
+            "theorem word(x: uint64) { ensures x <= 5u64; }",
+            |proof, _| {
+                let Some(SyntaxProposition::Comparison { left, .. }) = proof.goal_spelling() else {
+                    panic!("expected a word comparison");
+                };
+                let word = Words::new(proof).read(&left, 0).unwrap().unwrap();
+                let one = number(1);
+                let sum = add(word.clone(), one.clone());
+                let product = Word::binary(MachineBinaryOp::Multiply, sum.clone(), number(8));
+                let masked = and(or(word.clone(), one.clone()), complement(3));
+                let claims = [
+                    eq(sub(sum, one), word),
+                    eq(and(product, number(7)), number(0)),
+                    eq(and(masked, number(3)), number(0)),
+                    number(0).relation(ComparisonOperator::NotEqual, &number(u64::MAX)),
+                ];
+                for claim in claims {
+                    let written = proof
+                        .lower_surface_goal(&claim.spelling, "word law replay")
+                        .unwrap();
+                    assert_eq!(claim.kernel, written, "{:?}", claim.spelling);
+                }
+            },
+        );
+    }
+
     #[test]
     fn final_word_rewrite_ignores_only_a_redundant_word_cast() {
         let sum = add(number(1), number(2)).spelling();
