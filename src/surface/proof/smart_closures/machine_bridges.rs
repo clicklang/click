@@ -973,6 +973,20 @@ pub(super) fn visible_choices(
     Ok(choices)
 }
 
+fn selected_equation(expression: SyntaxTerm, index: usize) -> Option<SyntaxProposition> {
+    let SyntaxTerm::If {
+        then_branch,
+        else_branch,
+        ..
+    } = &expression
+    else {
+        return None;
+    };
+    let arm = if index == 0 { then_branch } else { else_branch };
+    let right = arm.as_ref().clone();
+    Some(eq(expression, right))
+}
+
 pub(super) fn choice_guard(choice: &crate::kernel::KernelTerm) -> Option<Proposition> {
     let crate::kernel::KernelTermNode::If {
         arguments: [guard, _, _],
@@ -1083,6 +1097,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     }
                     let Some(spelling) =
                         proof.structural_proposition_candidate(&kernel).or_else(|| {
+                            // A word equality can use a signed carrier for unsigned
+                            // arms. Spell the choice at its own type before that
+                            // carrier can hide the producer under to_integer.
+                            if matches!(choice.ty(), crate::kernel::KernelType::Program(_))
+                                && let Some(expression @ SyntaxTerm::If { .. }) = proof
+                                    .machine_operand_spelling(
+                                        crate::kernel::MachineOperandView::Shared(choice),
+                                    )
+                            {
+                                return selected_equation(expression, index);
+                            }
                             // A call in an arm may have no structural spelling. Retain the
                             // original operand at the same position for the certificate.
                             let (_, _, operands, _) =
@@ -1099,20 +1124,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                     if operand.root() != choice {
                                         return None;
                                     }
-                                    let SyntaxTerm::If {
-                                        then_branch,
-                                        else_branch,
-                                        ..
-                                    } = &expression
-                                    else {
-                                        return None;
-                                    };
-                                    let arm = if index == 0 { then_branch } else { else_branch };
-                                    Some(compare(
-                                        expression.clone(),
-                                        ComparisonOperator::Equal,
-                                        arm.as_ref().clone(),
-                                    ))
+                                    selected_equation(expression, index)
                                 },
                             )
                         })
