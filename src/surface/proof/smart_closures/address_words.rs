@@ -94,13 +94,14 @@ impl Word {
             ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
             ComparisonOperator::In => return None,
         };
-        let condition = KernelTerm::boolean_comparison(
-            WORD,
-            relation,
-            [self.value.clone(), right.value.clone()],
-        );
+        // A written comparison retains its operands even for 5 == 5.
+        // The arithmetic checker, not the constructor, proves the guard.
         Some(Proposition::condition_is(
-            StoredConditionTerm::from_root(condition)?,
+            StoredConditionTerm::written_machine_comparison(
+                relation.fact_format(WORD),
+                relation,
+                [self.operand(), right.operand()],
+            ),
             operator != ComparisonOperator::NotEqual,
         ))
     }
@@ -1382,6 +1383,8 @@ mod tests {
                     eq(and(product, number(7)), number(0)),
                     eq(and(masked, number(3)), number(0)),
                     number(0).relation(ComparisonOperator::NotEqual, &number(u64::MAX)),
+                    number(u64::MAX).relation(ComparisonOperator::GreaterThan, &number(0)),
+                    number(2).relation(ComparisonOperator::LessEqual, &number(3)),
                 ];
                 for claim in claims {
                     let written = proof

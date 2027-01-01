@@ -5590,6 +5590,31 @@ mod native_observation_tests {
     }
 
     #[test]
+    fn upper_bound_split_does_not_read_the_introduced_bound_again() {
+        with_goal(
+            "theorem bounded(x: int32, y: int32) {
+                requires x <= y;
+                requires x < y;
+                ensures x != y;
+            }",
+            |root, premises| {
+                // A split on x < y cannot help here. Discover this from the
+                // recorded bound and the branch fact, without a spelling probe.
+                let bound = &premises[0];
+                assert!(kernel_upper_bound_split_candidate(&bound.kernel).is_some());
+                let (result, count) = count_lowerings(|| {
+                    ProofSearch::try_upper_bound_split_closure(
+                        root,
+                        std::slice::from_ref(&bound.spelling),
+                    )
+                });
+                assert!(result.unwrap().is_none());
+                assert_eq!(count, 0);
+            },
+        );
+    }
+
+    #[test]
     fn a_conditional_rewrite_reuses_the_checked_arm_even_when_already_known() {
         with_goal(
             "theorem branch(flag: Bool, x: int32, y: int32) {
