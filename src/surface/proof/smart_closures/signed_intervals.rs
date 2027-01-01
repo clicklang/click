@@ -700,7 +700,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_int32_add_sub_using");
-        use have;
+        use crate::kernel::IntegerTerm;
+        use integer_composition::less_equal;
         let Some((operator, [left, right], true)) = &input
             .goal()
             .and_then(Proposition::written_integer_comparison)
@@ -809,64 +810,76 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if (lower && total < limit) || (!lower && total > limit) {
             return Ok(None);
         }
-        let typed =
-            |value| super::super::surface_synthesis::integer_typed_expression(number(value));
-        let endpoint_a = typed(i64::from(a));
-        let endpoint_b = typed(i64::from(b));
-        let (a, b, c, d) = if lower {
-            (
-                endpoint_a.clone(),
-                (**written_a).clone(),
-                endpoint_b.clone(),
-                (**written_b).clone(),
-            )
-        } else {
-            (
-                (**written_a).clone(),
-                endpoint_a.clone(),
-                (**written_b).clone(),
-                endpoint_b.clone(),
-            )
+        let literal = |value: i64| Operand {
+            term: IntegerTerm::constant(value.into()).into(),
+            surface: super::super::surface_synthesis::integer_typed_expression(number(value)),
         };
-        let (law, right_bound, endpoint) = if subtract {
+        let endpoint_a = literal(i64::from(a));
+        let endpoint_b = literal(i64::from(b));
+        let [left, right] = operands;
+        let x = Operand {
+            term: left,
+            surface: (**written_a).clone(),
+        };
+        let y = Operand {
+            term: right,
+            surface: (**written_b).clone(),
+        };
+        let (a, b, c, d) = if lower {
+            (endpoint_a.clone(), x, endpoint_b.clone(), y)
+        } else {
+            (x, endpoint_a.clone(), y, endpoint_b.clone())
+        };
+        // Keep the two endpoint terms in the law's conclusion. The numeric
+        // total above only decides whether weakening the bound is possible.
+        let (law, right_bound, middle) = if subtract {
             (
                 "subtract_le",
-                le(d.clone(), c.clone()),
-                SyntaxTerm::Subtract(Box::new(endpoint_a), Box::new(endpoint_b)),
+                less_equal(&d, &c),
+                integer_composition::subtract(endpoint_a, endpoint_b),
             )
         } else {
             (
                 "add_le",
-                le(c.clone(), d.clone()),
-                add(endpoint_a, endpoint_b),
+                less_equal(&c, &d),
+                integer_composition::add(endpoint_a, endpoint_b),
             )
         };
-        let sources = vec![le(a.clone(), b.clone()), right_bound];
-        let limit = typed(limit);
-        let (first, middle, last) = if lower {
-            (limit, endpoint, written_result)
-        } else {
-            (written_result, endpoint, limit)
+        let sources = vec![less_equal(&a, &b), right_bound];
+        let result = Operand {
+            term: result.clone(),
+            surface: written_result,
         };
-        let before = le(first.clone(), middle.clone());
-        let after = le(middle.clone(), last.clone());
+        let (first, last) = if lower {
+            (literal(limit), result)
+        } else {
+            (result, literal(limit))
+        };
+        let before = less_equal(&first, &middle);
+        let after = less_equal(&middle, &last);
         let (combined, weakened) = if lower {
-            (after.clone(), before.clone())
+            (after, before)
         } else {
-            (before.clone(), after.clone())
+            (before, after)
         };
-        let proof =
-            input
-                .driver()
-                .apply_step(have_applied(combined, law, vec![a, b, c, d], sources))?;
-        let proof = proof
-            .driver()
-            .apply_step(have(weakened, vec![ProofStep::CloseByFact]))?;
-        let proof = proof.driver().apply_step(integer_application(
-            "le_trans",
-            vec![first, middle, last],
-            vec![before, after],
-        ))?;
+        let application = TheoremApplication {
+            name: format!("click::integer::{law}"),
+            arguments: vec![a.surface, b.surface, c.surface, d.surface].into(),
+        };
+        let (proof, combined) = prove_integer_claim(input, combined, Some((application, sources)))?;
+        let (proof, weakened) = prove_integer_claim(&proof, weakened, None)?;
+        let ordered = if lower {
+            [weakened, combined]
+        } else {
+            [combined, weakened]
+        };
+        let proof = proof.driver().apply_cited_planned_theorem(
+            TheoremApplication {
+                name: "click::integer::le_trans".into(),
+                arguments: vec![first.surface, middle.surface, last.surface].into(),
+            },
+            &ordered,
+        )?;
         if proof.focused_discharged() {
             Ok(Some(proof))
         } else {
