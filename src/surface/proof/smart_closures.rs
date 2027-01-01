@@ -2229,27 +2229,45 @@ impl<'a> Proof<'a> {
                     result: native_conclusion(surface_goal.clone(), claim),
                 },
             };
+            let operation = |op, left, right| {
+                let a = roots[r(left)].clone()?;
+                let b = roots[r(right)].clone()?;
+                Some(crate::kernel::KernelTerm::machine_binary_shared(
+                    MachineIntegerType::Int32,
+                    op,
+                    [a, b],
+                ))
+            };
             let root = match node {
                 SignedArithmeticNode::IntervalAtom { term, .. }
                 | SignedArithmeticNode::IntervalFromAffine { term, .. }
                 | SignedArithmeticNode::IntervalFromAffineDirect { term, .. }
                 | SignedArithmeticNode::DefinedPremise { term, .. } => Some(term.clone()),
                 SignedArithmeticNode::IntervalIntersect { left, .. } => roots[r(*left)].clone(),
+                // A definedness reference supplies the result term only
+                // when it names a DefinedPremise. When the operand bounds
+                // alone exclude overflow, subtraction and multiplication
+                // use the left interval as the evidence instead.
                 SignedArithmeticNode::IntervalAdd { defined, .. }
                 | SignedArithmeticNode::IntervalSubtract { defined, .. }
-                | SignedArithmeticNode::IntervalMultiply { defined, .. } => {
+                | SignedArithmeticNode::IntervalMultiply { defined, .. }
+                    if matches!(
+                        plan.nodes[*defined],
+                        SignedArithmeticNode::DefinedPremise { .. }
+                    ) =>
+                {
                     roots[r(*defined)].clone()
                 }
-                SignedArithmeticNode::IntervalAddBounded { left, right, .. } => roots[r(*left)]
-                    .clone()
-                    .zip(roots[r(*right)].clone())
-                    .map(|(a, b)| {
-                        crate::kernel::KernelTerm::machine_binary_shared(
-                            MachineIntegerType::Int32,
-                            crate::kernel::MachineBinaryOp::Add,
-                            [a, b],
-                        )
-                    }),
+                SignedArithmeticNode::IntervalAddBounded { left, right, .. }
+                | SignedArithmeticNode::IntervalAdd { left, right, .. } => {
+                    operation(MachineBinaryOp::Add, *left, *right)
+                }
+                SignedArithmeticNode::IntervalSubtract { left, right, .. } => {
+                    operation(MachineBinaryOp::Subtract, *left, *right)
+                }
+                SignedArithmeticNode::IntervalMultiply { left, right, .. } => {
+                    operation(MachineBinaryOp::Multiply, *left, *right)
+                }
                 _ => None,
             };
             roots.push(root);
