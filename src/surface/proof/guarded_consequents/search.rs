@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-use crate::surface::proof::smart_closures::CitedPremise;
+use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_guarded_consequent_closure(
         search_input: &Proof<'a>,
@@ -94,12 +94,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the list does not state.
     pub(in crate::surface::proof) fn try_restricted_guarded_consequent(
         search_input: &Proof<'a>,
-        surfaces: &[SyntaxProposition],
-        premise_pairs: &[(Proposition, SyntaxProposition)],
+        premises: &[CitedPremise],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_restricted_guarded_consequent");
-        for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
+        for (index, premise) in premises.iter().enumerate() {
+            let (kernel, surface) = (&premise.kernel, &premise.spelling);
             let Proposition::Implies(guard, consequent) = kernel else {
                 continue;
             };
@@ -107,29 +107,31 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 continue;
             };
             if !crate::kernel::proof::is_definedness_guard(guard)
-                || premise_pairs
+                || premises
                     .iter()
-                    .any(|(listed, _)| listed == guard.as_ref())
+                    .any(|listed| &listed.kernel == guard.as_ref())
                 || !matches!(consequent.as_ref(), Proposition::ConditionIs(..))
             {
                 continue;
             }
-            let others = surfaces
+            let others = premises
                 .iter()
                 .enumerate()
                 .filter(|(other, _)| *other != index)
-                .map(|(_, surface)| surface.clone())
+                .map(|(_, premise)| premise.clone())
                 .collect::<Vec<_>>();
             let scope = search_input
                 .driver()
-                .open_have(surface_guard.as_ref().clone())
+                .open_have_kernel(guard.as_ref().clone(), surface_guard.as_ref().clone())
                 .ok()?;
             // The guard is a side condition of the listed fact: prefer the
             // other listed premises, and otherwise decide it as `close()` would.
             let proved = if others.is_empty() {
                 None
             } else {
-                (scope).driver().try_deduce(&others)
+                (scope)
+                    .driver()
+                    .try_deduce_from(SelectedPremises::Cited(&others))
             }
             .or_else(|| (scope).driver().try_solve_closure().ok().flatten());
             let Some(proved) = proved else {
@@ -149,8 +151,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Some(extracted);
             }
             let mut remaining = others;
-            remaining.push(surface_consequent);
-            return crate::surface::proof::ProofSearch::try_deduce(&(extracted), &remaining);
+            remaining.push(CitedPremise {
+                kernel: consequent.as_ref().clone(),
+                spelling: surface_consequent,
+            });
+            return crate::surface::proof::ProofSearch::try_deduce(
+                &extracted,
+                SelectedPremises::Cited(&remaining),
+            );
         }
         None
     }

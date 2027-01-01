@@ -374,6 +374,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 None => return Ok(None),
             },
         };
+        let mut bounds = Vec::with_capacity(2);
         for bound in [&lower, &upper] {
             let closed = match lower_alone.take() {
                 Some(closed) => closed,
@@ -395,16 +396,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     closed
                 }
             };
-            let Ok(joined) = closed.join() else {
+            let Ok((joined, cited)) = closed.join_cited() else {
                 return Ok(None);
             };
             proof = joined;
+            bounds.push(cited);
         }
-        attempt::candidate_outcome(
-            proof
-                .driver()
-                .apply_step(ProofStep::ArithmeticUsing(vec![lower, upper])),
-        )
+        attempt::candidate_outcome(proof.driver().apply_cited_arithmetic(&bounds))
     }
 
     /// A goal that restates an available fact through one connected

@@ -1099,10 +1099,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let mut search = attempt::search_scope("written deduce");
                     let (selected, checks) =
                         crate::surface::proof_diagnostics::capture_check_observations(|| {
-                            crate::surface::proof::ProofSearch::try_deduce(
-                                &(proof),
-                                &deduce.premises,
-                            )
+                            proof.driver().try_deduce(&deduce.premises)
                         });
                     check_verification_deadline()?;
                     let Some(closed) = selected else {

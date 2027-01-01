@@ -224,7 +224,7 @@ pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
                 "import"
             } else if owner == "ProofDriver"
                 && caller == "apply_step_without_outcome_wrapping"
-                && target == "apply_arithmetic_using"
+                && target == "apply_cited_arithmetic"
             {
                 // ArithmeticUsing is a smart step, not a certificate checker.
                 // This one dispatch is distinct from arbitrary operation search.

@@ -8,7 +8,7 @@ use crate::surface::proof::driver::branching::{
     ArmResult, PartitionStep, ReturnGoals, SequenceStack, interpret_arms,
     interpret_partition_sequence,
 };
-use crate::surface::proof::smart_closures::SelectedTheoremPremises;
+use crate::surface::proof::smart_closures::SelectedPremises;
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
 
@@ -1041,7 +1041,7 @@ impl<'a> Proof<'a> {
     pub(super) fn check_theorem_with_selected_premises(
         &self,
         application: &TheoremApplication,
-        premises: SelectedTheoremPremises<'_>,
+        premises: SelectedPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         #[cfg(test)]
         let _operation = crate::kernel::search::FastOperationScope::enter(
@@ -1050,14 +1050,14 @@ impl<'a> Proof<'a> {
         let resolved_application = self.resolve_theorem_application(application)?;
         let substituted;
         let surface_premises = match premises {
-            SelectedTheoremPremises::Written(written) => {
+            SelectedPremises::Written(written) => {
                 substituted = written
                     .iter()
                     .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
                     .collect::<Result<Vec<_>, _>>()?;
-                SelectedTheoremPremises::Written(&substituted)
+                SelectedPremises::Written(&substituted)
             }
-            cited @ SelectedTheoremPremises::Cited(_) => cited,
+            cited @ SelectedPremises::Cited(_) => cited,
         };
         crate::surface::proof::theorem_application::with_application_source(application, || {
             match self.context.as_ref() {
@@ -1103,7 +1103,7 @@ impl<'a> Proof<'a> {
                 crate::surface::proof::theorem_application::with_application_preparation(|| {
                     self.check_theorem_with_selected_premises(
                         application,
-                        SelectedTheoremPremises::Written(&[]),
+                        SelectedPremises::Written(&[]),
                     )
                 })
             });
@@ -1187,16 +1187,16 @@ impl<'a> Proof<'a> {
         &self,
         context: &PureProofContext<'_>,
         application: &TheoremApplication,
-        premises: SelectedTheoremPremises<'_>,
+        premises: SelectedPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         // A cited premise is the held fact itself; only a written one is
         // lowered here.
         let resolved = match premises {
-            SelectedTheoremPremises::Cited(cited) => cited
+            SelectedPremises::Cited(cited) => cited
                 .iter()
                 .map(|premise| (premise.kernel.clone(), &premise.spelling))
                 .collect::<Vec<_>>(),
-            SelectedTheoremPremises::Written(written) => written
+            SelectedPremises::Written(written) => written
                 .iter()
                 .map(|premise| {
                     Ok((
@@ -1298,7 +1298,7 @@ impl<'a> Proof<'a> {
         &self,
         view: &FixedStateOperationView<'_>,
         application: &TheoremApplication,
-        surface_premises: SelectedTheoremPremises<'_>,
+        surface_premises: SelectedPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
@@ -1328,7 +1328,7 @@ impl<'a> Proof<'a> {
         &self,
         context: &ExecutionProofContext<'a>,
         application: &TheoremApplication,
-        surface_premises: SelectedTheoremPremises<'_>,
+        surface_premises: SelectedPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let execution = self
             .execution()

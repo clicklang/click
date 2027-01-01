@@ -968,7 +968,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let scope = proof.driver().open_have(uncast_order)?;
                 let Some(closed) = scope
                     .driver()
-                    .try_deduce(&CitedPremise::spellings(premises))
+                    .try_deduce_from(SelectedPremises::Cited(premises))
                 else {
                     return Ok(None);
                 };

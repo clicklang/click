@@ -134,7 +134,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         if matches!(node, PointerTranslation { .. }) {
-            return Self::try_pointer_translation_using(proof, &CitedPremise::spellings(&premises));
+            return Self::try_pointer_translation_using(proof, &premises);
         }
         if matches!(node, UnsignedSumBound { .. }) {
             return Self::try_widened_unsigned_sum_using(proof, &premises);
