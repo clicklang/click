@@ -158,7 +158,7 @@ the induction over the owned tree.
 | `find_out` | outside the tree, readable | one tactic line | 47 |
 | `find_root` | the root | three lines | 214, plus `root_id` |
 | `find_held` | any node the model holds | one tactic line | 214 |
-| `find_leftmost` | found by walking, tree rebuilt | about 15 lines | 316, plus `root_id` |
+| `find_leftmost` | found by walking, tree rebuilt | about 20 lines | 316, plus `root_id` |
 
 The helper counts include the lines above them. Without a proof, or with the tactic but no
 knowledge of the target, the call is refused.
