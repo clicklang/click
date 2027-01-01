@@ -54,5 +54,5 @@ void forward(struct pool* pool, struct object* object) {
 ```
 
 ```expect
-fail: population call transfer refused: fewer members of the population are held than the transition moves
+fail: missing resource fact `owns pool_slot(pool)`
 ```
