@@ -3478,3 +3478,112 @@ fn written_splits_read_the_condition_once_at_any_ambient_size() {
         assert_eq!(reads, 1);
     }
 }
+
+/// A wide equality has the same machine representation at either signedness.
+/// Rewriting a mathematical literal must insert the observation as written.
+#[test]
+fn observed_rewrite_lowers_written_operands_once_and_cited_operands_never() {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    use crate::surface::proof::smart_closures::CitedPremise;
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let spelling = SyntaxProposition::Comparison {
+        left: SyntaxTerm::IntegerLiteral("22208".into()),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::Call {
+            name: "to_integer".into(),
+            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                "n".into(),
+            ))]
+            .into(),
+        },
+    };
+    let mut costs = Vec::new();
+    for size in [0, 8, 64] {
+        let n = t::uint64_var(Variable(9_104_000 + u64::from(size)));
+        let context = PureTheoremContext {
+            values: ProgramValueBindings::from([("n".into(), t::uint64_value(n.clone()))]),
+            ..pure_identity_fixture()
+        };
+        let observed = t::integer_observation(MachineIntegerType::UInt64, n).unwrap();
+        let literal = IntegerTerm::constant_i64(22208);
+        let goal = |term: IntegerTerm| {
+            Proposition::condition_is(
+                Op::Equal.written(
+                    IntegerTerm::Add(term.into(), IntegerTerm::constant_i64(1).into()).into(),
+                    IntegerTerm::constant_i64(22209).into(),
+                ),
+                true,
+            )
+        };
+        let equality = lower_pure_theorem_proposition(
+            "wide rewrite",
+            &spelling,
+            ContractEnvironment::new(&context.values, &context.array_refs),
+            &context.point,
+            definitions,
+        )
+        .unwrap();
+        assert!(equality.machine_comparison_kind().is_some());
+        let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
+        facts.push(equality.clone());
+        let proof = Proof::for_pure_goal(
+            crate::surface::ClaimId::test("wide rewrite"),
+            &facts,
+            goal(literal.clone()),
+            &context,
+            definitions,
+            &theorems,
+        );
+        let cited = CitedPremise {
+            kernel: Proposition::condition_is(
+                Op::Equal.written(literal.into(), observed.clone().into()),
+                true,
+            ),
+            spelling: spelling.clone(),
+        };
+        let ((written, written_count), written_work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                count_lowerings(|| {
+                    proof
+                        .driver()
+                        .apply_step(ProofStep::Rewrite(spelling.clone()))
+                })
+            });
+        let ((selected, cited_count), cited_work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                count_lowerings(|| proof.driver().apply_cited_rewrite(&cited))
+            });
+        let expected = goal(observed);
+        assert_eq!(written.unwrap().goal(), Some(&expected));
+        assert_eq!(selected.unwrap().goal(), Some(&expected));
+        assert_eq!((written_count, cited_count), (1, 0));
+        costs.push(written_work + cited_work);
+
+        if size == 0 {
+            // Neither representation grants the equality to the proof.
+            let missing = Proof::for_pure_goal(
+                crate::surface::ClaimId::test("unavailable equality"),
+                &[],
+                goal(IntegerTerm::constant_i64(22208)),
+                &context,
+                definitions,
+                &theorems,
+            );
+            assert!(missing.driver().apply_cited_rewrite(&cited).is_err());
+            assert!(
+                missing
+                    .driver()
+                    .apply_step(ProofStep::Rewrite(spelling.clone()))
+                    .is_err()
+            );
+        }
+    }
+    assert!(
+        costs[0] > 0 && costs.iter().all(|work| *work <= costs[0] + 64),
+        "{costs:?}"
+    );
+}

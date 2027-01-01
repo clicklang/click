@@ -1560,7 +1560,7 @@ pub fn retained_integer_comparison(
 /// Integer operands observe one machine format and the comparison stays
 /// nonconstant. It keeps the written orientation: `to_integer(u) > 126`
 /// spells `u > 126`, as the native comparison written directly does.
-pub(in crate::kernel) fn stored_machine_spelling(
+pub fn stored_machine_spelling(
     operator: IntegerComparisonOperator,
     operands: [&KernelTerm; 2],
 ) -> Option<(crate::kernel::StoredConditionTerm, bool)> {

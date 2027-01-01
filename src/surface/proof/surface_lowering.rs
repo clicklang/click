@@ -241,10 +241,16 @@ fn algebraic_values_for_surface_proposition(
         .collect()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PropositionLoweringMode {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::surface) enum PropositionLoweringMode {
+    #[default]
     Ordinary,
+    /// Match a selected conjunct without publishing evaluation evidence.
     ConjunctLabel,
+    /// A branch join whose arms checked the stated interface.
+    AssumedInterface,
+    /// Keep the operands of an explicit Integer equality in their original types.
+    Rewrite,
 }
 
 impl<'a> Proof<'a> {
@@ -519,7 +525,6 @@ impl<'a> Proof<'a> {
         }
         #[cfg(test)]
         PROPOSITION_LOWERINGS.with(|count| count.set(count.get() + 1));
-        let is_conjunct_label = mode == PropositionLoweringMode::ConjunctLabel;
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
                 // A pure goal's universal binders are named only by this
@@ -558,7 +563,7 @@ impl<'a> Proof<'a> {
                     &local_values,
                     &context.theorem_context.point,
                     context.spec_definitions,
-                    is_conjunct_label,
+                    mode,
                 )
                 .map(|(proposition, _)| proposition)
                 .map_err(|message| {
@@ -588,7 +593,7 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     &local_values,
                     context.spec_definitions,
-                    is_conjunct_label,
+                    mode,
                     elaborated.as_ref(),
                 )
                 .map_err(|message| {
@@ -625,7 +630,7 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     &local_values,
                     view.spec_definitions,
-                    is_conjunct_label,
+                    mode,
                     Some(&elaborated),
                 )
                 .map_err(|message| {
@@ -633,7 +638,7 @@ impl<'a> Proof<'a> {
                 })
             }
             ProofContext::Execution(context) => self
-                .lower_at_execution_frontier(context, surface, description, is_conjunct_label)
+                .lower_at_execution_frontier(context, surface, description, mode)
                 .map(|(proposition, _)| proposition),
         }
     }
@@ -645,7 +650,7 @@ impl<'a> Proof<'a> {
         context: &ExecutionProofContext<'a>,
         surface: &SyntaxProposition,
         description: &str,
-        is_conjunct_label: bool,
+        mode: PropositionLoweringMode,
     ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
         #[cfg(test)]
         FRONTIER_LOWERINGS.with(|count| count.set(count.get() + 1));
@@ -693,7 +698,7 @@ impl<'a> Proof<'a> {
             &self.local_integer_values(),
             &local_values,
             context.spec_definitions,
-            is_conjunct_label,
+            mode,
             Some(&elaborated),
         )
         .map_err(|message| {
@@ -866,9 +871,30 @@ impl<'a> Proof<'a> {
                 })
             }
             ProofContext::Execution(context) => self
-                .lower_at_execution_frontier(context, surface, description, false)
+                .lower_at_execution_frontier(
+                    context,
+                    surface,
+                    description,
+                    PropositionLoweringMode::Ordinary,
+                )
                 .map(|(proposition, introductions)| (proposition, Some(introductions))),
         }
+    }
+
+    /// Read a written equality in its rewrite direction. A native word
+    /// equality can erase whether a `to_integer` was signed or unsigned,
+    /// so keep the typed operands at the point we evaluate them.
+    pub(in crate::surface::proof) fn lower_rewrite_equality(
+        &self,
+        surface: &SyntaxProposition,
+    ) -> Result<Proposition, ClickError> {
+        crate::kernel::KernelTerm::with_written_address_order(|| {
+            self.lower_proposition_in_mode(
+                surface,
+                "`rewrite` equality",
+                PropositionLoweringMode::Rewrite,
+            )
+        })
     }
 
     /// Lowers a Surface proposition a proof step cites as a fact of the
