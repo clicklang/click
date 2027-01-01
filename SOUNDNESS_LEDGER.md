@@ -5430,3 +5430,4 @@ generated in resource bodies. Speed not measured.
 - 01-01 17:27 (real): #8359 MERGED; row 602 closed. 20 merges master into 432.
 - 01-01 18:06 (real): 14's second review of 432 finds no hole so far (2,600 random false programs); final word after the merged run. Follow-up to 602: joining exits' memories drops supported views from the joined state (false refusal on master); fix 9ecde81e1c to come on claude/soundness-14-joined-exit-views as its own PR.
 - 01-01 18:08 (real): #8361 (comparison rule) MERGED; row 600 closed. My sweep on it: 697 files, Clippy clean, no difference apart from its own example edits; both audits still running.
+- 01-01 18:25 (real): my audits of #8361: fact-stability 0; raise-lower 49 (one new: a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md), passed to Memcpy for its next PR.
