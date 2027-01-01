@@ -118,16 +118,10 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Rewrite selected conditional arms inside an owned have body.
     pub(in crate::surface::proof) fn try_rewrite_conditional_arms_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let Some((body, _)) = ProofSearch::rewrite_conditional_arms_using(
-            &self.proof.body,
-            &self
-                .proof
-                .body
-                .cite_premises(premises, "conditional-arm premise")?,
-            Default::default(),
-        )?
+        let Some((body, _)) =
+            ProofSearch::rewrite_conditional_arms_using(&self.proof.body, premises)?
         else {
             return Ok(None);
         };

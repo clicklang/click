@@ -357,13 +357,30 @@ that fill elided arguments.
 
 ### Search and expansion
 
-**Search consumes kernel propositions. Expansion produces Surface syntax.**
+**Search and proof checking consume kernel objects. Expansion produces Surface syntax.**
 Lower an authored proposition at its proof site. Pass the resulting term and
 its introduction record through goal selection, case splits, rewrites and
 nested proofs. Test the kernel shape and query the relevant index before
 requesting a spelling. A miss on an unrelated shape should do no raising or
 lowering. A generated proof can retain syntax for its certificate while it
 runs. Its kernel goal is what the producer constructed.
+
+When a search proves an intermediate claim, keep its checked citation.
+For a generated `have`, use `open_have_kernel` if the claim and all its
+evaluation requirements have already been established or constructed by a
+checked rule. Otherwise lower the new claim once and discharge its requirements.
+Use `join_cited` to pass the result directly to a rewrite, theorem application
+or arithmetic step. Even a redundant proof of an existing fact has a claim.
+A citation identifies that claim. The consumer still checks its availability
+in the current scope.
+
+Discover conditionals in typed operands. Use the conditional's own type
+for its arm equations, even under a cast or Integer observation. Inspect a
+nested arm only after its enclosing choice has been resolved. A split on
+an existing comparison keeps both polarities as kernel facts. Carry them
+through descendant proofs with their source locations and state selectors.
+A new written expression at a different program point requires its own
+interpretation. Identical text alone cannot justify reusing a citation.
 
 For example, a tactic call supplies checked argument values. Call preparation
 emits the conditions for evaluating a precondition, then its body under those

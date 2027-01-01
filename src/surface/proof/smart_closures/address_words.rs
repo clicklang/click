@@ -1128,35 +1128,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if !final_computes && distinct_tags.is_none() {
             return Ok(None);
         }
-        for (original, normal) in [(left, a), (right, b)] {
-            if !same_word(original, &normal) {
-                words.known(original.clone(), normal.clone())?;
-                words
-                    .steps
-                    .push(ProofStep::Rewrite(eq(original.clone(), normal)));
-            }
-        }
-        if let Some((base, x, y)) = distinct_tags {
-            let distinct = SyntaxProposition::Comparison {
-                left: cast_word(x.clone()),
-                operator: ComparisonOperator::NotEqual,
-                right: cast_word(y.clone()),
-            };
-            words
-                .steps
-                .push(have(distinct, vec![ProofStep::CloseByFact]));
-            words.steps.push(ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: "click::integer::uint64_add_distinct".into(),
-                    arguments: vec![base, x.clone(), y.clone()].into(),
-                },
-                premises: vec![SyntaxProposition::Comparison {
-                    left: cast_word(x),
-                    operator: ComparisonOperator::NotEqual,
-                    right: cast_word(y),
-                }],
-            });
-        }
         let mut proof = input.clone();
         for step in words.steps {
             if proof.focused_discharged() {
@@ -1186,6 +1157,56 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if proof.focused_discharged() {
             return Ok(Some(proof));
         }
+        // These are the two final substitutions. Keep the citation
+        // produced by each proof through its immediately following rewrite.
+        for (original, normal) in [(left, a), (right, b)] {
+            if !same_word(original, &normal) {
+                proof = super::super::without_implicit_solve(|| {
+                    let (joined, equality) = proof
+                        .driver()
+                        .open_have(eq(original.clone(), normal))?
+                        .driver()
+                        .apply_step(ProofStep::CloseByFact)?
+                        .join_cited()?;
+                    if joined.focused_discharged() {
+                        return Ok(joined);
+                    }
+                    joined.driver().apply_cited_rewrite(&equality)
+                })?;
+                if proof.focused_discharged() {
+                    return Ok(Some(proof));
+                }
+            }
+        }
+        if let Some((base, x, y)) = distinct_tags {
+            let distinct = SyntaxProposition::Comparison {
+                left: cast_word(x.clone()),
+                operator: ComparisonOperator::NotEqual,
+                right: cast_word(y.clone()),
+            };
+            proof = super::super::without_implicit_solve(|| {
+                let (joined, bound) = proof
+                    .driver()
+                    .open_have(distinct)?
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)?
+                    .join_cited()?;
+                if joined.focused_discharged() {
+                    return Ok(joined);
+                }
+                joined.driver().apply_cited_planned_theorem(
+                    TheoremApplication {
+                        name: "click::integer::uint64_add_distinct".into(),
+                        arguments: vec![base, x, y].into(),
+                    },
+                    &[bound],
+                )
+            })?;
+            if proof.focused_discharged() {
+                return Ok(Some(proof));
+            }
+        }
+
         // Transport the identities above through the goal, then calculate the
         // remaining modular affine equality (including distinct constant tags).
         Ok(proof.driver().apply_step(ProofStep::CloseByFact).ok())
