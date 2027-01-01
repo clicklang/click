@@ -4001,8 +4001,7 @@ fn execute_program_loop_exit_paths(
             // The head's identities were invented before this rule; what it
             // invents now comes after them.
             budget.continue_past_mark(proof.next_kernel_variable);
-            let head = (*proof.head).clone();
-            head
+            (*proof.head).clone()
         }
         None => prepare_loop_top_state(
             state,
