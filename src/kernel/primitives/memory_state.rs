@@ -13414,7 +13414,7 @@ impl ExecutionState {
     ) -> Option<&ResourceInstance> {
         let identity = match identity.into() {
             InstanceRef::Body => self.resource_bindings.as_ref()?.body()?,
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => self.readable_instance(identity)?,
         };
         self.resources.retired_instance(identity)
     }
@@ -13490,6 +13490,13 @@ impl ExecutionState {
             None => Some(identity),
         }
     }
+    /// A loan makes the folded model opaque, including the instance
+    /// retired by an earlier unfolding. Inside an opening, projections
+    /// use that opening's captured model instead.
+    fn readable_instance(&self, identity: InstanceId) -> Option<InstanceId> {
+        self.bound_instance(identity)
+            .filter(|actual| !self.is_shared_input(*actual))
+    }
     /// The instance a field read names. [`InstanceRef::Body`] is the opened
     /// instance its body binding names, or else the field view of a
     /// definition evaluated without one.
@@ -13508,13 +13515,7 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => {
-                let actual = self.bound_instance(identity)?;
-                if self.is_shared_input(actual) {
-                    return None;
-                }
-                actual
-            }
+            InstanceRef::Instance(identity) => self.readable_instance(identity)?,
         };
         self.resources
             .owned_instance(actual)

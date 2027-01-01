@@ -4116,7 +4116,11 @@ fn execute_verified_function_applications_with_suspension(
                 "a shared opening requires one direct atomic call",
             )]);
         }
-        match opening.perform(application.interface, &selected.bindings) {
+        match opening.perform(
+            caller_state.resources(),
+            application.interface,
+            &selected.bindings,
+        ) {
             Ok(spent) => Some(spent),
             Err(reason) => return Ok(vec![resource_call_failure(reason)]),
         }
@@ -20398,18 +20402,30 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             child: child.name.clone(),
         });
     }
-    if let Some(extra) = explicit_children.keys().find(|name| {
-        !body_children
+    // Every declared slot is present and the declaration has unique names.
+    // Only a surplus selection needs a lookup for the diagnostic.
+    if explicit_children.len() > body_children.len() {
+        let slots = body_children
             .iter()
-            .any(|child| child.name.as_str() == **name)
-    }) {
-        return Err(ResourceRewriteRefusal::OwnedMessage(format!(
-            "`{extra}` is not a named child of `{}` here",
-            definition.name()
-        )));
+            .map(|child| child.name.as_str())
+            .collect::<BTreeSet<_>>();
+        if let Some(extra) = explicit_children
+            .keys()
+            .find(|name| !slots.contains(**name))
+        {
+            return Err(ResourceRewriteRefusal::OwnedMessage(format!(
+                "`{extra}` is not a named child of `{}` here",
+                definition.name()
+            )));
+        }
     }
-    let identities = explicit_children.values().copied().collect::<BTreeSet<_>>();
-    if identities.len() != explicit_children.len() || identities.contains(&instance.identity) {
+    let child_slots = body_children
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (explicit_children[slot.name.as_str()], index))
+        .collect::<BTreeMap<_, _>>();
+    if child_slots.len() != explicit_children.len() || child_slots.contains_key(&instance.identity)
+    {
         return Err("child selection must name every selected arm child exactly once".into());
     }
     let body_specs: &[ResourceSpec] = if active {
@@ -20807,9 +20823,6 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
-        if let InstanceBodyOperation::OpenShared(fresh, _) = operation {
-            child_instance = child_instance.introduced(fresh.introduction.clone());
-        }
         resource_bindings.insert_instance(child.binding, identity);
         introduced_children.push(child_instance.clone());
         body = body
@@ -21083,6 +21096,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         let consumption = InstanceConsumption::Opened {
             iterated: opened_iterated,
             instance: std::sync::Arc::new(instance.clone()),
+            child_slots: Arc::new(child_slots),
             children: std::sync::Arc::new(
                 explicit_children
                     .iter()

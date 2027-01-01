@@ -2620,12 +2620,42 @@ int32 direct_pulse(atomic_int* p) {
 }
 ```
 
-Each `with(b)` exposes a fresh value satisfying the invariant. Pass the
+Each `with(b)` exposes fresh values satisfying the invariant. Pass one
 exposed child to exactly one [atomic exchange](../library/index.md#atomic_exchange).
-The closing proof checks the invariant with the new value. Storing two
-would fail at the first close, even though the next operation stores zero.
+The closing proof checks the whole invariant. Storing two would fail
+at the first close, even though the next operation stores zero.
 The returned integer remains available as a sample. A field of `b` has
-no readable value outside an opening, including through `old`.
+no readable current value outside an opening, including through `old`.
+
+One invariant can relate several cells. In
+[the ordered pair](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_cells.md)
+the lower cell can be reset to zero in a single operation.
+
+<!-- verified-example: mdtests/shared_ordered_cells.md -->
+```click
+resource ordered(x: void*, y: void*) {
+    owns a: atomic_cell(x);
+    owns b: atomic_cell(y);
+    fact 0 <= a.value;
+    fact a.value <= b.value;
+}
+```
+
+Inside `with(pair)`, an exchange on `pair.a` returns the old lower
+value. The upper value stays fixed during this operation. It must be
+nonnegative because the old lower value was nonnegative and no greater
+than the upper value. This establishes the ordering after the reset.
+Resetting `pair.b` to zero would require evidence that `pair.a.value`
+is zero. A second exchange needs a new opening, which gives both
+cells fresh values even if the first exchange changed just one.
+[A worker and its parent](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_worker.md)
+can use different cells under this same invariant.
+
+The model can also contain [a logical field](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_model.md)
+such as a midpoint between the two values. The opening supplies a fresh
+midpoint too. Closing substitutes the updated child's fields using their
+equations and keeps the other fields from this opening. Every equation
+must still hold, including those for untouched children.
 
 An owner can lend the invariant to a synchronous call. A participant
 can pass it on to another `shares` input. When the call returns the
@@ -2676,8 +2706,8 @@ hold zero units of that payload. A range of length zero contributes no
 such evidence. Click checks returned storage against the caller's
 retained ownership.
 
-Keep the atomic cell at a fixed address. The invariant's facts can use
-the sampled value and parameters. Its storage must be initialized and
+Keep each atomic cell at a fixed address. The invariant's facts can use
+the sampled fields and parameters. Its storage must be initialized and
 its extent must be computable without reading mutable memory. Folded
 payloads can nest ordinary resources with known footprints. Click can
 refuse an opening if it cannot determine a nested quantity, identify

@@ -354,10 +354,9 @@ fn project_held_bodies<'a>(
         {
             continue;
         }
-        // A shared root reserves the stable child below. Its sampled
+        // A shared root reserves every fixed child below. Its sampled
         // payload belongs to an opening, never to the entry partition.
-        // In particular it must not obscure an alias of the child with
-        // an ordinary memory input at the same address.
+        // This keeps aliases between children and with other inputs visible.
         let shared_root = entry
             .as_ref()
             .and_then(|entry| {

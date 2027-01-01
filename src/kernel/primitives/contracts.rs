@@ -2567,29 +2567,27 @@ impl CompositeResourceDefinition {
         self
     }
 
-    /// One atomic operation supplies the entire fresh model. Its binding
-    /// and the invariant's dependencies must be stable while folded. The
-    /// actual storage is projected from the evaluated clauses at opening.
-    pub(in crate::kernel) fn atomic_binding(
+    /// Check the dependencies of the invariant. The atomic operation and
+    /// its receiver are selected later, at the actual call.
+    pub(in crate::kernel) fn check_shared_model(
         &self,
         definitions: &[Self],
-    ) -> Result<&super::ResourceChildSpec, &'static str> {
-        let [cell] = self.children.as_slice() else {
-            return Err("`shares` requires one opaque cell at a fixed address");
-        };
-        if !self
-            .instance_field_schema()
-            .is_some_and(|schema| schema.fields().len() == 1)
-            || cell.field_bindings.as_slice() != [super::ResourceChildField::Parent(0)]
-            || !cell
+    ) -> Result<(), &'static str> {
+        if self.children.is_empty() {
+            return Err("`shares` needs a child for the atomic operation");
+        }
+        for child in &self.children {
+            crate::instrumentation::record_deterministic_work(1);
+            if !child
                 .arguments
                 .iter()
                 .all(super::super::owned_footprint_reach::state_free_argument)
-            || !definitions
-                .binary_search_by(|d| d.name().cmp(&cell.resource))
-                .is_ok_and(|index| definitions[index].is_sealed())
-        {
-            return Err("`shares` requires one opaque cell at a fixed address");
+                || !definitions
+                    .binary_search_by(|d| d.name().cmp(&child.resource))
+                    .is_ok_and(|index| definitions[index].is_sealed())
+            {
+                return Err("`shares` requires opaque children at fixed addresses");
+            }
         }
         if self.footprint_reads_memory
             || !self.footprint_reads_only_owned_cells
@@ -2605,10 +2603,10 @@ impl CompositeResourceDefinition {
                 .all(super::super::owned_footprint_reach::is_model_fact)
         {
             return Err(
-                "`shares` requires a stable owned footprint and a pure invariant over its value and the resource arguments",
+                "`shares` requires a stable owned footprint and a pure invariant over its fields and the resource arguments",
             );
         }
-        Ok(cell)
+        Ok(())
     }
 
     pub fn has_conditional_body(&self) -> bool {

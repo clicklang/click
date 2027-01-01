@@ -14135,6 +14135,9 @@ pub enum InstanceConsumption {
         /// The guarded ownership clause exposed by this opening, before any slots are taken.
         iterated: Option<Arc<IteratedMemory>>,
         children: std::sync::Arc<std::collections::BTreeMap<String, InstanceId>>,
+        /// Reverse of the child selection, constructed while checking
+        /// distinctness. The value is the slot in declaration order.
+        child_slots: Arc<BTreeMap<InstanceId, usize>>,
         values: std::sync::Arc<std::collections::BTreeMap<String, ProgramValue>>,
     },
     FoldChild {
@@ -16492,7 +16495,7 @@ impl ResourceSpec {
             let index = definitions
                 .binary_search_by(|d| d.name().cmp(name))
                 .map_err(|_| "missing shared resource definition")?;
-            definitions[index].atomic_binding(&definitions)?;
+            definitions[index].check_shared_model(&definitions)?;
         }
         self.instance_access = access;
         Ok(self)
