@@ -2939,7 +2939,7 @@ impl ResourceContext {
                             .expansions_by_support_occurrence
                             .get(&occurrence)
                             .filter(|expansion| {
-                                !restoring || !Self::identity_memory_expansion(&fact, expansion)
+                                !restoring || !Self::identity_expansion(&fact, expansion)
                             })
                             .map(|expansion| (cache_key, expansion.clone()))
                     })
@@ -3211,7 +3211,12 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
         let Some(changed) = self.changed_facts_since(body) else {
-            return Err(ResourceContextValidityError::UnsupportedOwnershipBoundary);
+            // An exit of another history says nothing of what was exchanged.
+            return if self == frame {
+                Ok(self.clone())
+            } else {
+                Err(ResourceContextValidityError::UnsupportedOwnershipBoundary)
+            };
         };
         let mut restored = frame.clone();
         let mut additions = Vec::new();
@@ -12302,8 +12307,12 @@ impl ResourceContext {
                 && self.borrow_dependency(self.occurrence(entry)).is_none())
     }
 
-    fn identity_memory_expansion(support: &ResourceFact, expansion: &[ResourceFact]) -> bool {
-        support.memory_own_range().is_some() && expansion == std::slice::from_ref(support)
+    /// Whether the expansion cached for a memory or abstract owner only repeats
+    /// it: neither has a body to describe.
+    fn identity_expansion(support: &ResourceFact, expansion: &[ResourceFact]) -> bool {
+        (support.memory_own_range().is_some()
+            || matches!(support, ResourceFact::Own(Resource::Token { .. }, _)))
+            && expansion == std::slice::from_ref(support)
     }
 
     /// Whether an unbound view that another resource supports covers exactly a
@@ -12343,7 +12352,7 @@ impl ResourceContext {
                 crate::instrumentation::record_deterministic_work(1);
                 let entry = self.storage.entry_by_occurrence.get(occurrence)?;
                 let support = self.fact(*entry);
-                Self::identity_memory_expansion(support, expansion).then_some(*occurrence)
+                Self::identity_expansion(support, expansion).then_some(*occurrence)
             })
             .collect::<Vec<_>>();
         for occurrence in identity_expansions {
@@ -12384,7 +12393,7 @@ impl ResourceContext {
                 let expansions = &self.storage.expansions_by_support_occurrence;
                 if expansions
                     .get(occurrence)
-                    .is_some_and(|expansion| Self::identity_memory_expansion(piece, expansion))
+                    .is_some_and(|expansion| Self::identity_expansion(piece, expansion))
                 {
                     self = self.without_cached_supported_expansion_for_occurrence(*occurrence);
                 }
