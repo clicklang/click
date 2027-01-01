@@ -11,9 +11,9 @@ All of these were refused before, so no program is newly accepted or refused.
 
 **Tests.** Six new mdtests, one for each mistake and each order of the mutex clauses. A table in `src/bin/click.rs` checks the category each one is reported under, and that a duplicate owed at a call site is still a tactic error.
 
-**Checked.** Merged with an earlier `master`, the gate passes (11,683 + 5 tests); it took longer than its ten-minute budget. Clippy is clean.
+**Checked.** The gate passes (11,775 unit, API and proof tests, plus the mdtests and examples). On 2,317 design, example and everyday files, no verdict or message differs from `master`. The fact-stability audit has no failure, and the raise-lower audit fails on the same 48 facts as `master`. Clippy reports nothing in the changed files; its two complaints, in `tests/rust_import`, are on `master` too.
 
-**Not run.** The design audits and the nightly suite.
+**Not run.** The nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
