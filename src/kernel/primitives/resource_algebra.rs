@@ -3215,8 +3215,9 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
         let Some(changed) = self.changed_facts_since(body) else {
-            // An exit of another history says nothing of what was exchanged.
-            return if self == frame {
+            // An exit of another history says nothing of what was exchanged. A
+            // body that held its whole frame can only have left that frame.
+            return if withheld.is_none() && self == frame {
                 Ok(self.clone())
             } else {
                 Err(ResourceContextValidityError::UnsupportedOwnershipBoundary)
