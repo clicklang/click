@@ -14,9 +14,11 @@ This reached `unfold`, `observe` and `with`, nested loops, loops with no `views`
 - Fact-stable: no lowering change; the audit has 0 failing
 - Failure: the later read says ``missing resource fact `views p[0]` ``
 
-**Cost.** After the loop, a proof that read through a resource opened inside another must open or `observe` it again (`a_resource_is_observed_again_after_a_loop_that_opened_it`). No proof in `design/` or `examples/` and no existing mdtest changed verdict. Of 166 correct programs written to be lost, 8 are, each repaired in its proof alone.
+**Two exits that agree no longer look different.** Two exits that disagree on a local were compared after storing that local into a scratch state, which dropped views an owner supports, so equal exits looked different. Loops with two breaks were refused whenever the function owned a resource it had a view of, and the change above would have made that common. The comparison now uses what the successor holds.
 
-**Checks.** Unit tests, mdtests, Clippy, docs, and the fact-stability and raise-lower audits (raise-lower: 48 failing, as on `master`). Not run: the nightly suite and the expansion audit. The Rust and `with` forms were checked by hand and have no test. `master` was merged after the unit tests ran.
+**Cost.** After the loop, a proof that read through a resource opened inside another must open or `observe` it again (`a_resource_is_observed_again_after_a_loop_that_opened_it`). No proof in `design/` or `examples/` and no existing mdtest changed verdict.
+
+**Checks.** Mdtests, Clippy, and the raise-lower audit (48 failing, as on `master`) on this head. Unit tests, docs and the fact-stability audit ran before the last merge. Not run: the nightly suite and the expansion audit. The `with` form was checked by hand and has no test.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
