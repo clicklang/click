@@ -43,7 +43,8 @@ fn is_normalize_expansion_target(target: &str) -> bool {
 // ProofSearch methods sometimes live next to operations. These planner
 // modules also have free functions and local types that do discovery.
 fn search_module(path: &str) -> bool {
-    path.starts_with("src/surface/planning/")
+    path == "src/surface/planning.rs"
+        || path.starts_with("src/surface/planning/")
         || path.strip_prefix("src/surface/proof/").is_some_and(|name| {
             matches!(
                 name.split(['/', '.']).next(),
@@ -64,28 +65,61 @@ fn search_module(path: &str) -> bool {
 // are inventoried by file, enclosing function, API and exact count. Neither
 // an expansion-only ProofStep nor a typed claim is a lowering operation.
 fn is_search_lowering_target(target: &str) -> bool {
-    matches!(
-        target,
-        "lower_surface_proposition"
-            | "lower_integer_surface_proposition"
-            | "lower_cited_surface_proposition"
-            | "lower_surface_goal"
-            | "lower_surface_goal_recording_introductions"
-            | "lower_rewrite_equality"
-            | "lower_conjunct_label"
-            | "lower_fixed_state_proposition"
-            | "lower_pure_theorem_proposition"
-            | "lower_proposition_spelling"
-            | "lower_proposition_spelling_owing"
-            | "surface_lowers_to"
-            | "goal_lowers_from"
-            | "cite_premise"
-            | "cite_premises"
-            | "open_have"
-            | "open_have_as_written"
-            | "open_source_have"
-            | "begin_have"
-    )
+    target.starts_with("apply_step(")
+        || target.starts_with("lower_fixed_state_proposition")
+        || target.starts_with("lower_pure_theorem_proposition")
+        || target.starts_with("lower_stated_proposition")
+        || matches!(
+            target,
+            "lower_surface_proposition"
+                | "lower_integer_surface_proposition"
+                | "lower_cited_surface_proposition"
+                | "lower_surface_goal"
+                | "lower_surface_goal_recording_introductions"
+                | "lower_rewrite_equality"
+                | "lower_conjunct_label"
+                | "lower_proposition_in_mode"
+                | "lower_at_execution_frontier"
+                | "lower_named_formula"
+                | "apply_have_step"
+                | "apply_named_have_step"
+                | "lower_proposition_spelling"
+                | "lower_proposition_spelling_owing"
+                | "surface_lowers_to"
+                | "goal_lowers_from"
+                | "cite_premise"
+                | "cite_premises"
+                | "open_have"
+                | "open_have_as_written"
+                | "open_source_have"
+                | "begin_have"
+        )
+}
+
+// Printing a certificate can construct written steps. Submitting one
+// directly for checking crosses the same boundary as an explicit lowering.
+// Only inspect the outer constructor so a typed step can carry a proof.
+fn submitted_proposition(step: &syn::Expr) -> Option<&'static str> {
+    let path = match step {
+        syn::Expr::Call(call) => {
+            let syn::Expr::Path(path) = call.func.as_ref() else {
+                return None;
+            };
+            &path.path
+        }
+        syn::Expr::Struct(step) => &step.path,
+        syn::Expr::Paren(group) => return submitted_proposition(&group.expr),
+        syn::Expr::Group(group) => return submitted_proposition(&group.expr),
+        _ => return None,
+    };
+    match path.segments.last()?.ident.to_string().as_str() {
+        "have" | "Have" => Some("apply_step(Have)"),
+        "Rewrite" => Some("apply_step(Rewrite)"),
+        "ApplyFact" | "ApplyFactUsing" => Some("apply_step(ApplyFact)"),
+        "ApplyPlannedTheorem" => Some("apply_step(ApplyPlannedTheorem)"),
+        "ArithmeticUsing" => Some("apply_step(ArithmeticUsing)"),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -97,6 +131,18 @@ struct Inventory {
     errors: Vec<String>,
 }
 impl Inventory {
+    fn submission(&mut self, method: &syn::Ident, step: Option<&syn::Expr>) {
+        if (self.search_module || self.owner == "ProofSearch")
+            && matches!(
+                method.to_string().as_str(),
+                "apply" | "apply_step" | "apply_step_then_close"
+            )
+            && let Some(target) = step.and_then(submitted_proposition)
+        {
+            self.record(target);
+        }
+    }
+
     fn record(&mut self, target: &str) {
         if (self.search_module || self.owner == "ProofSearch") && is_search_lowering_target(target)
             || is_normalize_expansion_target(target)
@@ -238,8 +284,17 @@ impl<'ast> Visit<'ast> for Inventory {
         self.function = previous;
     }
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.submission(&call.method, call.args.first());
         self.record(&call.method.to_string());
         syn::visit::visit_expr_method_call(self, call);
+    }
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(function) = call.func.as_ref()
+            && let Some(segment) = function.path.segments.last()
+        {
+            self.submission(&segment.ident, call.args.iter().nth(1));
+        }
+        syn::visit::visit_expr_call(self, call);
     }
     fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
         if let Some(last) = expr.path.segments.last() {

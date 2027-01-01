@@ -375,10 +375,13 @@ reuse across states.
 
 The build boundary rejects new direct uses of the proposition lowering,
 spelling probe, written citation and untyped `have` APIs in `ProofSearch`
-and its planner modules. The remaining callers in
-`build_support/search_lowering_edges.tsv` are migration work. Remove their
-entries as they migrate. The check covers named dependencies, so review
-indirect dispatch of generated instructions separately.
+and its planner modules. It also checks written proposition steps submitted
+directly to the driver, including `apply_step(have(...))` and
+`apply_step(ProofStep::Rewrite(...))`. Constructing a step for printing
+is allowed. The remaining callers in `build_support/search_lowering_edges.tsv`
+are migration work. Remove their entries as they migrate. The check covers
+named dependencies and direct submissions. Review indirect dispatch through
+variables, generated scripts and helpers separately.
 
 When a search proves an intermediate claim, keep its checked citation.
 For a generated `have`, use `open_have_kernel` if the claim and all its

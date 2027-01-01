@@ -1467,6 +1467,11 @@ fn search_cannot_reinterpret_surface_propositions() {
         "use crate::Proof::lower_surface_goal as read",
         "attempt!(proof.cite_premises(p, reason))",
         "scope.open_have(p)",
+        "proof.driver().apply_step(have(p, steps))",
+        "driver.apply_step(ProofStep::Rewrite(p))",
+        "ProofDriver::apply_step(&driver, ProofStep::ApplyFactUsing { fact: p, premises })",
+        "driver.apply_step_then_close(ProofStep::ArithmeticUsing(surfaces))",
+        "lower_fixed_state_proposition_with_proof_locals(p, scope)",
     ] {
         for (path, source) in [
             (
@@ -1508,7 +1513,11 @@ fn search_cannot_reinterpret_surface_propositions() {
         ),
         (
             "src/surface/planning/new.rs",
-            "fn expand() { emit(ProofStep::Have { proposition, proof }); }",
+            "fn expand() { emit(ProofStep::Have { proposition, proof }); emit(have(p, body)); emit(ProofStep::Rewrite(p)); }",
+        ),
+        (
+            "src/surface/proof/selected_arithmetic/new.rs",
+            "fn solve() { d.apply_step(ProofStep::CloseByFact); d.apply_cited_rewrite(&premise); }",
         ),
     ] {
         proof_search_boundary::check(path, &syn::parse_file(source).unwrap()).unwrap();
