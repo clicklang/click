@@ -500,8 +500,8 @@ fn a_lent_view_leaves_no_loop_and_is_told_without_a_scan() {
                 })
             };
             let body = ResourceContext::new().unchecked_with_facts(views(8_799_000));
-            let frame = ResourceContext::new()
-                .unchecked_with_facts((0..count).map(|i| {
+            let frame =
+                ResourceContext::new().unchecked_with_facts((0..count).map(|i| {
                     ResourceFact::own_memory(int32_literal_range(base(8_799_000 + i), 0, 4))
                 }));
             let exit = body.clone().unchecked_with_fact(view.clone());
@@ -514,8 +514,7 @@ fn a_lent_view_leaves_no_loop_and_is_told_without_a_scan() {
                 state.record_opened_resource_views(exit.occurrences_for_fact(&view));
             }
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let _fast =
-                    crate::kernel::search::FastOperationScope::enter("lent view loop exit");
+                let _fast = crate::kernel::search::FastOperationScope::enter("lent view loop exit");
                 exit.restore_frame_after_exchange(
                     &body,
                     &frame,
