@@ -3211,15 +3211,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
         let Some(changed) = self.changed_facts_since(body) else {
-            // An exit put back once already continues the frame itself.
-            return if self.shares_lineage(frame) {
-                Ok(self.clone())
-            } else if self == body {
-                // Another history of the same holdings exchanged nothing.
-                Ok(frame.clone())
-            } else {
-                Err(ResourceContextValidityError::UnsupportedOwnershipBoundary)
-            };
+            return Err(ResourceContextValidityError::UnsupportedOwnershipBoundary);
         };
         let mut restored = frame.clone();
         let mut additions = Vec::new();
@@ -3299,6 +3291,13 @@ impl ResourceContext {
                     .map(|binding| (*occurrence, binding.clone()))
             })
             .collect::<Vec<_>>();
+        // Copies of one counted resource the frame kept and copies it gets back
+        // are one holding. Left as two, neither is the one a later use means.
+        let counted: Vec<_> = additions
+            .iter()
+            .filter(|(fact, _)| fact.is_own() && fact.memory_own_range().is_none())
+            .cloned()
+            .collect();
         for (fact, occurrence) in additions {
             if nothing_withheld
                 || self
@@ -3344,7 +3343,7 @@ impl ResourceContext {
         for (occurrence, binding) in dependencies {
             restored = restored.with_borrow_dependency(occurrence, binding);
         }
-        Ok(restored)
+        Ok(restored.normalized_delta(counted, assumptions))
     }
 
     /// Whether `fact`, held as a loop is left, is apart from what the loop

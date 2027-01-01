@@ -540,6 +540,67 @@ fn divided_range_frame_restoration_does_not_visit_unrelated_owners() {
 }
 
 #[test]
+fn divided_range_frame_restoration_grows_with_the_pieces_alone() {
+    use crate::kernel::test_terms::int32_literal_range;
+    // The pieces of the declared range are the exchange itself: the frame may
+    // hold it in many, and the body may leave it in many.
+    for (pieces_in_frame, pieces_at_exit) in [(true, false), (false, true), (true, true)] {
+        let mut samples = Vec::new();
+        for count in [8_u32, 32, 128, 512] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let facts = PureFactContext::new();
+            let part = |start, end| {
+                let base = Address::symbolic(Variable(8_798_961));
+                ResourceFact::own_memory(int32_literal_range(base, start, end))
+            };
+            let pieces = |divided: bool| -> Vec<_> {
+                if divided {
+                    (0..count).map(|i| part(i, i + 1)).collect()
+                } else {
+                    vec![part(0, count)]
+                }
+            };
+            let body =
+                ResourceContext::new_with_equalities(&facts).unchecked_with_fact(part(0, count));
+            body.admit_memory_input(&facts);
+            let frame = ResourceContext::new_with_equalities(&facts)
+                .unchecked_with_facts(pieces(pieces_in_frame));
+            frame.admit_memory_input(&facts);
+            // The last element is given away, so the exchange is never empty.
+            let mut left = pieces(pieces_at_exit);
+            left.pop();
+            if !pieces_at_exit {
+                left.push(part(0, count - 1));
+            }
+            let exit = body
+                .clone()
+                .without_exact_representation(&part(0, count))
+                .unwrap()
+                .unchecked_with_facts(left.clone());
+            let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let _fast = crate::kernel::search::FastOperationScope::enter(
+                    "many-piece loop-frame restoration",
+                );
+                exit.restore_frame_after_exchange(&body, &frame, &facts)
+                    .unwrap()
+            });
+            for held in &left {
+                assert!(restored.contains_exact_representation(held), "{held:?}");
+            }
+            assert_eq!(restored.fact_count(), left.len());
+            samples.push(work);
+        }
+        eprintln!("pieces in frame={pieces_in_frame}, at exit={pieces_at_exit}: {samples:?}");
+        // Four times the pieces is four times the work, and one more level of
+        // the ordered indexes for each.
+        assert!(
+            samples.windows(2).all(|pair| pair[1] <= 6 * pair[0] + 32),
+            "pieces in frame={pieces_in_frame}, at exit={pieces_at_exit}: {samples:?}"
+        );
+    }
+}
+
+#[test]
 fn symbolic_endpoint_refusal_does_not_follow_a_growing_order_chain() {
     use crate::kernel::test_terms as t;
     let mut samples = Vec::new();

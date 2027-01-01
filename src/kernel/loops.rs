@@ -6054,6 +6054,11 @@ pub(crate) fn restore_loop_exit_state(
     frame: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, ResourceContextValidityError> {
+    // The checked proof already put this exit back. What it holds now can
+    // equal what the body started with, so that is never asked of it.
+    if state.resources().shares_lineage(frame) {
+        return Ok(state.clone());
+    }
     let mut state = state.clone();
     // Only its owner can leave a byte unwritten. The frame speaks for what it
     // kept, and the exit alone for what the body was lent.
@@ -6082,9 +6087,6 @@ pub(crate) fn restore_loop_exit_state(
         state = state.with_resource_context(resources);
     }
     state.leave_loop_held_since();
-    if state.resources() == body {
-        return Ok(state.with_resource_context(frame.into_owned()));
-    }
     let resources = state
         .resources()
         .restore_frame_after_exchange(body, &frame, assumptions)?;
