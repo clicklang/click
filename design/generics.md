@@ -239,6 +239,26 @@ declaration and slot, then propagates requirements through reverse field
 edges. A slot becomes visible once and each edge carries a bounded number
 of changes. Repeated and recursive uses need no recursive type expansion.
 
+**Use one constructor for a record wherever its value occurs.** A record
+place has a [layout](../src/languages/interface.rs) indexed by field name.
+The imported product identifies the datatype at its type arguments and
+the field names in declaration order. To [read a place as a value](../src/surface/struct_values.rs),
+apply that constructor to the fields read at their actual offsets. Literals,
+by-value arguments, dereferenced loans and values embedded in other types
+then agree even if the compiler reordered fields. Records used only as
+places can keep private snapshot datatypes. Neither representation carries
+permission to access the original storage.
+
+[Moving and borrowing records](charon-trial/inline-records/borrow.click)
+uses ordinary call contracts throughout. A move into a call transfers
+field resources once at the declared argument position. Reading through
+a returned reference uses the same layout, including for a proof binding
+introduced by stepping through a call. The loan's expiry contract returns
+the current product and its remaining resources. In `take_at`, the old
+field owner goes to the result. In `retag<T>`, the untouched payload
+goes back to the indexed owner. Neither case needs a rule about a
+particular collection, field or destructor.
+
 **Loans.** The opening contract specifies the permission handed out.
 The interface states how to find its backing, what to save at entry,
 whether the result is needed at expiry and which companion restores the

@@ -2509,15 +2509,39 @@ impl BodyAdapter<'_, '_> {
     }
 
     fn operand(&self, op: &a::Operand) -> Result<E, String> {
+        self.read_operand(op, None)
+    }
+
+    /// A by-value record needs its own initialized object. Source and
+    /// library calls give the same operand reader a place to record the
+    /// transfer. Other consumers must arrange a move event themselves.
+    fn read_operand(
+        &self,
+        op: &a::Operand,
+        argument: Option<(usize, &mut Vec<out::OwnedArgument>)>,
+    ) -> Result<E, String> {
         match op {
             a::Operand::Copy(p) | a::Operand::Move(p) => {
                 if let a::PlaceKind::Global(reference) = &p.kind {
                     return self.adapter.constant_read(reference, &p.ty);
                 }
-                if matches!(self.adapter.ty(&p.ty)?, Type::Record { .. }) {
+                let Type::Record { name } = self.adapter.ty(&p.ty)? else {
+                    return self.place(p);
+                };
+                let Some((index, transfers)) = argument else {
                     return Err(unsupported("aggregate operand without a move event"));
-                }
-                self.place(p)
+                };
+                let a::PlaceKind::Local(local) = p.kind else {
+                    return Err(unsupported("projected owned call operand"));
+                };
+                let local = self.local(local)?;
+                transfers.push(out::OwnedArgument {
+                    index,
+                    local: Some(local.clone()),
+                    record: name,
+                    moved: matches!(op, a::Operand::Move(_)),
+                });
+                Ok(E::Local { name: local })
             }
             // A function item passed for an `impl Fn` parameter is its
             // address, as a closure that captures nothing is.
@@ -2907,13 +2931,25 @@ impl BodyAdapter<'_, '_> {
             {
                 return Ok(None);
             }
-            // `match *r` mentions the referent; a reference's referent is
-            // always a valid place, so the mention has no effect.
-            u::StatementKind::PlaceMention(a::Place {
-                kind: a::PlaceKind::Projection(base, a::ProjectionElem::Deref),
-                ..
-            }) if base.as_local().is_some() && matches!(base.ty.kind(), a::TyKind::Ref(..)) => {
-                return Ok(None);
+            // Mentioning a place (for example the scrutinee of a match)
+            // performs no load. Direct fields preserve validity, starting
+            // from a local or the referent of a safe reference. Keep
+            // indexing, downcasts and other projections out of this rule.
+            u::StatementKind::PlaceMention(place) => {
+                let mut root = place;
+                while let a::PlaceKind::Projection(base, a::ProjectionElem::Field(None, _)) =
+                    &root.kind
+                {
+                    crate::instrumentation::record_deterministic_work(1);
+                    root = base;
+                }
+                if root.as_local().is_some()
+                    || matches!(&root.kind, a::PlaceKind::Projection(base, a::ProjectionElem::Deref)
+                        if base.as_local().is_some() && matches!(base.ty.kind(), a::TyKind::Ref(..)))
+                {
+                    self.place(place)?;
+                    return Ok(None);
+                }
             }
             _ => {}
         }
@@ -3408,41 +3444,21 @@ impl BodyAdapter<'_, '_> {
                     let function = self
                         .adapter
                         .owner_library_function(super::standard_library::BOX_NEW, &pointee);
-                    // A struct moves into the box from its local; a scalar is
-                    // a value, `Box::new(0u32)`.
-                    let (argument, owned_arguments) = match (&pointee, operand) {
-                        (Type::Record { name }, a::Operand::Move(source)) => {
-                            let a::PlaceKind::Local(source_local) = &source.kind else {
-                                return Err(unsupported("projected Box::new operand"));
-                            };
-                            let source_local = self.local(*source_local)?;
+                    if !(pointee.is_scalar()
+                        || matches!(
+                            (&pointee, operand),
                             (
-                                E::Local {
-                                    name: source_local.clone(),
-                                },
-                                vec![out::OwnedArgument {
-                                    index: 0,
-                                    local: Some(source_local),
-                                    record: name.clone(),
-                                    moved: true,
-                                }],
+                                Type::Record { .. } | Type::Parameter { .. } | Type::Box { .. },
+                                a::Operand::Move(_)
                             )
-                        }
-                        (scalar, operand) if scalar.is_scalar() => {
-                            (self.operand(operand)?, Vec::new())
-                        }
-                        // A value of a type parameter moves into the box, and
-                        // so does a box, the address of its own allocation.
-                        (
-                            Type::Parameter { .. } | Type::Box { .. },
-                            operand @ a::Operand::Move(_),
-                        ) => (self.operand(operand)?, Vec::new()),
-                        _ => {
-                            return Err(unsupported(
-                                "Box::new of a value that is not a struct or a scalar",
-                            ));
-                        }
-                    };
+                        ))
+                    {
+                        return Err(unsupported(
+                            "Box::new of a value that is not a struct or a scalar",
+                        ));
+                    }
+                    let mut owned_arguments = Vec::new();
+                    let argument = self.read_operand(operand, Some((0, &mut owned_arguments)))?;
                     return Ok(T::Call {
                         function: function.into(),
                         arguments: vec![argument],
@@ -3512,12 +3528,15 @@ impl BodyAdapter<'_, '_> {
                     // `expect`'s message is not passed on.
                     let core_methods = self.adapter.core_methods.borrow();
                     let parameters = &core_methods[&function].parameters;
+                    let mut owned_arguments = Vec::new();
                     let arguments = call
                         .args
                         .iter()
                         .zip(parameters)
-                        .map(|(arg, parameter)| {
-                            let value = self.operand(arg)?;
+                        .enumerate()
+                        .map(|(index, (arg, parameter))| {
+                            let value =
+                                self.read_operand(arg, Some((index, &mut owned_arguments)))?;
                             // A shared reference to a shared slice supplies the
                             // slice value to a by-value parameter. Temporary
                             // folding cancels the compiler's matching auto-borrow.
@@ -3535,7 +3554,7 @@ impl BodyAdapter<'_, '_> {
                     return Ok(T::Call {
                         function: function.into(),
                         arguments,
-                        owned_arguments: Vec::new(),
+                        owned_arguments,
                         destination: Some(self.local(destination)?),
                         target: target.index(),
                         result: None,
@@ -3662,31 +3681,12 @@ impl BodyAdapter<'_, '_> {
                         .iter()
                         .enumerate()
                         .map(|(index, op)| {
-                            if let Type::Record { name } = self.adapter.ty(op.ty())? {
-                                if !self.adapter.crate_mode {
-                                    return Err(unsupported(
-                                        "owned call operand outside crate imports",
-                                    ));
-                                }
-                                let (a::Operand::Move(place) | a::Operand::Copy(place)) = op else {
-                                    return Err(unsupported("owned constant call operand"));
-                                };
-                                let a::PlaceKind::Local(local) = place.kind else {
-                                    return Err(unsupported("projected owned call operand"));
-                                };
-                                let local = self.local(local)?;
-                                owned_arguments.push(out::OwnedArgument {
-                                    index,
-                                    local: Some(local.clone()),
-                                    record: name,
-                                    moved: matches!(op, a::Operand::Move(_)),
-                                });
-                                Ok(E::Local { name: local })
-                            } else {
-                                self.operand(op)
-                            }
+                            self.read_operand(op, Some((index, &mut owned_arguments)))
                         })
                         .collect::<Result<_, String>>()?;
+                    if !self.adapter.crate_mode && !owned_arguments.is_empty() {
+                        return Err(unsupported("owned call operand outside crate imports"));
+                    }
                     // A crate struct reference passed as a crate trait's
                     // object becomes the object for the call.
                     for (index, operand) in call.args.iter().enumerate() {
@@ -6205,7 +6205,11 @@ mod tests {
             .find(|f| f.name() == "guarded_walk")
             .unwrap()
             .to_kernel_function();
-        fn visit(statement: &crate::kernel::ProgramStatement, guards: &mut Vec<String>) {
+        use crate::kernel::ProgramExpression;
+        fn visit<'a>(
+            statement: &'a crate::kernel::ProgramStatement,
+            guards: &mut Vec<&'a ProgramExpression>,
+        ) {
             use crate::kernel::ProgramStatement as C;
             match statement {
                 C::Seq(statements) => {
@@ -6217,7 +6221,7 @@ mod tests {
                     let condition = test
                         .source_condition()
                         .expect("reconstructed while has one decision");
-                    guards.push(format!("{condition:?}"));
+                    guards.push(condition);
                     visit(body, guards);
                 }
                 C::If {
@@ -6234,10 +6238,14 @@ mod tests {
         }
         let mut guards = Vec::new();
         visit(function.body(), &mut guards);
-        assert_eq!(
-            guards,
-            ["LessThan(Variable(Named(\"i\")), Variable(Named(\"n\")))"]
-        );
+        let [ProgramExpression::LessThan(left, right)] = guards.as_slice() else {
+            panic!("expected exactly one less-than test, got {guards:?}");
+        };
+        assert!(matches!(left.as_ref(), ProgramExpression::Variable(binding)
+            if binding.source_name() == "i" && binding.local_id().is_some()));
+        let limit = function.parameters()[1].binding_name();
+        assert_eq!(limit.source_name(), "n");
+        assert_eq!(right.as_ref(), &ProgramExpression::Variable(limit.clone()));
     }
 
     #[test]

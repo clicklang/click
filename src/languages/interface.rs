@@ -319,8 +319,18 @@ pub struct CallbackInterface {
     exceptional: crate::kernel::ExceptionalSignature,
 }
 
+/// How the same declaration is represented inside a logical value. Field
+/// order belongs to the constructor and can differ from physical offsets.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordProduct {
+    pub value_type: crate::kernel::TypeParameterName,
+    pub variant: String,
+    pub fields: Arc<[String]>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordLayout {
+    pub(super) product: Option<Arc<RecordProduct>>,
     /// A Rust record whose compiler-generated destructor has its own
     /// resource contract (for example a recursive linked list).
     pub(super) rust_drop_glue: bool,
@@ -1615,6 +1625,39 @@ impl RecordLayout {
         self
     }
 
+    /// Relate a physical layout to one logical constructor. Every field
+    /// must occur exactly once, even when several have the same type.
+    pub fn bind_product(
+        &mut self,
+        value_type: crate::kernel::TypeParameterName,
+        fields: Vec<String>,
+    ) -> Result<(), String> {
+        let schema = value_type.algebraic_type();
+        let [variant] = schema.variants() else {
+            return Err("expected one constructor for an inline record".into());
+        };
+        crate::instrumentation::record_deterministic_work(fields.len());
+        let mut seen = BTreeSet::new();
+        if fields.len() != variant.fields.len()
+            || fields.len() != self.fields.len()
+            || fields
+                .iter()
+                .any(|field| !seen.insert(field) || !self.fields.contains_key(field))
+        {
+            return Err("record fields do not match its value constructor".into());
+        }
+        self.product = Some(Arc::new(RecordProduct {
+            value_type,
+            variant: variant.name.clone(),
+            fields: fields.into(),
+        }));
+        Ok(())
+    }
+
+    pub fn product(&self) -> Option<&RecordProduct> {
+        self.product.as_deref()
+    }
+
     pub fn record_type(&self) -> Option<InterfaceType> {
         self.record
     }
@@ -1800,6 +1843,7 @@ impl RecordLayout {
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
+            product: None,
             rust_drop_glue: false,
             bit_field_bytes: None,
             size: crate::kernel::LayoutSize::Of(layout),
@@ -2032,6 +2076,7 @@ impl RecordLayout {
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
+            product: None,
             rust_drop_glue: false,
             bit_field_bytes: None,
             size: size_bytes.into(),

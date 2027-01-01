@@ -153,3 +153,86 @@ fn direct_operands_are_read_without_capture_locals() {
     let body = format!("{:?}", caller.prelowered_kernel_function().unwrap().body());
     assert!(!body.contains("__rust_checked"), "{body}");
 }
+
+/// A method has a receiver before its value argument. Both a sequence
+/// and a ring buffer take the same moved record through that argument.
+#[test]
+fn inline_record_calls_keep_their_layout_and_transfer_kind() {
+    use crate::languages::rust::{
+        names::{display_rust_names, qualified_name},
+        schema::MirTerminator,
+        test_support,
+    };
+
+    let mut export = test_support::locked_crate(
+        "inline_records",
+        include_bytes!("../../../../design/charon-trial/inline-records/click.project.json"),
+        "borrow.rs",
+        include_bytes!("../../../../design/charon-trial/inline-records/borrow.rs"),
+        include_bytes!(
+            "../../../../design/charon-trial/inline-records/.click/captures/inline_records/borrow.rs.ullbc"
+        ),
+    );
+    let (functions, layouts) = super::lower(&export).unwrap();
+    let (_, row) = layouts
+        .iter()
+        .find(|(name, _)| display_rust_names(name) == "inline_records::Row<u32>")
+        .unwrap();
+    let product = row.product().unwrap();
+    assert_eq!(&*product.fields, &["tag", "value"]);
+    assert_eq!(row.field("tag").unwrap().offset().bytes(), Some(4));
+    assert_eq!(row.field("value").unwrap().offset().bytes(), Some(0));
+    let mut bad = row.clone();
+    for fields in [
+        vec!["tag".into(), "tag".into()],
+        vec!["value".into()],
+        vec!["tag".into(), "other".into()],
+    ] {
+        assert!(bad.bind_product(product.value_type, fields).is_err());
+    }
+
+    // The address of the parameter d is private to its callee. Having
+    // that parameter must not change the status of a different local d.
+    let addresses = crate::languages::c::address_taken::summarize_address_taken(&functions);
+    assert!(
+        addresses
+            .never_taken()
+            .iter()
+            .any(|name| name.source_name() == "d" && name.local_id().is_some())
+    );
+
+    for name in ["append", "enqueue"] {
+        let function = qualified_name(["inline_records", name]);
+        let body = export
+            .functions
+            .iter_mut()
+            .find(|f| f.name == function)
+            .unwrap()
+            .mir
+            .as_mut()
+            .unwrap();
+        let transfer = body
+            .blocks
+            .iter_mut()
+            .find_map(|block| {
+                let MirTerminator::Call {
+                    owned_arguments, ..
+                } = &mut block.terminator
+                else {
+                    return None;
+                };
+                owned_arguments.first_mut()
+            })
+            .expect("record argument");
+        assert_eq!(transfer.index, 1);
+        assert_eq!(transfer.local.as_ref().unwrap().source_name(), Some("d"));
+        assert!(transfer.moved);
+        if name == "enqueue" {
+            transfer.moved = false;
+        }
+    }
+    let Err(error) = super::lower(&export) else {
+        panic!("a copy would duplicate the payload owner");
+    };
+    assert!(error.contains("record copies require"), "{error}");
+}
