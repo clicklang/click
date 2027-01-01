@@ -798,11 +798,16 @@ pub(super) fn lower_with_types(
     let mut layouts = BTreeMap::new();
     let mut fields = BTreeMap::new();
     for record in &export.records {
+        // The compiler can give the enclosing record a constant size
+        // without supplying a layout for an opaque field. Such a field
+        // still occupies sizeof(F), never the model's fallback cell width.
+        let mut symbolic = record.symbolic;
         let mut layout_fields = record
             .fields
             .iter()
             .map(|f| {
                 let ty = record_field_type(&f.value_type)?;
+                symbolic |= AccessExtent::of_type(ty.to_kernel_type()).bytes().is_none();
                 Ok((
                     f.name.clone(),
                     ty,
@@ -811,7 +816,7 @@ pub(super) fn lower_with_types(
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let layout = if record.symbolic {
+        let layout = if symbolic {
             // An abstract instance's offsets are terms, in declaration order.
             RecordLayout::symbolic(
                 &record.name,
@@ -838,8 +843,7 @@ pub(super) fn lower_with_types(
         };
         // Retain the source type independently of the field's storage type.
         let mut layout = layout.named(&record.name);
-        layout.rust_drop_glue =
-            matches!(record.destructor, Some(super::schema::Destructor::Implicit));
+        layout.rust_drop_glue = record.destructor.has_glue();
         for field in &record.fields {
             if matches!(
                 field.value_type,
@@ -875,11 +879,13 @@ pub(super) fn lower_with_types(
         .iter()
         .map(|r| (r.name.as_str(), r))
         .collect::<BTreeMap<_, _>>();
+    // Specializations of either operation use their receiver's type
+    // arguments. A record with both calls enters through its glue.
+    use super::names::RustDestructor;
     let destructors = export
         .records
         .iter()
-        .filter(|record| matches!(record.destructor, Some(super::schema::Destructor::Implicit)))
-        .map(|record| super::names::RustDestructor::Glue(record.name.clone()))
+        .flat_map(|record| record.destructor.targets(&record.name))
         .chain(
             export
                 .enums
@@ -887,8 +893,8 @@ pub(super) fn lower_with_types(
                 .filter(|decl| decl.has_drop)
                 .flat_map(|decl| {
                     [
-                        super::names::RustDestructor::Drop(decl.name.clone()),
-                        super::names::RustDestructor::Glue(decl.name.clone()),
+                        RustDestructor::Drop(decl.name.clone()),
+                        RustDestructor::Glue(decl.name.clone()),
                     ]
                 }),
         )
@@ -926,8 +932,8 @@ pub(super) fn lower_with_types(
             records: export
                 .records
                 .iter()
-                .filter(|r| r.destructor.is_some())
-                .map(|r| r.name.clone())
+                .filter(|r| r.destructor.needs_place())
+                .map(|r| (r.name.clone(), r.destructor))
                 .collect(),
             contract_methods: export.contract_methods.clone(),
         }),

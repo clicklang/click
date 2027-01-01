@@ -204,6 +204,27 @@ operations available. Only a call or a contract that selects one needs
 its specification. Extra permissions cannot be supplied by a pure
 operation. They require an explicit memory contract.
 
+For a Rust record, [select the operation](../src/languages/rust/charon/drop_types.rs)
+from the compiler's declarations, before adapting any function body.
+The [typed result](../src/languages/rust/schema.rs) distinguishes trivial
+cleanup, a consuming value call, a user method alone and compiler glue.
+The last two act on the record's place. When both a method and field
+cleanup are needed, the glue is the entry point. Its checked body calls
+the method and drops the current fields in compiler order. A caller
+uses just the entry point's contract.
+
+This choice follows inline fields and the parameter slots they actually
+store. In `enum Bucket<K, V> { Missing(K), Items(Vec<V>) }`, a box in
+`K` is inline and a box in `V` belongs to the vector. The
+[same enum](charon-trial/record-drop/records.rs) selects compiler glue
+in `Inline` and a consuming value call in `Archive`. A consuming
+operation accounts for its contents. In `Queue<T>`, the head uses
+`Cleanup<T>`'s consuming contract directly. The tail reaches the same
+contract through a vector of options. The importer indexes uses by
+declaration and slot, then propagates requirements through reverse field
+edges. A slot becomes visible once and each edge carries a bounded number
+of changes. Repeated and recursive uses need no recursive type expansion.
+
 **Loans.** The opening contract specifies the permission handed out.
 The interface states how to find its backing, what to save at entry,
 whether the result is needed at expiry and which companion restores the
@@ -403,6 +424,9 @@ still need their own selection rules.
    [Enum destructors](charon-trial/enum-drop/slot.click) verify a generic
    `Drop` method once and apply its contract before selecting the fields
    to drop, including at a concrete instance.
+   [Record destructors](charon-trial/record-drop/records.click) check
+   a method followed by a vector inside a crate enum, and a method
+   that clears an option before the compiler drops its contents.
    [Consuming destructors](charon-trial/composable-drop/slot.click)
    package both steps for a projected payload. Each initialized vector
    position requires the preconditions of the consuming methods reached

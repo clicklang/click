@@ -77,9 +77,7 @@ impl Adapter<'_> {
             && !self.enum_instances.borrow().names.contains(name)
         {
             let id = self.struct_id(ty)?;
-            if self.drop_types.explicit.contains(&id)
-                || self.drop_types.through_fields.contains(&id)
-            {
+            if self.drop_types.needs_record_method(id) {
                 return Err(unsupported("an embedded record whose drop runs crate code"));
             }
             let instance = self.record_instances.borrow().get(name).cloned();
@@ -202,25 +200,25 @@ impl Adapter<'_> {
                 .or_else(|| self.generic_records.get(&id))
                 .cloned()
         };
+        let has_drop = self.drop_types.has_value_glue(id);
         instances.push(out::Enum {
             name: name.into(),
-            has_drop: self.drop_types.explicit.contains(&id),
+            has_drop,
             generic,
             arguments,
             variants,
         });
-        if self.drop_types.explicit.contains(&id) {
+        if has_drop {
             instances.consuming.push((id, name.into()));
         }
         Ok(())
     }
 
-    /// Drop an embedded product by projecting its fields in declaration
-    /// order. No address or standalone record object exists for it.
-    pub(super) fn payload_drop(&self, ty: &a::Ty) -> Result<out::ValueDrop, String> {
+    /// An inline value field delegates to its consuming contract. A
+    /// structural product exposes its fields in declaration order.
+    pub(super) fn field_drop(&self, ty: &a::Ty) -> Result<out::ValueDrop, String> {
         if let a::TyKind::Adt(r) = ty.kind()
-            && self.enums.contains_key(&r.id)
-            && self.drop_types.explicit.contains(&r.id)
+            && self.drop_types.has_value_glue(r.id)
         {
             let Type::Enum { name } = self.ty(ty)? else {
                 return Err(unsupported("non-enum payload cleanup"));
@@ -241,7 +239,7 @@ impl Adapter<'_> {
         let fields = self
             .fields(id)?
             .iter()
-            .map(|field| self.value_drop(&field.ty.clone().substitute(&r.generics)))
+            .map(|field| self.field_drop(&field.ty.clone().substitute(&r.generics)))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(out::ValueDrop::Enum {
             name,

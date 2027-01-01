@@ -37,15 +37,16 @@ pub(super) struct DropTypes<'a> {
 impl Default for DropTypes<'_> {
     fn default() -> Self {
         static EMPTY: crate::languages::rust::Destructors = crate::languages::rust::Destructors {
-            records: BTreeSet::new(),
+            records: BTreeMap::new(),
             contract_methods: BTreeSet::new(),
         };
         static RECORDS: BTreeMap<String, RecordLayout> = BTreeMap::new();
+        static COPY: BTreeSet<String> = BTreeSet::new();
         Self {
             member: consuming_predicate().unwrap(),
             destructors: &EMPTY,
             records: &RECORDS,
-            copy: &EMPTY.records,
+            copy: &COPY,
         }
     }
 }

@@ -3191,12 +3191,18 @@ impl AlgebraicValidator<'_> {
                 .program_type(name)
                 .and_then(|ty| ty.interface_type())
                 .and_then(AlgebraicTypeApplication::of_enum_interface_type)),
+            // A proof arm can bind a logical value with no program
+            // carrier. Keep its type inside constructors just as when
+            // the binding is itself the observed operand.
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => Ok(variables.get(name).and_then(|interface_type| {
-                AlgebraicTypeApplication::of_enum_interface_type(*interface_type)
-            })),
+            )) => Ok(match variables.nominal_types.get(name) {
+                Some(ClickType::Algebraic(ty)) => Some(ty.clone()),
+                _ => variables.get(name).and_then(|interface_type| {
+                    AlgebraicTypeApplication::of_enum_interface_type(*interface_type)
+                }),
+            }),
             SyntaxTerm::Field {
                 field_type: Some(ty),
                 ..

@@ -20,7 +20,6 @@ mod option_try;
 #[cfg(test)]
 mod option_try_tests;
 mod panics;
-mod payload_owners;
 mod protocol;
 mod ranges;
 mod referent_match;
@@ -50,7 +49,7 @@ use super::names::RustDestructor;
 use super::profile;
 use super::schema::{
     self as out, Expression as E, MirCallee, MirLocalId, MirStatement as S, MirTerminator as T,
-    Type,
+    RecordDrop, Type,
 };
 use crate::languages::compiler_process::{CompilerLimits, run_compiler};
 use charon_lib::ast::from_rustc::LangItem;
@@ -1076,6 +1075,14 @@ impl GenericInstanceTarget {
     }
 }
 
+/// Source ownership before representation erasure. Boxes designate
+/// another place. An indexed owner consumes its elements by contract.
+#[derive(Clone, Copy)]
+enum Owner<'t> {
+    Box(&'t a::Ty),
+    Indexed(super::standard_library::IndexedOwner, &'t a::Ty),
+}
+
 struct Adapter<'a> {
     /// Only bodies with a scalar slice iterator use the dedicated
     /// SharedArrayOption representation for its next() results.
@@ -1088,13 +1095,9 @@ struct Adapter<'a> {
     enums: BTreeMap<a::TypeDeclId, String>,
     functions: BTreeMap<a::FunDeclId, String>,
     destructors: BTreeMap<a::TypeDeclId, a::FunDeclId>,
-    /// Which user methods are reachable through owning fields, before
-    /// function names and their instances have been assigned.
+    /// Structural cleanup requirements before any method is named.
     drop_types: drop_types::DropTypes,
-    payload_owners: payload_owners::PayloadOwners,
-    /// The compiler's drop glue of each crate struct holding a box, imported
-    /// as a function whose sidecar contract is `impl Destruct`'s
-    /// `drop_glue`.
+    /// The compiler's checked implementation of a record's destruction.
     drop_glues: BTreeMap<a::TypeDeclId, a::FunDeclId>,
     /// Each closure's `ClosureAsFn` function, by the closure's name.
     closure_shims: BTreeMap<a::FunDeclId, String>,
@@ -1210,6 +1213,7 @@ impl Adapter<'_> {
                 "dependency type `{path}` (type interfaces are not yet supported)"
             )));
         }
+        let owner = self.owner_type(t);
         Ok(match t.kind() {
             a::TyKind::Scalar(a::ScalarTy::Bool) => Type::Bool,
             a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Signed(kind))) => match kind {
@@ -1418,9 +1422,8 @@ impl Adapter<'_> {
             }
             // Only a source Box has a box type resource. In particular a
             // raw pointer used as an enum argument cannot carry one.
-            a::TyKind::Adt(r)
-                if r.builtin == Some(a::BuiltinAdt::Box)
-                    && let Some(pointee) = r.generics.types.first()
+            a::TyKind::Adt(_)
+                if let Some(Owner::Box(pointee)) = owner
                     && self.boxable(pointee) =>
             {
                 Type::Box {
@@ -1435,7 +1438,7 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
                 self.result_enum(self.enum_field_type(ok)?, self.enum_field_type(err)?)?
             }
-            a::TyKind::Adt(_) if let Some((owner, element)) = self.indexed_type(t) => {
+            a::TyKind::Adt(_) if let Some(Owner::Indexed(owner, element)) = owner => {
                 let element = self.type_argument(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
@@ -1684,13 +1687,13 @@ impl Adapter<'_> {
     }
     /// Only compiler-selected external declarations in the name table
     /// can supply indexed owners. The type argument remains a source type.
-    fn indexed_type<'t>(
-        &self,
-        ty: &'t a::Ty,
-    ) -> Option<(super::standard_library::IndexedOwner, &'t a::Ty)> {
+    fn owner_type<'t>(&self, ty: &'t a::Ty) -> Option<Owner<'t>> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return None;
         };
+        if r.builtin == Some(a::BuiltinAdt::Box) {
+            return r.generics.types.first().map(Owner::Box);
+        }
         let decl = self.krate.type_decls.get(r.id)?;
         let [element, _allocator] = r.generics.types.as_raw_slice() else {
             return None;
@@ -1699,7 +1702,10 @@ impl Adapter<'_> {
         if decl.item_meta.is_local || !protocol::path(&decl.item_meta.name, path.source) {
             return None;
         }
-        Some((super::standard_library::indexed_owner(path.name)?, element))
+        Some(Owner::Indexed(
+            super::standard_library::indexed_owner(path.name)?,
+            element,
+        ))
     }
     /// The `Ok` and `Err` payload types of a `core::result::Result<T, E>`.
     fn result_payloads<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
@@ -1820,32 +1826,6 @@ impl Adapter<'_> {
                         Type::Parameter { .. } | Type::Record { .. } | Type::Box { .. }
                     ))
     }
-    /// A record containing an owning field needs its compiler drop glue.
-    fn record_holds_box(&self, id: a::TypeDeclId) -> Result<bool, String> {
-        Ok(self
-            .fields(id)?
-            .iter()
-            .any(|field| self.holds_box(&field.ty)))
-    }
-    /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
-    /// crate struct with no `Drop` of its own and no glue the import checks,
-    /// one of whose fields is a parameter value or holds an indexed owner.
-    fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
-        let Ok(id) = self.struct_id(ty) else {
-            return Ok(false);
-        };
-        if self.drop_types.through_fields.contains(&id) && !self.drop_glues.contains_key(&id) {
-            return Err(unsupported(
-                "record field cleanup needs a checked Drop call",
-            ));
-        }
-        if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
-            return Ok(false);
-        }
-        Ok(self.fields(id)?.iter().any(|field| {
-            self.holds_parameter(&field.ty) || self.held_collection(&field.ty).is_some()
-        }))
-    }
     /// The drop of the value of type `ty` in a box, before the box is
     /// freed: the drop a local of that type has. A record runs its
     /// destructor, a type parameter's value or a generic struct the
@@ -1886,7 +1866,7 @@ impl Adapter<'_> {
                         let fields = variant
                             .fields
                             .iter()
-                            .map(|field| self.payload_drop(field))
+                            .map(|field| self.field_drop(field))
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok((variant.name, fields))
                     })
@@ -1898,25 +1878,16 @@ impl Adapter<'_> {
                     variants,
                 }
             }
-            Type::Record { .. } if self.drops_abstractly(ty)? => {
-                self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
-                out::ValueDrop::Abstract { value_type }
-            }
-            Type::Record { name } => {
-                // An instance of a generic struct's glue is declared where a
-                // drop names it.
-                let glue = self.drop_glue_of(ty)?;
-                let id = self.struct_id(ty)?;
-                if glue.is_some() || self.destructors.contains_key(&id) {
-                    out::ValueDrop::Destructor {
-                        record: name.clone(),
-                    }
-                } else if self.record_has_drop_glue(ty)? {
-                    return Err(unsupported("box of a record whose drop is not imported"));
-                } else {
-                    out::ValueDrop::Nothing
+            Type::Record { name } => match self.record_drop(ty, name)? {
+                RecordDrop::Nothing => out::ValueDrop::Nothing,
+                RecordDrop::Value => {
+                    self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
+                    out::ValueDrop::Abstract { value_type }
                 }
-            }
+                RecordDrop::Method | RecordDrop::Glue { .. } => out::ValueDrop::Destructor {
+                    record: name.clone(),
+                },
+            },
             _ => out::ValueDrop::Nothing,
         })
     }
@@ -1928,10 +1899,7 @@ impl Adapter<'_> {
         let value = self.ty(ty)?;
         if matches!(value, Type::Record { .. }) {
             let id = self.struct_id(ty)?;
-            if self.drop_types.explicit.contains(&id)
-                || self.drop_types.through_fields.contains(&id)
-                || self.record_holds_box(id)?
-            {
+            if self.drop_types.record(id)?.needs_place() {
                 return Err(unsupported(&format!(
                     "type parameter instantiated at `{}`, whose destructor needs an explicit memory contract",
                     self.describe_type(ty)
@@ -1946,7 +1914,7 @@ impl Adapter<'_> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return Ok(None);
         };
-        if !self.drop_types.explicit.contains(&r.id) {
+        if !self.drop_types.has_value_glue(r.id) {
             return Ok(None);
         }
         let method = *self
@@ -1961,20 +1929,28 @@ impl Adapter<'_> {
         .map(Some)
     }
 
-    /// Register the destructor of this concrete or abstract record instance
-    /// if its fields need compiler-provided destruction.
-    fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<String>, String> {
+    /// Every destruction of the same record, whether explicit, at scope
+    /// exit or inside another owner, selects the same checked operation.
+    fn record_drop(&self, ty: &a::Ty, name: &str) -> Result<RecordDrop, String> {
         let a::TyKind::Adt(r) = ty.kind() else {
-            return Ok(None);
+            return Err(unsupported("drop of a non-record"));
         };
-        let Some(&glue) = self.drop_glues.get(&r.id) else {
-            return Ok(None);
+        let action = self.drop_types.record(r.id)?;
+        let Some(target) = action.entry(name) else {
+            return Ok(action);
         };
-        let Type::Record { name } = self.ty(ty)? else {
-            return Err(unsupported("drop glue of a non-record"));
+        let method = match target {
+            RustDestructor::Drop(_) => self.destructors.get(&r.id),
+            RustDestructor::Glue(_) => self.drop_glues.get(&r.id),
         };
-        self.destructor_instance(glue, RustDestructor::Glue(name), r.generics.types.iter())
-            .map(Some)
+        let method = method.ok_or_else(|| {
+            unsupported(&format!(
+                "record cleanup without the checked `{}`",
+                target.contract_name()
+            ))
+        })?;
+        self.destructor_instance(*method, target, r.generics.types.iter())?;
+        Ok(action)
     }
 
     /// An instance uses the contract of the checked generic method with
@@ -1997,23 +1973,6 @@ impl Adapter<'_> {
         Ok(function)
     }
 
-    /// Whether dropping a value of the crate struct `ty` runs code: its own
-    /// `Drop`, or a field's drop, a box's or a struct's that runs code.
-    fn record_has_drop_glue(&self, ty: &a::Ty) -> Result<bool, String> {
-        let id = self.struct_id(ty)?;
-        if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
-            return Ok(true);
-        }
-        for field in self.fields(id)? {
-            if self.holds_box(&field.ty)
-                || (matches!(self.ty(&field.ty)?, Type::Record { .. })
-                    && self.record_has_drop_glue(&field.ty)?)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
     fn record_id(&self, ty: &a::Ty) -> Result<a::TypeDeclId, String> {
         match ty.kind() {
             a::TyKind::Adt(r) if self.records.contains_key(&r.id) => Ok(r.id),
@@ -2083,7 +2042,15 @@ fn boundary_tuple(ty: &Type) -> Result<(), String> {
     }
 }
 
+/// A compiler-generated record body drops fields. Only this body can
+/// directly invoke the record's own Drop method, when there is one.
+#[derive(Clone, Copy)]
+struct RecordGlue {
+    method: Option<a::FunDeclId>,
+}
+
 struct BodyAdapter<'a, 'b> {
+    glue: Option<RecordGlue>,
     next_literal: std::cell::Cell<u32>,
     adapter: &'a Adapter<'b>,
     body: &'a u::ExprBody,
@@ -3162,14 +3129,20 @@ impl BodyAdapter<'_, '_> {
             ),
         })
     }
-    /// The drop, at the end of its scope or by `mem::drop`, of a local whose
-    /// type `drops_abstractly`: a call of `mem::drop<X>`, which consumes the
-    /// value's type resource, `X(w)`.
-    fn abstract_drop(&self, ty: &a::Ty, local: a::LocalId, target: usize) -> Result<T, String> {
+    /// Abstract record drops transfer the whole value. A method or
+    /// compiler glue borrows its existing place.
+    fn drop_record(&self, ty: &a::Ty, local: a::LocalId, target: usize) -> Result<T, String> {
         let value_type = self.adapter.ty(ty)?;
         let Type::Record { name: record } = &value_type else {
-            return Err(unsupported("abstract drop of a non-record"));
+            return Err(unsupported("drop of a non-record"));
         };
+        if self.adapter.record_drop(ty, record)? != RecordDrop::Value {
+            return Ok(T::Drop {
+                local: self.local(local)?,
+                record: record.clone(),
+                target,
+            });
+        }
         let local = self.local(local)?;
         let function = self
             .adapter
@@ -3316,24 +3289,18 @@ impl BodyAdapter<'_, '_> {
                 let a::PlaceKind::Local(local) = place.kind else {
                     return Err(unsupported("partial value drop"));
                 };
+                // Rust moves a field to a temporary for the drop. It
+                // is still a projection, like an enum variant payload.
+                let action = if self.glue.is_some() {
+                    self.adapter.field_drop(&place.ty)?
+                } else {
+                    self.adapter.value_drop(&place.ty)?
+                };
                 T::DropValue {
                     local: self.local(local)?,
-                    action: self.adapter.value_drop(&place.ty)?,
+                    action,
                     target: target.index(),
                 }
-            }
-            // A struct with no `Drop` of its own and no glue the import
-            // checks, one of whose fields owns something, `Wrap<T>`.
-            u::TerminatorKind::Drop {
-                kind: a::DropKind::Precise,
-                place,
-                target,
-                ..
-            } if self.adapter.drops_abstractly(&place.ty)? => {
-                let a::PlaceKind::Local(local) = place.kind else {
-                    return Err(unsupported("partial drop"));
-                };
-                self.abstract_drop(&place.ty, local, target.index())?
             }
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
@@ -3349,8 +3316,7 @@ impl BodyAdapter<'_, '_> {
                     .fun_decls
                     .get(self.adapter.resolve(fn_ptr)?)
                     .ok_or_else(|| unsupported("missing drop glue"))?;
-                // Named flat-record drop interpretation: scalar/reference fields need no
-                // field cleanup; rustc-generated Destruct glue calls the imported Drop method.
+                // The source operation must name this record's compiler glue.
                 let a::FunSource::TraitImpl {
                     trait_ref,
                     impl_ref,
@@ -3386,17 +3352,7 @@ impl BodyAdapter<'_, '_> {
                 let a::PlaceKind::Local(local) = place.kind else {
                     return Err(unsupported("partial drop"));
                 };
-                // An instance of a generic struct's glue is declared where a
-                // drop names it.
-                self.adapter.drop_glue_of(&place.ty)?;
-                let Type::Record { name: record } = self.adapter.ty(&place.ty)? else {
-                    return Err(unsupported("drop of a non-record"));
-                };
-                T::Drop {
-                    local: self.local(local)?,
-                    record,
-                    target: target.index(),
-                }
+                self.drop_record(&place.ty, local, target.index())?
             }
             u::TerminatorKind::Call { call, target, .. } => {
                 let ptr = match &call.func {
@@ -3638,15 +3594,7 @@ impl BodyAdapter<'_, '_> {
                             target: target.index(),
                         });
                     }
-                    if self.adapter.drops_abstractly(&p.ty)? {
-                        return self.abstract_drop(&p.ty, local, target.index());
-                    }
-                    let record = self.adapter.record_id(&p.ty)?;
-                    T::Drop {
-                        local: self.local(local)?,
-                        record: self.adapter.records[&record].clone(),
-                        target: target.index(),
-                    }
+                    self.drop_record(&p.ty, local, target.index())?
                 } else {
                     // The callee's `impl Fn` parameters take their callable
                     // types from its own bounds; a closure argument's type is
@@ -3654,24 +3602,26 @@ impl BodyAdapter<'_, '_> {
                     let callee_parameters =
                         self.adapter.callable_type_parameters(&callee.generics)?;
                     let instantiation = self.adapter.call_instantiation(&callee_parameters, ptr)?;
+                    let calls_drop = self.glue.and_then(|glue| glue.method) == Some(id);
+                    let check_signature = self.adapter.crate_mode || calls_drop;
                     let (callee_inputs, callee_output) = match &instantiation {
                         Some(types) => self.adapter.signature_types_at(callee, types)?,
                         None => (
                             self.adapter.callee_signature_types(callee)?,
-                            if self.adapter.crate_mode {
+                            if check_signature {
                                 self.adapter.ty(&callee.signature.output)?
                             } else {
                                 Type::Unit
                             },
                         ),
                     };
-                    if self.adapter.crate_mode
+                    if check_signature
                         && (call.args.len() != callee_inputs.len()
                             || self.adapter.ty(&call.dest.ty)? != callee_output)
                     {
                         return Err(unsupported("source call signature/destination type"));
                     }
-                    if self.adapter.crate_mode {
+                    if check_signature {
                         for (arg, ty) in call.args.iter().zip(&callee_inputs) {
                             let argument = self.adapter.ty(arg.ty())?;
                             // A reference to a crate struct is passed for a
@@ -3690,7 +3640,10 @@ impl BodyAdapter<'_, '_> {
                             }
                         }
                     }
-                    if call.safety == a::CallSafety::Unsafe
+                    // Charon marks the call compiler glue makes to its
+                    // own safe Drop method unsafe. Keep all signature,
+                    // receiver and generic checks on this call.
+                    if (call.safety == a::CallSafety::Unsafe && !calls_drop)
                         || callee.signature.is_unsafe
                         || ptr.generics.types.len() != callee_parameters.len()
                         || !ptr.generics.types.iter().zip(&callee_parameters).all(
@@ -3786,6 +3739,27 @@ impl BodyAdapter<'_, '_> {
                         }
                     }
                     let function = match instantiation {
+                        // A Drop impl may name its binders differently from
+                        // the record whose glue rustc generated.
+                        Some(_) if calls_drop => {
+                            let [
+                                Type::Reference {
+                                    mutable: true,
+                                    pointee,
+                                },
+                            ] = callee_inputs.as_slice()
+                            else {
+                                return Err(unsupported("record Drop receiver"));
+                            };
+                            let Type::Record { name } = pointee.as_ref() else {
+                                return Err(unsupported("record Drop receiver"));
+                            };
+                            self.adapter.destructor_instance(
+                                id,
+                                RustDestructor::Drop(name.clone()),
+                                ptr.generics.types.iter(),
+                            )?
+                        }
                         Some(types) => self.adapter.generic_instance(id, callee, &types)?,
                         None => self
                             .adapter
@@ -3970,8 +3944,7 @@ pub(super) fn decode_with_interfaces(
         enums: BTreeMap::new(),
         functions: BTreeMap::new(),
         destructors: BTreeMap::new(),
-        drop_types: drop_types::DropTypes::of(&krate),
-        payload_owners: payload_owners::PayloadOwners::default(),
+        drop_types: drop_types::DropTypes::default(),
         drop_glues: BTreeMap::new(),
         closure_shims: BTreeMap::new(),
         closure_declarations: krate
@@ -4003,7 +3976,7 @@ pub(super) fn decode_with_interfaces(
         record_layouts: std::cell::RefCell::default(),
         value_layouts: std::cell::RefCell::default(),
     };
-    adapter.payload_owners = adapter.payload_owners();
+    adapter.drop_types = adapter.index_drop_types();
     if crate_config.is_some() {
         adapter.record_closure_captures()?;
     }
@@ -4183,9 +4156,8 @@ pub(super) fn decode_with_interfaces(
                         .get(trait_ref.id)
                         .ok_or_else(|| unsupported("missing trait"))?;
                     if tr.item_meta.lang_item == Some(LangItem::Destruct) {
-                        // A struct holding a box drops it in its glue, which frees
-                        // the box's contents through their own glue: a recursive
-                        // function, checked against its sidecar contract.
+                        // Only import a body when the record needs a checked
+                        // sequence of operations at its place.
                         let imp = krate
                             .trait_impls
                             .get(impl_ref.id)
@@ -4199,8 +4171,11 @@ pub(super) fn decode_with_interfaces(
                         else {
                             continue;
                         };
-                        if !adapter.record_holds_box(rec)? {
+                        if !adapter.drop_types.record(rec)?.has_glue() {
                             continue;
+                        }
+                        if !matches!(imp.src, a::TraitImplSource::Destruct) {
+                            return Err(unsupported("non-generated drop glue"));
                         }
                         // A generic struct's glue is generic over its parameters,
                         // named at the struct's instance at them.
@@ -4213,7 +4188,9 @@ pub(super) fn decode_with_interfaces(
                         };
                         let target = RustDestructor::Glue(name);
                         adapter.functions.insert(id, target.contract_name());
-                        adapter.drop_glues.insert(rec, id);
+                        if adapter.drop_glues.insert(rec, id).is_some() {
+                            return Err(unsupported("duplicate record drop glue"));
+                        }
                         continue;
                     }
                     // A closure's `Fn::call` is the closure; its `FnMut` and
@@ -4282,21 +4259,16 @@ pub(super) fn decode_with_interfaces(
                         .types
                         .first()
                         .ok_or_else(|| unsupported("missing Drop receiver"))?;
-                    let (rec, name) = match receiver.kind() {
-                        a::TyKind::Adt(r) if adapter.enums.contains_key(&r.id) => {
-                            let ty = adapter.with_callable_parameters(
-                                adapter.callable_type_parameters(&f.generics)?,
-                                || adapter.ty(receiver),
-                            )?;
-                            let Type::Enum { name } = ty else {
-                                return Err(unsupported("non-enum Drop receiver"));
-                            };
-                            (r.id, name)
-                        }
-                        _ => {
-                            let rec = adapter.record_id(receiver)?;
-                            (rec, adapter.records[&rec].clone())
-                        }
+                    let a::TyKind::Adt(r) = receiver.kind() else {
+                        return Err(unsupported("non-aggregate Drop receiver"));
+                    };
+                    let rec = r.id;
+                    let ty = adapter.with_callable_parameters(
+                        adapter.callable_type_parameters(&f.generics)?,
+                        || adapter.ty(receiver),
+                    )?;
+                    let (Type::Enum { name } | Type::Record { name }) = ty else {
+                        return Err(unsupported("non-aggregate Drop receiver"));
                     };
                     if adapter.destructors.insert(rec, id).is_some() {
                         return Err(unsupported("duplicate destructor"));
@@ -4367,30 +4339,6 @@ pub(super) fn decode_with_interfaces(
             format!("{item_location}: {error}")
         }
     })?;
-    // A `Drop` implementation runs before the glue drops the fields; a
-    // struct with both is later work.
-    if adapter
-        .drop_glues
-        .keys()
-        .any(|id| adapter.destructors.contains_key(id))
-    {
-        return Err(unsupported("destructor of a struct holding a box"));
-    }
-    for id in adapter.destructors.keys() {
-        if adapter.enums.contains_key(id) {
-            continue;
-        }
-        if let Some(owner) = adapter
-            .fields(*id)?
-            .iter()
-            .find_map(|field| adapter.held_collection(&field.ty))
-        {
-            return Err(unsupported(&format!(
-                "destructor of a struct holding `{}`",
-                owner.name
-            )));
-        }
-    }
     let mut records = Vec::new();
     for (id, name) in &adapter.records {
         let decl = &krate.type_decls[*id];
@@ -4430,16 +4378,7 @@ pub(super) fn decode_with_interfaces(
             size: concrete_size(&layout.size)?,
             alignment: concrete_size(&layout.align)?,
             fields,
-            destructor: adapter
-                .destructors
-                .get(id)
-                .map(|f| out::Destructor::Explicit(adapter.functions[f].clone()))
-                .or_else(|| {
-                    adapter
-                        .drop_glues
-                        .contains_key(id)
-                        .then_some(out::Destructor::Implicit)
-                }),
+            destructor: adapter.drop_types.record(*id)?,
             symbolic: false,
         });
     }
@@ -4466,11 +4405,18 @@ pub(super) fn decode_with_interfaces(
     }
     let mut functions = Vec::new();
     let mut function_indices = BTreeMap::new();
-    let glue_methods = adapter
+    let record_glues = adapter
         .drop_glues
-        .values()
-        .copied()
-        .collect::<BTreeSet<_>>();
+        .iter()
+        .map(|(record, glue)| {
+            (
+                *glue,
+                RecordGlue {
+                    method: adapter.destructors.get(record).copied(),
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     // Each source file parsed once, for its functions' statements as written.
     let mut parsed_files = BTreeMap::<usize, Option<syn::File>>::new();
     for (id, name) in &adapter.functions {
@@ -4527,8 +4473,10 @@ pub(super) fn decode_with_interfaces(
         };
         // Drop glue's parameter is unnamed; its sidecar contract, as a
         // `Drop` method's, names it `self`.
-        let drop_glue = glue_methods.contains(id);
-        if drop_glue && let Some(receiver) = current.to_mut().locals.locals.get_mut(1) {
+        let glue = record_glues.get(id).copied();
+        if glue.is_some()
+            && let Some(receiver) = current.to_mut().locals.locals.get_mut(1)
+        {
             receiver.name.get_or_insert_with(|| "self".into());
         }
         // A block that can only reach a panic is one obligation.
@@ -4687,6 +4635,7 @@ pub(super) fn decode_with_interfaces(
             }
         }
         let b = BodyAdapter {
+            glue,
             next_literal: Default::default(),
             adapter: &adapter,
             body,
@@ -4834,8 +4783,7 @@ pub(super) fn decode_with_interfaces(
                     && written_range(b.body.locals.locals[local].span) == Some(range)
                     && (written.compound_literals.contains_key(&range)
                         || matches!(place.ty.kind(), a::TyKind::Adt(r)
-                            if b.adapter.drop_types.explicit.contains(&r.id)
-                                && b.adapter.enums.contains_key(&r.id)))
+                            if b.adapter.drop_types.has_value_glue(r.id)))
                     && literal_initializers.insert(range, name.clone()).is_some()
                 {
                     ambiguous_literals.insert(range);
@@ -5162,10 +5110,7 @@ pub(super) fn decode_with_interfaces(
                     offset,
                 })
                 .collect();
-            let destructor = adapter
-                .drop_glues
-                .contains_key(&id)
-                .then_some(out::Destructor::Implicit);
+            let destructor = adapter.drop_types.record(id)?;
             records.push(out::Record {
                 name,
                 size: layout.size,
