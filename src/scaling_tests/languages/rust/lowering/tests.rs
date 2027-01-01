@@ -422,28 +422,7 @@ fn sibling_drops_allocate_one_place_each_at_a_shared_site() {
             _ => {}
         }
     }
-    let config: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../design/charon-trial/owned-drop/click.project.json"
-    )))
-    .unwrap();
-    let config = serde_json::from_value(config["units"]["owned_drop"]["crate"].clone()).unwrap();
-    let source = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../design/charon-trial/owned-drop/records.rs"
-    ));
-    let sources = BTreeMap::from([("records.rs".into(), source.to_vec())]);
-    let mut export = super::super::charon::decode_crate(
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../design/charon-trial/owned-drop/.click/captures/owned_drop/records.rs.ullbc"
-        )),
-        "records.rs",
-        source,
-        Some(&config),
-        Some(&sources),
-    )
-    .unwrap();
+    let mut export = crate::languages::rust::test_support::owned_drop_fixture();
     let run = super::super::names::qualified_name(["owned_drop", "run"]);
     let index = export.functions.iter().position(|f| f.name == run).unwrap();
     let costs = [16, 64, 256].map(|n| {

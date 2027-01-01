@@ -2778,12 +2778,14 @@ compiler's entire glue body under those permissions, including the call
 to the method and cleanup of the fields it leaves behind.
 
 In the [owned record proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-drop/records.click),
-`Drain` needs only the option it owns. Its `impl Destruct` gives
-`fn drop_glue(self) {}` an empty contract. The proof steps through
+`Drain` needs only the option it owns. Its `impl Destruct` declares
+`fn drop_glue(self) {}` with no extra preconditions. The proof steps through
 `call(owned_drop::Drain::drop, 0)` and uses the method's postcondition
 `self.slot == Option<Box<u32>>::None` to finish cleanup. This lets
 `discard<T>` consume either a `Drain` or a `Vec<Option<Drain>>` with only
-the corresponding type resource.
+the corresponding type resource. In `finish`, `discard(pass(d))` moves
+the returned record straight into the next call. Neither operation
+requires `Copy`.
 
 In `choose`, two such vectors pass through a conditional swap. The
 `swap<T>` contract consumes the owners in the two input slots and

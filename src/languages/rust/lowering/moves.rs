@@ -713,10 +713,11 @@ pub(super) fn lower(
                     binding_call = Some((block, region_count(&prefix)));
                 }
                 let call = if let Some(step) = result {
-                    // A call step: its successor reads the result as the
-                    // value of the expression that holds the call.
+                    // This is the result's own storage. Materializing a
+                    // result does not copy a live owner. The receiving
+                    // call checks its move metadata above and ends the
+                    // retained result's lifetime with its arguments.
                     let aggregate_layout = if let Type::Record { name } = &callee.return_type {
-                        check_copyable(cx, name)?;
                         Some(
                             cx.layouts
                                 .get(name.as_str())

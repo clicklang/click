@@ -17050,14 +17050,7 @@ impl Parser {
                 "struct `{struct_name}` has no value in a contract: it has bit fields"
             )));
         }
-        // A C struct's value type is named `struct tag`, which no Click
-        // datatype, C alias or field can spell; a Rust struct's is its
-        // importer name.
-        let name = if self.language == SourceLanguage::Rust {
-            struct_name.to_string()
-        } else {
-            format!("struct {struct_name}")
-        };
+        let name = super::struct_values::type_name(struct_name);
         self.struct_value_types.insert(
             struct_name.to_string(),
             AlgebraicTypeDefinition {

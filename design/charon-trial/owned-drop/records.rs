@@ -51,7 +51,7 @@ pub fn discard<T>(x: T) {
 }
 
 pub fn finish(d: Drain, rows: Vec<Option<Drain>>) {
-    discard(d);
+    discard(pass(d));
     discard(rows);
 }
 

@@ -1624,7 +1624,8 @@ impl Parser {
             else {
                 return None;
             };
-            Some((&algebraic_type.name, arguments))
+            let record = crate::surface::struct_values::record_name(&algebraic_type.name)?;
+            Some((record, arguments))
         }
         let (Some((name, lhs)), Some((other, rhs))) = (parts(left), parts(right)) else {
             return;
