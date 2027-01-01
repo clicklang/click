@@ -391,14 +391,7 @@ impl Elaborator<'_> {
                         return None;
                     }
                     let inner =
-                        typing.with_declared_all(arm.bindings.iter().zip(&variant.fields).map(
-                            |(binding, field)| {
-                                (
-                                    binding.clone(),
-                                    generics::click_type_from_algebraic_value_type(field),
-                                )
-                            },
-                        ));
+                        typing.with_pattern(&algebraic_type, &arm.bindings, &variant.fields);
                     // An all-literal match still needs a result type.
                     if integer_inference::literal_across_states(&arm.body) {
                         has_contextual_literal = true;
@@ -474,6 +467,9 @@ impl Elaborator<'_> {
         scrutinee: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::kernel::AlgebraicType> {
+        if let Some(datatype) = typing.pattern_datatype(scrutinee) {
+            return Some(datatype);
+        }
         if let Some(ty) = self.enum_program_value_type(scrutinee, typing) {
             return Some(ty.algebraic_type());
         }
@@ -588,14 +584,11 @@ impl Elaborator<'_> {
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)
             }
-            // A program tuple stores its enum field as a program type. A
-            // projection can itself be the scrutinee of another match.
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms }
-                if crate::surface::tuples::projected_index(arms).is_some() =>
-            {
-                let tuple = self.match_scrutinee_type(scrutinee, typing)?;
-                let ProgramType::Parameter(ty) =
-                    crate::surface::tuples::projected_program_type(&tuple, arms)?
+            // A projection can be the scrutinee of another match.
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                let projection = crate::surface::projections::Projection::of(arms)?;
+                let input = self.match_scrutinee_type(scrutinee, typing)?;
+                let ProgramType::Parameter(ty) = projection.result_type(&input)?
                 else {
                     return None;
                 };
@@ -644,15 +637,25 @@ impl Elaborator<'_> {
         }
     }
 
-    fn tuple_pointee(
+    fn matched_pointee(
         &self,
-        scrutinee: &SyntaxTerm,
-        arms: &[crate::surface::AlgebraicMatchArm],
+        expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
-        crate::surface::tuples::projected_index(arms)?;
-        let tuple = self.match_scrutinee_type(scrutinee, typing)?;
-        crate::surface::tuples::projected_program_type(&tuple, arms)?.pointee_type()
+        let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = expression else {
+            return None;
+        };
+        // A field selection can preserve the instantiated program type.
+        // Otherwise the type comes from the arms under their own binders.
+        if let Some(projection) = crate::surface::projections::Projection::of(arms) {
+            return projection
+                .result_type(&self.match_scrutinee_type(scrutinee, typing)?)?
+                .pointee_type();
+        }
+        self.contract_expression_click_type(expression, typing)?
+            .interface_type()?
+            .to_kernel_type()
+            .pointee_type()
     }
 
     pub(super) fn contract_pointer_element_type(
@@ -671,9 +674,7 @@ impl Elaborator<'_> {
             return ty.to_kernel_type().subscript_type();
         }
         match expression {
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                self.tuple_pointee(scrutinee, arms, typing)
-            }
+            SyntaxTerm::AlgebraicMatch { .. } => self.matched_pointee(expression, typing),
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
             // Use the body's pointer rules in the binding's scope. A cast
             // supplies the stride of a saved raw read, and a generic call
@@ -1055,9 +1056,7 @@ impl Elaborator<'_> {
                 .program_type()
                 .pointee_type(),
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                self.tuple_pointee(scrutinee, arms, typing)
-            }
+            SyntaxTerm::AlgebraicMatch { .. } => self.matched_pointee(expression, typing),
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
@@ -1184,8 +1183,9 @@ impl Elaborator<'_> {
         }
     }
 
-    /// A saved range can name a complete datatype at the stride recorded
-    /// for the result. This does not permit arithmetic on a Rust reference.
+    /// A saved range uses the layout of the value the pointer names.
+    /// The stride survives binding or projecting a result. Observing the
+    /// range does not permit arithmetic on a Rust reference.
     pub(super) fn saved_memory_element_width(
         &self,
         base: &SyntaxTerm,
@@ -1198,10 +1198,9 @@ impl Elaborator<'_> {
         {
             return self.saved_memory_element_width(expression, &typing.at_call(selector));
         }
-        if crate::surface::tuples::recorded_result(base)
-            && let Some(ProgramType::Parameter(name)) =
-                self.contract_pointer_element_type(base, typing)
+        if let Some(ProgramType::Parameter(name)) = self.contract_pointer_element_type(base, typing)
             && !name.has_abstract_size()
+            && name.cell_width() != 0
         {
             return Ok(Some(name.cell_width()));
         }

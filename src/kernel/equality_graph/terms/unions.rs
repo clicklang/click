@@ -10,6 +10,7 @@ pub(super) enum MergeRule {
     CoordinateDefinition,
     OffsetDefinition,
     PointerCallDefinition,
+    PointerMatchDefinition,
     // Checked premises and their consequences.
     AddressEquality,
     OffsetEquality,
@@ -50,6 +51,7 @@ impl MergeRule {
                 | Self::CoordinateDefinition
                 | Self::OffsetDefinition
                 | Self::PointerCallDefinition
+                | Self::PointerMatchDefinition
         )
     }
 }
@@ -194,6 +196,7 @@ mod audit {
                             R::Integer => Integer,
                             R::Algebraic(ty) => Algebraic(ty.clone()),
                             R::PointerIdentity => PointerCall,
+                            R::Pointer(ty) => Pointer(ty.is_slice_pointer()),
                             R::PointerCases(ty) => PointerCases(*ty),
                         },
                         if let N::Function(_, _, n) | N::Binder(_, _, n) = node {
@@ -265,7 +268,7 @@ mod audit {
                 | R::DefinedProduct
                 | R::ScaleConstant => matches!(a.0, Offset),
                 R::PointerCallDefinition => matches!(a.0, PointerCall | Bounds | Provenance),
-                R::PointerEquality => matches!(a.0, Pointer(_)),
+                R::PointerEquality | R::PointerMatchDefinition => matches!(a.0, Pointer(_)),
                 R::ReadDomain => matches!(a.0, Bounds | Provenance),
                 R::AlgebraicEquality => matches!(a.0, Algebraic(_)),
                 R::FloatIdentity => matches!(a.0, Float(_)),
@@ -282,7 +285,10 @@ mod audit {
                 | R::Composition
                 | R::Reinterpretation
                 | R::Promotion => matches!(a.0, Bits(_)),
-                R::MatchArm => matches!(a.0, Bits(_) | Float(_) | Algebraic(_) | Integer),
+                R::MatchArm => matches!(
+                    a.0,
+                    Bits(_) | Float(_) | Algebraic(_) | Integer | Pointer(_)
+                ),
                 R::ConstructorField => true,
             };
             assert!(

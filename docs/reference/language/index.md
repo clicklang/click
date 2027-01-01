@@ -1842,6 +1842,25 @@ typed fields without capturing variables in nested matches. It does not unfold
 pure calls in that arm. See
 [`normalize_algebraic_match_after_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/normalize_algebraic_match_after_rewrite.md).
 
+A symbolic `match` can return a pointer. For example,
+`match s { Step::Next(p) => p, Step::Stay(q) => q }` selects one
+pointer even before the proof knows which variant `s` holds. The
+arms must agree on the pointer type. For a thin pointer, an arm
+can use the literal `0` for null. An equation such as
+`s == Step::Stay(target)` then establishes that the result is
+`target`. The [selection](https://github.com/clicklang/click/blob/master/mdtests/symbolic_pointer_matches.md)
+preserves the pointer's origin and bounds.
+
+Each arm must supply a single pointer value. A nested pointer match
+works directly. For a [pointer-valued `if`](#pure-click-functions)
+inside an arm, split on its guard first.
+
+Program reads and writes still require the corresponding memory
+permission. In [this C example](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_match_can_select_an_owned_cell.md),
+the contract gives the function a cell at the matched pointer. A
+`have` step identifies that pointer with `p` before the proof opens
+`cell(p)` and writes through `p`.
+
 Theorems can be reused by explicit application:
 
 <!-- verified-example: mdtests/pure_theorem_apply.md -->
@@ -2620,15 +2639,53 @@ and none when it is zero. Exchanging zero for the old bit releases
 `result` permits to the caller. Restoring one requires a permit.
 The coefficient and token arguments must be independent of memory loads.
 See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
-A narrowly supported shared invariant can also hold one initialized
-`int32` prefix at a fixed pointer, with its length given by the sampled
-atomic field. `owns data[0..c.value];` transfers the integer when the
-bit changes from one to zero. A caller that already owns the first
-element cannot obtain a second owner from the loan. The opening forgets
-old values of that memory, and a folded shared input grants no direct
-read access. See [the protected integer example](https://github.com/clicklang/click/blob/master/design/protected-int/guard.click).
-This rule does not yet cover arbitrary memory layouts or split the loan
-between threads.
+
+A shared invariant can also transfer initialized memory. For example,
+the [nonnegative integer example](https://github.com/clicklang/click/blob/master/mdtests/shared_counted_payload.md)
+uses an ordinary resource with a fact about its contents.
+
+<!-- verified-example: mdtests/shared_counted_payload.md -->
+```click
+resource payload(data: int32*) {
+    owns *data;
+    fact *data >= 0;
+}
+
+resource spin(p: void*, data: int32*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+    owns (c.value) of payload(data);
+}
+```
+
+An exchange that writes zero and returns one gives the caller a folded `payload(data)`.
+Unfolding it recovers the memory and the lower bound. The caller must
+prove the bound again to fold the payload before releasing it. Another
+participant can change the value between acquisitions.
+
+The invariant can hold one such counted resource. Its arguments must be
+parameters of the invariant and its body must directly own initialized
+memory ranges with constant, nonempty bounds. Alternatively, the invariant
+can hold one `int32` prefix such as `owns data[0..c.value];`. In both
+forms the atomic field selects the quantity or length. A folded share
+grants no direct read access.
+
+A [worker](c.md#conditional-modeled-pthread-binding) can borrow the
+same invariant as its parent. The
+[two-worker counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
+lends a folded lock to a helper with a `shares` input. The helper starts
+two workers whose contracts name that same invariant. A worker has no
+explicit call map. Click selects a unique held instance by resource name
+and number of arguments, checks that it is a `shares` input, then checks
+its arguments at the call. A folded owner must lend through that enclosing
+call first.
+
+Each successful create splits the loan. The parent can still open the
+invariant or lend it to another worker. A failed create leaves the
+loan unchanged. [Joining a worker](../../concepts/resources.md#thread-completions)
+returns its part of the loan. The enclosing call must join every child
+before returning. A join supplies no observation of the invariant's
+current contents.
 
 ### Uninitialized memory
 
@@ -2858,13 +2915,18 @@ consumes amount of permit();
 ```
 
 The caller proves that an input quantity is nonnegative. The callee may
-assume that bound at entry. The same rule applies inside an owned resource.
+assume that bound at entry. On return the roles reverse. A verified
+[exchange](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_exchange.md)
+with `produces result of payload(data);` gives its caller `0 <= result`
+without a separate `ensures` clause.
+
+The same rule applies [inside an owned resource](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity.md).
 For an active clause `owns n of cell(p);`, a fold must prove `0 <= n` and
-supply the units. Entry and `unfold` recover
+supply the units. Entry, return and `unfold` recover
 [the bound on the original expression](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity.md).
-For example, [exchanging a bit](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_exchange.md)
-can transfer as many units as the old bit specifies. Only a positive
-quantity gives access to a unit's memory or facts.
+A caller can pass the resource on even if the count might be zero.
+Only a positive quantity gives access to a unit's memory or facts. A caller
+can [establish this in a branch after the call](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity_observe.md).
 Symbolic coefficients are unavailable on memory, allocation, and recursive
 composite resources.
 

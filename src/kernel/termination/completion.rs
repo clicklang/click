@@ -25,6 +25,7 @@ pub struct ProgramContractProof {
     bodies: ProgramContractBodies,
     requested: BTreeSet<String>,
     declared_diverging: BTreeSet<String>,
+    thread_runtime: Option<ThreadRuntimeBinding>,
 }
 
 /// Shared only with the actual function-proof session. Synthetic one-call
@@ -252,7 +253,13 @@ impl ProgramContractProof {
             })))),
             requested,
             declared_diverging,
+            thread_runtime: None,
         }
+    }
+
+    pub fn with_thread_runtime(mut self, runtime: Option<ThreadRuntimeBinding>) -> Self {
+        self.thread_runtime = runtime;
+        self
     }
 
     pub fn bodies(&self) -> ProgramContractBodies {
@@ -287,12 +294,17 @@ impl ProgramContractProof {
             inputs.independent.rules,
             &loop_rules,
         );
-        let heights = program_termination_height_plan(&bodies.rules, inputs.independent.bodies);
+        let graph = termination_call_graph(
+            &bodies.rules,
+            inputs.independent.bodies,
+            self.thread_runtime.as_ref(),
+        );
+        let heights = termination_heights(&graph);
         super::obligations::TerminationObligations::generate_from_inputs(
             &bodies,
             inputs.plans,
             &loop_rules,
-            inputs.independent.bodies,
+            graph,
             &heights,
             inputs.assumed_terminating,
             inputs.cpp_virtual_terminating,
@@ -340,12 +352,17 @@ impl ProgramContractProof {
             inputs.independent.rules,
             &loop_rules,
         );
-        let heights = program_termination_height_plan(&bodies.rules, inputs.independent.bodies);
+        let graph = termination_call_graph(
+            &bodies.rules,
+            inputs.independent.bodies,
+            self.thread_runtime.as_ref(),
+        );
+        let heights = termination_heights(&graph);
         let obligations = super::obligations::TerminationObligations::generate_from_inputs(
             &bodies,
             inputs.plans,
             &loop_rules,
-            inputs.independent.bodies,
+            graph,
             &heights,
             inputs.assumed_terminating,
             inputs.cpp_virtual_terminating,

@@ -2320,11 +2320,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::surface::proof::ProofSearch::try_bridged_selected_arithmetic(search_input)?
-        {
-            return Ok(Some(closed));
-        }
-        if let Some(closed) =
             crate::surface::proof::ProofSearch::try_machine_goal_through_integer(search_input)?
         {
             return Ok(Some(closed));
@@ -9830,12 +9825,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(None)
     }
 
-    /// Tries the focused branch goal itself as one explicit fact transport from a
-    /// recorded program point. This also applies to proposition scopes opened
-    /// mid-execution, such as loop-invariant initialization and preservation.
-    /// The candidate space is the execution's
-    /// recorded-state index, not the ambient fact set; every accepted source
-    /// and target is checked against this immutable proof.
+    /// Transport a read from its stated old value, or prove a pointer
+    /// field null by a checked equality to an earlier read of that field.
     pub(in crate::surface::proof) fn try_state_transport_closure(
         search_input: &Proof<'a>,
         surface_goal: &SyntaxProposition,
@@ -9845,9 +9836,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if super::selected_arithmetic::machine_equality_bridge_active() {
             return Ok(None);
         }
-        // Every candidate below lowers the same goal, so a failing question
-        // about the goal's own loads repeats per candidate; remember those
-        // failures for this closure (`with_closure_failure_memo`).
         crate::instrumentation::measure_operation(
             "surface",
             "solve closure",
@@ -9924,32 +9912,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .map(Some);
             }
         }
-        // The caller already tried framing the same cell on this goal.
-        // Outcome transport is a general closure. Extending it to fixed-state
-        // and mid-execution proposition scopes is needed for opaque Click
-        // applications, whose state arguments cannot be refreshed by
-        // ordinary field rewrites, and for goals that read memory: a read
-        // written through one alias of a cell whose fact was stated through
-        // another, before a store the alias shows separate, is carried here
-        // rather than renamed by lowering (lowering is fact-stable,
-        // `docs/internals/raise-lower-principle.md`). Other goals keep their more
-        // local rewrite plans.
-        if search_input.outcome_fixed_state_view().is_none() {
-            let mut calls = BTreeSet::new();
-            crate::surface::validation::collect_click_function_calls_in_proposition(
-                surface_goal,
-                &mut calls,
-            );
-            let reads_memory = search_input.goal().is_some_and(|goal| {
-                crate::kernel::proposition_mentions_load_variable(goal)
-                    || crate::kernel::proof::term_rewrite::proposition_pointer_terms(goal)
-                        .iter()
-                        .any(|pointer| matches!(pointer.base, AddressBase::Load(_)))
-            });
-            if calls.is_empty() && !reads_memory {
-                return Ok(None);
-            }
-        }
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
@@ -9967,6 +9929,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             }
         }
+        let read = match surface_goal {
+            SyntaxProposition::Comparison {
+                left: read @ SyntaxTerm::Field { .. },
+                operator: ComparisonOperator::Equal,
+                right,
+            } if matches!(right, SyntaxTerm::IntegerLiteral(value) if value == "0")
+                && matches!(search_input.goal(), Some(Proposition::ConditionIs(field, true))
+                    if matches!(field.pointer_equality(), Some(crate::kernel::PointerEquality::Pointer(_) | crate::kernel::PointerEquality::Address(_)))) =>
+            {
+                read
+            }
+            _ => return Ok(None),
+        };
         // A goal about `result` exists only once the function has returned,
         // so its first source is function exit rather than entry, and no
         // recorded point before the return is offered.
@@ -9991,19 +9966,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .into_iter()
                 .map(|(selector, _)| selector.clone()),
         );
-        let pointer_field = match surface_goal {
-            SyntaxProposition::Comparison {
-                left: read @ SyntaxTerm::Field { .. },
-                operator: ComparisonOperator::Equal,
-                right,
-            } if matches!(right, SyntaxTerm::IntegerLiteral(value) if value == "0")
-                && matches!(search_input.goal(), Some(Proposition::ConditionIs(field, true))
-                    if matches!(field.pointer_equality(), Some(crate::kernel::PointerEquality::Pointer(_) | crate::kernel::PointerEquality::Address(_)))) =>
-            {
-                Some(read)
-            }
-            _ => None,
-        };
         let mut tried = BTreeSet::new();
         for selector in selectors {
             if (names_result && !crate::surface::program_point_can_name_result(Some(&selector)))
@@ -10014,115 +9976,35 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // An exact equality between the two reads lets the historical
             // null fact close by rewrite. Both facts must check in the
             // ordinary proof; a failed candidate leaves the goal alone.
-            if let Some(read) = pointer_field {
-                let equality = SyntaxProposition::Comparison {
-                    left: read.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: SyntaxTerm::At {
-                        selector: selector.clone(),
-                        expression: Box::new(read.clone()),
-                    },
-                };
-                let proof = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-                    .expect("known is an ordinary certificate step");
-                let steps = vec![
-                    ProofStep::Have {
-                        name: None,
-                        proposition: equality.clone(),
-                        proof: Box::new(proof),
-                    },
-                    ProofStep::Rewrite(equality),
-                    ProofStep::CloseByFact,
-                ];
-                if let Some(proof) = attempt::candidate_outcome(
-                    search_input
-                        .driver()
-                        .apply_ordinary_transport_steps(surface_goal, steps),
-                )? && proof.is_complete()
-                {
-                    return Ok(Some(proof));
-                }
-            }
-            let source = SyntaxProposition::At {
-                selector,
-                proposition: Box::new(surface_goal.clone()),
+            let equality = SyntaxProposition::Comparison {
+                left: read.clone(),
+                operator: ComparisonOperator::Equal,
+                right: SyntaxTerm::At {
+                    selector,
+                    expression: Box::new(read.clone()),
+                },
             };
-            // Both lookups use exactly this point on the same immutable input.
-            let Ok(source_fact) =
-                search_input.lower_surface_proposition(&source, "known transport source")
-            else {
-                check_verification_deadline()?;
-                continue;
-            };
-            match Self::fact_transport_candidate_search(
-                search_input,
-                &source,
-                surface_goal,
-                std::iter::once(source.clone()),
-                &source_fact,
-            ) {
-                Ok(Some(proof)) if proof.is_complete() => return Ok(Some(proof)),
-                Ok(_) => {}
-                Err(_) => {
-                    check_verification_deadline()?;
-                }
-            }
-            if let Some(proof) = crate::surface::proof::ProofSearch::try_projected_state_transport(
-                search_input,
-                &source_fact,
-                surface_goal,
-            )? {
+            let proof = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
+                .expect("known is an ordinary certificate step");
+            let steps = vec![
+                ProofStep::Have {
+                    name: None,
+                    proposition: equality.clone(),
+                    proof: Box::new(proof),
+                },
+                ProofStep::Rewrite(equality),
+                ProofStep::CloseByFact,
+            ];
+            if let Some(proof) = attempt::candidate_outcome(
+                search_input
+                    .driver()
+                    .apply_ordinary_transport_steps(surface_goal, steps),
+            )? && proof.is_complete()
+            {
                 return Ok(Some(proof));
             }
         }
         Ok(None)
-    }
-
-    /// A guarded universal goal whose recorded-point form is held only as
-    /// the conjunct of a larger guarded universal there, such as
-    /// `forall k { k < n implies p[k] == v }` from a call's
-    /// `forall k { k < n implies defined(p[k]) and p[k] == v }`. The larger
-    /// fact is selected by one probe of the indexed conjunct projections
-    /// (`PureFactStore::quantified_conjunct_projection_source`) with the goal
-    /// lowered at that point, so a point holding no such fact costs one
-    /// lowering and one lookup. The proof uses the larger fact to establish
-    /// the selected conjunct and records the steps for expansion.
-    pub(in crate::surface::proof) fn try_projected_state_transport(
-        search_input: &Proof<'a>,
-        lowered: &Proposition,
-        surface_goal: &SyntaxProposition,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_projected_state_transport");
-        let Some(full) = search_input
-            .facts()
-            .quantified_conjunct_projection_source(lowered)
-        else {
-            return Ok(None);
-        };
-        let full = full.clone();
-        let Some(full_surface) = crate::surface::proof::ProofSearch::resolve_solve_premises(
-            search_input,
-            std::slice::from_ref(&full),
-            &[],
-        )
-        .and_then(|pairs| pairs.into_iter().next())
-        .map(|(_, surface)| surface) else {
-            return Ok(None);
-        };
-        match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
-            search_input,
-            &full_surface,
-            surface_goal,
-            std::iter::once(full_surface.clone()),
-        ) {
-            Ok(Some(proof)) if proof.is_complete() => Ok(Some(proof)),
-            Ok(_) => Ok(None),
-            Err(_) => {
-                check_verification_deadline()?;
-                Ok(None)
-            }
-        }
     }
 
     /// A goal that reads one cell at two states, such as
@@ -13075,7 +12957,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // each arm is proven by focusing its recorded id on this one
             // lineage, and the join partitions the retained steps by the
             // per-step goal attribution recorded when they were applied.
-            let Ok((split_proof, split, ids)) = search_input.split_focused_cases(surface.clone())
+            let Ok((split_proof, split, ids)) =
+                search_input.split_focused_cases(surface, kernel.clone())
             else {
                 continue;
             };
@@ -14655,6 +14538,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let ContractSegmentSurface::Range { .. } = &segment.surface else {
             return None;
         };
+        // The goal's own range may be held as written; then nothing is
+        // narrowed. This asks for that one permission in the current state.
+        if segment.state == ContractSegmentState::Current {
+            let observed = search_input
+                .driver()
+                .apply_step(ProofStep::ObserveResource(ResourceClause::ViewMemory(
+                    segment.clone(),
+                )))
+                .and_then(|proof| {
+                    if proof.focused_discharged() {
+                        Ok(proof)
+                    } else {
+                        proof.driver().apply_step(ProofStep::CloseByFact)
+                    }
+                });
+            if let Ok(proof) = observed
+                && (proof.is_complete() || proof.focused_discharged())
+            {
+                return Some(proof);
+            }
+        }
         let recorded;
         let surfaces = match selected {
             Some(selected) => selected,

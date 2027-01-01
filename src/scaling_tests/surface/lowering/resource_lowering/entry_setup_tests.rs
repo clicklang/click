@@ -38,11 +38,12 @@ fn an_observation_in_a_resource_calculation_stops_at_the_selected_call() {
                 Box::new(argument),
             );
         }
-        let (has, work) = measure_deterministic_work(|| resource_argument_has_call(&argument));
+        let (has, work) =
+            measure_deterministic_work(|| resource_argument_needs_contract(&argument));
         assert!(has);
         assert_eq!(work, 2 * size + 1);
         let early = SyntaxTerm::Subtract(Box::new(call()), Box::new(argument));
-        let (has, work) = measure_deterministic_work(|| resource_argument_has_call(&early));
+        let (has, work) = measure_deterministic_work(|| resource_argument_needs_contract(&early));
         assert!(has);
         assert_eq!(work, 2);
     }

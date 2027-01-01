@@ -75,7 +75,7 @@ impl TerminationObligations {
             &inputs,
             plan_entries,
             loop_rules,
-            inline_bodies,
+            termination_call_graph(&inputs.rules, inline_bodies, None),
             heights,
             assumed_terminating,
             &BTreeSet::new(),
@@ -92,7 +92,7 @@ impl TerminationObligations {
         inputs: &super::inputs::TerminationBodyInputs,
         plan_entries: &[FunctionTerminationPlan],
         loop_rules: &BTreeMap<String, Vec<VerifiedLoopRule>>,
-        inline_bodies: &[&ProgramFunction],
+        graph: TerminationCallGraph<'_>,
         heights: &BTreeMap<String, usize>,
         assumed_terminating: &BTreeSet<String>,
         cpp_virtual_terminating: &BTreeSet<String>,
@@ -103,14 +103,12 @@ impl TerminationObligations {
         declarations: Option<&super::recursion_authority::RecursionDeclarations>,
     ) -> Result<Self, TerminationError> {
         let partial_rules = &inputs.rules;
-        let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
-        let mut taken_addresses = BTreeMap::new();
-        for (name, function) in &functions {
-            charge_termination_work(1);
-            let mut taken = BTreeSet::new();
-            function_address_taken(function, &mut taken);
-            taken_addresses.insert(name.clone(), taken);
-        }
+        let TerminationCallGraph {
+            runtime,
+            functions,
+            calls,
+            mut taken_addresses,
+        } = graph;
         let recursive_dispatch =
             recursive_dispatch(&calls, dispatch, taken_addresses.values().flatten());
         charge_termination_work(plan_entries.len());
@@ -164,6 +162,17 @@ impl TerminationObligations {
             let height = height_of(name)?;
             levels.entry(height).or_default().push(name.clone());
             let diverging_objects = diverging_contract_objects(function, diverging_contracts);
+            // A collector allowing divergence accepts a completion whose
+            // worker has no termination evidence. Its runtime join only
+            // promises success on return. Other calls retain their own
+            // progress assumptions, including ordinary joins in a spawner.
+            let accepts_blocking = runtime.is_some()
+                && function.contract_interface().diverges()
+                && function
+                    .contract_interface()
+                    .consumed_completions()
+                    .next()
+                    .is_some();
             let mut requirements = Vec::new();
             let mut recursive_callees = BTreeSet::new();
             for callee in &calls[name] {
@@ -232,7 +241,13 @@ impl TerminationObligations {
                 } else {
                     requirements.push(TerminationCallObligation::External {
                         callee: callee.clone(),
-                        assumed: assumed_terminating.contains(callee),
+                        assumed: assumed_terminating.contains(callee)
+                            && !(accepts_blocking
+                                && runtime
+                                    .and_then(|binding| binding.interface(callee))
+                                    .is_some_and(|interface| {
+                                        interface.consumed_completions().next().is_some()
+                                    })),
                     });
                 }
             }

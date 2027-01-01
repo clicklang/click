@@ -4125,6 +4125,21 @@ impl PureFactContext {
         self.equality_graph.add_pointer_equality(left, right);
     }
 
+    pub(in crate::kernel) fn single_algebraic_neighbor(
+        &self,
+        term: &KernelTerm,
+    ) -> Option<KernelTerm> {
+        let edges = self
+            .equality_graph
+            .admitted
+            .algebraic_graph_equalities
+            .get(&StoredAlgebraicTerm::from_root(term.clone())?)?;
+        if edges.len() != 1 {
+            return None;
+        }
+        edges.iter().next().map(StoredAlgebraicTerm::kernel_operand)
+    }
+
     fn adjust_algebraic_graph_equality(&mut self, proposition: &Proposition) {
         use crate::kernel::equality_graph::AlgebraicOperand;
         let [left, right] = match proposition {
@@ -4145,34 +4160,16 @@ impl PureFactContext {
         {
             return;
         }
-        // Retained explicit edges use stable IDs. Deep model keys never enter
-        // the persistent graph or its support-count map.
-        let atom = |operand: AlgebraicOperand<'_>| {
-            let argument = match operand {
-                AlgebraicOperand::Root(root) if AlgebraicArgument::is_root_argument(root) => {
-                    PureFunctionArgument::Algebraic(AlgebraicArgument::from_root(root.clone()))
-                }
-                // Use the retained algebraic form for a rootless argument or a root with an
-                // explicit argument descriptor.
-                AlgebraicOperand::Root(root) => PureFunctionArgument::algebraic(
-                    crate::kernel::KernelTermExport::default()
-                        .algebraic(root)
-                        .expect("algebraic root"),
-                ),
-                AlgebraicOperand::Written(term) => PureFunctionArgument::algebraic(term.clone()),
-            };
-            SharedPureApplication::intern("equality:algebraic-edge".into(), vec![argument])
-        };
-        let (left_atom, right_atom) = (atom(left), atom(right));
-        let edge = if left_atom <= right_atom {
-            (left_atom, right_atom)
-        } else {
-            (right_atom, left_atom)
-        };
-        self.equality_graph
-            .admitted
-            .algebraic_graph_equalities
-            .insert(edge, ());
+        // File each explicit equation under both of its interned roots.
+        // Do not enumerate or materialize the congruence class.
+        let (a, b) = (left.into_stored(), right.into_stored());
+        if a != b {
+            let edges = &mut self.equality_graph.admitted.algebraic_graph_equalities;
+            for (source, target) in [(&a, &b), (&b, &a)] {
+                let peers = edges.get(source).cloned().unwrap_or_default();
+                edges.insert(source.clone(), peers.with_value(target.clone()));
+            }
+        }
         self.equality_graph.add_algebraic_equality(left, right);
     }
 
@@ -5515,6 +5512,7 @@ impl PureFactContext {
                             AddressBase::Symbolic(_)
                                 | AddressBase::Load(_)
                                 | AddressBase::PureFunctionApplication(_)
+                                | AddressBase::Match(_)
                         ) {
                             self.equality_graph.admit_open_place(&placed.base, base);
                         }
@@ -7201,12 +7199,18 @@ impl PureFactContext {
     pub fn project_held_resource_body(self) -> Self {
         self.assume_entry_clause_spans()
             .assume_held_resource_domains()
-            .with_reasoning_policy(ReasoningPolicy::PROJECT_HELD_RESOURCE_BODY)
+            .assume_held_resource_quantities()
     }
 
-    pub(crate) fn projects_held_resource_body(&self) -> bool {
+    /// An established call output carries the same quantity bound as a held
+    /// member. This alone gives no extra read authority or pointer bounds.
+    pub(in crate::kernel) fn assume_held_resource_quantities(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_QUANTITIES)
+    }
+
+    pub(in crate::kernel) fn assumes_held_resource_quantities(&self) -> bool {
         self.reasoning_policy
-            .contains(ReasoningPolicy::PROJECT_HELD_RESOURCE_BODY)
+            .contains(ReasoningPolicy::ASSUME_HELD_RESOURCE_QUANTITIES)
     }
 
     pub(crate) fn check_written_claims(self) -> Self {
@@ -10132,9 +10136,11 @@ fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
     }
     let plain_address = |address: &SharedAddress| {
         address.written().is_ok_and(|address| {
-            !matches!(address.base, AddressBase::PureFunctionApplication(_))
-                && (matches!(address.offset.view(), OffsetView::Constant(_))
-                    || crate::kernel::primitives::memory_base_variable(address).is_some())
+            !matches!(
+                address.base,
+                AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+            ) && (matches!(address.offset.view(), OffsetView::Constant(_))
+                || crate::kernel::primitives::memory_base_variable(address).is_some())
         })
     };
     match condition.pointer_equality() {

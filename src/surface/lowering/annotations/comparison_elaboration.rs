@@ -221,7 +221,7 @@ impl Elaborator<'_> {
                             crate::surface::diagnostics::describe_contract_expression(expression)
                         ),
                     }
-                } else if let Some(operand) = self.program_operand(expression, typing) {
+                } else if let Some(operand) = self.program_operand(expression, typing, None) {
                     SurfaceProposition::Defined { operand }
                 } else if algebraic_value(expression) {
                     // Lowering reads the operand as a C value, which an
@@ -1320,13 +1320,8 @@ impl AnnotationLowerer<'_> {
                 let lowered_arms = arms
                     .iter()
                     .map(|arm| {
-                        let fields = scrutinee
-                            .algebraic_type
-                            .variant(&arm.variant)
-                            .map(|variant| variant.fields.clone())
-                            .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                        let body_environment =
-                            self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                        let (body_environment, fields) =
+                            self.symbolic_match_scope(environment, &scrutinee.algebraic_type, arm)?;
                         Ok(crate::kernel::SpecAlgebraicMatchArm {
                             variant: arm.variant.clone(),
                             bindings: arm
@@ -1845,13 +1840,8 @@ impl AnnotationLowerer<'_> {
                 let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
                 let mut lowered_arms = Vec::new();
                 for arm in arms {
-                    let fields = scrutinee
-                        .algebraic_type
-                        .variant(&arm.variant)
-                        .map(|variant| variant.fields.clone())
-                        .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                    let body_environment =
-                        self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                    let (body_environment, fields) =
+                        self.symbolic_match_scope(environment, &scrutinee.algebraic_type, arm)?;
                     let body = self.lower_surface_integer(&arm.body, &body_environment)?;
                     lowered_arms.push(crate::kernel::SpecIntegerMatchArm {
                         variant: arm.variant.clone(),
@@ -2370,13 +2360,8 @@ impl AnnotationLowerer<'_> {
             let mut lowered_arms = Vec::new();
             let mut result_type = None;
             for arm in arms {
-                let fields = scrutinee
-                    .algebraic_type
-                    .variant(&arm.variant)
-                    .map(|variant| variant.fields.clone())
-                    .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                let body_environment =
-                    self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                let (body_environment, fields) =
+                    self.symbolic_match_scope(environment, &scrutinee.algebraic_type, arm)?;
                 let body = self.lower_surface_algebraic(&arm.body, &body_environment)?;
                 result_type.get_or_insert_with(|| body.algebraic_type.clone());
                 lowered_arms.push(crate::kernel::SpecAlgebraicResultMatchArm {
@@ -4424,6 +4409,29 @@ impl Elaborator<'_> {
             left,
             right,
         };
+        // A literal zero can take its type from the other arms. Resolve
+        // it here, while the literal is still distinguishable from an
+        // integer expression that happens to evaluate to zero.
+        let mut term = term;
+        if let SyntaxTerm::AlgebraicMatch { arms, .. } = &term
+            && arms
+                .iter()
+                .any(|arm| matches!(&arm.body, SyntaxTerm::IntegerLiteral(n) if n == "0"))
+            && let Some(ClickType::Program(ty)) = self.contract_expression_click_type(&term, typing)
+            && ty.is_thin_pointer()
+            && let SyntaxTerm::AlgebraicMatch { arms, .. } = &mut term
+        {
+            for arm in arms {
+                if crate::surface::lowering::argument_is_null_pointer_constant(&arm.body, ty) {
+                    arm.body = SyntaxTerm::ProgramExpression(
+                        crate::kernel::program_expression::typed_pointer_value(
+                            crate::kernel::Address::null(),
+                            ty.to_kernel_type(),
+                        ),
+                    );
+                }
+            }
+        }
         match term {
             SyntaxTerm::Subtract(left, right) => {
                 // A struct with no known layout steps by no width, which
@@ -4694,6 +4702,20 @@ impl Elaborator<'_> {
                 SurfaceTerm::ProgramBinding {
                     name,
                     ty: interface_type.to_kernel_type(),
+                }
+            }
+            // A named match field can forward the whole enum value, just
+            // like a generated field of a structural projection.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.declares(name.as_str())
+                && matches!(typing.binding_click_type(name.as_str()), Some(ClickType::Algebraic(ty)) if !ty.rigid) =>
+            {
+                SurfaceTerm::Program {
+                    expression: ProgramExpression::Variable(crate::kernel::BindingName::Named(
+                        name,
+                    )),
                 }
             }
             // A Click binder read as a C value is read as the C name of its
@@ -6460,7 +6482,7 @@ impl Elaborator<'_> {
                             .and_then(|definition| definition.parameters().get(index))
                             .and_then(|parameter| parameter.click_type().interface_type());
                         let Some(ty) = parameter else {
-                            return self.program_operand(argument, typing);
+                            return self.program_operand(argument, typing, None);
                         };
                         // A containment fact can name the entire match
                         // that supplied a resource, even after its tag
@@ -6477,7 +6499,7 @@ impl Elaborator<'_> {
                             let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, ty).ok()?;
                             return Some(SurfaceTerm::Program { expression });
                         }
-                        let term = self.program_operand(argument, typing)?;
+                        let term = self.program_operand(argument, typing, Some(ty))?;
                         Some(self.widened_to(term, argument, ty, typing))
                     })
                     .collect::<Option<Vec<_>>>()?,
@@ -6795,21 +6817,14 @@ impl Elaborator<'_> {
     fn surface_match_arms(
         &self,
         arms: Vec<crate::surface::AlgebraicMatchArm>,
-        field_types: Vec<Vec<AlgebraicValueType>>,
+        (datatype, field_types): (AlgebraicType, Vec<Vec<AlgebraicValueType>>),
         typing: &TypingEnvironment<'_>,
         body: impl Fn(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
     ) -> Vec<crate::surface::SurfaceMatchArm> {
         arms.into_iter()
             .zip(field_types)
             .map(|(arm, fields)| {
-                let arm_typing = typing.with_declared_all(arm.bindings.iter().zip(&fields).map(
-                    |(binding, field)| {
-                        (
-                            binding.clone(),
-                            crate::surface::generics::click_type_from_algebraic_value_type(field),
-                        )
-                    },
-                ));
+                let arm_typing = typing.with_pattern(&datatype, &arm.bindings, &fields);
                 crate::surface::SurfaceMatchArm {
                     body: body(self, arm.body, &arm_typing),
                     variant: arm.variant,
@@ -6829,7 +6844,7 @@ impl Elaborator<'_> {
         scrutinee: &SyntaxTerm,
         arms: &[crate::surface::AlgebraicMatchArm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<Vec<Vec<AlgebraicValueType>>> {
+    ) -> Option<(AlgebraicType, Vec<Vec<AlgebraicValueType>>)> {
         let kernel = self.match_scrutinee_type(scrutinee, typing)?;
         let mut seen = std::collections::BTreeSet::new();
         let field_types = arms
@@ -6840,7 +6855,7 @@ impl Elaborator<'_> {
                     .then(|| schema.fields.clone())
             })
             .collect::<Option<Vec<_>>>()?;
-        (seen.len() == kernel.variants().len()).then_some(field_types)
+        (seen.len() == kernel.variants().len()).then_some((kernel, field_types))
     }
 
     /// The definition `name(arguments)` applies, instantiated for its
@@ -7483,9 +7498,24 @@ impl Elaborator<'_> {
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
+        parameter: Option<InterfaceType>,
     ) -> Option<SurfaceTerm> {
         if self.enum_program_value_type(expression, typing).is_some() {
             Some(self.native_surface_term(expression.clone(), typing))
+        } else if let Some(InterfaceType::Parameter(expected)) = parameter
+            && let SyntaxTerm::Call { name, arguments } = expression
+            && let Some(definition) = self.plain_algebraic_application(name, arguments, typing)
+            && matches!(definition.signature.as_ref().ok()?.result(),
+                crate::kernel::KernelType::Algebraic(ty) if ty == &expected.algebraic_type())
+        {
+            // A pure application can supply exactly its declared algebraic
+            // carrier. It cannot stand in for an arbitrary C argument.
+            let arguments =
+                self.surface_arguments(&definition.source, arguments.values.clone(), typing);
+            Some(SurfaceTerm::NativeApply {
+                definition,
+                arguments,
+            })
         } else {
             self.native_operand(expression, typing)
         }

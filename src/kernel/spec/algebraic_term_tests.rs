@@ -1542,6 +1542,45 @@ fn algebraic_runtime_enum_handoffs_preserve_selected_roots_and_refusals() {
 }
 
 #[test]
+fn projection_assembly_consumes_each_nested_match_exactly_once() {
+    use ProjectionCase::*;
+    let child = |node| Nested { field: 0, node };
+    let assemble = |nodes: &[Vec<ProjectionCase>]| {
+        ProjectionCase::build_arms(
+            nodes,
+            |cases| Some(cases),
+            |_, _, case| {
+                Some(match case {
+                    Empty => 0,
+                    Wrap(index) | Pass(index) => index,
+                    Nested {
+                        node: (_, arms), ..
+                    } => arms.into_iter().sum::<usize>(),
+                })
+            },
+        )
+    };
+    assert_eq!(
+        assemble(&[
+            vec![child(1), child(2)],
+            vec![Pass(3)],
+            vec![Wrap(7), Empty]
+        ]),
+        Some(vec![3, 7])
+    );
+    for malformed in [
+        vec![],
+        vec![vec![child(0)]],
+        vec![vec![child(1)], vec![child(0)]],
+        vec![vec![child(2)], vec![Empty]],
+        vec![vec![child(1), child(1)], vec![Pass(1)]],
+        vec![vec![Empty], vec![Pass(1)]],
+    ] {
+        assert!(assemble(&malformed).is_none());
+    }
+}
+
+#[test]
 fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new().begin_function_entry_memory();

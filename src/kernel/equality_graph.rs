@@ -3963,7 +3963,9 @@ impl EqualityGraphState {
     /// with an iterative traversal rather than a semantic nesting limit.
     fn register_blocks(&mut self, roots: impl IntoIterator<Item = AddressBase>) {
         let is_application = |block: &AddressBase| match block {
-            AddressBase::Load(_) | AddressBase::PureFunctionApplication(_) => true,
+            AddressBase::Load(_)
+            | AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_) => true,
             AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
                 crate::kernel::is_load_variable(variable)
             }
@@ -3974,6 +3976,14 @@ impl EqualityGraphState {
         while let Some(block) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             if self.loads.contains_key(&block) || self.registered_applications.contains(&block) {
+                continue;
+            }
+            if matches!(block, AddressBase::Match(_)) {
+                // Arm-local addresses are scoped under their constructors.
+                // Register only the result. Its binder indexes the scrutinee.
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
+                self.register_pointer_address(&Address::new(block, AddressOffset::constant(0)));
                 continue;
             }
             if let AddressBase::PureFunctionApplication(application) = &block {

@@ -2982,7 +2982,7 @@ fn closing_goal_error(claim: &str, reason: crate::kernel::EnsureGoalRefusal) -> 
         EnsureGoalRefusal::Stopped(
             ExecutionLimit::GuardedConjunctionTooLong
             | ExecutionLimit::SymbolicPointerConditional
-            | ExecutionLimit::UnsupportedMatchArmResult { .. }
+            | ExecutionLimit::UnsupportedMatchArmResult
             | ExecutionLimit::PointerWordCallArgument
             | ExecutionLimit::WidenedMatchOperand
             | ExecutionLimit::MemoryReadInSignedWideReading

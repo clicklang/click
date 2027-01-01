@@ -2602,14 +2602,13 @@ fn verify_program_in_context(
         } else {
             BTreeMap::new()
         };
+        let thread_runtime = (selected_thread_runtime
+            == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
+            .then(parser::transfers::runtime_binding)
+            .transpose()?;
         let mut function_environment = initial_function_environment
             .unwrap_or(built_function_environment)
-            .with_thread_runtime(
-                (selected_thread_runtime
-                    == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
-                    .then(parser::transfers::runtime_binding)
-                    .transpose()?,
-            )
+            .with_thread_runtime(thread_runtime.clone())
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
         // Only a body can supply a scoped hypothesis of the frame rule.
@@ -2676,7 +2675,8 @@ fn verify_program_in_context(
                 &error,
                 format!("could not open C recursion declarations: {error}"),
             )
-        })?;
+        })?
+        .with_thread_runtime(thread_runtime);
         drop(_timing);
         verify_theorem_definitions(
             theorem_dependencies,
@@ -7294,7 +7294,8 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         entry_state,
         spec_definitions,
     );
-    let lower_argument = |term: &SyntaxTerm, result_type| lower_term(term, result_type, None);
+    let lower_argument =
+        |term: &SyntaxTerm, result_type, ty| lower_term(term, result_type, ty, None);
     for (index, requirement) in function_block.requires().iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -7597,8 +7598,9 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                     .with_kind(ClickErrorKind::Unsupported),
             );
         };
-        let lower =
-            |term: &SyntaxTerm, result_type| lower_term(term, result_type, Some(&view.index));
+        let lower = |term: &SyntaxTerm, result_type, ty| {
+            lower_term(term, result_type, ty, Some(&view.index))
+        };
         let mut spec = resource_clause_to_resource_spec_with_metadata(
             &view.element,
             parsed_function.parameters(),
@@ -8038,7 +8040,11 @@ pub(in crate::surface) fn append_entry_resource_specs(
     Ok(())
 }
 
-type ResourceArgumentLowerer<'a> = dyn Fn(&SyntaxTerm, Option<ProgramType>) -> Result<crate::kernel::SpecExpression, ClickError>
+type ResourceArgumentLowerer<'a> = dyn Fn(
+        &SyntaxTerm,
+        Option<ProgramType>,
+        InterfaceType,
+    ) -> Result<crate::kernel::SpecExpression, ClickError>
     + 'a;
 
 /// Only function contracts resolve standalone names against the linked
@@ -8335,26 +8341,26 @@ fn resource_clause_to_resource_spec_with_metadata(
                         (
                             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)),
                             Some(Contract(lower)),
-                        ) => lower(inner, result_type)?,
+                        ) => lower(inner, result_type, *ty)?,
                         (_, Some(Contract(lower))) if let Some(typed) =
                             crate::surface::lowering::resource_argument_match(inner, *ty)? =>
                         {
-                            lower(&typed, result_type)?
+                            lower(&typed, result_type, *ty)?
                         }
-                        (_, scope) if resource_argument_has_call(inner) => {
+                        (_, scope) if resource_argument_needs_contract(inner) => {
                             let Some(Contract(lower)) = scope else {
                                 return Err(ClickError::new(
                                     "specification calls in resource arguments require a function contract",
                                 )
                                 .with_kind(ClickErrorKind::Unsupported));
                             };
-                            lower(inner, result_type)?
+                            lower(inner, result_type, *ty)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
                             if resource_argument_has_division(inner)
                                 || resource_argument_steps_a_record(inner, *ty) =>
                         {
-                            lower(inner, result_type)?
+                            lower(inner, result_type, *ty)?
                         }
                         _ => crate::kernel::SpecExpression::ProgramExpression(
                             crate::surface::lowering::resource_argument_to_typed_program_expression(

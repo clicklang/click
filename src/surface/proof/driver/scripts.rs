@@ -618,8 +618,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             Box::new(leading_case.clone()),
             Box::new(last.assumption().clone()),
         );
-        let prepared = self.prove_cases_disjunction(&disjunction)?;
-        let (split_proof, split, ids) = prepared.split_focused_cases(disjunction.clone())?;
+        let (prepared, kernel) = self.prove_cases_disjunction(&disjunction)?;
+        let (split_proof, split, ids) = prepared.split_focused_cases(&disjunction, kernel)?;
         let marker = split_proof.checkpoint();
         let mut entered = split_proof.clone();
         let result = interpret_arms(

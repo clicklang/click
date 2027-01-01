@@ -358,16 +358,26 @@ return value. Bool results require bool values rather than implicit truth tests.
 
 A pure function that reads C memory, directly or through another function,
 needs a pointer or array parameter to identify the memory state of the read.
-A pointer stored in an algebraic value identifies an address only. A helper
-can return that pointer so the caller can read it in a contract, or the
-caller can pass it directly to a function that reads memory.
+An exhaustive [pointer-valued match](https://github.com/clicklang/click/blob/master/mdtests/symbolic_pointer_matches.md)
+retains the pointer, including its provenance and bounds, even when the
+variant is unknown. The arms must have one pointer type. A thin pointer
+arm may also be the literal `0`. Each arm must itself supply a single
+pointer. An `if` between distinct pointers inside an arm still requires
+a split on its guard.
+
+Selecting a pointer grants no permission to read the pointed-to object.
+A helper can return the pointer for a caller with that permission to read
+or pass to a function that reads memory.
 See [the rejected read through an enum](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_payload_does_not_supply_memory.md)
 and [a read through a returned pointer](https://github.com/clicklang/click/blob/master/mdtests/a_local_array_keeps_its_byte_view.md).
 
 A model field declared `struct tag*` retains its nominal pointee class.
 Constructing the model requires a null pointer or checked evidence that the
 pointer's original object class is `struct tag`; matching the model recovers
-that evidence. A pointer proved equal to the typed identity can use that
+that evidence. A [match can supply the field](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_match_keeps_the_common_object_class.md)
+when each arm returns null or supplies evidence of that class. A cast
+through `void*` [cannot change an arm's original class](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_match_cannot_retype_one_arm.md).
+A pointer proved equal to the typed identity can use that
 evidence in the current context. Pure helper parameters declared `struct tag*` require the same
 evidence at calls. Helper bodies check their model constructors and calls
 against the declared input types. A pure function returning `struct tag*` must

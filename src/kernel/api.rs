@@ -3869,7 +3869,7 @@ pub fn check_contract_argument_clauses_lower(
     }
     let mut exit_state = entry_state.clone();
     if function.return_type() != ProgramType::Void {
-        // A variable no argument uses: arguments are numbered from zero.
+        // The arguments are numbered from zero, below the result.
         let result = crate::kernel::symbolic_call_result(
             function.return_type(),
             Variable(u64::from(u32::MAX)),
@@ -4036,9 +4036,6 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
         ExecutionLimit::SymbolicPointerConditional => {
             "This operation needs a single pointer. Compare the conditional with `==` or `!=`, or split on its guard first.".to_string()
         }
-        ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
-            "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()
-        }
         ExecutionLimit::PointerWordCallArgument => {
             "a complete pointer word as a UInt64 call argument is not supported yet".to_string()
         }
@@ -4049,7 +4046,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
             "a memory read inside an `int64` reading of an unsigned word is not supported yet"
                 .to_string()
         }
-        ExecutionLimit::UnsupportedMatchArmResult { pointer: false } => {
+        ExecutionLimit::UnsupportedMatchArmResult => {
             "a `match` whose arms produce a value of this type is not supported yet when the matched value is not a known constructor; its arms may produce an integer, a float or a `Bool`".to_string()
         }
         ExecutionLimit::DisjunctionRightUndefined => {
@@ -4918,7 +4915,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 rooted
                     .thread_ledger
                     .get_or_insert_with(super::threads::ThreadLedger::new)
-                    .require_collection(handle)?;
+                    .require_collection(handle, function.contract_interface().diverges())?;
             }
             if let Some(transfer) = transfers.by_use.get(&index) {
                 super::mutexes::guard_transfers::root_use(

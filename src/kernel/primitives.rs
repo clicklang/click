@@ -353,7 +353,7 @@ pub(crate) use kernel_term::{ErasedRoot, KernelConstructor};
 pub(in crate::kernel) use kernel_term::{
     IntegerReadForm, PredicateWord, WrittenWordSlot, wrap_machine_root,
 };
-pub use kernel_term::{KernelFold, KernelMatch};
+pub use kernel_term::{KernelFold, KernelMatch, PointerMatch};
 // Prepared rewrite interface for the following scoped consumers.
 pub use kernel_term::KernelMatchArm;
 pub(crate) use kernel_term::PointerMetadataKey;
@@ -2518,7 +2518,7 @@ impl Pointer {
     }
 
     pub(crate) fn object_origin_evidence(&self) -> Option<&ObjectTypeEvidence> {
-        self.qualifiers()?.object_type_evidence.as_ref()
+        self.shared().object_origin_evidence()
     }
     pub(crate) fn object_type_evidence(&self) -> Option<&ObjectTypeEvidence> {
         self.object_origin_evidence()
@@ -2798,6 +2798,10 @@ pub enum AddressBase {
     /// and grants neither distinctness nor memory access.
     PureFunctionApplication(SharedPureApplication),
 
+    /// The selected pointer of a retained match. Like a pointer-valued
+    /// call, this is an opaque value, never a fresh block or permission.
+    Match(PointerMatch),
+
     /// A trusted allocation identity. Unlike a symbolic/opaque block, this is
     /// fresh and distinct from every other block identity.
     Heap(u64),
@@ -2896,6 +2900,10 @@ impl std::hash::Hash for AddressBase {
             Self::SliceData(load) => {
                 18u64.hash(state);
                 load.hash(state);
+            }
+            Self::Match(source) => {
+                19u64.hash(state);
+                source.hash(state);
             }
             Self::Heap(identity) => {
                 5u64.hash(state);
@@ -2996,6 +3004,7 @@ impl AddressBase {
 
     pub fn is_function(&self) -> bool {
         matches!(self, Self::Function(_) | Self::FunctionSymbolic(_))
+            || matches!(self, Self::Match(source) if source.program_type().is_function_pointer())
     }
 
     pub(crate) fn starts_with(&self, prefix: &str) -> bool {
@@ -3035,6 +3044,7 @@ impl AddressBase {
             | Self::Load(_)
             | Self::SliceData(_)
             | Self::PureFunctionApplication(_)
+            | Self::Match(_)
             | Self::Heap(_)
             | Self::Temporary(_) => None,
         }
@@ -3172,12 +3182,14 @@ impl AddressBase {
                 | Self::Load(_)
                 | Self::SliceData(_)
                 | Self::PureFunctionApplication(_)
+                | Self::Match(_)
         ) || matches!(
             other,
             Self::Symbolic(_)
                 | Self::Load(_)
                 | Self::SliceData(_)
                 | Self::PureFunctionApplication(_)
+                | Self::Match(_)
         ) {
             return false;
         }
@@ -3317,6 +3329,7 @@ impl std::fmt::Display for AddressBase {
                 application.name(),
                 application.id()
             ),
+            Self::Match(source) => write!(formatter, "match-pointer:{}", source.id()),
             Self::Concrete(name) => formatter.write_str(name),
             Self::StringLiteral { identity, .. } => write!(formatter, "{identity}"),
             Self::Function(name) => write!(formatter, "function:{name}"),
@@ -3585,16 +3598,95 @@ impl ObjectExtent {
     }
 }
 
-/// A total, pure field projection along a path of variant patterns.
-/// Each triple gives the scrutinee type and the variant and field indices
-/// in declaration order. A hit returns the field or constructs a unary
-/// variant with it. Any miss constructs the same empty alternative.
+/// One arm of a total projection. A variant can have data beside the
+/// selected field. A nested arm opens only that field's own match.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ProjectionCase<Child = usize> {
+    Empty,
+    Pass(usize),
+    Wrap(usize),
+    Nested { field: usize, node: Child },
+}
+
+impl ProjectionCase {
+    /// Build the same exhaustive match at a contract and at expiry. Each
+    /// client supplies its own declarations, binders and expression type.
+    /// A child must follow its parent and be taken exactly once. This also
+    /// refuses cycles, shared subtrees and unreachable nodes without
+    /// recursion or copying any of the completed arms.
+    pub fn build_arms<N, A>(
+        nodes: &[N],
+        cases: impl Fn(&N) -> Option<&[Self]>,
+        mut arm: impl FnMut(&N, usize, ProjectionCase<(&N, Vec<A>)>) -> Option<A>,
+    ) -> Option<Vec<A>> {
+        let mut built = (0..nodes.len())
+            .map(|_| None)
+            .collect::<Vec<Option<Vec<A>>>>();
+        for (id, input) in nodes.iter().enumerate().rev() {
+            let cases = cases(input)?;
+            crate::instrumentation::record_deterministic_work(1 + cases.len());
+            let mut arms = Vec::with_capacity(cases.len());
+            for (index, case) in cases.iter().enumerate() {
+                let case = match *case {
+                    Self::Empty => ProjectionCase::Empty,
+                    Self::Wrap(field) => ProjectionCase::Wrap(field),
+                    Self::Pass(field) => ProjectionCase::Pass(field),
+                    Self::Nested { field, node } => ProjectionCase::Nested {
+                        field,
+                        node: (nodes.get(node)?, built.get_mut(node)?.take()?),
+                    },
+                };
+                arms.push(arm(input, index, case)?);
+            }
+            built[id] = Some(arms);
+        }
+        let root = built.first_mut()?.take()?;
+        built.iter().all(Option::is_none).then_some(root)
+    }
+}
+
+/// The type recovered by a projection. A field can be returned directly
+/// only when every leaf supplies one. Otherwise rebuild the sum accepted
+/// by the original contract. Both spellings share the same constructor
+/// choice before and after source types have been lowered.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ProjectionOutput<Sum> {
+    Field,
+    Repack {
+        ty: Sum,
+        present: String,
+        absent: String,
+    },
+}
+
+impl<Sum> ProjectionOutput<Sum> {
+    pub fn constructor(&self, has_field: bool) -> Option<(&Sum, &str)> {
+        match self {
+            Self::Field => None,
+            Self::Repack {
+                ty,
+                present,
+                absent,
+            } => Some((ty, if has_field { present } else { absent })),
+        }
+    }
+}
+
+/// A field path is independent of the types substituted for a datatype's
+/// parameters. Keep the written variant names and arities in arm order.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ProjectionNode {
+    pub datatype: String,
+    pub variants: Arc<[(String, usize)]>,
+    pub cases: Arc<[ProjectionCase]>,
+}
+
+/// A tree of exhaustive matches in parent-before-child order. A leaf
+/// passes a field through or constructs one alternative of the output.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct EnumProjection {
-    pub path: Vec<(AlgebraicType, usize, usize)>,
-    pub output: TypeParameterName,
-    pub wrap: Option<String>,
-    pub otherwise: String,
+    pub path: Arc<[ProjectionNode]>,
+    pub output: ProjectionOutput<TypeParameterName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -9045,13 +9137,8 @@ pub enum ExecutionLimit {
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
     SymbolicPointerConditional,
-    /// A `match` over a value that is not yet a constructor, whose arms
-    /// produce a value the retained match term cannot carry: anything but a
-    /// machine integer, a float, a `Bool` or a type parameter. `pointer`
-    /// says whether that value is a pointer, the case readers meet.
-    UnsupportedMatchArmResult {
-        pointer: bool,
-    },
+    /// The arm result has no retained scalar carrier.
+    UnsupportedMatchArmResult,
     /// A `uint64` call compared natively whose argument is a complete
     /// pointer word, `f(address(p))`: the `uint64` call carrier keeps a
     /// pointer word only through its own checked carrier, which does not
@@ -9167,10 +9254,7 @@ impl ExecutionLimit {
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
             }
-            Self::UnsupportedMatchArmResult { pointer: true } => {
-                "a `match` whose arms produce a pointer".to_string()
-            }
-            Self::UnsupportedMatchArmResult { pointer: false } => {
+            Self::UnsupportedMatchArmResult => {
                 "a `match` whose arms produce a value of an unsupported type".to_string()
             }
             Self::PointerWordCallArgument => {
@@ -11347,10 +11431,10 @@ pub struct CallRequirementSource {
     pub site: std::sync::Arc<CallRequirementSite>,
     pub requirement_ordinal: usize,
     pub source_requirement_ordinal: Option<usize>,
-    /// A single instantiated source clause, under this many separate
-    /// prerequisite checks. Its body and introductions belong to the clause.
-    /// A check emitted while evaluating it shares the source ordinal, but
-    /// has no clause body of its own. Neither does one path of a split.
+    /// A single instantiated contract clause, written or generated, under
+    /// this many separate prerequisite checks. Its body and introductions
+    /// belong to the clause. An evaluation check shares its contract ordinal,
+    /// but has no clause body of its own. Neither does one path of a split.
     pub source_clause_guards: Option<usize>,
     /// The checked resource clause that requires a symbolic range's bytes
     /// to be initialized at the call.
@@ -18694,8 +18778,8 @@ impl ReasoningPolicy {
     /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
     /// two pointers are written.
     pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
-    /// Read the members of an established resource, including their quantities.
-    pub(super) const PROJECT_HELD_RESOURCE_BODY: Self = Self(1 << 19);
+    /// The producer of these resource clauses established their quantities.
+    pub(super) const ASSUME_HELD_RESOURCE_QUANTITIES: Self = Self(1 << 19);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

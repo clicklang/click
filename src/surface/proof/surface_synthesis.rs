@@ -3190,7 +3190,13 @@ fn synthesize_zero_based_loadable_segment(
             },
         })
     };
-    if (native_count.is_none() || matches!(base.base, AddressBase::PureFunctionApplication(_)))
+    // A specification term can read a proof binding or a recorded
+    // result. Spell the whole term under that scope.
+    if (native_count.is_none()
+        || matches!(
+            base.base,
+            AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+        ))
         && let Some(base) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
     {
@@ -5440,23 +5446,10 @@ fn synthesize_surface_atomic_proposition(
                         bound_variables,
                     )?
                 }
-                // An address is written unsigned, `p as uint64`, but beside a
-                // typed `load<int64>(..)` it keeps that read's signedness.
+                // Spell the address once. Its neighbor can determine
+                // the word interpretation after both operands are ready.
                 crate::kernel::KernelTermNode::IntegerAddress { .. }
-                    if relation == CompareRelation::Equal
-                        && (!matches!(
-                            sibling.root().node(),
-                            crate::kernel::KernelTermNode::MemoryLoad { .. }
-                        ) || raise_operand_word(
-                            None,
-                            sibling,
-                            parameter_binding,
-                            state,
-                            bound_variables,
-                        )
-                        .is_some_and(|read| {
-                            spelled_load_type(&read) != Some(ProgramType::Int64)
-                        })) =>
+                    if relation == CompareRelation::Equal =>
                 {
                     raise_kernel_term(
                         &root.with_machine_observation_type(MachineIntegerType::UInt64),
@@ -5618,6 +5611,27 @@ fn synthesize_surface_atomic_proposition(
         }
     }
     if wide_equality && !unsigned_equality {
+        // A signed load beside address(p) would be converted to uint64.
+        // Interpret the address at the read's type instead. Work from the
+        // operands already raised here, including an old or recorded read.
+        use crate::kernel::KernelTermNode::{IntegerAddress, MemoryLoad};
+        let pair = match (left.root().node(), right.root().node()) {
+            (MemoryLoad { .. }, IntegerAddress { .. }) => Some((&surface_left, &mut surface_right)),
+            (IntegerAddress { .. }, MemoryLoad { .. }) => Some((&surface_right, &mut surface_left)),
+            _ => None,
+        };
+        if let Some((read, address)) = pair {
+            let ty = match read_inside_selector(read) {
+                SyntaxTerm::Index(base, _) => {
+                    address_equality_operand_type(base, parameter_binding, state)
+                        .and_then(|ty| ty.pointee_type())
+                }
+                other => spelled_load_type(other),
+            };
+            if ty == Some(ProgramType::Int64) {
+                *address = synthesize_observation_operand(address.clone(), ProgramType::Int64)?;
+            }
+        }
         // A signed conditional or negative literal keeps its interpretation when its neighbor's
         // declared type is unsigned. An explicit cast ties the spelling to
         // the comparison's signed operands.
@@ -10596,9 +10610,9 @@ fn synthesize_resource_argument(
     {
         return Some(result);
     }
-    if let Some(member) = retained
-        .and_then(|value| value.value().pointer())
-        .and_then(|pointer| synthesize_member_array_pointer(pointer, parameter_binding, state))
+    if let Some(member) = arguments
+        .pointer(index)
+        .and_then(|pointer| synthesize_resource_member_pointer(pointer, parameter_binding, state))
     {
         return Some(member);
     }
@@ -11665,27 +11679,30 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         None => (semantic_base, surface_base, None),
     };
-    Some(ResourceSubject::Memory(ContractSegment {
-        element_type: None,
-        uninitialized: false,
-        state: ContractSegmentState::Current,
-        base: semantic_base,
-        start,
-        end,
-        surface: match layout {
-            Some(layout) => ContractSegmentSurface::RecordRange {
-                base: surface_base,
-                start: surface_start,
-                end: surface_end,
-                layout,
+    Some(
+        ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: semantic_base,
+            start,
+            end,
+            surface: match layout {
+                Some(layout) => ContractSegmentSurface::RecordRange {
+                    base: surface_base,
+                    start: surface_start,
+                    end: surface_end,
+                    layout,
+                },
+                None => ContractSegmentSurface::Range {
+                    base: surface_base,
+                    start: surface_start,
+                    end: surface_end,
+                },
             },
-            None => ContractSegmentSurface::Range {
-                base: surface_base,
-                start: surface_start,
-                end: surface_end,
-            },
-        },
-    }))
+        }
+        .into_observed_memory(),
+    )
 }
 
 /// Where `base` steps the bytes of a named object pointer,
@@ -12149,10 +12166,10 @@ fn synthesize_member_array_range(
     None
 }
 
-/// A pointer to a whole scalar array member of a struct the call names, as
-/// `p->data` decays to one: the member's bounds are the pointer's own, which
-/// a byte offset from `p` would not carry.
-fn synthesize_member_array_pointer(
+/// A resource argument can name a member directly, as in `&p->value`, or
+/// through array decay, as in `p->data`. Both keep the member's own bounds
+/// which a byte offset from `p` would discard.
+fn synthesize_resource_member_pointer(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -12171,13 +12188,17 @@ fn synthesize_member_array_pointer(
                 .shared_element_index_from_base_with_width(&owner.pointer, 1)?
                 .operand_view()
                 .word32_constant()?;
-            let (name, field) = owner.layout.fields().iter().find(|(_, field)| {
+            if let Some((name, field)) = owner.layout.fields().iter().find(|(_, field)| {
                 field.offset_bytes() == offset
                     && field.byte_width() == width
                     && scalar_array_field_element_type(field)
                         .is_some_and(|element| element.ptr() == pointer.program_type())
-            })?;
-            Some(scalar_array_member_place(&owner.base, name, field, field.offset()).1)
+            }) {
+                return Some(scalar_array_member_place(&owner.base, name, field, field.offset()).1);
+            }
+            synthesize_member_address_in(pointer.address(), width, pointer.program_type(), || {
+                [owner]
+            })
         })
 }
 
@@ -12744,12 +12765,20 @@ fn spelled_load_type(expression: &SyntaxTerm) -> Option<ProgramType> {
     }
 }
 
-/// The type a raised read reads its cell at, wherever it reads.
-pub(super) fn spelled_read_type(expression: &SyntaxTerm) -> Option<ProgramType> {
-    match expression {
-        SyntaxTerm::At { expression, .. } => spelled_read_type(expression),
-        expression => spelled_load_type(expression),
+/// A saved read has the same declared type as the place inside its selector.
+fn read_inside_selector(mut expression: &SyntaxTerm) -> &SyntaxTerm {
+    while let SyntaxTerm::Old(inner)
+    | SyntaxTerm::At {
+        expression: inner, ..
+    } = expression
+    {
+        expression = inner;
     }
+    expression
+}
+
+pub(super) fn spelled_read_type(expression: &SyntaxTerm) -> Option<ProgramType> {
+    spelled_load_type(read_inside_selector(expression))
 }
 
 /// The pointee type of a pointer place's declaration, when `address` is a
@@ -16592,6 +16621,7 @@ fn synthesize_pointer_equality_operand(
             AddressBase::PureFunctionApplication(application) => {
                 application.name() != "$integer-address"
             }
+            AddressBase::Match(_) => true,
             _ => false,
         }
         && let Some(source) = synthesize_surface_pointer_expression(
@@ -16941,6 +16971,7 @@ fn synthesize_pointer_equality_operand(
     if matches!(
         value.address().base,
         AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_)
             | AddressBase::Symbolic(_)
             | AddressBase::ExternalArgument
             | AddressBase::ExternalObject(_)
@@ -18544,6 +18575,11 @@ fn synthesize_surface_pointer_expression_routes(
         let index = synthesis_element_index(pointer, &origin, 1)?;
         let index = raise_pointer_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
+    }
+    if let AddressBase::Match(source) = &pointer.base {
+        let base =
+            matches::raise_match(source.matched(), parameter_binding, state, bound_variables)?;
+        return raise_displaced_base(base, source.program_type());
     }
     // A pointer a pure function returns is that call: its base retains the
     // function and the arguments it was applied to. A kernel-internal

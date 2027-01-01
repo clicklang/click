@@ -36,6 +36,36 @@ fn match_payload_construction_reads_arms_without_walking_shared_bodies() {
 }
 
 #[test]
+fn pointer_match_addresses_reuse_the_observation_of_all_fields() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+
+    let samples = [16, 64, 256].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::Int32.ptr();
+        let input = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty); size]);
+        let mut import = KernelTermImport::default();
+        let scrutinee = import.algebraic(&input);
+        let bindings: Vec<_> = (0..size)
+            .map(|i| {
+                let value = ty.symbolic_binding(Variable(991_200 + i as u64)).unwrap();
+                import.program_value(&value)
+            })
+            .collect();
+        let body = bindings.last().unwrap().clone();
+        let term = KernelMatch::test_arm(scrutinee, bindings, Default::default(), body).into_term();
+        let (source, observe) = measure(|| PointerMatch::new(term.clone()));
+        let address = source.pointer().address().clone();
+        let (again, reuse) = measure(|| PointerMatch::new(term).pointer());
+        assert_eq!(again.address(), &address);
+        (observe, reuse)
+    });
+    for [(observe, reuse), (larger, warm)] in samples.array_windows() {
+        assert!(*observe > 0 && *larger <= 5 * observe, "{samples:?}");
+        assert_eq!(reuse, warm, "{samples:?}");
+    }
+}
+
+#[test]
 fn numeric_match_observation_walks_shared_bodies_once() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();

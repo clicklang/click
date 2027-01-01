@@ -3756,6 +3756,10 @@ impl Renderer<'_> {
                 self.pure_arguments(application.argument_views());
                 self.push(")");
             }
+            crate::kernel::AddressBase::Match(source) => {
+                let base = surface::source_pointer_match(source, &self.bound_names, self.labels);
+                self.push(&base);
+            }
             crate::kernel::AddressBase::Concrete(s) | crate::kernel::AddressBase::Function(s) => {
                 self.push(s)
             }

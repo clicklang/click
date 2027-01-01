@@ -141,7 +141,7 @@ pub(super) fn equality_scope_summary(
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     visit_equality_inputs(root, |input| match input {
-        EqualityInput::Base(base) => reserve_scope_base(base, &mut result),
+        EqualityInput::Base(base) => reserve_scope_base(base, &mut result, summaries),
         EqualityInput::Index(index) => result.merge(collect_machine_scope_summary(
             &SharedAddressOffset::exact_index(index),
             summaries,
@@ -153,7 +153,29 @@ pub(super) fn equality_scope_summary(
     result
 }
 
-fn reserve_scope_base(base: &AddressBase, summary: &mut IntegerScopeSummary) {
+pub(super) fn match_scope_summary(
+    source: &crate::kernel::PointerMatch,
+    summaries: &mut ScopeSummaries,
+) -> IntegerScopeSummary {
+    let key = ScopeNode::PointerMatch(source.term().id());
+    if let Some(result) = summaries.get(&key) {
+        return result.clone();
+    }
+    let result = term_scope::selected_summary(source.term(), summaries);
+    if !crate::instrumentation::checked_collection_exhausted() {
+        summaries.insert(key, result.clone());
+    }
+    result
+}
+
+fn reserve_scope_base(
+    base: &AddressBase,
+    summary: &mut IntegerScopeSummary,
+    summaries: &mut ScopeSummaries,
+) {
+    if let AddressBase::Match(source) = base {
+        summary.merge(match_scope_summary(source, summaries));
+    }
     if let AddressBase::Symbolic(variable)
     | AddressBase::FunctionSymbolic(variable)
     | AddressBase::ExternalObject(variable) = base
@@ -233,6 +255,13 @@ pub(super) fn collect_addresses_with_summaries<'a>(
 ) {
     let mut native_seen = SeenTerms::default();
     visit_components(addresses, |component| match component {
+        Component::Block(AddressBase::Match(source)) => {
+            variables.extend(
+                common_variables(source.term(), mode, summaries)
+                    .iter()
+                    .copied(),
+            );
+        }
         Component::Block(block) if mode == FoldVariableRead::ExpressionFree => {
             collect_address_base_bitvector_variables(block, variables);
         }
@@ -283,7 +312,7 @@ pub(super) fn addresses_scope_summary<'a>(
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     visit_components(addresses, |component| match component {
-        Component::Block(base) => reserve_scope_base(base, &mut result),
+        Component::Block(base) => reserve_scope_base(base, &mut result, summaries),
         Component::Index(root) => result.merge(collect_machine_scope_summary(
             &SharedAddressOffset::exact_index(root),
             summaries,
@@ -304,6 +333,11 @@ pub(super) fn collect_pointer_bound_identities(
     for address in pointer.addresses() {
         if checked_collection_checkpoint() {
             return;
+        }
+        if let AddressBase::Match(source) = address.atom()
+            && seen.pointer_matches.insert(source.term().id())
+        {
+            collect_typed_bound_identities(source.term(), variables, seen);
         }
         if let AddressBase::PureFunctionApplication(application) = address.atom()
             && seen.pointers.insert(application.id())

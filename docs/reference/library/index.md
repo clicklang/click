@@ -10049,7 +10049,8 @@ int pthread_join(pthread_t thread, void **retval) {
 
 **Verified use:** [Interface tests](https://github.com/clicklang/click/blob/master/src/surface/parser/transfers.rs),
 [mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md),
-[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md)
+[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md),
+[a shared spinlock](https://github.com/clicklang/click/tree/master/examples/shared-counter)
 and [fork and join](https://github.com/clicklang/click/blob/master/examples/concurrency-fork-join/fork_join.c).
 
 ## C++ standard library interfaces
@@ -12382,7 +12383,20 @@ its unused child. Shared splits also release the intermediate parent view.
 Mutable splits consume the parent as they open. Returning the final pair
 keeps both child permissions until the caller ends the borrow.
 
+A function can also return a reference from each half. Its caller
+then needs the original coordinates to give both slots back. The
+read-only `snapshot` contracts name the same two logical ranges as the
+split, with side 0 for the left and side 1 for the right. The descriptors
+carry no access. The caller needs the permissions from the returned
+references to close the two child loans and then the parent split.
+
 ```click
+// Logical descriptions of split components. These names carry no
+// permission. The opening contract transfers the corresponding
+// permissions and specifies the coordinates of each component.
+function partition<T>(v: Vec<T>, mid: uint64, side: uint64) -> SliceRef<T>;
+function partition_mut<T>(v: Vec<T>, mid: uint64, side: uint64) -> SliceMut<T>;
+
 // Split handles use coordinates in the original sequence.
 function offset<T>(s: SliceRef<T>) -> uint64;
 function width<T>(s: SliceRef<T>) -> uint64;
@@ -12403,10 +12417,22 @@ fn Vec::split_at<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
     projects half_hold<T>(result.1) from backing;
     ensures click::rust::vec::read_elements<T>(result.0) == old(*v);
     ensures click::rust::vec::read_elements<T>(result.1) == old(*v);
+    ensures result.0 == click::rust::vec::partition(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition(old(*v), mid, 1u64);
     ensures click::rust::vec::offset<T>(result.0) == 0u64;
     ensures click::rust::vec::width<T>(result.0) == mid;
     ensures click::rust::vec::offset<T>(result.1) == mid;
     ensures click::rust::vec::width<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+// A returned child can hide the original range. Recover its logical
+// descriptor from the same entry values, with no permission to use it.
+fn Vec::split_at::snapshot<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views *v;
+    ensures result.0 == click::rust::vec::partition(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition(old(*v), mid, 1u64);
+    ensures click::rust::vec::offset<T>(result.0) == 0u64;
+    ensures click::rust::vec::offset<T>(result.1) == mid;
 }
 
 fn Vec::split_at::on_expiry<T>(v: &Vec<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
@@ -12439,10 +12465,22 @@ fn Vec::split_at_mut<T>(v: &mut Vec<T>, mid: usize) -> (SliceMut<T>, SliceMut<T>
     produces part<T>(v, result.0);
     produces part<T>(v, result.1);
     ensures *v == old(*v);
+    ensures result.0 == click::rust::vec::partition_mut(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition_mut(old(*v), mid, 1u64);
     ensures click::rust::vec::offset_mut<T>(result.0) == 0u64;
     ensures click::rust::vec::width_mut<T>(result.0) == mid;
     ensures click::rust::vec::offset_mut<T>(result.1) == mid;
     ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+// A returned child can hide the original range. Recover its logical
+// descriptor from the same entry values, with no permission to use it.
+fn Vec::split_at_mut::snapshot<T>(v: &Vec<T>, mid: usize) -> (SliceMut<T>, SliceMut<T>) {
+    views *v;
+    ensures result.0 == click::rust::vec::partition_mut(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition_mut(old(*v), mid, 1u64);
+    ensures click::rust::vec::offset_mut<T>(result.0) == 0u64;
+    ensures click::rust::vec::offset_mut<T>(result.1) == mid;
 }
 
 fn Vec::split_at_mut::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: (SliceMut<T>, SliceMut<T>), before: Vec<T>) {
@@ -12575,7 +12613,8 @@ fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
 
 **Verified use:** [Split loans](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.rs),
 [nested and returned halves](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.rs),
-[returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs)
+[returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs),
+[returning both slots](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.rs)
 and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
 ### `VecDeque<T>` methods

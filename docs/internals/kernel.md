@@ -117,8 +117,22 @@ Kernel files:
   substitution boundary; native fold descriptors remain checking/input DTOs.
   Algebraic result/field origins likewise retain common roots; their origin tag
   preserves checking versus producer equality and handoffs. Integer match-arm
-  bodies stay common through symbolic result construction. Constructor/iota
-  and pointer metadata checks have explicit native readings.
+  bodies stay common through symbolic result construction. A pointer
+  result keeps the typed match in its address base. This gives address
+  arithmetic, memory reads and resource arguments the same producer.
+  As for calls, the block retains the exact producer for access evidence.
+  Its logical key uses the existing observation of the scrutinee, arm
+  binders and bodies. Separately evaluating the same match therefore
+  names the same memory, even with fresh handles for the bound pointers.
+  As for pure returns, the result retains original object-type evidence
+  common to all non-null sources, with the union of their premises.
+  This evidence belongs to the exact pointer, outside its logical key.
+  The equality graph connects the match to the complete pointer value
+  on first use. A constructor witness selects a body under its own
+  binders and equates the complete values, including provenance,
+  bounds and any slice length. A numeric address equation alone cannot
+  do that. Constructor/iota and pointer metadata checks have explicit
+  native readings.
 - `eval.rs`: program expression/statement evaluation and memory operations.
 - `loops.rs`: loop verification, loop effects, loop havoc, and invariant
   helpers.

@@ -33,6 +33,18 @@ pub(super) fn raise_slice(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let string = slice.program_type() == ProgramType::Str.ptr();
+    if let AddressBase::Match(source) = &slice.address().base
+        && matches!(slice.address().offset.view(), OffsetView::Constant(0))
+        && source.count() == slice.element_count()
+    {
+        let named =
+            matches::raise_match(source.matched(), parameter_binding, state, bound_variables)?;
+        return Some(retyped(
+            named,
+            source.program_type() == ProgramType::Str.ptr(),
+            string,
+        ));
+    }
     if let Some(application) = slice.whole_slice_application()
         && !application.name().starts_with('$')
     {
@@ -704,6 +716,10 @@ pub(super) fn slice_data_pointer_with_width(
         return displaced(data, index, width);
     }
     let (slice, element) = match &address.base {
+        AddressBase::Match(source) if source.program_type().is_slice_pointer() => (
+            matches::raise_match(source.matched(), parameter_binding, state, bound_variables)?,
+            source.program_type(),
+        ),
         AddressBase::SliceData(load) => {
             let read = slice_read(
                 load,

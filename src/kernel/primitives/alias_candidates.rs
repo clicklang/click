@@ -308,7 +308,9 @@ impl AliasCandidates {
                 }]
             }
             // A symbolic block may be constrained to any address.
-            AddressBase::Symbolic(_) | AddressBase::PureFunctionApplication(_) => {
+            AddressBase::Symbolic(_)
+            | AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_) => {
                 vec![BlockInterval {
                     start: None,
                     end: Upper::Unbounded,
@@ -840,6 +842,7 @@ mod tests {
                         | AddressBase::Load(_)
                         | AddressBase::SliceData(_)
                         | AddressBase::PureFunctionApplication(_)
+                        | AddressBase::Match(_)
                 ) {
                     // A read made before the object existed is separate from
                     // it by its state, not by its kind.

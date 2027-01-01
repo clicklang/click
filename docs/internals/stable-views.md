@@ -560,8 +560,11 @@ as a measurement.
 `src/kernel/threads.rs` uses the same checked partition and verified-call
 summary as synchronous calls, but keeps the worker's output resources and
 postconditions in an opaque completion registry. Spawn requires termination
-evidence for the exact verified function. Failed creation preserves the
-parent; an empty or ambiguous summary refuses rather than removing its path.
+evidence for the exact verified function unless the direct worker and its
+spawner both declare `diverges`. The termination graph treats the linked
+suspension's worker as a direct dependency. Any other use of its address
+still contributes to the callback check. Failed creation preserves the
+parent. An empty or ambiguous summary is refused.
 Creation requires entry separation for each exact worker write range against
 existing borrows. A whole-allocation retirement also covers borrows opened by the
 worker transfer. Both conditions are checked at `pthread_create`, before
@@ -574,8 +577,18 @@ and closes just that worker's borrows against the current ledger. It never
 restores the saved parent ledger or memory. This permits two disjoint workers
 to join in either order while the other worker's job view stays protected.
 A registry entry is consumed once; a foreign handle or a user resource token
-cannot authorize recovery. The runtime assumption that a valid join succeeds
-is explicit and scoped to this parent's live, terminating child.
+cannot authorize recovery. A valid join succeeds on return. A completion
+for a worker declared `diverges` can block and a collecting helper must
+allow divergence too.
+
+A `shares` input keeps a folded resource as opaque support. The suspended
+call splits its borrowed permission, restores the original support to the
+parent and removes the implicit returned instance from the child's output
+delta. The parent binding follows the retained leaf at each split and its
+ancestor on each reunion. Each join returns only the worker's share. No
+participant gains a close right or a stable observation. The scaling test
+`shared_worker_scales_with_the_selected_loan` checks the cost of starting
+and collecting siblings against the same loan.
 
 The modeled pthread C binding uses this checkpoint. Resource definitions carry
 a thread-confinement property computed when they are built. An authority

@@ -658,6 +658,7 @@ pub(super) struct TermClasses {
     // One allocation, as every recursive proof step holds this structure.
     stated: Arc<StatedIndex>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
+    pending_pointer_matches: Vec<crate::kernel::PointerMatch>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
     // Weight counts class members plus registered parent uses. Moving the
@@ -1067,6 +1068,10 @@ impl TermClasses {
         if !uses.contains_key(&id) {
             uses.insert(id, Arc::new(offset));
             self.address_uses.insert(block.clone(), uses);
+        }
+        if new_block && let AddressBase::Match(source) = &block {
+            self.pending_pointer_matches.push(source.clone());
+            self.register_pending_loads();
         }
         if new_block && let AddressBase::PureFunctionApplication(application) = block {
             // Give the call its zero-offset address once. Arguments may enqueue
@@ -1844,6 +1849,16 @@ impl TermClasses {
         }
         self.registering_dependencies = true;
         loop {
+            if let Some(source) = self.pending_pointer_matches.pop() {
+                // Tie the complete value to the binder once, even when its
+                // first use was an offset or just the address of a read.
+                // Nested producers join this same dependency worklist.
+                crate::instrumentation::record_deterministic_work(1);
+                let binder = self.intern_binder(source.term());
+                let value = self.intern_pointer_argument(&source.pointer());
+                self.join(MergeRule::PointerMatchDefinition, (value, binder));
+                continue;
+            }
             if let Some((value, application)) = self.pending_pointer_calls.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(root) = application.integer_address_root() {

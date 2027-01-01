@@ -115,12 +115,14 @@ mod tests {
             Some(FunctionTerminationMeasure::Expression("0".into())),
             BTreeMap::new(),
         )];
+        let graph = termination_call_graph(&inputs.rules, &[], None);
+        let heights = termination_heights(&graph);
         let goals = super::super::obligations::TerminationObligations::generate_from_inputs(
             &inputs,
             &plans,
             &BTreeMap::new(),
-            &[],
-            &program_termination_height_plan(&inputs.rules, &[]),
+            graph,
+            &heights,
             &BTreeSet::new(),
             &BTreeSet::new(),
             &TerminationDispatch::new(),

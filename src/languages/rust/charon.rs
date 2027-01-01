@@ -20,6 +20,7 @@ mod option_try;
 #[cfg(test)]
 mod option_try_tests;
 mod panics;
+mod payload_owners;
 mod protocol;
 mod ranges;
 mod referent_match;
@@ -1090,6 +1091,7 @@ struct Adapter<'a> {
     /// Which user methods are reachable through owning fields, before
     /// function names and their instances have been assigned.
     drop_types: drop_types::DropTypes,
+    payload_owners: payload_owners::PayloadOwners,
     /// The compiler's drop glue of each crate struct holding a box, imported
     /// as a function whose sidecar contract is `impl Destruct`'s
     /// `drop_glue`.
@@ -1818,32 +1820,12 @@ impl Adapter<'_> {
                         Type::Parameter { .. } | Type::Record { .. } | Type::Box { .. }
                     ))
     }
-    /// In the imported library enums (Option and Result), each type
-    /// argument is one possible payload. Crate types require their
-    /// declared fields instead. Never look through an opaque owner.
-    fn library_payloads<'t>(&self, ty: &'t a::Ty) -> &'t [a::Ty] {
-        match ty.kind() {
-            a::TyKind::Adt(r) if self.library_enum(ty) => r.generics.types.as_raw_slice(),
-            _ => &[],
-        }
-    }
     /// A record containing an owning field needs its compiler drop glue.
     fn record_holds_box(&self, id: a::TypeDeclId) -> Result<bool, String> {
         Ok(self
             .fields(id)?
             .iter()
             .any(|field| self.holds_box(&field.ty)))
-    }
-    fn holds_box(&self, ty: &a::Ty) -> bool {
-        matches!(ty.kind(), a::TyKind::Adt(b) if b.builtin == Some(a::BuiltinAdt::Box))
-            || self.library_payloads(ty).iter().any(|p| self.holds_box(p))
-    }
-    fn held_collection(&self, ty: &a::Ty) -> Option<super::standard_library::IndexedOwner> {
-        self.indexed_type(ty).map(|(owner, _)| owner).or_else(|| {
-            self.library_payloads(ty)
-                .iter()
-                .find_map(|p| self.held_collection(p))
-        })
     }
     /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
     /// crate struct with no `Drop` of its own and no glue the import checks,
@@ -1861,8 +1843,7 @@ impl Adapter<'_> {
             return Ok(false);
         }
         Ok(self.fields(id)?.iter().any(|field| {
-            matches!(field.ty.kind(), a::TyKind::TypeVar(_))
-                || self.held_collection(&field.ty).is_some()
+            self.holds_parameter(&field.ty) || self.held_collection(&field.ty).is_some()
         }))
     }
     /// The drop of the value of type `ty` in a box, before the box is
@@ -3990,6 +3971,7 @@ pub(super) fn decode_with_interfaces(
         functions: BTreeMap::new(),
         destructors: BTreeMap::new(),
         drop_types: drop_types::DropTypes::of(&krate),
+        payload_owners: payload_owners::PayloadOwners::default(),
         drop_glues: BTreeMap::new(),
         closure_shims: BTreeMap::new(),
         closure_declarations: krate
@@ -4021,6 +4003,7 @@ pub(super) fn decode_with_interfaces(
         record_layouts: std::cell::RefCell::default(),
         value_layouts: std::cell::RefCell::default(),
     };
+    adapter.payload_owners = adapter.payload_owners();
     if crate_config.is_some() {
         adapter.record_closure_captures()?;
     }

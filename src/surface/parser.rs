@@ -9240,9 +9240,12 @@ impl Parser {
             return Ok(SyntaxProposition::ResourceViewable { resource });
         }
         self.position = saved;
-        Ok(SyntaxProposition::Loadable {
-            segment: self.parse_loadable_segment()?,
-        })
+        Ok(
+            match self.parse_loadable_segment()?.into_observed_memory() {
+                ResourceSubject::Memory(segment) => SyntaxProposition::Loadable { segment },
+                resource => SyntaxProposition::ResourceViewable { resource },
+            },
+        )
     }
 
     fn parse_resource_subject_pair(
@@ -9404,7 +9407,7 @@ impl Parser {
             }
             let start = self.position;
             let subject = match self.parse_current_contract_segment() {
-                Ok(segment) => ResourceSubject::Memory(segment),
+                Ok(segment) => segment.into_observed_memory(),
                 Err(error) => {
                     self.position = start;
                     match self.parse_contract_primary() {
@@ -16136,12 +16139,14 @@ impl Parser {
             // does not know.
             let abstract_type = match &base {
                 ProgramExpression::Variable(binding) => self.abstract_referent(binding),
-                ProgramExpression::EnumField { .. } => place_type
-                    .and_then(InterfaceType::pointee)
-                    .and_then(|ty| match ty {
-                        InterfaceType::Parameter(ty) if ty.has_abstract_size() => Some(ty),
-                        _ => None,
-                    }),
+                ProgramExpression::EnumField { .. } | ProgramExpression::EnumProject { .. } => {
+                    place_type
+                        .and_then(InterfaceType::pointee)
+                        .and_then(|ty| match ty {
+                            InterfaceType::Parameter(ty) if ty.has_abstract_size() => Some(ty),
+                            _ => None,
+                        })
+                }
                 _ => None,
             };
             if let Some(parameter) = abstract_type {
@@ -17523,13 +17528,13 @@ impl Parser {
             SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
                 self.rust_call_value_type(name, arguments)
             }
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms }
-                if crate::surface::tuples::projected_index(arms).is_some() =>
-            {
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                let projection = crate::surface::projections::Projection::of(arms)?;
                 let InterfaceType::Parameter(ty) = self.contract_place_type(scrutinee)? else {
                     return None;
                 };
-                crate::surface::tuples::projected_program_type(&ty.algebraic_type(), arms)
+                projection
+                    .result_type(&ty.algebraic_type())
                     .map(InterfaceType::from)
             }
             // `&name` points to the object `name` declares.
@@ -18227,7 +18232,7 @@ impl Parser {
         match expression {
             SyntaxTerm::RegionAllocation(_) | SyntaxTerm::RegionParameter { .. } => true,
             SyntaxTerm::RegionResult(_) | SyntaxTerm::AlgebraicMatch { .. } => {
-                crate::surface::tuples::recorded_result(expression)
+                crate::surface::projections::recorded_result(expression)
             }
             SyntaxTerm::MemoryLoad {
                 pointer,
@@ -18363,11 +18368,14 @@ impl Parser {
             {
                 return self.struct_value_expression(pointer, struct_name);
             }
-            let source_pointer = pointer.clone();
-            let Some(pointer) = contract_expression_as_program_expression(&pointer) else {
-                return Err(
-                    self.error("pointer dereference is only supported on current C fragments")
-                );
+            let source_pointer = pointer;
+            let Some(pointer) = contract_expression_as_program_expression(&source_pointer) else {
+                // A logical operand can denote a pointer without being
+                // a C expression. Resolve the load under its own scope.
+                return Ok(SyntaxTerm::CUnary {
+                    operand: Box::new(source_pointer),
+                    op: CUnaryOp::Load,
+                });
             };
             // `*(&i)` is `i`: the address is not a value the proof keeps.
             // Through a cast it could be an array, which is an address again.

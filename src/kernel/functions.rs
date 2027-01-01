@@ -3333,16 +3333,16 @@ pub(super) fn suspend_verified_worker(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<(super::threads::WorkerCompletion, Vec<ProofObligation>), RuntimeError>>
 {
-    if !rule
-        .function
-        .contract_interface()
-        .exceptional_signature()
-        .is_empty()
-    {
+    let interface = rule.function.contract_interface();
+    if !interface.exceptional_signature().is_empty() {
         return Ok(Err(RuntimeError::FunctionContract(
             "exceptional workers are outside the scoped thread profile".into(),
         )));
     }
+    let application = match ResourceCallApplication::worker_inputs(interface, caller_state) {
+        Ok(application) => application,
+        Err(reason) => return Ok(Err(RuntimeError::FunctionContract(reason.into()))),
+    };
     let mut completions = Vec::new();
     let paths = execute_verified_function_applications_with_suspension(
         caller_state,
@@ -3351,7 +3351,7 @@ pub(super) fn suspend_verified_worker(
             pointer_result: rule.pointer_result.as_deref(),
             name: rule.function.name(),
             interface_name: rule.function.name(),
-            interface: rule.function.contract_interface(),
+            interface,
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
@@ -3360,7 +3360,7 @@ pub(super) fn suspend_verified_worker(
             aggregate_result: None,
         }],
         None,
-        None,
+        application.as_ref().map(|bound| (0, bound)),
         &[ProgramExpression::value(argument)],
         assumptions,
         environment,
@@ -3393,6 +3393,38 @@ pub(super) fn unique_worker_completion(
     Ok(completions.pop().expect("one completion"))
 }
 
+/// Infer only a one-to-one match. Count the declared shapes once, then
+/// look up the one held instance by family and arity. Argument equality
+/// is a premise of the ordinary contract application.
+fn inferred_input_instances(
+    parameters: &[ResourceSpec],
+    written: Option<&ResourceBindings>,
+    caller: &ExecutionState,
+) -> ResourceBindings {
+    let mut unique = BTreeMap::new();
+    for parameter in parameters {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(shape) = instance_binder_shape(parameter) {
+            unique
+                .entry(shape)
+                .and_modify(|identity| *identity = None)
+                .or_insert(parameter.instance_identity());
+        }
+    }
+    let mut inferred = ResourceBindings::new();
+    for ((name, arity), identity) in unique {
+        if let Some(identity) = identity
+            && written.is_none_or(|bindings| bindings.instance(identity).is_none())
+            && let Some(only) = caller
+                .resources()
+                .unique_owned_instance_of_shape(name, arity)
+        {
+            inferred.insert_instance(identity, only.identity());
+        }
+    }
+    inferred
+}
+
 /// The binding of a callee's instance binders to the caller's instances for
 /// a call to `function`.
 ///
@@ -3406,7 +3438,7 @@ pub(super) fn unique_worker_completion(
 /// callee's requirement, arguments included, when the contract is applied.
 ///
 /// The transported instances are exactly the function's own `owns`,
-/// `consumes`, and `produces` binders. Cost is one indexed bucket lookup
+/// `shares`, `consumes`, and `produces` binders. Cost is one indexed bucket lookup
 /// per declared binder.
 fn selected_call_binder_application(
     function_name: &str,
@@ -3438,37 +3470,7 @@ fn selected_call_binder_application(
         .filter(|resource| resource.binding_identity().is_some())
         .cloned()
         .collect::<Vec<_>>();
-    let mut inferred = ResourceBindings::new();
-    for parameter in &parameters {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(identity) = parameter.instance_identity() else {
-            continue;
-        };
-        if written
-            .as_ref()
-            .is_some_and(|bindings| bindings.instance(identity).is_some())
-        {
-            continue;
-        }
-        let Some(shape) = instance_binder_shape(parameter) else {
-            continue;
-        };
-        if parameters
-            .iter()
-            .filter(|other| instance_binder_shape(other) == Some(shape))
-            .count()
-            != 1
-        {
-            continue;
-        }
-        let Some(only) = caller_state
-            .resources()
-            .unique_owned_instance_of_shape(shape.0, shape.1)
-        else {
-            continue;
-        };
-        inferred.insert_instance(identity, only.identity());
-    }
+    let mut inferred = inferred_input_instances(&parameters, written.as_deref(), caller_state);
     // An instance the call only produces, which the proof does not name,
     // takes the name the written map `let { after: name } = step(f, {
     // before: name })` would give it (see `continuing_instance_identity`);
@@ -4729,11 +4731,6 @@ fn execute_verified_function_applications_with_suspension(
                 fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = if let Some(stated) = stated {
                 stated
-            } else if let ProgramType::Parameter(name) = interface.return_type()
-                && let Some(product) =
-                    super::spec::symbolic_pointer_product(name, || variables.next_in(budget))?
-            {
-                product
             } else {
                 symbolic_contract_result_with_freshness(
                     interface,
@@ -5284,6 +5281,7 @@ fn execute_verified_function_applications_with_suspension(
         let ContractReturnResources {
             produced_authorities,
             produced_composites,
+            quantity_bounds,
             output_allocations,
             output_resources,
             return_resources,
@@ -5319,6 +5317,11 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        facts.extend(
+            quantity_bounds
+                .into_iter()
+                .map(ExecutionPureFact::certified),
+        );
         transfer.returned_entry_partition = returned_entry_partition;
         transfer.candidate_output_views = returned_views;
         transfer.produced_borrowing_pieces = produced_borrowing_pieces;
@@ -6275,11 +6278,22 @@ fn execute_verified_function_applications_with_suspension(
                 ));
                 continue;
             }
-            let Some(plan) = transfer.stable_view_plan else {
+            let Some(mut plan) = transfer.stable_view_plan else {
                 paths.push(resource_call_failure(
                     "suspended worker requires a checked resource partition",
                 ));
                 continue;
+            };
+            let output_resources = match plan.split_suspended_shared_inputs(
+                caller_state.resources(),
+                output_resources,
+                &effective_assumptions,
+            ) {
+                Ok(outputs) => outputs,
+                Err(reason) => {
+                    paths.push(resource_call_failure(reason));
+                    continue;
+                }
             };
             let creation = {
                 let (Some(after), Some(parent), Some(worker)) = (
@@ -6320,6 +6334,7 @@ fn execute_verified_function_applications_with_suspension(
                     &post_state,
                     worker_effects,
                     super::threads::WorkerReturn {
+                        may_block: interface.diverges(),
                         facts,
                         result: returned_value().into(),
                     },
@@ -6631,6 +6646,7 @@ fn execute_verified_function_applications_with_suspension(
             }
             match return_state.collect_transferred(
                 handle,
+                Some(interface),
                 return_state.resources.clone(),
                 &effective_assumptions,
             ) {
@@ -7005,6 +7021,7 @@ fn exceptional_direct_function_path(
     let ContractReturnResources {
         output_resources,
         return_resources,
+        quantity_bounds,
         escrow_boundary,
         ensured_views,
         produced_borrowing_pieces,
@@ -7035,6 +7052,11 @@ fn exceptional_direct_function_path(
         }
     };
     let mut transfer = transfer.clone();
+    facts.extend(
+        quantity_bounds
+            .into_iter()
+            .map(ExecutionPureFact::certified),
+    );
     transfer.returned_entry_partition = returned_entry_partition;
     transfer.candidate_output_views = ensured_views;
     transfer.produced_borrowing_pieces = produced_borrowing_pieces;
@@ -8002,7 +8024,10 @@ fn prepare_verified_function_call<'a>(
             let source = requirement_source.get_or_insert_with(&mut make_requirement_source);
             // Path checks can already share this record. Give the clause
             // its own origin without changing the checks or their site.
-            if clause_guards.is_some() && source.source_requirement_ordinal.is_some() {
+            // Whether this is the whole clause is independent of whether
+            // it was written. Generated definedness clauses have a contract
+            // position but no written requirement ordinal.
+            if clause_guards.is_some() {
                 std::sync::Arc::make_mut(source).source_clause_guards = clause_guards;
             }
             source.clone()
@@ -9243,6 +9268,37 @@ impl FunctionContractInterface {
 }
 
 impl ResourceCallApplication {
+    /// A deferred invocation has no explicit call map. An existing shared
+    /// loan may be split, while a folded owner with a close right must first
+    /// lend the invariant to an ordinary scoped call.
+    fn worker_inputs(
+        interface: &FunctionContractInterface,
+        caller: &ExecutionState,
+    ) -> Result<Option<Self>, &'static str> {
+        let parameters = interface
+            .resource_requires()
+            .iter()
+            .filter(|input| input.instance_access() == super::InstanceAccess::Shared)
+            .cloned()
+            .collect::<Vec<_>>();
+        if parameters.is_empty() {
+            return Ok(None);
+        }
+        let inferred = inferred_input_instances(&parameters, None, caller);
+        for parameter in &parameters {
+            if !parameter
+                .instance_identity()
+                .and_then(|id| inferred.instance(id))
+                .is_some_and(|actual| caller.is_shared_input(actual))
+            {
+                return Err(
+                    "a shared worker requires a unique matching `shares` input in its caller",
+                );
+            }
+        }
+        Self::bind(parameters, Arc::new(inferred), caller).map(Some)
+    }
+
     /// The one checked binding of a callee's instance binders to the caller's
     /// instances, whether the proof wrote a direct call map
     /// (`step(callee, { binder: instance })`) or a named contract's
@@ -17663,6 +17719,12 @@ fn evaluate_contract_return_resource_context(
             fact
         }
     };
+    // A framed call supplies established outputs. Checking a function's own
+    // exit, a proposed refinement or an external description still owes
+    // each quantity. Scope this to the returned clause, never its inputs.
+    let established = composition
+        .frames_outputs()
+        .then(|| assumptions.clone().assume_held_resource_quantities());
     let mut evaluate_returned = |clause_index: usize,
                                  resource: &ResourceSpec,
                                  returned: &[ResourceFact],
@@ -17730,7 +17792,7 @@ fn evaluate_contract_return_resource_context(
             &entry_state_for_argument_reads,
             &evaluation_state,
             resource,
-            assumptions,
+            established.as_ref().unwrap_or(assumptions),
             budget,
         )? {
             Ok(resource) => resource,
@@ -18169,6 +18231,19 @@ fn evaluate_contract_return_resources(
     let mut output_borrow_sources = BTreeMap::new();
     let mut produced_authorities = BTreeMap::new();
     let mut produced_composites = BTreeMap::new();
+    let shared_frame = std::cell::LazyCell::new(|| {
+        interface
+            .resource_requires()
+            .iter()
+            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
+            .then(|| {
+                call_kept_ownership(
+                    caller_resources_after_requirements,
+                    &interface.composite_resource_definitions,
+                    assumptions,
+                )
+            })
+    });
     for occurrence in &evaluated.occurrences {
         if let Some(index) = occurrence.clause {
             let spec = &interface.resource_ensures()[index];
@@ -18188,6 +18263,19 @@ fn evaluate_contract_return_resources(
                     && let Some(fact) =
                         ensured_resources.owned_fact_for_occurrence(occurrence.source)
                 {
+                    if let Some(kept) = &*shared_frame
+                        && let Some(body) = return_bodies.for_return(occurrence.source, fact)
+                        && let Err(error) = shared_invariants::check_returned_memory(
+                            caller_resources_after_requirements,
+                            kept,
+                            body,
+                            interface,
+                            post_state,
+                            assumptions,
+                        )
+                    {
+                        return Ok(Err(error));
+                    }
                     produced_composites.insert(index, fact.clone());
                 }
             }
@@ -18409,6 +18497,7 @@ fn evaluate_contract_return_resources(
         } else {
             AllocationCheck::General
         },
+        quantity_bounds: return_bodies.quantity_bounds,
         output_resources: evaluated.resources,
         return_resources,
         escrow_boundary,
@@ -18425,6 +18514,8 @@ pub(crate) struct ContractReturnResources {
     /// These members are bound only after the ordinary output clause has
     /// selected its occurrence in the post-state, which can mention result.
     produced_composites: BTreeMap<usize, ResourceFact>,
+    /// Bounds of active, visible quantities established by the callee.
+    quantity_bounds: Vec<Proposition>,
     /// The explicit output delta, without the caller's unrelated frame.
     returned_entry_partition: Option<mixed_return_resources::ReturnedEntryPartition>,
     /// Only the callee's checked output delta can establish this, never the caller frame.
@@ -18462,12 +18553,12 @@ fn produced_composite_frontier_conflict<'a>(
 ) -> Option<RuntimeError> {
     let mut destination = destination.fork_with_equalities(assumptions);
     for (produced, body) in ensured {
-        let name = match produced.resource() {
-            Resource::Composite { name, .. } => name.as_str(),
-            Resource::Instance(instance) => instance.name(),
-            _ => continue,
-        };
-        if !produced.is_own() {
+        if !produced.is_own()
+            || !matches!(
+                produced.resource(),
+                Resource::Composite { .. } | Resource::Instance(_)
+            )
+        {
             continue;
         }
         let body = body.expect("returned family dispatch must carry a finite body");
@@ -18492,18 +18583,6 @@ fn produced_composite_frontier_conflict<'a>(
             })
         {
             continue;
-        }
-        // The frontier was evaluated for one unit, and an ordinary composite
-        // has no population-wide body to install instead: every unit owns the
-        // same bytes this one does. Two such units are already two owners of
-        // one range, and a symbolic count is not a quantity the check below
-        // could compare against the destination at all. Refuse rather than
-        // check one unit and call the rest checked.
-        if produced.owned_quantity() != Some(1) {
-            return Some(RuntimeError::FunctionContract(format!(
-                "a produced quantity of `{name}` other than one owns memory in its \
-                 body, so its units would own the same range more than once"
-            )));
         }
         // Construction established the body's internal partition. Only its
         // boundary with the retained caller frame is new information.
@@ -20420,22 +20499,60 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     let assumptions = &opening_assumptions;
     // The environment can change the bytes held inside an invariant, but
     // cannot change the participant's disjoint frame. A live owner of the
-    // first element rules out every nonempty prefix on this opening.
+    // first element excludes a nonempty prefix. For a counted member,
+    // each unit needs the entire footprint, so any overlap excludes it.
     let refreshed;
     let separated;
     let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
-        && let Some(range) = body.facts().iter().find_map(ResourceFact::memory_own_range)
-    {
-        if state
-            .resources
-            .memory_write_range(range.base(), range.element_width(), assumptions)
-            .is_some()
-        {
+        && let Some(member) = body.facts().iter().find(|fact| {
+            matches!(
+                fact.resource(),
+                Resource::Memory(_) | Resource::Composite { .. }
+            )
+        }) {
+        let zero = KernelTerm::int32_literal(0);
+        let (ranges, bounds, excluded) = if let Some(range) = member.memory_own_range() {
+            (
+                vec![range.clone()],
+                [range.start_operand(), range.end_operand()],
+                state
+                    .resources
+                    .memory_write_range(range.base(), range.element_width(), assumptions)
+                    .is_some(),
+            )
+        } else {
+            let count = member
+                .owned_quantity_stored()
+                .ok_or("a shared member must be owned")?;
+            let ranges = checked_owned_memory_ranges(member, definitions, state, assumptions)
+                .filter(|ranges| {
+                    !ranges.is_empty() && !ranges.iter().any(MemoryRange::is_unnamed_footprint)
+                })
+                .ok_or("a shared member requires a known footprint")?;
+            let frontier: Vec<_> = ranges
+                .iter()
+                .cloned()
+                .map(ResourceFact::own_memory)
+                .collect();
+            let excluded = shared_invariants::excludes_unit(
+                &state.resources,
+                &frontier,
+                definitions,
+                state,
+                assumptions,
+            )?;
+            (
+                ranges,
+                [count.operand_view(), MachineOperandView::Shared(&zero)],
+                excluded,
+            )
+        };
+        if excluded {
             let empty = Proposition::condition_is(
                 StoredConditionTerm::word32_compare_views(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [range.start_operand(), range.end_operand()],
+                    bounds,
                 ),
                 true,
             );
@@ -20443,12 +20560,11 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             opening_facts.push(empty);
             (state, &separated)
         } else {
-            let ranges = std::slice::from_ref(range);
             let memory =
                 state
                     .memory()
                     .clone()
-                    .with_call_memory_havoc(marker, ranges, assumptions, None);
+                    .with_call_memory_havoc(marker, &ranges, assumptions, None);
             refreshed = state.clone().with_memory(memory);
             (&refreshed, assumptions)
         }
@@ -21481,10 +21597,9 @@ fn construct_composite_resource_body_with_source(
             "the number of arguments differs from the definition",
         ));
     }
-    // A possibly empty owned head supplies no body cell. Empty token
-    // populations have no body authority to expose, so their symbolic
-    // quantities still participate in ordinary transfer planning.
-    if !definition.contains().is_empty()
+    // A possibly empty owned head supplies neither cells nor pure facts.
+    // Only a completely empty body can be projected without a unit.
+    if (!definition.contains().is_empty() || !definition.facts().is_empty())
         && !composite.is_view()
         && !composite.has_proven_positive_quantity(assumptions)
     {
@@ -21635,9 +21750,9 @@ fn construct_composite_resource_body_with_source(
         );
         child_facts.push(child);
     }
-    // The clauses are one unit's; `n` units hold `n` of each. Units whose
-    // pieces have no stated count, or each name their own witness, stay
-    // folded; a return still shows the memory it may not repeat.
+    // The clauses are one unit's; `n` units hold `n` of each. A held head
+    // can stay folded when the pieces cannot represent that product. A raw
+    // return description must establish its boundary at *each* nesting level.
     if let Some(units) = composite.owned_quantity_stored()
         && assumptions.signed_constant_known_equal_view(units.operand_view()) != Some(1)
     {
@@ -21648,7 +21763,9 @@ fn construct_composite_resource_body_with_source(
             .filter(|_| definition.witnesses().is_empty());
         match scaled {
             Some(scaled) => child_facts = scaled,
-            None if matches!(source_kind, CompositeBodySource::Description(_)) => {}
+            None if matches!(source_kind, CompositeBodySource::Description(_)) => {
+                return Err(internal("cannot repeat a returned resource's body"));
+            }
             None => return Ok(CompositeBodyConstruction::opaque(context)),
         }
     }
@@ -25733,9 +25850,10 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                // Only a held body's symbolic quantity comes with its bound.
+                // The bound accompanies an established symbolic quantity.
                 // Keep the count itself, including a possible zero.
-                if (!assumptions.projects_held_resource_body() || quantity.as_const().is_some())
+                if (!assumptions.assumes_held_resource_quantities()
+                    || quantity.as_const().is_some())
                     && !quantity_comparison_holds_views(
                         assumptions,
                         MachineIntegerType::Int32,
@@ -25933,13 +26051,15 @@ fn evaluate_declared_quantity(
 }
 
 fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposition {
+    // Use the same orientation as the exact witness checked by `observe`.
+    // Preserve the original read, including its program point.
     Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
+            CompareRelation::LessEqual,
             [
-                quantity,
                 MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                quantity,
             ],
         ),
         true,
@@ -27744,6 +27864,7 @@ fn function_outcome_from_body_with_resource_transfer(
     let ContractReturnResources {
         produced_authorities: _,
         produced_composites: _,
+        quantity_bounds: _,
         output_allocations: _,
         output_resources,
         return_resources,

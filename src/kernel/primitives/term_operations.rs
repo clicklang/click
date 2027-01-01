@@ -2663,6 +2663,7 @@ impl Address {
                 | AddressBase::Load(_)
                 | AddressBase::SliceData(_)
                 | AddressBase::PureFunctionApplication(_)
+                | AddressBase::Match(_)
         )
     }
 

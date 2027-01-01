@@ -67,7 +67,7 @@ fn existential_returns_carry_the_producers_witness_and_independent_child_ids() {
         &state,
         &facts,
     );
-    assert!(!bodies.0.is_empty());
+    assert!(!bodies.by_source.is_empty());
     let mut children = BTreeSet::new();
     for occurrence in &evaluated.occurrences {
         let body = bodies.get(occurrence.source).unwrap();
@@ -340,7 +340,7 @@ fn nested_existential_returns_keep_bindings_and_do_not_infer_them_from_siblings(
         &ExecutionState::new(),
         &facts,
     );
-    assert!(!bodies.0.is_empty());
+    assert!(!bodies.by_source.is_empty());
     let body = bodies.get(source).unwrap();
     let values = &body.witnesses[&source];
     assert_eq!(values.len(), 2);

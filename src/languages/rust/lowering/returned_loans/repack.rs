@@ -4,59 +4,106 @@
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use crate::languages::rust::schema::{MirBody, SwitchLabel};
-use shapes::Shape;
+use shapes::{Shape, Shapes};
 
-struct Trace<'a> {
-    definitions: &'a BTreeMap<&'a MirLocalId, Option<Definition<'a>>>,
-    borrowed: &'a BTreeSet<&'a MirLocalId>,
-    // A local with a single definition always projects the same prefix
-    // of the one opening in this body. Remember its depth across switches.
-    prefixes: BTreeMap<&'a MirLocalId, usize>,
+/// An input path is a chain of exact selected fields, not just a
+/// nesting depth. Equal-depth alternatives cannot stand in for each other.
+type Prefix = Option<usize>;
+
+struct Selection<'a> {
+    parent: Prefix,
+    datatype: &'a str,
+    variant: &'a str,
+    index: usize,
+    ty: &'a Type,
 }
 
-impl<'a> Trace<'a> {
+struct Trace<'a, 'index> {
+    definitions: &'index BTreeMap<&'a MirLocalId, Option<Definition<'a>>>,
+    borrowed: &'index BTreeSet<&'a MirLocalId>,
+    selections: Vec<Selection<'a>>,
+    prefixes: BTreeMap<&'a MirLocalId, Prefix>,
+    values: BTreeMap<&'a MirLocalId, &'a E>,
+}
+
+impl<'a> Trace<'a, '_> {
     /// A move, copy or reborrow of the entire referent preserves its
     /// identity. A store through a mutable alias invalidates that chain.
-    fn value(&self, mut value: &'a E) -> Result<&'a E, String> {
-        for _ in 0..=self.definitions.len() {
+    fn value(&mut self, mut value: &'a E) -> Result<&'a E, String> {
+        let mut copies = Vec::new();
+        let resolved = loop {
+            work(1);
             value = reborrowed(value);
             let E::Local { name } = value else {
-                return Ok(value);
+                break value;
             };
-            if self.borrowed.contains(name) {
-                break;
+            if let Some(&known) = self.values.get(name) {
+                break known;
+            }
+            if self.borrowed.contains(name) || copies.len() == self.definitions.len() {
+                return Err(NO_ORIGIN.into());
             }
             match self.definitions.get(name) {
-                Some(Some(Definition::Copy(rhs))) => value = rhs,
-                Some(Some(Definition::Call(_))) => return Ok(value),
-                _ => break,
+                Some(Some(Definition::Copy(rhs))) => {
+                    copies.push(name);
+                    value = rhs;
+                }
+                Some(Some(Definition::Call(_))) => break value,
+                _ => return Err(NO_ORIGIN.into()),
             }
-        }
-        Err(NO_ORIGIN.into())
+        };
+        self.values
+            .extend(copies.into_iter().map(|name| (name, resolved)));
+        Ok(resolved)
     }
 
-    /// Select the returned reference only along its declared path. A
-    /// constructor outside that path is a miss, even if it carries data.
-    fn payload(&self, mut value: &'a E, path: &[&Shape<'_>]) -> Result<Option<&'a E>, String> {
-        for step in path {
+    /// A constructor chooses its own borrowed field, or carries only
+    /// data. A whole field can pass through with its tag unobserved.
+    fn payload<'b>(
+        &mut self,
+        shapes: &'b Shapes<'a>,
+        mut value: &'a E,
+        mut ty: &'b Type,
+    ) -> Result<Option<(&'a E, &'b Type)>, String> {
+        let mut visited = BTreeSet::new();
+        while let Type::Enum { name: expected } = ty {
             work(1);
+            if !visited.insert(expected) {
+                return Err(NO_ORIGIN.into());
+            }
             let E::EnumConstruct {
                 name,
                 variant,
                 fields,
             } = self.value(value)?
             else {
-                return Err(NO_ORIGIN.into());
+                break;
             };
-            if name != &step.declaration.name {
+            if name != expected {
                 return Err(NO_ORIGIN.into());
             }
-            if variant != step.variant() {
+            let Some(slot) = shapes.get(ty)?.fields.get(variant.as_str()) else {
                 return Ok(None);
-            }
-            value = fields.get(step.index).ok_or(NO_ORIGIN)?;
+            };
+            value = fields.get(slot.index).ok_or(NO_ORIGIN)?;
+            ty = slot.ty;
         }
-        Ok(Some(value))
+        Ok(Some((value, ty)))
+    }
+
+    fn select(&mut self, parent: Prefix, shape: &Shape<'a>, variant: &str) -> State<'a> {
+        let Some(field) = shape.fields.get(variant) else {
+            return State::Missing;
+        };
+        let selected = self.selections.len();
+        self.selections.push(Selection {
+            parent,
+            datatype: &shape.declaration.name,
+            variant: &shape.declaration.variants[field.variant].name,
+            index: field.index,
+            ty: field.ty,
+        });
+        State::Selected(Some(selected))
     }
 
     /// A nested test and the final payload must read the same prefix
@@ -66,15 +113,15 @@ impl<'a> Trace<'a> {
         &mut self,
         mut value: &'a E,
         origin: &MirLocalId,
-        mut prefix: &[&Shape<'_>],
+        mut prefix: Prefix,
     ) -> Result<(), String> {
         let mut copies = Vec::new();
         loop {
             match reborrowed(value) {
-                E::Local { name } if name == origin && prefix.is_empty() => break,
+                E::Local { name } if name == origin && prefix.is_none() => break,
                 E::Local { name } => {
-                    if let Some(&depth) = self.prefixes.get(name) {
-                        if depth != prefix.len() {
+                    if let Some(&known) = self.prefixes.get(name) {
+                        if known != prefix {
                             return Err(NO_ORIGIN.into());
                         }
                         break;
@@ -85,7 +132,7 @@ impl<'a> Trace<'a> {
                     if self.borrowed.contains(name) || copies.len() == self.definitions.len() {
                         return Err(NO_ORIGIN.into());
                     }
-                    copies.push((name, prefix.len()));
+                    copies.push((name, prefix));
                     value = rhs;
                 }
                 E::EnumField {
@@ -94,14 +141,14 @@ impl<'a> Trace<'a> {
                     variant,
                     index,
                 } => {
-                    let (shape, rest) = prefix.split_last().ok_or(NO_ORIGIN)?;
-                    if name != &shape.declaration.name
-                        || variant != shape.variant()
-                        || *index != shape.index
+                    let selection = &self.selections[prefix.ok_or(NO_ORIGIN)?];
+                    if name != selection.datatype
+                        || variant != selection.variant
+                        || *index != selection.index
                     {
                         return Err(NO_ORIGIN.into());
                     }
-                    prefix = rest;
+                    prefix = selection.parent;
                     value = base;
                 }
                 _ => return Err(NO_ORIGIN.into()),
@@ -113,36 +160,91 @@ impl<'a> Trace<'a> {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum State<'a> {
+    Selected(Prefix),
+    Missing,
+    Written(&'a MirLocalId),
+}
+
 pub(super) fn opening<'a>(
     mir: &'a MirBody,
-    functions: &BTreeMap<&str, &Function>,
-    shapes: &shapes::Shapes<'_>,
-    (result, result_type): (&MirLocalId, &Type),
+    functions: &BTreeMap<&'a str, &'a Function>,
+    shapes: &Shapes<'a>,
+    (start, result, result_type): (usize, &MirLocalId, &Type),
     definitions: &BTreeMap<&'a MirLocalId, Option<Definition<'a>>>,
     borrowed: &BTreeSet<&'a MirLocalId>,
-) -> Result<usize, String> {
+) -> Result<(usize, BTreeSet<MirLocalId>), String> {
     let mut trace = Trace {
         definitions,
         borrowed,
         prefixes: BTreeMap::new(),
+        values: BTreeMap::new(),
+        selections: Vec::new(),
     };
-    let mut block = 0;
+    let mut block = start;
+    if borrowed.contains(result) {
+        return Err(NO_ORIGIN.into());
+    }
     // A single opening must dominate the tag test and every return.
     let mut before = BTreeSet::new();
-    let scrutinee = loop {
+    let mut last = None;
+    let origin = loop {
         work(1);
         if !before.insert(block) {
             return Err(NO_ORIGIN.into());
         }
         match &mir.blocks.get(block).ok_or(NO_ORIGIN)?.terminator {
-            T::Goto { target } | T::Call { target, .. } => block = *target,
-            T::Switch { scrutinee, .. } => break scrutinee,
+            T::Goto { target } => block = *target,
+            T::Call {
+                target,
+                destination,
+                function: MirCallee::Direct(callee),
+                ..
+            } => {
+                if destination.as_ref() == Some(result) {
+                    // Each arm assigns the same return place. A direct
+                    // call transfers its result intact along plain exits.
+                    if &functions.get(callee.as_str()).ok_or(NO_ORIGIN)?.return_type != result_type
+                    {
+                        return Err(NO_ORIGIN.into());
+                    }
+                    let mut exit = *target;
+                    while before.insert(exit) {
+                        work(1);
+                        let node = mir.blocks.get(exit).ok_or(NO_ORIGIN)?;
+                        if node.statements.iter().any(|s| {
+                            !matches!(
+                                s,
+                                S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
+                            )
+                        }) {
+                            return Err(NO_ORIGIN.into());
+                        }
+                        match &node.terminator {
+                            T::Goto { target } => exit = *target,
+                            T::Return => return Ok((block, BTreeSet::new())),
+                            _ => break,
+                        }
+                    }
+                    return Err(NO_ORIGIN.into());
+                }
+                last = destination.as_ref();
+                block = *target;
+            }
+            T::Switch { scrutinee, .. } => {
+                let E::Local { name } = trace.value(scrutinee)? else {
+                    return Err(NO_ORIGIN.into());
+                };
+                break name;
+            }
+            T::If { .. } | T::Return => break last.ok_or(NO_ORIGIN)?,
             _ => return Err(NO_ORIGIN.into()),
         }
     };
-    let E::Local { name: origin } = trace.value(scrutinee)? else {
+    if borrowed.contains(origin) {
         return Err(NO_ORIGIN.into());
-    };
+    }
     let Some(Some(Definition::Call(opening))) = definitions.get(origin) else {
         return Err(NO_ORIGIN.into());
     };
@@ -157,21 +259,26 @@ pub(super) fn opening<'a>(
         return Err(NO_ORIGIN.into());
     };
     let callee = functions.get(function.as_str()).ok_or(NO_ORIGIN)?;
-    let input = shapes.path(&callee.return_type)?;
-    let output = shapes.path(result_type)?;
-    if input.reference != output.reference || input.steps.is_empty() {
+    let input = &callee.return_type;
+    if shapes.reference(input)? != shapes.reference(result_type)? {
         return Err(NO_ORIGIN.into());
     }
-
-    #[derive(Clone, Copy, Eq, PartialEq)]
-    enum State {
-        Selected(usize),
-        Missing,
-        Written,
-    }
     use State::*;
-    let mut pending = vec![(block, Selected(0))];
+    let mut pending = vec![(block, Selected(None))];
     let mut visited = BTreeMap::new();
+    // Branches can join at an intermediate enum before another
+    // constructor encloses it. At a join every predecessor must have
+    // written the same place and already proved its own payload.
+    let mut joins = BTreeMap::new();
+    for place in &mir.locals {
+        work(1);
+        if definitions.get(&place.name).is_some_and(Option::is_none)
+            && shapes.get(&place.value_type).is_ok()
+        {
+            joins.insert(&place.name, &place.value_type);
+        }
+    }
+    let mut rebuilt = BTreeSet::new();
     let mut forwarded = false;
     while let Some((block, mut state)) = pending.pop() {
         work(1);
@@ -189,17 +296,43 @@ pub(super) fn opening<'a>(
                 value,
                 ..
             } = statement
-                && name == result
+                && (name == result || joins.contains_key(name))
             {
-                match (state, trace.payload(value, &output.steps)?) {
-                    (Missing, None) => {}
-                    (Selected(depth), Some(field)) if depth == input.steps.len() => {
-                        trace.check_input(field, origin, &input.steps)?;
-                        forwarded = true;
-                    }
-                    _ => return Err(NO_ORIGIN.into()),
+                if borrowed.contains(name) {
+                    return Err(NO_ORIGIN.into());
                 }
-                state = Written;
+                let destination = if name == result {
+                    result_type
+                } else {
+                    joins[name]
+                };
+                if let Written(previous) = state {
+                    let stored = joins.get(previous).ok_or(NO_ORIGIN)?;
+                    if previous == result || previous == name {
+                        return Err(NO_ORIGIN.into());
+                    }
+                    let (ty, place) = if let Some(id) = local(value) {
+                        (destination, id)
+                    } else {
+                        shapes.enclosed(destination, value)?
+                    };
+                    if place != previous || ty != *stored {
+                        return Err(NO_ORIGIN.into());
+                    }
+                } else {
+                    match (state, trace.payload(shapes, value, destination)?) {
+                        (Missing, None) => {}
+                        (Selected(prefix), Some((field, ty)))
+                            if ty == prefix.map_or(input, |id| trace.selections[id].ty) =>
+                        {
+                            trace.check_input(field, origin, prefix)?;
+                            forwarded = true;
+                        }
+                        _ => return Err(NO_ORIGIN.into()),
+                    }
+                }
+                rebuilt.insert(name.clone());
+                state = Written(name);
             }
         }
         match &node.terminator {
@@ -208,30 +341,47 @@ pub(super) fn opening<'a>(
                 cases,
                 otherwise,
             } => {
-                let Selected(depth) = state else {
+                let Selected(prefix) = state else {
                     return Err(NO_ORIGIN.into());
                 };
-                let next = input.steps.get(depth).ok_or(NO_ORIGIN)?;
-                trace.check_input(scrutinee, origin, &input.steps[..depth])?;
-                let mut found = false;
+                let ty = prefix.map_or(input, |id| trace.selections[id].ty);
+                let shape = shapes.get(ty)?;
+                trace.check_input(scrutinee, origin, prefix)?;
+                let mut tested = BTreeSet::new();
                 for case in cases {
                     work(1);
                     let SwitchLabel::Variant { name } = &case.label else {
                         return Err(NO_ORIGIN.into());
                     };
-                    let hit = name == next.variant();
-                    found |= hit;
-                    pending.push((case.target, if hit { Selected(depth + 1) } else { Missing }));
-                }
-                if let Some(other) = otherwise {
-                    if !found && cases.len() + 1 != next.declaration.variants.len() {
+                    if !tested.insert(name.as_str()) {
                         return Err(NO_ORIGIN.into());
                     }
-                    pending.push((*other, if found { Missing } else { Selected(depth + 1) }));
+                    pending.push((case.target, trace.select(prefix, shape, name)));
+                }
+                if let Some(other) = otherwise {
+                    // A catch-all can mean a single untested carrying
+                    // alternative, or any number of data-only alternatives.
+                    let mut remaining = shape.fields.keys().filter(|name| !tested.contains(**name));
+                    let default = match remaining.next() {
+                        None => Missing,
+                        Some(name) if cases.len() + 1 == shape.declaration.variants.len() => {
+                            trace.select(prefix, shape, name)
+                        }
+                        _ => return Err(NO_ORIGIN.into()),
+                    };
+                    pending.push((*other, default));
                 }
             }
+            T::If {
+                then_target,
+                else_target,
+                ..
+            } => {
+                pending.push((*then_target, state));
+                pending.push((*else_target, state));
+            }
             T::Goto { target } => pending.push((*target, state)),
-            T::Return if state == Written => {}
+            T::Return if matches!(state, Written(place) if place == result) => {}
             T::Unreachable | T::Panic { .. } => {}
             _ => return Err(NO_ORIGIN.into()),
         }
@@ -239,5 +389,5 @@ pub(super) fn opening<'a>(
     if !forwarded {
         return Err(NO_ORIGIN.into());
     }
-    Ok(*opening)
+    Ok((*opening, rebuilt))
 }

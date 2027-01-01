@@ -150,7 +150,14 @@ an owner-authorized store to disjoint external memory before its status branch.
 A successful create produces a [completion right](../../concepts/resources.md#thread-completions).
 The parent may name it and select it at join. A call without a map uses the
 right identified by the handle. The worker and every parent path still need
-proofs.
+proofs. A worker can reborrow a parent's
+[shared invariant](index.md#sharing-an-invariant) until its join.
+
+Ordinarily the worker must have a termination proof. A worker declared
+`diverges`, such as a spinlock user, can be started directly by a function
+that also declares `diverges`. A helper joining that worker must allow
+divergence too. A join that returns still supplies the worker's guarantees.
+There is no assumption that the worker eventually acquires the lock.
 
 Click does not check for deadlock. Two threads that take the same two mutexes
 in opposite order verify, and each is claimed to return, although the program
@@ -166,8 +173,8 @@ object needs neither (`mdtests/threaded_global_reads_with_authority_verify.md`).
 
 Include `<stdatomic.h>` in direct C on the x86-64 Linux user-space target.
 The [C library contract](../library/index.md#atomic_exchange) models
-`atomic_exchange(p, desired)` on an initialized `atomic_int *` without a
-thread runtime. A declaration with the same name in a project header
+`atomic_exchange(p, desired)` on an initialized `atomic_int *` with or
+without the modeled pthread runtime. A declaration with the same name in a project header
 does not select the projection. The operation can use an owned cell
 or the cell exposed by [a shared invariant](index.md#sharing-an-invariant).
 

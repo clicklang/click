@@ -1,41 +1,43 @@
 # Spinlock protecting an integer
 
 Run `click verify design/protected-int/guard.click` from the repository
-root. The [C code](guard.c) uses C11 atomic exchange to acquire a flag, then
+root. The [C code](guard.c) acquires a flag with C11 atomic exchange,
 writes an ordinary integer and releases the flag. The [Click proof](guard.click)
-treats both as parts of one shared resource.
+uses an ordinary resource for the integer.
 
 ```click
+resource payload(data: int32*) {
+    owns *data;
+}
+
 resource spin(p: void*, data: int32*) {
     owns c: atomic_cell(p);
     fact c.value == 0 or c.value == 1;
-    owns data[0..c.value];
+    owns (c.value) of payload(data);
 }
 ```
 
-When the bit is one, the invariant holds the integer. When it is zero,
-the range is empty and the successful acquirer holds the integer.
-`init` takes the atomic cell and the integer before the resource is
-published. `lock` returns the integer, `unlock` consumes it, and `set`
-writes 42 only between those calls. `run` verifies the entire sequence.
+`run` starts with any initialized integer and folds it into
+a payload. `init` consumes the atomic cell and the payload and sets the
+bit to one. Each attempt in `lock` exchanges zero for the bit and takes
+as many payloads as the old value. Zero gives the caller no payload
+and the loop retries. One ends the loop with one payload.
 
-A shared opening samples the atomic child again. It can expose the
-integer only when no conflicting owner remains in the caller. A second
-acquire while still holding the integer is refused. The sampled memory
-value is forgotten at an opening, so an old value cannot justify a
-claim after reacquisition. A folded shared input gives no direct read
-access to the protected integer. Ordinary separation checks reject an
-alias between the atomic flag and the protected integer.
+`set` unfolds that payload to recover ownership of the integer.
+After writing 42 it folds the payload again. `unlock` consumes it to restore the bit to one.
+Each acquisition can observe a fresh value satisfying the invariant.
 
-The resource has a deliberately narrow shape. It has one opaque atomic
-child, and at most one initialized `int32` prefix whose length is that
-child's sampled field. This example does not establish a general rule
-for arbitrary memory inside shared invariants. Calls still use the
-bundled `atomic_exchange` contract and its default C11 ordering.
-`lock` and `run` permit divergence. The proof does not establish
-fairness or progress.
+The shared invariant has one opaque atomic child. The payload's arguments
+determine its initialized memory ranges. The example uses the bundled
+`atomic_exchange` contract with the default C11 ordering. Acquisition
+may diverge. The proof makes no fairness or progress guarantee.
 
-The [fixture](../../mdtests/shared_protected_integer.md) verifies the
-successful transfer. Separate fixtures reject an unguarded write,
-an alias, a duplicate acquire, a write after release, and an old-value
-claim after reacquisition.
+The [nonnegative variant](../../mdtests/shared_counted_payload.md) adds
+`fact *data >= 0;` to the payload. It starts with a nonnegative integer,
+recovers the bound on acquisition and proves it again after the write.
+The [range example](../../mdtests/shared_protected_integer.md)
+expresses ownership directly as an integer prefix.
+
+The [two-worker counter](../../examples/shared-counter/README.md) uses
+the same lock with an unsigned payload. It splits a single loan across
+two pthread workers and rejoins their shares in the parent.

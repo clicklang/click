@@ -91,7 +91,7 @@ fn owned_resource_quantity_handoffs_share_growing_machine_dags() {
             let Some(Proposition::ConditionIs(bound, true)) = fact.symbolic_quantity_bound() else {
                 panic!("a symbolic quantity carries a bound");
             };
-            let (_, _, [count, _]) = bound.producer_view().comparison().unwrap();
+            let (_, _, [_, count]) = bound.producer_view().comparison().unwrap();
             assert_eq!(count.root(), &root);
             for _ in 0..32 {
                 let copy = deferred.clone();

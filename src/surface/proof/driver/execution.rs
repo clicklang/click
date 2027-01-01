@@ -1830,9 +1830,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     .at_source_tactic(*source_index);
                 // Coverage belongs to the shared prefix. Capture its proof
                 // before opening the arm blocks so checked replay sees it.
-                if disjunction {
-                    proof = proof.driver().prove_cases_disjunction(condition)?;
-                }
+                let checked_cases = if disjunction {
+                    let (prepared, lowered) = proof.driver().prove_cases_disjunction(condition)?;
+                    proof = prepared;
+                    Some(lowered)
+                } else {
+                    None
+                };
                 let slots = tree.split(
                     &proof,
                     IterationSplit::Logical(
@@ -1844,9 +1848,12 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         ensuring.clone(),
                     ),
                 )?;
-                let (fork, record, feasible) = if disjunction {
-                    let (split, record) =
-                        proof.split_preservation_disjunction(condition.clone(), *source_index)?;
+                let (fork, record, feasible) = if let Some(lowered) = checked_cases {
+                    let (split, record) = proof.split_execution_disjunction(
+                        condition.clone(),
+                        lowered,
+                        Some(*source_index),
+                    )?;
                     (split, Some(record), [true, true])
                 } else {
                     proof.split_maintenance_if(condition, *index)?
@@ -3316,11 +3323,12 @@ fn interpret_live_region<'a, 'n>(
                     .with_execution_tactic_index(*index)?
                     .prepare_entry_interface()?;
                 state = state.replace(proof_at_cases.clone());
-                let proof_at_cases = proof_at_cases
+                let (proof_at_cases, lowered) = proof_at_cases
                     .driver()
                     .prove_cases_disjunction(disjunction)?;
                 let result = driven!(advance_execution_cases(
                     proof_at_cases,
+                    lowered,
                     disjunction,
                     ensuring.as_deref(),
                     then_branch,
@@ -3836,6 +3844,7 @@ fn advance_switch_branch<'a, 'n>(
 #[allow(clippy::too_many_arguments)]
 fn advance_execution_cases<'a, 'n>(
     proof: Proof<'a>,
+    lowered: Proposition,
     disjunction: &SyntaxProposition,
     ensuring: Option<&[ProofAssertion]>,
     mut earlier: &'n InternalProofNode,
@@ -3860,12 +3869,12 @@ fn advance_execution_cases<'a, 'n>(
         earlier = then_branch;
     }
     if bodies.len() == 1 {
-        let (split, record) = proof.split_focused_execution_disjunction(disjunction.clone())?;
+        let (split, record) =
+            proof.split_execution_disjunction(disjunction.clone(), lowered, None)?;
         return prepare_execution_cases(split, record, ensuring, earlier, last);
     }
     bodies.push(earlier);
     bodies.reverse();
-    let lowered = proof.lower_surface_proposition(disjunction, "`cases` disjunction")?;
     let partition = crate::kernel::proof::CheckedProofCasePartition::from_disjunction(
         proof.facts(),
         lowered,

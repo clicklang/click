@@ -3461,6 +3461,47 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
     }
 }
 
+/// Whoever checks what a path owes knows the path's facts. The precondition of
+/// a pointer order or subtraction must not be one of them, nor follow from
+/// them, or the operation would prove itself defined.
+#[test]
+fn a_pointer_operation_does_not_prove_the_requirement_it_owes() {
+    use crate::kernel::program_expression::{less_than, subtract, variable};
+    let state = ExecutionState::new()
+        .with_local("left", int32_pointer(Address::symbolic(Variable(994_741))))
+        .with_local("right", int32_pointer(Address::symbolic(Variable(994_742))));
+    for expression in [
+        less_than(variable("left"), variable("right")),
+        subtract(variable("left"), variable("right")),
+    ] {
+        let mut budget = ExecutionBudget::for_program_expression(&expression);
+        let assumptions = PureFactContext::new();
+        let paths =
+            evaluate_program_expression_paths(&state, &expression, &assumptions, &mut budget)
+                .expect("a pointer operation stays within its execution budget");
+        let mut owed = 0;
+        for path in &paths {
+            if !matches!(path.outcome, ExpressionOutcome::Value(_)) {
+                continue;
+            }
+            let known = path.facts.iter().fold(assumptions.clone(), |known, fact| {
+                known.assume_proposition(fact.proposition().clone())
+            });
+            for obligation in &path.obligations {
+                owed += 1;
+                assert!(!known.states_required_goal(obligation.proposition()));
+                assert!(
+                    !crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                        &known,
+                        obligation.proposition(),
+                    )
+                );
+            }
+        }
+        assert!(owed > 0, "the operation owes its precondition");
+    }
+}
+
 #[test]
 fn null_pointers_have_no_object_provenance_for_ordering_or_subtraction() {
     let null = Address::null();

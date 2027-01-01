@@ -18,6 +18,171 @@ pub struct KernelMatchArm {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelMatch(MatchParts);
 
+/// A pointer uses the same scoped match as other results. Its address
+/// carries this producer so converting to a native pointer, naming a
+/// resource or computing an offset does not erase the arm declarations.
+/// The match owns only the scrutinee and arm terms, never its own pointer.
+#[derive(Clone)]
+pub struct PointerMatch {
+    term: KernelTerm,
+    // Evaluating a match creates fresh handles for its pointer binders.
+    // Observe their complete values once, retaining the exact term for
+    // evidence, substitution and printing.
+    identity: KernelTerm,
+    count: Option<KernelTerm>,
+    // Proof metadata comes from the exact arms, never their logical key.
+    origin: Option<Arc<ObjectTypeEvidence>>,
+}
+
+impl std::fmt::Debug for PointerMatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("PointerMatch")
+            .field(&self.identity)
+            .finish()
+    }
+}
+
+impl PartialEq for PointerMatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+}
+
+impl Eq for PointerMatch {}
+
+impl Hash for PointerMatch {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.identity.hash(state);
+    }
+}
+
+impl Ord for PointerMatch {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity
+            .fingerprint()
+            .cmp(&other.identity.fingerprint())
+            .then_with(|| self.identity.id().cmp(&other.identity.id()))
+    }
+}
+
+impl PartialOrd for PointerMatch {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PointerMatch {
+    pub(in crate::kernel::primitives) fn id(&self) -> u64 {
+        self.identity.id()
+    }
+
+    pub fn term(&self) -> &KernelTerm {
+        &self.term
+    }
+
+    pub fn matched(&self) -> &KernelMatch {
+        let KernelTermNode::Match(matched) = self.term().node() else {
+            unreachable!("pointer match")
+        };
+        matched
+    }
+
+    pub fn program_type(&self) -> ProgramType {
+        let KernelType::Program(ty) = self.term.ty() else {
+            unreachable!("pointer match")
+        };
+        *ty
+    }
+
+    pub fn count(&self) -> Option<&KernelTerm> {
+        self.count.as_ref()
+    }
+
+    /// The address already names this match. Only the original value
+    /// can be replaced as a whole. A cast, displacement, narrowed array
+    /// or independently supplied length must keep its own view.
+    pub(in crate::kernel) fn is_whole_result(&self, value: &SharedPointer) -> bool {
+        use crate::kernel::KernelArrayObject as Array;
+        let p = value.node();
+        if p.program_type != self.program_type()
+            || !matches!(p.address.offset().node(), KernelAddressOffset::Constant(0))
+            || value.element_count_root() != self.count()
+        {
+            return false;
+        }
+        match (p.qualifiers.as_deref(), self.origin.as_deref()) {
+            (None, None) => {}
+            (Some(q), Some(origin))
+                if q.member_cast.is_none()
+                    && q.object_class.as_ref() == Some(&origin.class)
+                    && q.object_type_evidence
+                        .as_ref()
+                        .is_some_and(|e| e.same_source(origin)) => {}
+            _ => return false,
+        }
+        if p.program_type.is_function_pointer() {
+            p.provenance.is_null() && matches!(p.array, Array::Allocation)
+        } else {
+            p.provenance == p.address
+                && matches!(&p.array, Array::Opaque(Some(owner)) if owner == &p.address)
+        }
+    }
+
+    fn new(term: KernelTerm) -> Self {
+        let identity = crate::kernel::primitives::integer::observation_identity::normalize(&term);
+        let mut source = Self {
+            term,
+            identity,
+            count: None,
+            origin: None,
+        };
+        if source.program_type().is_object_pointer() {
+            let arms = source.matched().arguments[1..]
+                .iter()
+                .map(KernelTerm::pointer_payload);
+            let (_, origin) = ObjectTypeEvidence::common_origin(None, arms);
+            source.origin = origin.map(Arc::new);
+        } else if source.program_type().is_slice_pointer() {
+            // Project the count under the very same binders as the data.
+            source.count = Some(
+                source
+                    .matched()
+                    .map_bodies(KernelType::Program(ProgramType::UInt64), |arm| {
+                        arm.pointer_payload()
+                            .and_then(SharedPointer::element_count_root)
+                            .expect("wide pointer arm")
+                            .clone()
+                    })
+                    .expect("slice counts have type uint64")
+                    .into_term(),
+            );
+        }
+        source
+    }
+
+    pub(in crate::kernel) fn rewritten(&self, term: KernelTerm) -> Option<Self> {
+        if self.term == term {
+            return Some(self.clone());
+        }
+        (self.term.ty() == term.ty() && matches!(term.node(), KernelTermNode::Match(_)))
+            .then(|| Self::new(term))
+    }
+
+    pub(in crate::kernel) fn pointer(&self) -> Pointer {
+        let address = Address::new(AddressBase::Match(self.clone()), AddressOffset::constant(0));
+        let ty = self.program_type();
+        match self.count() {
+            Some(count) => Pointer::new(address, ty.slice_data_type())
+                .with_element_count(count.clone())
+                .with_type(ty),
+            None => {
+                Pointer::new(address, ty).with_object_type_evidence(self.origin.as_deref().cloned())
+            }
+        }
+    }
+}
+
 /// Visitors borrow the full layout. Only match formation and scoped
 /// updates can install that layout on a term.
 impl std::ops::Deref for KernelMatch {
@@ -122,6 +287,10 @@ impl KernelTerm {
 }
 
 impl KernelMatchArm {
+    pub fn written_bindings(&self) -> Option<Vec<AlgebraicValue>> {
+        self.export_bindings(&mut KernelTermExport::default()).ok()
+    }
+
     pub(crate) fn import(
         import: &mut KernelTermImport,
         variant: &str,
@@ -228,6 +397,18 @@ impl KernelMatch {
 
     pub fn into_term(self) -> KernelTerm {
         KernelTerm::intern(self.result_type.clone(), KernelTermNode::Match(self))
+    }
+
+    /// Give pointer results the complete value carrier required by
+    /// comparisons, loads and resource arguments. Case selection is a
+    /// checker operation and does not affect the term built here.
+    pub(in crate::kernel) fn into_program_result(self) -> KernelTerm {
+        let term = self.into_term();
+        if matches!(term.ty(), KernelType::Program(ty) if ty.is_pointer()) {
+            KernelTerm::shared_pointer_value(PointerMatch::new(term).pointer().into_shared())
+        } else {
+            term
+        }
     }
 
     /// The source evaluator selects variants and constructs the binders in
@@ -806,6 +987,44 @@ mod tests {
         assert_eq!(checked.fields.as_slice(), std::slice::from_ref(&typed));
         assert!(checked.with_fields(vec![plain]).is_none());
         assert!(checked.with_fields(vec![typed]).is_some());
+    }
+
+    #[test]
+    fn repeated_pointer_matches_share_an_address_and_keep_their_own_evidence() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::Int32.ptr();
+        let input = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+        let scrutinee = KernelTermImport::default().algebraic(&input);
+        let project = |name: &str, width: Option<u32>| {
+            let variable = ty.symbolic_binding(Variable(712)).unwrap();
+            let binding = KernelTermImport::default().program_value(&variable);
+            let body = match width {
+                None => binding.clone(),
+                Some(width) => {
+                    let pointer = binding
+                        .pointer_payload()
+                        .unwrap()
+                        .with_subobject_width(width);
+                    KernelTerm::shared_pointer_value(pointer)
+                }
+            };
+            let term = KernelMatch::test_arm(
+                scrutinee.clone(),
+                vec![binding],
+                BindingNames::written(&[name.to_owned()]),
+                body,
+            )
+            .into_term();
+            PointerMatch::new(term).pointer().address().clone()
+        };
+        let left = project("p", None);
+        let right = project("q", None);
+        assert_ne!(left.shared(), right.shared());
+        assert_eq!(left, right);
+        assert_eq!(left.cmp(&right), std::cmp::Ordering::Equal);
+        assert_eq!(left.block().observation(), right.block().observation());
+        assert_eq!(format!("{left:?}"), format!("{right:?}"));
+        assert_ne!(project("p", Some(4)), project("p", Some(8)));
     }
 
     #[test]

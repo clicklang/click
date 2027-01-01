@@ -4,8 +4,7 @@
 use super::value_layouts::{self, ValueLayout};
 use super::{AlgebraicSchemas, TypeApplication};
 use crate::kernel::{
-    ABSTRACT_VALUE_WIDTH, AlgebraicType, AlgebraicVariantType, KernelTerm, MachineOperandView,
-    ProgramExpression,
+    ABSTRACT_VALUE_WIDTH, AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -19,9 +18,6 @@ pub struct TypeParameterName(u32);
 
 struct Carrier {
     ty: AlgebraicType,
-    // An opaque pointer-valued match cannot serve as a native address.
-    // Index the one constructor that can provide its fields directly.
-    pointer_product: bool,
     layout_name: Option<String>,
     /// The name with its type arguments, which select the size, for a type
     /// that has some.
@@ -98,14 +94,8 @@ impl Names {
         instance_name: Option<String>,
     ) -> TypeParameterName {
         let slot = u32::try_from(self.carriers.len()).expect("program type identity exhausted");
-        use crate::kernel::AlgebraicValueType::{ObjectPointer, Program};
-        let pointer_product = matches!(ty.variants(), [only] if only.fields.iter().any(|field| {
-            crate::instrumentation::record_deterministic_work(1);
-            matches!(field, Program(ty) | ObjectPointer(ty, _) if ty.is_thin_pointer())
-        }));
         self.carriers.push(Box::leak(Box::new(Carrier {
             ty,
-            pointer_product,
             layout_name,
             instance_name,
         })));
@@ -155,15 +145,6 @@ impl TypeParameterName {
         );
         names.keyed.insert(term_name, id);
         id
-    }
-
-    pub(in crate::kernel) fn pointer_product(
-        self,
-    ) -> Option<(&'static AlgebraicType, &'static AlgebraicVariantType)> {
-        let carrier = self.carrier();
-        carrier
-            .pointer_product
-            .then(|| (&carrier.ty, &carrier.ty.variants()[0]))
     }
 
     pub fn term_name(self) -> &'static str {
