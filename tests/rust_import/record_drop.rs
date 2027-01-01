@@ -159,8 +159,7 @@ fn a_record_drop_needs_both_contracts_and_consumes_the_current_fields() {
     let (line, column) = claims::position(&weakened, "requires true;\n    } ‸by {");
     let error = session
         .verify_at_prepared(&weakened, line, column)
-        .err()
-        .expect("a proof rewrite cannot remove its contract's guard");
+        .expect_err("a proof rewrite cannot remove its contract's guard");
     assert!(
         error
             .report()
