@@ -5377,3 +5377,4 @@ generated in resource bodies. Speed not measured.
 - 01-01 01:46 (real): row 598 fix opened as #8344 (c3e0b90e7a + master), Clippy 0, sweep no difference, my three programs refused; auto-merge on.
 - 01-01 01:57 (real): p-fw (36329622ba + master 5aef4cf241 + &state, 77a84c295e): Clippy 0, sweep no difference, all own mdtests as named, my 0 == 1 programs refused; raise-lower audit running. 23: 36329622ba alone clean. Opens after #8344 merges and 23's combined run.
 - 01-01 02:13 (real): #8344 merged (4ae7d16e33). 23's combined run clean (programs A and B refused). Memcpy told.
+- 01-01 02:25 (real): raise-lower on p-fw: 27 failing, 4 new = contains facts about hiding resources still published by folds (opened_extent.rs) and a lock; sent back to 14 with the master merge (&state) to do on its branch. PR not opened. 7 takes: if (a->e - a->b > 2) on owned fields refused even with requires defined(...).
