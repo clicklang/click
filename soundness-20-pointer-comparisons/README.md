@@ -13,6 +13,14 @@ function that it refuses:
 - `full.click` adds `views` of both objects, or only proof lines where the
   contract already holds them.
 
+A `views` clause beside an `owns` clause says that the two objects are separate.
+"Too strong" marks the two functions where this rules out the case they test
+for: the added view cannot be the owned object, so the answer "equal" becomes
+impossible. Use the light clause there.
+
+The light clause costs callers something: one that owns both objects must
+write two proof lines (`separate`, then `address(p) != address(q)`).
+
 "yes" means the file verifies on both commits. "-" and "not included" mean that no such file is in the folder. The set
 shows which shapes are affected, not how often real code has them.
 
@@ -27,7 +35,7 @@ shows which shapes are affected, not how often real code has them.
 | circular_empty | lost | yes | yes |
 | copy_struct_self | lost | yes | yes |
 | copy_struct_self_owned | kept | - | - |
-| double_free_check | lost | yes | yes |
+| double_free_check | lost | yes | yes, but too strong |
 | end_len_const | kept | - | - |
 | field_eq_null_ok | lost | yes | yes |
 | field_eq_param | lost | yes | yes |
@@ -35,7 +43,7 @@ shows which shapes are affected, not how often real code has them.
 | free_head_list | lost | - | yes |
 | func_result | lost | - | not included |
 | global_static | lost | - | yes |
-| head_in_list_bare | lost | yes | yes |
+| head_in_list_bare | lost | yes | yes, but too strong |
 | klist_add_dup | kept | - | - |
 | klist_del_check | lost | yes | yes |
 | klist_del_check_wf | kept | - | - |
