@@ -512,22 +512,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ) else {
                 continue;
             };
-            let kernel = equality.clone();
-            // An anchored premise may read a different value after its
-            // selector is removed. A retained source pair can still cite
-            // the historical fact without that selector in memory, where
-            // a reparsed rewrite would lower the unanchored read afresh.
-            let surface = match unanchored_equality(&surface) {
-                Some(unanchored)
-                    if search_input
-                        .lower_proposition_spelling(&unanchored)
-                        .is_ok_and(|lowered| lowered == kernel) =>
-                {
-                    unanchored
-                }
-                _ => surface,
-            };
-            candidates.push(forms(kernel, surface));
+            // Keep the selector that names this read. Stripping it can
+            // change which memory state the emitted rewrite sees.
+            candidates.push(forms(equality.clone(), surface));
         }
         if candidates.is_empty() {
             return Ok(None);

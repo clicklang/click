@@ -73,9 +73,7 @@ pub(in crate::kernel) fn open_shared_instance(
     state
         .check_shared_input(instance)
         .map_err(|_| "the selected shared loan is not live")?;
-    let [slot] = definition.children.as_slice() else {
-        return Err("a shared invariant requires one cell".into());
-    };
+    let slot = definition.atomic_binding(definitions)?;
     let leaf = child_composite_definition(definition, definitions, slot)?;
     let schema = leaf
         .instance_field_schema()
@@ -169,6 +167,113 @@ pub(super) fn has_storage(name: &str, definitions: &[CompositeResourceDefinition
     resource_definition(definitions, name).is_none_or(|definition| !definition.has_empty_body())
 }
 
+/// Collect exclusions before forgetting memory. Several clauses may
+/// depend on the same sample, so evidence that excludes one unit can
+/// resolve another clause, regardless of declaration order.
+pub(super) fn refresh_memory(
+    state: &ExecutionState,
+    body: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    marker: Variable,
+    assumptions: &mut PureFactContext,
+    facts: &mut Vec<Proposition>,
+) -> Result<ExecutionState, ResourceRewriteRefusal> {
+    let zero = KernelTerm::int32_literal(0);
+    let mut exposed = Vec::new();
+    for member in body.facts() {
+        crate::instrumentation::record_deterministic_work(1);
+        let empty = if let Some(range) = member.memory_own_range() {
+            if range.is_empty_under(assumptions) {
+                continue;
+            }
+            // A nonempty range owns its first element, at the declared
+            // start and width. Its endpoint may depend on the sample.
+            if state
+                .resources
+                .memory_write_range(&range.start_pointer(), range.element_width(), assumptions)
+                .is_none()
+            {
+                exposed.push((member, vec![range.clone()], None));
+                continue;
+            }
+            if let Some((start, end)) = range.wide_bound_operands() {
+                StoredConditionTerm::word64_equal_views([start, end])
+            } else {
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [range.start_operand(), range.end_operand()],
+                )
+            }
+        } else if let Resource::Composite { name, .. } = member.resource() {
+            if !has_storage(name, definitions) || member.has_proven_zero_quantity(assumptions) {
+                continue;
+            }
+            let count = member
+                .owned_quantity_stored()
+                .ok_or("a shared member must be owned")?;
+            let ranges = OwnedFootprintDerivation::new(definitions, state, assumptions)
+                .unit_ranges(member)
+                .ok_or("a shared member requires a known footprint")?;
+            // One exact held unit with a nonempty footprint suffices.
+            // A zero-length array by itself excludes nothing.
+            let held = state
+                .resources
+                .is_independent_member(&ResourceFact::own(member.resource().clone()))
+                && ranges.iter().any(|range| {
+                    range
+                        .known_constant_span(assumptions)
+                        .is_some_and(|(_, bytes)| bytes > 0)
+                });
+            if !held {
+                let frontier = ranges
+                    .iter()
+                    .cloned()
+                    .map(ResourceFact::own_memory)
+                    .collect::<Vec<_>>();
+                let excluded =
+                    excludes_unit(&state.resources, &frontier, definitions, state, assumptions);
+                if excluded != Ok(true) {
+                    exposed.push((member, ranges, excluded.err()));
+                    continue;
+                }
+            }
+            StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [count.operand_view(), MachineOperandView::Shared(&zero)],
+            )
+        } else {
+            continue;
+        };
+        let fact = Proposition::condition_is(empty, true);
+        *assumptions = assumptions.clone().assume_proposition(fact.clone());
+        facts.push(fact);
+    }
+    let mut ranges = Vec::new();
+    for (member, projected, refusal) in exposed {
+        if member.has_proven_zero_quantity(assumptions) {
+            continue;
+        }
+        if let Some(message) = refusal {
+            return Err(message.into());
+        }
+        ranges.extend(
+            projected
+                .into_iter()
+                .filter(|range| !range.is_empty_under(assumptions)),
+        );
+    }
+    if ranges.is_empty() {
+        return Ok(state.clone());
+    }
+    let memory = state
+        .memory()
+        .clone()
+        .with_call_memory_havoc(marker, &ranges, assumptions, None);
+    Ok(state.clone().with_memory(memory))
+}
+
 /// A unit needs every byte in its footprint. Check flat owners with
 /// the ordinary partition index and select a folded owner by block.
 /// Only definite overlap with a positive owner implies a zero sample.
@@ -206,15 +311,10 @@ pub(super) fn excludes_unit(
         if definition.has_empty_body() {
             continue;
         }
-        if !definition.has_fixed_payload_body() {
-            return Err(UNKNOWN);
-        }
-        for held in
-            checked_owned_memory_ranges(owner, definitions, state, assumptions).ok_or(UNKNOWN)?
+        for held in OwnedFootprintDerivation::new(definitions, state, assumptions)
+            .unit_ranges(owner)
+            .ok_or(UNKNOWN)?
         {
-            if held.is_unnamed_footprint() {
-                return Err(UNKNOWN);
-            }
             if crate::kernel::primitives::contract_entry_memory_overlap(&held, range, assumptions) {
                 return owner
                     .has_proven_positive_quantity(assumptions)
@@ -247,9 +347,7 @@ pub(super) fn check_returned_memory(
             memory.push(piece);
         } else if let Resource::Composite { name, .. } = piece.resource()
             && !piece.has_proven_zero_quantity(assumptions)
-            && interface
-                .composite_resource_definition(name)
-                .is_some_and(CompositeResourceDefinition::has_fixed_payload_body)
+            && has_storage(name, interface.composite_resource_definitions())
         {
             // A symbolic quantity can stay folded. Reserve the footprint of
             // one possible unit without granting access to any of its bytes.
@@ -377,7 +475,8 @@ fn transfer_controls(
             for description in descriptions {
                 events = events
                     .transfer_call_fact(&events, origin, &description, true)
-                    .map_err(failure)?;
+                    .map_err(failure)?
+                    .deposit_shared_control(&description);
             }
         }
     }
@@ -393,10 +492,20 @@ fn transfer_controls(
             .map_err(RuntimeError::FunctionContract)?;
         for description in descriptions {
             if events.recognizes_population_authority(&description) {
+                if let Some((caller, _)) = application {
+                    let origin = caller
+                        .population_effects
+                        .creation
+                        .as_ref()
+                        .expect("checked caller");
+                    events = events
+                        .reacquire_shared_control(origin, &description, caller.program_point().id())
+                        .map_err(failure)?;
+                    continue;
+                }
                 // Reconstructing a checked body outcome can encounter the
                 // same imported ledger. It must still own that exact head.
-                if application.is_none()
-                    && events.owns_population_authority(&description)
+                if events.owns_population_authority(&description)
                     && post
                         .resources()
                         .owns_exact_unit(fact.resource(), assumptions)

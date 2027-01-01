@@ -9346,6 +9346,7 @@ impl RuntimeError {
                 self,
                 Self::InvalidContractResource(_)
                     | Self::UnsuppliedResourceValue(_)
+                    | Self::DuplicateResource { .. }
                     | Self::OverlappingOwnedMemoryResources { .. }
                     | Self::OverlappingContractInputView { .. }
             )
@@ -16484,17 +16485,15 @@ impl ResourceSpec {
         if !self.is_instance() || self.role != ResourceTransferRole::Borrow || self.is_view() {
             return Err("atomic and shared inputs require a named borrowed instance");
         }
-        if access == InstanceAccess::Shared
-            && !self.contained_definition_name().is_some_and(|name| {
-                super::owned_footprint_reach::supports_shared_input(
-                    name,
-                    &definitions.definitions(),
-                )
-            })
-        {
-            return Err(
-                "`shares` requires one opaque cell at a fixed address and a pure invariant over its value and the resource arguments",
-            );
+        if access == InstanceAccess::Shared {
+            let name = self
+                .contained_definition_name()
+                .ok_or("missing shared resource")?;
+            let definitions = definitions.definitions();
+            let index = definitions
+                .binary_search_by(|d| d.name().cmp(name))
+                .map_err(|_| "missing shared resource definition")?;
+            definitions[index].atomic_binding(&definitions)?;
         }
         self.instance_access = access;
         Ok(self)

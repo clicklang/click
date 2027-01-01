@@ -126,6 +126,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
                 .proof
                 .body
                 .cite_premises(premises, "conditional-arm premise")?,
+            Default::default(),
         )?
         else {
             return Ok(None);

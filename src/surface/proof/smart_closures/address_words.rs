@@ -54,6 +54,27 @@ fn cast_word(operand: E) -> E {
         )),
     }
 }
+// Both sides of a final word rewrite are cast to uint64 by eq(). An
+// additional outer uint64 cast contributes nothing there. Keep all inner
+// operations, narrower casts and program-point selectors intact.
+fn same_word(original: &E, normal: &E) -> bool {
+    if original == normal {
+        return true;
+    }
+    let operand = match original {
+        E::CUnary {
+            op:
+                CUnaryOp::Cast(CastShape {
+                    target_type: ProgramType::UInt64,
+                    ..
+                }),
+            operand,
+        } => operand.as_ref(),
+        _ => return false,
+    };
+    operand == normal || cast_word(operand.clone()) == cast_word(normal.clone())
+}
+
 fn address_pointer(e: &E) -> Option<E> {
     match e {
         E::Call { name, arguments } if name == "address" => arguments.first().cloned(),
@@ -191,19 +212,6 @@ impl Words<'_, '_> {
             .and_then(|literal| literal.constant_at(ty))
             .and_then(|n| (n.to_integer() & mask).to_u64()))
     }
-    fn same(&self, a: &E, b: &E) -> Result<bool, ClickError> {
-        let proposition = match self
-            .input
-            .lower_cited_surface_proposition(&eq(a.clone(), b.clone()), "address-word identity")
-        {
-            Ok(proposition) => proposition,
-            Err(error) if error.verification_stopped() => return Err(error),
-            Err(_) => return Ok(false),
-        };
-        Ok(crate::kernel::proof::fact_reasoning::computes_leaf(
-            &proposition,
-        ))
-    }
     fn record(&mut self, a: E, b: E, body: Vec<ProofStep>) -> Result<(), ClickError> {
         self.charge(0)?;
         if a != b {
@@ -236,7 +244,7 @@ impl Words<'_, '_> {
     fn aligned(&mut self, base: &E, mask: u64) -> Result<Option<SyntaxProposition>, ClickError> {
         for (source, large, fact) in self.alignments.clone() {
             self.charge(0)?;
-            if large & mask != mask || !self.same(base, &source)? {
+            if large & mask != mask || base != &source {
                 continue;
             }
             let result = eq(and(base.clone(), number(mask)), number(0));
@@ -318,7 +326,7 @@ impl Words<'_, '_> {
             return Ok(None);
         };
         for (base, _, _) in self.alignments.clone() {
-            if self.same(e, &base)? {
+            if e == &base {
                 continue;
             }
             let Some(pointer) = address_pointer(&base) else {
@@ -359,15 +367,22 @@ impl Words<'_, '_> {
             let Ok(index) = i32::try_from(bytes / width) else {
                 continue;
             };
-            let expanded = address(add(
+            let offset = add(
                 pointer,
                 E::ProgramExpression(ProgramExpression::value(int32(index as u32))),
-            ));
-            // This is discovery of an equality between already expressible
-            // terms, not selection of a spelling for an unnamed kernel term.
-            if !self.same(e, &expanded)? {
+            );
+            // Compare the computed pointer with the captured target. A
+            // returning path may have named that target simply `result`.
+            let Some(value) = program_value(self.input, &offset) else {
+                continue;
+            };
+            if !value
+                .pointer()
+                .is_some_and(|p| p.address() == target.address())
+            {
                 continue;
             }
+            let expanded = address(offset);
             self.known(e.clone(), expanded.clone())?;
             return self.offset(&expanded, depth + 1);
         }
@@ -423,21 +438,21 @@ impl Words<'_, '_> {
         }))
     }
     // Retain the address as the base and put only modular arithmetic in its tag.
-    fn split(&self, value: &E) -> Result<Option<(E, E)>, ClickError> {
+    fn split(&self, value: &E) -> Option<(E, E)> {
         for (base, _, _) in &self.alignments {
-            if self.same(value, base)? {
-                return Ok(Some((base.clone(), number(0))));
+            if value == base {
+                return Some((base.clone(), number(0)));
             }
             if let E::Add(a, b) = value {
-                if self.same(a, base)? {
-                    return Ok(Some((base.clone(), b.as_ref().clone())));
+                if a.as_ref() == base {
+                    return Some((base.clone(), b.as_ref().clone()));
                 }
-                if self.same(b, base)? {
-                    return Ok(Some((base.clone(), a.as_ref().clone())));
+                if b.as_ref() == base {
+                    return Some((base.clone(), a.as_ref().clone()));
                 }
             }
         }
-        Ok(None)
+        None
     }
     /// Normalize `e`, keeping it as an atom when it is already being
     /// normalized further up this path. A self-referential alias such as
@@ -459,7 +474,7 @@ impl Words<'_, '_> {
                 continue;
             }
             let (from, to) = self.aliases[i].clone();
-            if self.same(e, &from)? {
+            if e == &from {
                 self.active_aliases.insert(i);
                 let result = self.normalize(&to, depth + 1);
                 self.active_aliases.remove(&i);
@@ -549,7 +564,7 @@ impl Words<'_, '_> {
             self.known(value, b.clone())?;
             return Ok(b);
         }
-        let form = if let Some((base, tag)) = self.split(&a)? {
+        let form = if let Some((base, tag)) = self.split(&a) {
             Some((
                 base,
                 if matches!(e, E::Add(..)) {
@@ -559,7 +574,7 @@ impl Words<'_, '_> {
                 },
             ))
         } else if matches!(e, E::Add(..)) {
-            self.split(&b)?
+            self.split(&b)
                 .map(|(base, tag)| (base, add(a.clone(), tag)))
         } else {
             None
@@ -677,7 +692,7 @@ impl Words<'_, '_> {
                 return Ok(Rewritten::Done(result));
             }
             if let Some(bits_value) = self.constant(&bits)?
-                && let Some((address, tag)) = self.split(&base)?
+                && let Some((address, tag)) = self.split(&base)
             {
                 let alignment = bits_value
                     .checked_add(1)
@@ -798,7 +813,7 @@ impl Words<'_, '_> {
             )?;
             return Ok(Rewritten::Done(number(0)));
         }
-        if let Some((base, tag)) = self.split(&inner)? {
+        if let Some((base, tag)) = self.split(&inner) {
             let low = mask & mask.wrapping_add(1) == 0;
             let high = (!mask) & (!mask).wrapping_add(1) == 0;
             let alignment_mask = if low { mask } else { !mask };
@@ -1088,9 +1103,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             right: cast_word(b.clone()),
         };
         let distinct_tags = if *operator == ComparisonOperator::NotEqual {
-            match (words.split(&a)?, words.split(&b)?) {
+            match (words.split(&a), words.split(&b)) {
                 (Some((base, x)), Some((other, y)))
-                    if words.same(&base, &other)?
+                    if base == other
                         && words
                             .constant(&x)?
                             .zip(words.constant(&y)?)
@@ -1114,7 +1129,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         for (original, normal) in [(left, a), (right, b)] {
-            if !words.same(original, &normal)? {
+            if !same_word(original, &normal) {
                 words.known(original.clone(), normal.clone())?;
                 words
                     .steps
@@ -1180,6 +1195,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn final_word_rewrite_ignores_only_a_redundant_word_cast() {
+        let sum = add(number(1), number(2));
+        let mut cast = cast_word(sum.clone());
+        assert!(same_word(&cast, &sum));
+        assert!(!same_word(&cast, &add(number(1), number(3))));
+        let E::CUnary {
+            op: CUnaryOp::Cast(shape),
+            ..
+        } = &mut cast
+        else {
+            unreachable!()
+        };
+        shape.target_type = ProgramType::UInt32;
+        assert!(!same_word(&cast, &sum));
+    }
+
     #[test]
     fn unsigned_word_law_declarations_match_an_independent_modular_oracle() {
         fn value(e: &E, values: &BTreeMap<String, u64>) -> u64 {

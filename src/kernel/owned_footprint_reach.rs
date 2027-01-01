@@ -354,103 +354,10 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
     }
 }
 
-/// The atomic child has fixed storage. Each opening may also transfer
-/// tokens and either a prefix or units of a fixed footprint. The sample
-/// determines the extent or count independently of the protected bytes.
-pub(super) fn supports_shared_input(
-    name: &str,
-    definitions: &[CompositeResourceDefinition],
-) -> bool {
-    use super::ResourceChildField;
-    let lookup = |name: &str| {
-        definitions
-            .binary_search_by(|item| item.name().cmp(name))
-            .ok()
-            .map(|index| &definitions[index])
-    };
-    let Some(definition) = lookup(name) else {
-        return false;
-    };
-    let [child] = definition.children.as_slice() else {
-        return false;
-    };
-    // Alongside abstract tokens allow one initialized prefix whose base is
-    // a fixed parameter and whose extent is the sampled field. Its first
-    // element decides whether the opening can bring any bytes into scope.
-    let Some(schema) = definition.instance_field_schema() else {
-        return false;
-    };
-    let [(field, _)] = schema.fields() else {
-        return false;
-    };
-    let mut storage = false;
-    if !definition.contains.iter().all(|spec| {
-        if let super::ResourceTerm::Composite { name, arguments, .. } = spec.term() {
-            let Some(body) = lookup(name) else {
-                return false;
-            };
-            // A member with no footprint transfers like a token, at any
-            // checked quantity. It occupies no part of the shared storage.
-            if body.has_empty_body() {
-                return spec.access() == super::ResourceAccessMode::Own;
-            }
-            if storage {
-                return false;
-            }
-            storage = true;
-            // The sample chooses the number of units. One unit names
-            // fixed, initialized storage independently of that sample.
-            return spec.access() == super::ResourceAccessMode::Own
-                && matches!(spec.quantity(), super::ResourceQuantity::Count(super::ProgramExpression::Variable(count))
-                    if count.source_name() == field)
-                && arguments.iter().all(|argument| matches!(argument.as_program(),
-                    Some(super::ProgramExpression::Variable(name))
-                    if definition.parameters().iter().any(|p| p.binding_name() == name)))
-                && !body.is_sealed()
-                && body.has_fixed_payload_body()
-                && body.contains().iter().all(|member| {
-                    matches!(member.term(), super::ResourceTerm::PopulationAuthority { .. }) || member.memory_segment().is_some_and(|segment| {
-                        !segment.uninitialized && matches!(
-                            (constant(&segment.start), constant(&segment.end)),
-                            (Some(start), Some(end)) if start < end)
-                    })
-                });
-        }
-        if let super::ResourceTerm::Memory(segment) = spec.term() {
-            if storage {
-                return false;
-            }
-            storage = true;
-            return spec.access() == super::ResourceAccessMode::Own
-                && spec.quantity() == &super::ResourceQuantity::One
-                && !segment.uninitialized
-                && segment.element_width == 4
-                && segment.guard.is_none()
-                && constant(&segment.start) == Some(0)
-                && matches!(&segment.base, super::ProgramExpression::Variable(_))
-                && matches!(&segment.end, super::ProgramExpression::Variable(end)
-                    if end.source_name() == field);
-        }
-        matches!(spec.term(), super::ResourceTerm::Token { name, .. }
-            if name != super::ResourceFact::ALLOCATION_RESOURCE_NAME
-                && !super::primitives::is_reference_loan_family(name))
-    }) || !definition.resource_parameters.is_empty()
-        || !definition.witnesses.is_empty()
-        || definition.matched.is_some()
-        || definition.payloads.is_some()
-        || definition.condition.is_some()
-        || definition.facts_read_counts
-        || definition.facts_claim_liveness
-        || definition.footprint_reads_memory
-        || !definition.footprint_reads_only_owned_cells
-        || child.field_bindings.as_slice() != [ResourceChildField::Parent(0)]
-        || !lookup(&child.resource).is_some_and(|leaf| leaf.is_sealed())
-    {
-        return false;
-    }
-    // The general footprint analysis considers the addresses in a body.
-    // Here its facts must also be independent of all other state.
-    definition.facts.iter().all(is_model_fact)
+/// The identity of a loaned cell cannot depend on the bytes that
+/// another participant can change while the invariant is closed.
+pub(super) fn state_free_argument(argument: &super::SpecExpression) -> bool {
+    fixed_spec(argument, &OwnedCells::default())
 }
 
 /// True when the fact depends only on the parameters and model of the

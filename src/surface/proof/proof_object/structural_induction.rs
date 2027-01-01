@@ -296,6 +296,7 @@ impl<'a> Proof<'a> {
         &self,
         source: &SyntaxTerm,
         arm: &ProofInductionArm,
+        kernel_equality: &Proposition,
     ) -> Result<Self, ClickError> {
         if self
             .goal()
@@ -303,24 +304,21 @@ impl<'a> Proof<'a> {
         {
             return Ok(self.clone());
         }
-        let equality = self.structural_case_equality(source, arm);
         // A goal that does not mention the scrutinee has nothing to
         // specialize; the kernel rewrite says so from the kernel goal.
         let Some(goal) = self.goal() else {
             return Ok(self.clone());
         };
-        // The equality is lowered once, in the written order `rewrite` uses.
-        let kernel_equality = crate::kernel::KernelTerm::with_written_address_order(|| {
-            self.lower_cited_surface_proposition(&equality, "`rewrite` equality")
-        })?;
-        if !crate::kernel::proof::equality_rewrite::equality_rewrite_applies(goal, &kernel_equality)
+        // Introduction already checked the scrutinee-to-constructor equation.
+        // Only the certificate needs its written form.
+        if !crate::kernel::proof::equality_rewrite::equality_rewrite_applies(goal, kernel_equality)
         {
             return Ok(self.clone());
         }
         let mut transition = self.finish_rewrite(
             Box::new(goal.clone()),
-            Box::new(kernel_equality),
-            &equality,
+            Box::new(kernel_equality.clone()),
+            &self.structural_case_equality(source, arm),
             || self.diagnostic_naming_tables(),
         )?;
         transition.clear_existential_projection();

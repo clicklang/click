@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Two clauses of one contract may not permit use of the same mutex, whatever
+/// contents each names. A context can hold several shares of a mutex, so this
+/// reads the clauses.
+fn refuse_a_mutex_used_twice(written: &[CheckedResourceFact]) -> Result<(), RuntimeError> {
+    let mut used = BTreeSet::new();
+    for clause in written {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Resource::MutexUse(usage) = clause.fact.resource()
+            && !used.insert(usage.mutex())
+        {
+            return Err(RuntimeError::DuplicateResource {
+                resource: Box::new(clause.fact.clone()),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Elaborate the explicit raw section before publishing its entry hypothesis.
 /// A declaration supplies descriptions, not held-body expansion evidence:
 /// every written memory occurrence reaches admission, including duplicates.
@@ -15,6 +33,7 @@ pub fn admit_declared_entry_resources(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Vec<Proposition>), RuntimeError> {
+    refuse_a_mutex_used_twice(written)?;
     // Borrow setup compares an authored view with the flat owners, and opens
     // a viewed resource one level for it. Deeper bodies are compared here.
     let deep_views = written

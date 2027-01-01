@@ -7451,18 +7451,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .ok()?;
             let mut selected = Vec::new();
             let mut first_condition = None;
+            let mut guards = machine_bridges::ConditionalGuards::default();
             for (expression, _) in candidates {
                 let SyntaxTerm::If { condition, .. } = expression else {
                     unreachable!("conditional candidate");
                 };
                 first_condition.get_or_insert(condition.as_ref());
-                for guard in [
-                    condition.as_ref().clone(),
-                    SyntaxProposition::Not(condition.clone()),
+                let positive = guards
+                    .read(search_input, condition, "conditional goal guard")
+                    .ok()?;
+                let negative =
+                    crate::surface::proof::surface_lowering::lowered_negation(positive.clone());
+                for (guard, kernel) in [
+                    (condition.as_ref().clone(), positive),
+                    (SyntaxProposition::Not(condition.clone()), negative),
                 ] {
-                    let kernel = search_input
-                        .lower_cited_surface_proposition(&guard, "conditional goal guard")
-                        .ok()?;
                     if search_input.facts().pure_known_available(&kernel)
                         || crate::surface::planning::solve::computes_with_known(&kernel)
                     {
@@ -7481,6 +7484,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 && let Some((proof, guard)) =
                     Self::try_prove_outcome_conditional_guard(search_input, condition)
             {
+                guards = machine_bridges::ConditionalGuards::default();
                 selected.push(proof.cite_premise(guard, "conditional goal guard").ok()?);
                 established = proof;
                 &established
@@ -7489,7 +7493,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             if !selected.is_empty()
                 && let Ok(Some((rewritten, _))) =
-                    Self::rewrite_conditional_arms_using(guard_input, &selected)
+                    Self::rewrite_conditional_arms_using(guard_input, &selected, guards)
             {
                 if rewritten.focused_discharged() {
                     return Some(rewritten);
@@ -13966,19 +13970,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .iter()
             .map(|(kernel, surface)| (kernel, surface))
             .collect::<BTreeMap<_, _>>();
-        let (surface_facts, premise_anchor) = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => (&context.theorem_context.surface_requirements, None),
-            ProofContext::FixedState(context) => {
-                (context.surface_propositions, context.premise_anchor.clone())
-            }
+        let surface_facts = match search_input.context.as_ref() {
+            ProofContext::Pure(context) => &context.theorem_context.surface_requirements,
+            ProofContext::FixedState(context) => context.surface_propositions,
             ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => (&data.surface_propositions, data.premise_anchor.clone()),
+                Some(data) => &data.surface_propositions,
                 None => {
-                    let execution = search_input.execution().ok_or(())?;
-                    (
-                        &execution.presentation.surface_propositions,
-                        frontier_premise_anchor(execution),
-                    )
+                    &search_input
+                        .execution()
+                        .ok_or(())?
+                        .presentation
+                        .surface_propositions
                 }
             },
         };
@@ -13991,41 +13993,32 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 continue;
             }
-            // The selected derivation and its exact Surface correspondence
-            // are one candidate. Do not resolve the spelling again after a
-            // checked transition: at an execution outcome the same written
-            // load may then denote a different memory state.
-            let source = exact_sources
-                .get(premise)
-                .copied()
-                .cloned()
-                .or_else(|| {
-                    crate::surface::proof::ProofSearch::available_surface_fact(
-                        &(proof),
-                        surface_facts,
-                        premise,
-                    )
-                })
-                .or_else(|| {
-                    premise_anchor.as_ref().and_then(|_| {
-                        crate::surface::proof::ProofSearch::available_surface_fact(
-                            &(proof),
-                            surface_facts,
-                            premise,
-                        )
-                    })
-                })
-                .ok_or(())?;
-            // Select the exact semantic premise before constructing its
-            // `have`: a cached historical spelling may read a newer cell.
-            let cited = proof
-                .lower_surface_proposition(&source, "selected atomic premise")
-                .map_err(|_| ())?;
-            if &cited != premise {
-                return Err(());
-            }
+            // A fixed-state subproof can inherit a citation from the
+            // execution frontier. Check that crossing, and any alternate
+            // spelling, against the current memory before publishing it.
+            let selected = exact_sources.get(premise).copied();
+            let inherited = selected.is_some()
+                && matches!(proof.context.as_ref(),
+                ProofContext::FixedState(context) if context.premise_anchor.is_some());
+            let raised = if inherited {
+                None
+            } else {
+                Self::available_surface_fact(&proof, surface_facts, premise)
+            };
+            let source = match selected {
+                Some(source) if raised.as_ref() != Some(source) => {
+                    let cited = proof
+                        .lower_surface_proposition(source, "selected atomic premise")
+                        .map_err(|_| ())?;
+                    if &cited != premise {
+                        return Err(());
+                    }
+                    source
+                }
+                _ => raised.as_ref().ok_or(())?,
+            };
             let successor =
-                Self::publish_selected_fact(&proof, SelectedFact::Kernel(premise, &source))
+                Self::publish_selected_fact(&proof, SelectedFact::Kernel(premise, source))
                     .map_err(|_| ())?;
             // The selected fact must be available at the top level for the
             // next step. Polarity and state conversions need their own proof.
