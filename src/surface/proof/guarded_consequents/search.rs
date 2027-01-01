@@ -1,5 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
+use crate::surface::proof::smart_closures::CitedPremise;
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_guarded_consequent_closure(
         search_input: &Proof<'a>,
@@ -65,9 +66,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .is_some_and(|v| v.relation == crate::kernel::machine_integer::Relation::Equal
                         && matches!(v.format, MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64)))
                 && let Some(rewritten) = attempt::candidate_outcome(
-                    extracted
-                        .driver()
-                        .apply_step(ProofStep::Rewrite(surface_consequent.clone())),
+                    extracted.driver().apply_cited_rewrite(&CitedPremise {
+                        kernel: consequent.as_ref().clone(),
+                        spelling: surface_consequent,
+                    }),
                 )?
             {
                 if rewritten.focused_discharged() {

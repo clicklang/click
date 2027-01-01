@@ -220,13 +220,13 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_af
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_connected_equality_chain_closure	try_equality_chain_closure_over	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_equality_chain_closure_over	available_rewrite_equality	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_equality_chain_closure_over	rewrite_search	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	driver	1
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	driver	4
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	try_solve_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	prove_stated_fact	3
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	try_direct_logical_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	definition_condition_plan	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	driver	1
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	driver	3
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	read_definition_condition	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_disequality_by_selected_refutation	disequality_by_refutation	1
@@ -241,7 +241,7 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_machine_
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_machine_goal_through_integer_for	try_equality_by_bounds	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_premise_equality_chain_closure	rewrite_search	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_premise_equality_chain_closure	try_rewrite_differing_equality_side	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_rewrite_differing_equality_side	driver	2
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_rewrite_differing_equality_side	driver	3
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_rewrite_differing_equality_side	rewrite_search	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_rewrite_differing_equality_side	try_close_after_rewrite	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_single_rewrite_closure	available_rewrite_equality	1
@@ -388,7 +388,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_solve_closure	try_solve_closure_with_surfaces	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_solve_closure	try_upper_bound_split_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	available_rewrite_equality	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	driver	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	scalar_offset_goal_is_refuted	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_direct_logical_closure	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_goal_operand_constant_equality	1

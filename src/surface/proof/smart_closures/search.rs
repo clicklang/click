@@ -990,24 +990,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if condition.pointer_equality().is_none() {
                 continue;
             }
-            let SyntaxProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right,
-            } = &premise.spelling
-            else {
-                continue;
-            };
-            for (from, to) in [(left, right), (right, left)] {
+            let reverse = premise.reversed_equality();
+            for equality in std::iter::once(premise).chain(reverse.as_ref()) {
                 crate::instrumentation::record_deterministic_work(1);
-                let equality = SyntaxProposition::Comparison {
-                    left: from.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: to.clone(),
-                };
-                let Some(rewritten) = attempt::candidate_outcome(
-                    input.driver().apply_step(ProofStep::Rewrite(equality)),
-                )?
+                let Some(rewritten) =
+                    attempt::candidate_outcome(input.driver().apply_cited_rewrite(equality))?
                 else {
                     continue;
                 };
@@ -1132,16 +1119,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A cited literal result of a completed call can replace the wide
         // operand of a returning conversion before direct computation.
         if let Some([cited]) = premises.as_deref()
-            && let equality @ SyntaxProposition::Comparison {
+            && let SyntaxProposition::Comparison {
                 left: SyntaxTerm::RegionResult(_),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(_)),
             } = &cited.spelling
-            && let Some(rewritten) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_step(ProofStep::Rewrite(equality.clone())),
-            )?
+            && let Some(rewritten) =
+                attempt::candidate_outcome(search_input.driver().apply_cited_rewrite(cited))?
         {
             if rewritten.focused_discharged() {
                 return Ok(Some(rewritten));
@@ -11758,7 +11742,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_goal_operand_constant_equality(
         search_input: &Proof<'a>,
         equality: &Proposition,
-    ) -> Option<(SyntaxProposition, Proof<'a>)> {
+    ) -> Option<(Proof<'a>, CitedPremise)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_goal_operand_constant_equality");
         let goal_spelling = search_input.goal_spelling();
@@ -11819,9 +11803,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     crate::kernel::int32(value),
                 )),
             };
-            let scope = search_input.driver().open_have(surface.clone()).ok()?;
+            let scope = search_input.driver().open_have(surface).ok()?;
             let closed = (scope).driver().try_direct_logical_closure().ok()??;
-            return Some((surface, closed.join().ok()?));
+            return closed.join_cited().ok();
         }
         None
     }
@@ -11993,16 +11977,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // equality is proved in its own `have` and rewritten as written.
             // Check source availability before walking `goal` so unrecorded
             // store equalities are skipped in O(1) per fact.
-            let (surface, candidate_proof, held) =
+            let (equality, surface, candidate_proof, held) =
                 match crate::surface::proof::ProofSearch::available_rewrite_equality(
                     proof, &equality,
                 ) {
-                    Some(surface) => (surface, proof.clone(), true),
+                    Some(surface) => (equality, surface, proof.clone(), true),
                     None => {
                         match crate::surface::proof::ProofSearch::try_goal_operand_constant_equality(
                             proof, &equality,
                         ) {
-                            Some((surface, candidate)) => (surface, candidate, false),
+                            Some((candidate, cited)) => {
+                                (cited.kernel, cited.spelling, candidate, false)
+                            }
                             None => continue,
                         }
                     }
@@ -12070,14 +12056,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if held && !kernel_applies {
                     continue;
                 }
-                let rewrite = if held {
-                    proof.driver().apply_cited_rewrite(&CitedPremise {
-                        kernel: oriented_kernel,
-                        spelling: oriented,
-                    })
-                } else {
-                    proof.driver().apply_step(ProofStep::Rewrite(oriented))
-                };
+                let rewrite = proof.driver().apply_cited_rewrite(&CitedPremise {
+                    kernel: oriented_kernel,
+                    spelling: oriented,
+                });
                 let Ok(rewritten) = rewrite else {
                     continue;
                 };

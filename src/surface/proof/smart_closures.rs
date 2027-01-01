@@ -925,6 +925,17 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// Reverse both halves together. A spelling alone cannot tell whether
+    /// the equality has a second, replayable kernel orientation.
+    pub(in crate::surface::proof) fn reversed_equality(&self) -> Option<Self> {
+        Some(Self {
+            kernel: crate::kernel::proof::equality_rewrite::reverse_equality(&self.kernel)?,
+            spelling: crate::surface::proof::fixed_state_proofs::reverse_surface_equality(
+                &self.spelling,
+            )?,
+        })
+    }
+
     fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
         Self {
             kernel: kernel.clone(),

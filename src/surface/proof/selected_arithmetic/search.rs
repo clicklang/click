@@ -456,10 +456,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return Ok(None);
                 }
                 attempts += 1;
-                let Ok(rewritten) = search_input
-                    .driver()
-                    .apply_step(ProofStep::Rewrite(surface))
-                else {
+                let Ok(rewritten) = search_input.driver().apply_cited_rewrite(&CitedPremise {
+                    kernel,
+                    spelling: surface,
+                }) else {
                     continue;
                 };
                 if let Ok(closed) = rewritten.driver().apply_step(ProofStep::CloseByFact)
@@ -737,13 +737,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 else {
                     continue;
                 };
-                let rewrite = relate(desired.clone(), supplied.clone(), Relation::Equal);
-                let Some(rewritten) = attempt::candidate_outcome(
-                    scope
-                        .join_with_completed_body(closed)?
-                        .driver()
-                        .apply_step(ProofStep::Rewrite(rewrite)),
-                )?
+                let (proof, equality) = scope.driver().with_checked_body(closed).join_cited()?;
+                let Some(reverse) = equality.reversed_equality() else {
+                    continue;
+                };
+                let Some(rewritten) =
+                    attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&reverse))?
                 else {
                     continue;
                 };
@@ -773,7 +772,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         crate::kernel::search::record_discovery("try_constructor_join_closure");
         // Each equation as the value it names, its constructor application,
         // and the fact oriented `application == value`.
-        let mut equations: Vec<(crate::kernel::AlgebraicTerm, SyntaxTerm, SyntaxProposition)> =
+        let mut equations: Vec<(crate::kernel::AlgebraicTerm, SyntaxTerm, CitedPremise)> =
             Vec::new();
         for equality in equalities {
             check_verification_deadline()?;
@@ -787,33 +786,37 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if left_built == right_built {
                 continue;
             }
-            let Some((_, surface)) = crate::surface::proof::ProofSearch::resolve_solve_premises(
-                search_input,
-                std::slice::from_ref(equality),
-                &[],
-            )
-            .and_then(|mut spelled| spelled.pop()) else {
-                continue;
-            };
-            let SyntaxProposition::Comparison {
-                left: written_left,
-                operator: ComparisonOperator::Equal,
-                right: written_right,
-            } = surface
+            let Some((kernel, surface)) =
+                crate::surface::proof::ProofSearch::resolve_solve_premises(
+                    search_input,
+                    std::slice::from_ref(equality),
+                    &[],
+                )
+                .and_then(|mut spelled| spelled.pop())
             else {
                 continue;
             };
-            let (value, application, value_written) = if left_built {
-                (right, written_left, written_right)
+            let citation = CitedPremise {
+                kernel,
+                spelling: surface,
+            };
+            let (value, oriented) = if left_built {
+                (right, citation)
             } else {
-                (left, written_right, written_left)
+                let Some(reverse) = citation.reversed_equality() else {
+                    continue;
+                };
+                (left, reverse)
             };
-            let oriented = SyntaxProposition::Comparison {
-                left: application.clone(),
+            let SyntaxProposition::Comparison {
+                left: application,
                 operator: ComparisonOperator::Equal,
-                right: value_written,
+                ..
+            } = &oriented.spelling
+            else {
+                continue;
             };
-            equations.push((value.clone(), application, oriented));
+            equations.push((value.clone(), application.clone(), oriented));
         }
         for (index, (value, first, first_fact)) in equations.iter().enumerate() {
             for (other, second, second_fact) in &equations[index + 1..] {
@@ -826,14 +829,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     operator: ComparisonOperator::Equal,
                     right: second.clone(),
                 };
-                let Ok(next) = search_input.driver().apply_step(have(
-                    joined,
-                    vec![
-                        ProofStep::Rewrite(first_fact.clone()),
-                        ProofStep::Rewrite(second_fact.clone()),
-                        ProofStep::CloseByFact,
-                    ],
-                )) else {
+                let (Proposition::Equal(a, _), Proposition::Equal(b, _)) =
+                    (&first_fact.kernel, &second_fact.kernel)
+                else {
+                    continue;
+                };
+                let kernel = Proposition::Equal(a.clone(), b.clone());
+                let Ok(next) = (|| {
+                    search_input
+                        .driver()
+                        .open_have_kernel(kernel, joined)?
+                        .driver()
+                        .apply_cited_rewrite(first_fact)?
+                        .driver()
+                        .apply_cited_rewrite(second_fact)?
+                        .driver()
+                        .apply_step(ProofStep::CloseByFact)?
+                        .join()
+                })() else {
                     continue;
                 };
                 if next.is_complete() {
@@ -872,7 +885,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // Each fact as written, and the constructor each connected equation
         // names a value as, with that equation oriented `C(...) == value`.
         let mut spelled = Vec::new();
-        let mut constructors: Vec<(SyntaxTerm, SyntaxTerm, SyntaxProposition)> = Vec::new();
+        let mut constructors: Vec<(SyntaxTerm, SyntaxTerm, CitedPremise)> = Vec::new();
         for equality in equalities {
             check_verification_deadline()?;
             // Only `f(args) == v` and `C(..) == v` are read below: spell
@@ -911,20 +924,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let built =
                     |side: &SyntaxTerm| matches!(side, SyntaxTerm::AlgebraicConstructor { .. });
                 if built(left) != built(right) && constructors.len() < CONSTRUCTOR_EQUATIONS {
-                    let (application, value) = if built(left) {
-                        (left, right)
-                    } else {
-                        (right, left)
+                    let citation = CitedPremise {
+                        kernel: kernel.clone(),
+                        spelling: fact.clone(),
                     };
-                    constructors.push((
-                        value.clone(),
-                        application.clone(),
-                        SyntaxProposition::Comparison {
-                            left: application.clone(),
-                            operator: ComparisonOperator::Equal,
-                            right: value.clone(),
-                        },
-                    ));
+                    if built(left) {
+                        constructors.push((right.clone(), left.clone(), citation));
+                    } else if let Some(reverse) = citation.reversed_equality() {
+                        constructors.push((left.clone(), right.clone(), reverse));
+                    }
                 }
             }
             spelled.push((kernel, fact));
@@ -981,7 +989,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .map(|argument| {
                         match constructors.iter().find(|(value, _, _)| value == argument) {
                             Some((_, application, equation)) => {
-                                rewrites.push(ProofStep::Rewrite(equation.clone()));
+                                rewrites.push(equation);
                                 application.clone()
                             }
                             None => argument.clone(),
@@ -1007,7 +1015,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         restated_call
                     },
                 };
-                rewrites.push(ProofStep::CloseByFact);
                 readings.push((restated, restated_fact, Some(rewrites)));
             }
             for (arguments, fact, restatement) in readings {
@@ -1039,17 +1046,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let (base, kernel) = match restatement {
                     None => (search_input.clone(), kernel.clone()),
                     Some(steps) => {
-                        match search_input.driver().apply_step(have(fact.clone(), steps)) {
-                            Ok(base) => {
-                                let fact = base
-                                    .checked_facts()
-                                    .first()
-                                    .expect("restatement have")
-                                    .clone();
-                                (base, fact)
+                        let restate = || {
+                            let mut scope = search_input.driver().open_have(fact.clone())?;
+                            for equation in steps {
+                                scope = scope.driver().apply_cited_rewrite(equation)?;
                             }
-                            Err(_) => continue,
-                        }
+                            scope
+                                .driver()
+                                .apply_step(ProofStep::CloseByFact)?
+                                .join_cited()
+                        };
+                        let Some((base, cited)) = attempt::candidate_outcome(restate())? else {
+                            continue;
+                        };
+                        (base, cited.kernel)
                     }
                 };
                 if let Some(closed) = crate::surface::proof::ProofSearch::read_definition_condition(
