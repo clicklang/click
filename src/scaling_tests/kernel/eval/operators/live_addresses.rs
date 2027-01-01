@@ -277,7 +277,7 @@ fn a_comparisons_requirement_ignores_the_rest_of_the_state() {
                     owed.comparison_is_stated(&facts)
                 });
                 assert!(!stated, "{grow}, size={size}");
-                let known = facts.assume_proposition(owed.proposition().clone());
+                let known = facts.clone().assume_proposition(owed.proposition().clone());
                 let (stated, finding) = crate::instrumentation::measure_deterministic_work(|| {
                     owed.comparison_is_stated(&known)
                 });
