@@ -15148,20 +15148,11 @@ impl ExecutionState {
         self
     }
 
-    /// Install memory built from a shared base. Register its identity by
-    /// changed paths before resource invalidation or the point link looks it up.
-    pub(in crate::kernel) fn with_memory_relative_to(
-        self,
-        memory: SymbolicMemory,
-        base: &SymbolicMemory,
-    ) -> Self {
-        super::intern_memory_with(std::borrow::Cow::Borrowed(&memory), Some(base), None);
-        self.with_memory(memory)
-    }
-
     /// Install the memory that joins several paths, built from a shared base.
-    /// No path takes this step: each kept, through its own stores, the views
-    /// it still holds of memory an owner supports, so the join drops none.
+    /// Its identity is registered by the changed paths before anything asks.
+    /// No path takes this step, so it drops no view of memory an owner
+    /// supports. The caller has left only those that every path still holds
+    /// ([`ResourceContext::keep_common_memory_support`]).
     pub(in crate::kernel) fn with_joined_memory(
         mut self,
         memory: SymbolicMemory,

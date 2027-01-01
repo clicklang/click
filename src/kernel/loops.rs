@@ -2239,6 +2239,13 @@ fn abstract_loop_exit_states(
         assumptions,
         binders.is_empty(),
     )?;
+    // A store in one exit may have dropped a view that another still holds.
+    ResourceContext::keep_common_memory_support(
+        &mut rebound
+            .iter_mut()
+            .map(|exit| &mut exit.resources)
+            .collect::<Vec<_>>(),
+    );
     let mut successor = rebound[0].clone();
     for state in &rebound[1..] {
         successor.keep_maybe_freed_of(state);
@@ -3946,8 +3953,9 @@ fn loop_exit_residual_difference(
             vec![seated.memory().clone(), witness.memory().clone()],
             cells.iter().cloned().map(ProgramValue::pointer).collect(),
         );
-        witness = witness.with_memory_relative_to(memory, successor.memory());
-        seated = seated.with_memory_relative_to(exit_memory, successor.memory());
+        // Nor is this a store: both keep their views.
+        witness = witness.with_joined_memory(memory, successor.memory());
+        seated = seated.with_joined_memory(exit_memory, successor.memory());
     }
     loop_exit_state_difference(&witness, &seated, successor.memory(), assumptions)
 }
@@ -7064,6 +7072,11 @@ mod written_automatic_objects_tests {
 #[cfg(test)]
 mod struct_padding_tests {
     include!("../scaling_tests/kernel/loops/struct_padding.rs");
+}
+
+#[cfg(test)]
+mod join_view_support_tests {
+    include!("../scaling_tests/kernel/loops/join_view_support.rs");
 }
 
 #[cfg(test)]

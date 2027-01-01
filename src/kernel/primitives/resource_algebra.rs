@@ -6103,6 +6103,68 @@ impl ResourceContext {
         self
     }
 
+    /// Leaves each of `contexts`, the ends of paths about to join, only the
+    /// memory projections that every one of them still holds. A store drops
+    /// those it may have changed, and each path made its own stores. Losing one
+    /// takes no authority: its owner stays. Two persistent differences for each
+    /// path visit only what it does not share with the first.
+    pub(in crate::kernel) fn keep_common_memory_support(contexts: &mut [&mut Self]) {
+        let Some((first, others)) = contexts.split_first_mut() else {
+            return;
+        };
+        for other in others.iter() {
+            for entry in first.memory_support_missing_in(other) {
+                first.remove_entry_if_held(entry);
+            }
+        }
+        for other in others {
+            for entry in other.memory_support_missing_in(first) {
+                other.remove_entry_if_held(entry);
+            }
+        }
+    }
+
+    /// The memory projections held here that `other` has no equal of from the
+    /// same owner. One that repeats a range this context owns is left out: the
+    /// owner gives the same read, so contexts that differ in it agree.
+    fn memory_support_missing_in(&self, other: &Self) -> Vec<ResourceEntryId> {
+        if self.storage.support_metadata_by_projection.is_empty() {
+            return Vec::new();
+        }
+        other
+            .storage
+            .entry_by_occurrence
+            .diff(&self.storage.entry_by_occurrence)
+            .filter_map(|(occurrence, _, held)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let entry = *held?;
+                self.storage
+                    .support_metadata_by_projection
+                    .get(occurrence)?;
+                let support = self.storage.supported_by.get(&entry)?;
+                let has_equal = other
+                    .storage
+                    .index
+                    .exact
+                    .get(self.fact(entry))
+                    .into_iter()
+                    .flat_map(|entries| entries.iter())
+                    .any(|entry| other.storage.supported_by.get(entry) == Some(support));
+                (!has_equal
+                    && !self.is_redundant_owned_memory_view(entry, support)
+                    && !self.is_view_of_owned_range(entry))
+                .then_some(entry)
+            })
+            .collect()
+    }
+
+    /// Removes `entry` and what it supports, unless an earlier removal did.
+    fn remove_entry_if_held(&mut self, entry: ResourceEntryId) {
+        if self.storage.facts.contains_key(&entry) {
+            self.remove_entry(entry);
+        }
+    }
+
     /// Drops every iterated guarded-ownership fact whose guard cells a memory
     /// transition may have written outside the store rule.
     ///
