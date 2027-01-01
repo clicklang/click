@@ -1,8 +1,8 @@
-# A loop whose calls return no block hides none
+# A box's pointer is compared after a loop whose calls do not take it
 
-`tick` returns no resource, so no iteration replaces the block in `bx(b)`.
+`tick` takes no resource, and the invariant says that `b->p` is still `q`.
 `a_block_a_loop_renewed_is_not_compared_with_a_stale_pointer.md` has a loop that
-does.
+replaces the block.
 
 ```c filename=t.c
 struct box { int *p; };
@@ -44,14 +44,12 @@ int32 f(struct box* b) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     step_until(loop(0).entry);
     loop {
-        owns bx(b);
+        invariant q == b->p;
         invariant 0 <= i and i <= 2;
         decreases 2 - i;
     }
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

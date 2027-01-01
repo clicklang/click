@@ -1,8 +1,7 @@
-# A pointer is compared after loops over integers beside a new block
+# A pointer is compared after loops over integers
 
-An integer read from memory may be half of the new block's pointer. The first
-loop reads none but to put it back where it was, and the second says what it
-writes, which is not `y`.
+The loops write only `a` and `b`. Each has the invariant that `y->p` is still `r`, which
+the view shows live.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -41,6 +40,7 @@ extern int32* make() {
 int32 f(union word* x, union word* y, int32* r, int32* a, int32* b, int32 c) {
     owns *x;
     owns *y;
+    views r[0..1];
     owns a[0..2];
     owns b[0..2];
     ensures 0 == 0;
@@ -48,11 +48,13 @@ int32 f(union word* x, union word* y, int32* r, int32* a, int32* b, int32 c) {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= j and j <= 2;
+        invariant y->p == r;
         decreases 2 - j;
     }
     step_until(loop(1).entry);
     loop {
         invariant 0 <= j and j <= 2;
+        invariant y->p == r;
         owns a[0..2];
         owns b[0..2];
         decreases 2 - j;

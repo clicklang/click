@@ -18,6 +18,9 @@ int f(int *a, int *c, int *d) {
 verifying "t.c";
 
 int32 f(int32* a, int32* c, int32* d) {
+    requires viewable(a[0..1]);
+    requires viewable(c[0..1]);
+    requires viewable(d[0..1]);
     consumes (d - 1)[0..4];
     consumes allocation(d - 1, 16);
     ensures 0 == 0;

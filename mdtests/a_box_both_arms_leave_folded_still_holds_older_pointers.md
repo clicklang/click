@@ -1,6 +1,7 @@
-# A box both arms leave folded still holds older pointers
+# Two arms that leave a box alone keep its pointer
 
-Each arm's call may make a block, but neither is given `bx(b)`.
+Neither arm's call is given `bx(b)`, so `q` and `b->p` are still one pointer after the
+join.
 `a_box_one_arm_lends_may_hold_a_new_block.md` is the refused twin.
 
 ```c filename=t.c
@@ -50,12 +51,10 @@ int32 f(struct box* b, struct box* c, int32 n) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     branch {
         true => { step(); }
         false => { step(); }
     }
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

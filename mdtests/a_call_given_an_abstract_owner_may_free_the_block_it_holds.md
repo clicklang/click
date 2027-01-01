@@ -1,7 +1,8 @@
 # A call given an abstract owner may free the block it holds
 
 `destroy` takes the block out of its owner and frees it. The next `malloc`
-may return the same address, so the comparison can be 1.
+may return the same address, so the comparison can be 1, and nothing shows that
+the block `n` came from is live.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -83,5 +84,5 @@ int32 go() {
 ```
 
 ```expect
-fail: as uint64
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

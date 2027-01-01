@@ -35,15 +35,22 @@ int32 is_null(int32 n) {
 verifying "alloc.c";
 
 extern int32* make(int32 n) {
-    requires n >= 0;
+    requires n >= 4;
     allocates(result, n);
+    produces uninitialized(result[0..1]);
 }
-extern int32* cell() { allocates(result, 4); }
-extern void drop(int32* p, int32 n) { consumes allocation(p, n); }
+extern int32* cell() {
+    allocates(result, 4);
+    produces uninitialized(result[0..1]);
+}
+extern void drop(int32* p, int32 n) {
+    consumes allocation(p, n);
+    consumes uninitialized(p[0..1]);
+}
 int32 same() { ensures result == 0; }
 int32 same_made() { ensures result == 0; }
 int32 is_null(int32 n) {
-    requires n >= 0;
+    requires n >= 4;
     ensures result == 0;
 }
 ```

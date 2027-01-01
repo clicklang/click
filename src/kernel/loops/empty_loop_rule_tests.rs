@@ -68,6 +68,7 @@ fn loop_guard_reads_symbolic_machine_match_without_legacy_output() {
         &unknown,
         &ExecutionFacts::new(),
         &[],
+        0,
         &mut ExecutionBudget::new(),
     )
     .unwrap();

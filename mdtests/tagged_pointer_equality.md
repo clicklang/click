@@ -41,6 +41,8 @@ int32 other_with_tag(struct node* node, struct node* other) {
     requires other != node;
     requires aligned(node, 8);
     requires aligned(other, 8);
+    views (other as (uint8*))[0..1];
+    views (node as (uint8*))[0..1];
     owns node->word;
     ensures result == 0;
 }

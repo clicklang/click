@@ -29,6 +29,17 @@ extern uint8 *make(int32 n) {
 int32 f(int32 n) {
     requires 0 < n;
     ensures result == 1;
+} by {
+    step_until(statement(2).entry);
+    have 1 <= n by { close(); }
+    have viewable(p[0..n]) by { close(); }
+    have contains(memory(p[0..n]), memory(p[0..1])) by { apply(click::separation::contains_subrange(p, 0, n, 0, 1)); close(); }
+    have viewable(p[0..1]) by { apply(click::separation::viewable_restrict(memory(p[0..n]), memory(p[0..1]))); close(); }
+    have viewable(q[0..n]) by { close(); }
+    have contains(memory(q[0..n]), memory(q[0..1])) by { apply(click::separation::contains_subrange(q, 0, n, 0, 1)); close(); }
+    have viewable(q[0..1]) by { apply(click::separation::viewable_restrict(memory(q[0..n]), memory(q[0..1]))); close(); }
+    step_until(function.exit);
+    close();
 }
 ```
 

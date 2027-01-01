@@ -36,6 +36,7 @@ extern void release(int32* x) {
 int32 f(int32* p, int32* x) {
     consumes p[0..1];
     consumes allocation(p, 4);
+    views x[0..1];
     ensures 0 == 0;
 }
 ```

@@ -1,8 +1,7 @@
 # A stored new block read at an unknown index is not compared with a pointer that may be stale
 
-`a[k]` is the new block when `k` is 0.
-`an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md` is the
-control.
+`a[k]` is the new block when `k` is 0, and `q` may be a pointer to a block that
+was freed earlier.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -31,5 +30,5 @@ int32 f(int32** a, int32* q, int32 k) {
 ```
 
 ```expect
-fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

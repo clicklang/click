@@ -73,6 +73,10 @@ int32 f(int32** b, int32** d, int32* w, int32 n) {
     have i == 1 by close();
     unfold(k);
     step(renew, { h: h });
+    step();
+    have x == d[0] by { close(); }
+    have viewable(d[0][0..1]) by { observe(d[0][0..1]); }
+    have viewable(x[0..1]) by { rewrite(x, d[0]); close(); }
     step_until(function.exit);
     close();
 }

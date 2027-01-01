@@ -5802,6 +5802,12 @@ fn finish_ordered_proof<'a>(
                                     if exact_fact_is_available(proposition, &path_base_facts) {
                                         continue;
                                     }
+                                    // By the check its statement made.
+                                    if obligation.is_pointer_comparison()
+                                        && obligation.comparison_is_stated(assumptions)
+                                    {
+                                        continue;
+                                    }
                                     if let Proposition::ConditionIs(condition, value) = proposition
                                         && assumptions
                                             .decide_boolean_operand(condition.producer_view())

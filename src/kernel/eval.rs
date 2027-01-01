@@ -62,14 +62,32 @@ fn evaluate_conditional_operand<T>(evaluate: impl FnOnce() -> T) -> T {
 /// before executing the selected operand. Its result and later facts cannot
 /// justify an earlier operation.
 fn guard_conditional_arithmetic(prefix: &ExecutionFacts, obligations: &mut [ProofObligation]) {
-    let is_arithmetic = |bound: &ProofObligation| {
-        bound.float_to_integer_bound || bound.unsigned_divisor || bound.signed_arithmetic_bound
-    };
-    if prefix.is_empty() || !obligations.iter().any(is_arithmetic) {
+    guard_obligations(prefix.iter(), obligations, |bound| {
+        bound.float_to_integer_bound
+            || bound.unsigned_divisor
+            || bound.signed_arithmetic_bound
+            || bound.pointer_comparison
+    });
+}
+
+/// The same for the comparisons of a loop test that is evaluated one conjunct
+/// at a time. `earlier` holds what the conjuncts before this one decided.
+pub(in crate::kernel) fn guard_conjunct_comparisons<'a>(
+    earlier: impl Iterator<Item = &'a ExecutionPureFact>,
+    obligations: &mut [ProofObligation],
+) {
+    guard_obligations(earlier, obligations, |bound| bound.pointer_comparison);
+}
+
+fn guard_obligations<'a>(
+    prefix: impl Iterator<Item = &'a ExecutionPureFact>,
+    obligations: &mut [ProofObligation],
+    is_guarded: impl Fn(&ProofObligation) -> bool,
+) {
+    if !obligations.iter().any(&is_guarded) {
         return;
     }
     let guards = prefix
-        .iter()
         .filter_map(|fact| {
             crate::instrumentation::record_deterministic_work(1);
             let proposition = fact.proposition();
@@ -82,13 +100,16 @@ fn guard_conditional_arithmetic(prefix: &ExecutionFacts, obligations: &mut [Proo
     if guards.is_empty() {
         return;
     }
-    for obligation in obligations.iter_mut().filter(|bound| is_arithmetic(bound)) {
+    for obligation in obligations.iter_mut().filter(|bound| is_guarded(bound)) {
+        let held = obligation.held_when_compared.clone();
         *obligation = obligation.clone().map_proposition(|goal| {
             guards.iter().rev().fold(goal, |body, guard| {
                 crate::instrumentation::record_deterministic_work(1);
                 Proposition::Implies(Box::new((*guard).clone()), Box::new(body))
             })
         });
+        // The guards are added around the goal, which is otherwise unchanged.
+        obligation.held_when_compared = held;
     }
 }
 
@@ -264,8 +285,8 @@ pub(crate) use memory_loads::{
     call_kept_object_source_point, pointer_read_over_write_program_value, stored_slice_of_load,
 };
 pub(in crate::kernel) use memory_loads::{
-    call_kept_read_source_point, names_before_kept_calls, read_predates_unnamed_blocks,
-    recent_values_possibly_read, recent_values_written_to,
+    call_kept_read_source_point, names_before_kept_calls, recent_values_possibly_read,
+    recent_values_written_to,
 };
 
 #[cfg(test)]

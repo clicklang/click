@@ -1,7 +1,7 @@
-# A box a loop does not list still holds older pointers
+# A loop that does not list a box keeps its pointer
 
-`tick` may make a block inside `token`, but the loop does not list `bx(b)`, so
-its body cannot change `b->p`.
+The loop takes only `token`, so its body cannot change `b->p`. After it, `q` and
+`b->p` are still one pointer, which is enough to compare them.
 `a_loop_that_lends_a_box_may_hide_a_new_block.md` is the refused twin.
 
 ```c filename=t.c
@@ -53,14 +53,12 @@ int32 f(struct box* b) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     step_until(loop(0).entry);
     loop {
         owns token(0);
         invariant 0 <= i and i <= 2;
         decreases 2 - i;
     }
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

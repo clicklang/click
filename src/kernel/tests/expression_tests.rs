@@ -1916,13 +1916,6 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
             ),
             int32(0),
         ),
-        (
-            crate::kernel::program_expression::equal(
-                crate::kernel::program_expression::variable("p"),
-                crate::kernel::program_expression::variable("other"),
-            ),
-            int32(0),
-        ),
     ];
 
     for (expression, expected) in examples {
@@ -1937,6 +1930,25 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
             }
         );
     }
+
+    // Two objects: the answer is the same and the requirement is owed with it.
+    let facts = PureFactContext::new();
+    let evaluation = prove_symbolic_program_condition_evaluation(
+        state,
+        crate::kernel::program_expression::equal(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::variable("other"),
+        ),
+        facts.clone(),
+    );
+    let [path] = evaluation.paths() else {
+        panic!("two live objects are not one")
+    };
+    assert_eq!(path.outcome(), &ConditionOutcome::Value(false));
+    let [owed] = path.obligations() else {
+        panic!("a comparison of two objects owes one requirement")
+    };
+    assert!(owed.is_pointer_comparison() && owed.comparison_is_stated(&facts));
 }
 
 /// An object the state does not show to be live may have ended, and its

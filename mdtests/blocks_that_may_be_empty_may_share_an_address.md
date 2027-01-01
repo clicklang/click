@@ -31,5 +31,5 @@ int32 same(int32 n) {
 ```
 
 ```expect
-fail: `ensures result == 0` failed
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

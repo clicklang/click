@@ -25,9 +25,13 @@ verifying "returned_blocks.c";
 extern int32* mk(int32 n) {
     requires n >= 0;
     allocates(result, n);
+    produces uninitialized(result[0..n / 4]);
 }
 
-extern void drop(int32* p, int32 n) { consumes allocation(p, n); }
+extern void drop(int32* p, int32 n) {
+    consumes allocation(p, n);
+    consumes uninitialized(p[0..n / 4]);
+}
 
 int32 f() { ensures result == 0; }
 ```

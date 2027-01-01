@@ -1,8 +1,8 @@
 # Freeing a block moved out unnamed may free the one moved in
 
 `take` hands back a block without saying it is `p`. It may be, so after
-`free(q)` the next `malloc` may return `p`'s address and the comparison can
-be 1.
+`free(q)` the next `malloc` may return `p`'s address. The comparison can be 1,
+and nothing shows that `p`'s block is live.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -71,5 +71,5 @@ int32 go() {
 ```
 
 ```expect
-fail: as uint64
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

@@ -661,6 +661,8 @@ struct NodeKeyData {
     literal_integer_arithmetic: bool,
     opaque_observation_boundary: bool,
     machine_conversions: bool,
+    /// Machine arithmetic and casts over a pointer converted to an integer.
+    contains_integer_address: bool,
     machine_reads: bool,
     conditional_machine_rewrites: bool,
     machine_conditionals: bool,
@@ -1044,6 +1046,24 @@ impl NodeKey {
             | KernelTermNode::MachineCast { operand, .. } => operand.has_machine_conversions(),
             _ => false,
         };
+        let contains_integer_address = match &node {
+            KernelTermNode::IntegerAddress { .. } => true,
+            node @ KernelTermNode::WrittenMachine(_) => match node.written_word_slot() {
+                Some(WrittenWordSlot::Address(..)) => true,
+                Some(WrittenWordSlot::Produced(producer)) => {
+                    producer.operand_root().contains_integer_address()
+                }
+                _ => false,
+            },
+            // Its producer is read from the call when the argument is opened.
+            KernelTermNode::CallArgument(_) | KernelTermNode::ObservedArgument(_) => true,
+            KernelTermNode::MachineBinary { arguments, .. } => {
+                arguments.iter().any(KernelTerm::contains_integer_address)
+            }
+            KernelTermNode::MachineUnary { operand, .. }
+            | KernelTermNode::MachineCast { operand, .. } => operand.contains_integer_address(),
+            _ => false,
+        };
         let machine_reads = match &node {
             // An opaque pure function can hide a read even with no arguments.
             KernelTermNode::MachineWordCall { .. } => true,
@@ -1272,6 +1292,7 @@ impl NodeKey {
             written_arithmetic: written_unary::WrittenArithmetic::for_node(&node),
             opaque_observation_boundary,
             machine_conversions,
+            contains_integer_address,
             machine_reads,
             conditional_machine_rewrites,
             machine_conditionals,
@@ -1817,6 +1838,12 @@ impl KernelTerm {
 
     pub(crate) fn has_machine_conversions(&self) -> bool {
         self.0.key.0.machine_conversions
+    }
+
+    /// Whether the arithmetic of this word shows a pointer converted to it, or
+    /// a call argument that may be one.
+    pub(in crate::kernel) fn contains_integer_address(&self) -> bool {
+        self.0.key.0.contains_integer_address
     }
 
     pub(crate) fn has_conditional_machine_rewrites(&self) -> bool {

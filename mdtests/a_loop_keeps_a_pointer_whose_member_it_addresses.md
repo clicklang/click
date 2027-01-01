@@ -18,7 +18,7 @@ extern void fill(int32* p, int32 v) { owns p[0..1]; ensures p[0] == v; }
 int32 member(struct cell* s, struct cell* q) {
     owns *s;
     owns *q;
-    requires s != q;
+    requires address(s) != address(q);
     ensures result == 0;
 } by {
     step_until(loop(0).entry);
@@ -46,7 +46,7 @@ int32 element(struct cell* s) {
 int32 index(int32* a, int32* b) {
     owns a[0..2];
     owns b[0..2];
-    requires a != b;
+    requires address(a) != address(b);
     ensures result == 0;
 } by {
     step_until(loop(0).entry);

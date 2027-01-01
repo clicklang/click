@@ -10615,16 +10615,6 @@ impl ResourceContext {
         self.without_fact_delaying_normalization(&access, assumptions)
     }
 
-    /// `pointer` as the owned range that holds its byte spells it.
-    pub(in crate::kernel) fn owned_spelling(
-        &self,
-        pointer: &Address,
-        assumptions: &PureFactContext,
-    ) -> Option<Address> {
-        let access = self.owned_storage_access(pointer, None, 1, None, assumptions)?;
-        access.memory_range().map(|range| range.base().clone())
-    }
-
     fn owned_storage_access(
         &self,
         pointer: &Address,
