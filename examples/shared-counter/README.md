@@ -4,7 +4,8 @@ This synthetic C11 example uses POSIX threads and a spinlock implemented
 with `atomic_exchange`. Run `click verify examples/shared-counter` from the
 repository root. The proof assumes Click's modeled pthread runtime and C
 atomic exchange on x86-64 Linux. The caller supplies an initialized atomic
-flag and an ordinary writable unsigned integer.
+flag, an ordinary writable unsigned integer and authority over an empty
+population of proof-only tickets for this flag.
 
 `increment_twice` zeros the integer, initializes the lock and lends the
 folded `spin` resource to `run_pair`. That call gives the loan a scope.
@@ -13,24 +14,37 @@ permission to touch the integer directly. The parent starts both workers
 before joining either. It returns zero if creation fails and joins any
 worker already started. A return of one means both joins succeeded.
 
-A flag of one means the lock is available and the invariant holds one
-`payload`. A successful exchange from one to zero transfers that ordinary
-resource to the worker. Unfolding it provides exclusive access to the
-integer. Each worker proves the unsigned addition against the value at the
-start of its store. Unlock takes the folded payload back. The parent
-recovers its folded lock when `run_pair` returns.
+The caller creates two tickets and keeps the authority to change their
+number. Each worker borrows one ticket. The invariant owns complementary
+quantities of two ordinary resources.
+
+| Flag | State | What the invariant owns besides its atomic cell |
+| --- | --- | --- |
+| 1 | Free | The payload containing the integer |
+| 0 | Locked | One ticket |
+
+An exchange that reads zero and writes zero leaves the worker's ticket
+available for the next attempt. An exchange that reads one and writes zero
+trades the worker's ticket for the payload. Unfolding the payload provides
+exclusive access to the integer. Each worker proves the unsigned addition
+against the value at the start of its store. Unlock puts the payload back
+and retrieves the ticket.
+
+Once `run_pair` returns, the caller holds both tickets, including any it
+never lent. It retires both and proves the population is empty. If the
+recovered flag were zero, unfolding the lock would give the caller a
+ticket. Observing that unit would prove the population is at least one.
+This contradiction establishes `s.c.value == 1` and places the integer
+back in the lock on every return.
 
 The proof checks ownership, each protected increment and cleanup on both
 creation failures. The retry loop and a join on that worker can wait
 forever, so those functions declare `diverges`.
 
-After the loan ends, `observe(s)` lets the owner prove that the flag is
-zero or one. Each join returns a share without recording what the worker
-did to the invariant. Even on success, the contract allows a zero flag,
-which would leave the integer outside the invariant. A one flag gives
-back the payload, whose definition allows any unsigned value. Proving a
-final value of two requires showing both that the payload is back and
-that it records two increments.
+The payload allows any unsigned value. The tickets account for lock
+ownership and carry no record of completed increments. Proving a final
+value of two on success still requires connecting each worker's increment
+to the returned value.
 
 The [mutex counter](../../design/concurrency-probes/mutex_counter.click)
 proves the final value by relating it to a count of completed contributions.

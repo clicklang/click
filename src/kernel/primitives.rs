@@ -7545,6 +7545,17 @@ impl Ord for PredicateUnfoldingClauses {
     }
 }
 
+/// What a resource can carry through its definition. Combining bodies
+/// takes the stronger requirement, including across recursive families.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) enum PopulationReach {
+    None,
+    /// Existing members with no private state. Only custody can move.
+    Members,
+    /// A population authority or a member with a private body.
+    Managed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct CompositeResourceDefinition {
     /// Typed resource-reference parameters. These describe arguments, not
@@ -7589,10 +7600,8 @@ pub struct CompositeResourceDefinition {
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
-    /// Whether the family is authorized, holds a population authority, or
-    /// contains or names such a family. Computed when definitions are
-    /// installed; any other family has no population effect.
-    pub(super) reaches_population: bool,
+    /// Transitive population requirements, computed when installing definitions.
+    pub(super) population_reach: PopulationReach,
     /// Whether an instance can own a heap allocation, itself or through a
     /// contained family. Computed when definitions are installed.
     pub(super) may_own_allocation: bool,

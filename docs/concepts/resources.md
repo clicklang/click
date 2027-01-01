@@ -633,6 +633,22 @@ authority requirement for membership changes. The source-backed
 [transfer fixture](https://github.com/clicklang/click/blob/master/mdtests/counted_resource_transfer.md)
 checks packaging after a C return as well as ordinary helper transfer.
 
+An empty-bodied `authorized resource` can also travel through a named
+owner with a computed quantity. The
+[packet example](https://github.com/clicklang/click/blob/master/mdtests/authorized_member_transfer.md)
+stores `1 - used` tickets. Opening the packet can use its model bounds
+to show the subtraction is defined. Folding it requires the bounds and
+the indicated number of tickets. Only the caller holds authority.
+
+With the corresponding authority, `observe` can use members revealed by
+opening an owner to prove a lower bound on the current total. The
+[observation example](https://github.com/clicklang/click/blob/master/mdtests/resource_count_observe_unpacked.md)
+holds two units, opens a wallet and proves that at least three exist.
+An observation borrows no additional units. Repeating it proves the same
+bound. The [shared counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
+uses the converse argument. Once the total is zero, a state of the
+invariant that would supply one unit is impossible.
+
 A release helper can consume control and a reference, then conditionally
 produce the control on its nonfinal branch using the existing guarded
 `produces` clause. The final branch consumes its last reference, retires

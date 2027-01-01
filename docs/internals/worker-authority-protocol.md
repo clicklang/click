@@ -31,7 +31,11 @@ whose return is delayed until a checked join.
 4. **Members cross as ordinary resources.** `owns R(p)` in a worker contract
    lends a member to the worker, and join returns it. `consumes R(p)` without
    matching authority is not a spend. Join returns lent members with no
-   change in the total.
+   change in the total. In the
+   [shared counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
+   the worker trades the unit for the protected payload through a shared
+   invariant and retrieves a unit on release. The authority stays with the
+   parent throughout.
 5. **No relinquishment and no deferred spend.** A worker that lacks authority
    cannot end holding a member that it does not return. Sequential authority
    mode already refuses such a helper: its contract needs conserved `owns`

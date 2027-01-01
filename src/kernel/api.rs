@@ -7670,7 +7670,12 @@ pub fn checked_owned_resource_count_lower_bound(
     owned: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> Option<Proposition> {
-    if !state.resources().satisfies_fact(owned, assumptions) {
+    // The entry ledger records a minimum at entry. A later opening can
+    // reveal more members of that population. Each independently owned
+    // unit witnesses the current total, with no change to the ledger.
+    let current = state.tracks_authority_member(owned)
+        && state.resources().holds_member_quantity(owned, assumptions);
+    if !current && !state.resources().satisfies_fact(owned, assumptions) {
         return None;
     }
     let ResourceFact::Own(_, quantity) = owned else {
@@ -7736,7 +7741,8 @@ pub fn checked_owned_resource_count_lower_bound(
         ),
         true,
     );
-    if !proposition_holds_without_facts(&conclusion)
+    if !current
+        && !proposition_holds_without_facts(&conclusion)
         && !PureFactContext::settles_exactly(&checked_facts, &conclusion)
     {
         let reversed = Proposition::condition_is(

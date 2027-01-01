@@ -361,8 +361,7 @@ pub(super) fn supports_shared_input(
     name: &str,
     definitions: &[CompositeResourceDefinition],
 ) -> bool {
-    use super::spec::walk::{SpecNode, Visit, spec_tree_all};
-    use super::{ResourceChildField, SpecExpression as E, SpecProposition as P};
+    use super::ResourceChildField;
     let lookup = |name: &str| {
         definitions
             .binary_search_by(|item| item.name().cmp(name))
@@ -387,6 +386,14 @@ pub(super) fn supports_shared_input(
     let mut storage = false;
     if !definition.contains.iter().all(|spec| {
         if let super::ResourceTerm::Composite { name, arguments, .. } = spec.term() {
+            let Some(body) = lookup(name) else {
+                return false;
+            };
+            // A member with no footprint transfers like a token, at any
+            // checked quantity. It occupies no part of the shared storage.
+            if body.has_empty_body() {
+                return spec.access() == super::ResourceAccessMode::Own;
+            }
             if storage {
                 return false;
             }
@@ -399,15 +406,14 @@ pub(super) fn supports_shared_input(
                 && arguments.iter().all(|argument| matches!(argument.as_program(),
                     Some(super::ProgramExpression::Variable(name))
                     if definition.parameters().iter().any(|p| p.binding_name() == name)))
-                && lookup(name).is_some_and(|body| {
-                    !body.is_sealed() && body.has_argument_direct_body()
-                        && body.contains().iter().all(|member| {
-                            member.memory_segment().is_some_and(|segment| {
-                                !segment.uninitialized && matches!(
-                                    (constant(&segment.start), constant(&segment.end)),
-                                    (Some(start), Some(end)) if start < end)
-                            })
-                        })
+                && !body.is_sealed()
+                && body.has_argument_direct_body()
+                && body.contains().iter().all(|member| {
+                    member.memory_segment().is_some_and(|segment| {
+                        !segment.uninitialized && matches!(
+                            (constant(&segment.start), constant(&segment.end)),
+                            (Some(start), Some(end)) if start < end)
+                    })
                 });
         }
         if let super::ResourceTerm::Memory(segment) = spec.term() {
@@ -433,7 +439,7 @@ pub(super) fn supports_shared_input(
         || definition.matched.is_some()
         || definition.payloads.is_some()
         || definition.condition.is_some()
-        || definition.reaches_population
+        || definition.population_reach == super::primitives::PopulationReach::Managed
         || definition.facts_read_counts
         || definition.facts_claim_liveness
         || definition.footprint_reads_memory
@@ -445,33 +451,39 @@ pub(super) fn supports_shared_input(
     }
     // The general footprint analysis considers the addresses in a body.
     // Here its facts must also be independent of all other state.
-    definition.facts.iter().all(|fact| {
-        spec_tree_all(SpecNode::Proposition(fact), |node| match node {
-            SpecNode::Proposition(
-                P::Truth(_)
-                | P::Comparison { .. }
-                | P::And(..)
-                | P::Or(..)
-                | P::Implies(..)
-                | P::Not(_),
-            )
-            | SpecNode::Expression(
-                E::ResourceField { .. }
-                | E::Value(_)
-                | E::Add(..)
-                | E::Subtract(..)
-                | E::Multiply(..)
-                | E::Negate(_)
-                | E::Cast(..)
-                | E::PointerCoercion(..),
-            ) => Visit::Descend,
-            SpecNode::Expression(E::ProgramExpression(expression))
-                if fixed_program(expression, &OwnedCells::default()) =>
-            {
-                Visit::Skip
-            }
-            _ => Visit::Stop(()),
-        })
+    definition.facts.iter().all(is_model_fact)
+}
+
+/// True when the fact depends only on the parameters and model of the
+/// enclosing resource. Reading it requires no storage or other capability.
+pub(super) fn is_model_fact(fact: &super::SpecProposition) -> bool {
+    use super::spec::walk::{SpecNode, Visit, spec_tree_all};
+    use super::{SpecExpression as E, SpecProposition as P};
+    spec_tree_all(SpecNode::Proposition(fact), |node| match node {
+        SpecNode::Proposition(
+            P::Truth(_)
+            | P::Comparison { .. }
+            | P::And(..)
+            | P::Or(..)
+            | P::Implies(..)
+            | P::Not(_),
+        )
+        | SpecNode::Expression(
+            E::ResourceField { .. }
+            | E::Value(_)
+            | E::Add(..)
+            | E::Subtract(..)
+            | E::Multiply(..)
+            | E::Negate(_)
+            | E::Cast(..)
+            | E::PointerCoercion(..),
+        ) => Visit::Descend,
+        SpecNode::Expression(E::ProgramExpression(expression))
+            if fixed_program(expression, &OwnedCells::default()) =>
+        {
+            Visit::Skip
+        }
+        _ => Visit::Stop(()),
     })
 }
 

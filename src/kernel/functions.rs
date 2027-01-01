@@ -20090,7 +20090,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // pointers of unseen formation included (`assume_entry_clause_spans`);
     // folding checks them.
     let body_assumptions = if unfold {
-        assumptions.clone().project_held_resource_body()
+        held_quantity_context(
+            &evaluation,
+            body_specs,
+            selected.map_or(&definition.facts, |arm| &arm.facts),
+            &assumptions.clone().project_held_resource_body(),
+        )
     } else {
         assumptions.clone()
     };
@@ -20130,11 +20135,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     let refreshed;
     let separated;
     let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
-        && let Some(member) = body.facts().iter().find(|fact| {
-            matches!(
-                fact.resource(),
-                Resource::Memory(_) | Resource::Composite { .. }
-            )
+        && let Some(member) = body.facts().iter().find(|fact| match fact.resource() {
+            Resource::Memory(_) => true,
+            Resource::Composite { name, .. } => shared_invariants::has_storage(name, definitions),
+            _ => false,
         }) {
         let zero = KernelTerm::int32_literal(0);
         let (ranges, bounds, excluded) = if let Some(range) = member.memory_own_range() {
@@ -22157,10 +22161,14 @@ fn consume_returned_resource_unit(
     let ResourceFact::Own(Resource::Composite { name, .. }, quantity) = required else {
         return None;
     };
-    // Authority populations hold ledger fragments and stay linear: a
-    // unit the exit state does not hold exactly is consumed through its
-    // definition's body.
-    interface.composite_resource_definition(name)?;
+    // Owning the bytes of a member is insufficient to create the member.
+    // Only a checked creation or a transfer supplies its folded head.
+    if interface
+        .composite_resource_definition(name)?
+        .is_authorized()
+    {
+        return None;
+    }
 
     let unit = quantity_comparison_holds_views(
         assumptions,
@@ -22353,6 +22361,11 @@ pub(super) fn assembled_composite_body_facts_hold(
     else {
         return false;
     };
+    // An authorized member is a resource in its own right. Its contents
+    // cannot supply the membership, even when the body is empty.
+    if composite.is_own() && definition.is_authorized() {
+        return false;
+    }
     let holds_memory = definition
         .contains()
         .iter()
@@ -24104,6 +24117,31 @@ fn arm_binding_free_facts<'a>(
         .filter(|fact| !spec_proposition_mentions_any_name(fact, &bound))
         .collect();
     lowered_body_facts(evaluation, &arm.contains, facts, evaluation_assumptions)
+}
+
+/// A computed quantity such as `capacity - used` may need the bounds
+/// established by this very owner. Use only facts that stand on their
+/// own before any of its members have been exposed. Never used by a fold.
+fn held_quantity_context(
+    evaluation: &ExecutionState,
+    clauses: &[ResourceSpec],
+    facts: &[SpecProposition],
+    assumptions: &PureFactContext,
+) -> PureFactContext {
+    if facts.is_empty()
+        || !clauses.iter().any(|clause| {
+            matches!(clause.quantity(), ResourceQuantity::Count(expression)
+            if !matches!(expression, ProgramExpression::Variable(_) | ProgramExpression::Value(_)))
+        })
+    {
+        return assumptions.clone();
+    }
+    let model = facts
+        .iter()
+        .filter(|fact| super::owned_footprint_reach::is_model_fact(fact))
+        .collect();
+    lowered_body_facts(evaluation, &[], model, assumptions)
+        .fold(assumptions.clone(), PureFactContext::assume_proposition)
 }
 
 /// `facts` of a body that owns `contains`, each lowered on demand in

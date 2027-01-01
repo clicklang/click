@@ -1258,65 +1258,15 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
 ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError> {
     let zero = crate::kernel::int32(0);
     let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
-    let requested_resource = match result {
-        Some(_) => lower_resource_clause_at_state_with_assumptions(
-            resource,
-            parameter_binding,
-            &state,
-            result,
-            &PureFactContext::new(),
-            Some(spec_definitions),
-        )?,
-        None => lower_resource_clause_at_state(resource, parameter_binding, &state)?,
-    };
     let assumptions = available_pure_facts.assumptions().clone();
-    let viewed_resource = ResourceFact::View(requested_resource.resource().clone());
-    let abstract_resource = state
-        .resources()
-        .directly_supporting_fact(&requested_resource, &assumptions)
-        .or_else(|| {
-            (!matches!(resource, ResourceClause::Quantified { .. }))
-                .then(|| {
-                    state
-                        .resources()
-                        .directly_supporting_fact(&viewed_resource, &assumptions)
-                })
-                .flatten()
-        })
-        .cloned()
-        .or_else(|| {
-            requested_resource
-                .has_proven_zero_quantity(&assumptions)
-                .then(|| requested_resource.clone())
-        })
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: `observe({})` failed: {}",
-                describe_resource_clause(resource),
-                describe_missing_resource_fact(
-                    &requested_resource,
-                    &available_pure_facts.materialize(),
-                    state.resources().facts(),
-                    parameter_binding,
-                    &[]
-                )
-            ))
-        })?;
-    // The first lookup may have matched a supported view rather than the
-    // requested owned spelling. Resolve support from the representation that
-    // actually supplied this observation, so nested observations retain the
-    // same exact authority.
-    let observation_support = state
-        .resources()
-        .directly_supporting_owned_entry(&abstract_resource, &assumptions);
-    if abstract_resource.is_own()
-        && !abstract_resource.has_proven_zero_quantity(&assumptions)
-        && observation_support.is_none()
-    {
-        return Err(ClickError::new(
-            "`observe` requires a directly selected live owner",
-        ));
-    }
+    let requested_resource = lower_resource_clause_at_state_with_assumptions(
+        resource,
+        parameter_binding,
+        &state,
+        result,
+        &assumptions,
+        Some(spec_definitions),
+    )?;
     let (observed_quantity, counted_resource, explicit_quantity) = match resource {
         ResourceClause::Conditional { .. } => {
             return Err(ClickError::new(
@@ -1356,14 +1306,80 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 .get(name)
                 .is_some_and(|definition| definition.is_authorized())
     );
+    let has_body =
+        counts_population && counted_resource_has_body(&counted_resource, resource_environment);
+    let viewed_resource = ResourceFact::View(requested_resource.resource().clone());
+    // A population observation names the requested quantity. The owner
+    // may supply more, or several occurrences may supply it together.
+    // No body is opened by this observation.
+    let requested_units = if explicit_quantity {
+        requested_resource.clone()
+    } else {
+        ResourceFact::own(requested_resource.resource().clone())
+    };
+    let quantity_only = counts_population
+        && !has_body
+        && state
+            .resources()
+            .holds_member_quantity(&requested_units, &assumptions);
+    let abstract_resource = if quantity_only {
+        requested_units
+    } else {
+        state
+            .resources()
+            .directly_supporting_fact(&requested_resource, &assumptions)
+            .or_else(|| {
+                (!explicit_quantity)
+                    .then(|| {
+                        state
+                            .resources()
+                            .directly_supporting_fact(&viewed_resource, &assumptions)
+                    })
+                    .flatten()
+            })
+            .cloned()
+            .or_else(|| {
+                requested_resource
+                    .has_proven_zero_quantity(&assumptions)
+                    .then(|| requested_resource.clone())
+            })
+            .ok_or_else(|| {
+                ClickError::new(format!(
+                    "`{claim_label}` tactic {tactic_index}: `observe({})` failed: {}",
+                    describe_resource_clause(resource),
+                    describe_missing_resource_fact(
+                        &requested_resource,
+                        &available_pure_facts.materialize(),
+                        state.resources().facts(),
+                        parameter_binding,
+                        &[]
+                    )
+                ))
+            })?
+    };
+    // The first lookup may have matched a supported view rather than the
+    // requested owned spelling. Resolve support from the representation that
+    // actually supplied this observation, so nested observations retain the
+    // same exact authority.
+    let observation_support = state
+        .resources()
+        .directly_supporting_owned_entry(&abstract_resource, &assumptions);
+    if !quantity_only
+        && abstract_resource.is_own()
+        && !abstract_resource.has_proven_zero_quantity(&assumptions)
+        && observation_support.is_none()
+    {
+        return Err(ClickError::new(
+            "`observe` requires a directly selected live owner",
+        ));
+    }
     // A member held at least once shows its own body. Only the total needs
     // the authority.
-    let shows_member_body = counts_population
+    let shows_member_body = has_body
         && abstract_resource.is_own()
         && abstract_resource
             .core_with_assumptions(&assumptions)
-            .is_some()
-        && counted_resource_has_body(&counted_resource, resource_environment);
+            .is_some();
     if abstract_resource.is_own() {
         let count_authority = abstract_resource.clone();
         if counts_population

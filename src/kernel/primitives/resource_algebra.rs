@@ -2427,6 +2427,35 @@ impl ResourceContext {
         })
     }
 
+    /// Whether an observation can name this many members under the exact
+    /// population key. Constant batches add by the existing tally. A
+    /// symbolic supplier must be an independent owner of this same head.
+    pub fn holds_member_quantity(
+        &self,
+        requested: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let ResourceFact::Own(resource @ Resource::Composite { .. }, _) = requested else {
+            return false;
+        };
+        if let Some(amount) = numeric_population_owned_units(requested)
+            && self
+                .storage
+                .index
+                .numeric_owned_units
+                .get(resource)
+                .is_some_and(|(units, _)| *units >= u128::from(amount))
+        {
+            return true;
+        }
+        self.storage.index.by_resource.contains_key(resource)
+            && self
+                .direct_nonmemory_support_entry(requested, assumptions)
+                .is_some_and(|(_, owner)| {
+                    owner.resource() == resource && self.is_independent_member(owner)
+                })
+    }
+
     /// The held owner whose body a viewed fact was projected from, by the
     /// recorded support of one occurrence. The body may also view memory the
     /// owner does not hold, so this names a candidate and proves no containment.

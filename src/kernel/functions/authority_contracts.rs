@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kernel::population_authority::storage_creation::CreationRefusal;
+use crate::kernel::primitives::PopulationReach;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// Whether any resource the contract moves can touch a population: a
@@ -23,24 +24,30 @@ pub(super) fn spec_reaches_population(
     interface: &FunctionContractInterface,
     spec: &ResourceSpec,
 ) -> bool {
+    population_reach(interface, spec) != PopulationReach::None
+}
+
+fn population_reach(interface: &FunctionContractInterface, spec: &ResourceSpec) -> PopulationReach {
     if matches!(
         spec.family(),
         ResourceFamily::MutexGuard | ResourceFamily::MutexLive | ResourceFamily::MutexUse
     ) || matches!(spec.term(), ResourceTerm::PopulationAuthority { .. })
     {
-        return true;
+        return PopulationReach::Managed;
     }
     if let ResourceTerm::Token { name, .. } = spec.term()
         && (name == ResourceFact::ALLOCATION_RESOURCE_NAME
             || interface.is_ordinary_abstract_family(name))
     {
-        return false;
+        return PopulationReach::None;
     }
     match spec.contained_definition_name() {
         Some(name) => interface
             .composite_resource_definition(name)
-            .is_none_or(|definition| definition.reaches_population()),
-        None => false,
+            .map_or(PopulationReach::Managed, |definition| {
+                definition.population_reach
+            }),
+        None => PopulationReach::None,
     }
 }
 
@@ -1593,6 +1600,21 @@ pub(super) fn authority_supports_resource_contract(interface: &FunctionContractI
             interface,
             Some(&interface.resource_transfer_rule.acquired_members),
         );
+    }
+    // A verified helper can move existing members into returned owners.
+    // Without authority it cannot spend the last member. The body checks
+    // the actual quantities and the call ledger checks custody.
+    let reach = |section: &[ResourceSpec]| {
+        section
+            .iter()
+            .map(|spec| population_reach(interface, spec))
+            .max()
+            .unwrap_or(PopulationReach::None)
+    };
+    if reach(interface.resource_requires()) != PopulationReach::Managed
+        && reach(interface.resource_ensures()) == PopulationReach::Members
+    {
+        return true;
     }
     authority_preserves_resource_contract(interface)
         || authority_consumes_member_contract(interface)
