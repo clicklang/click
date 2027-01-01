@@ -27,10 +27,13 @@ and the loop retries. One ends the loop with one payload.
 After writing 42 it folds the payload again. `unlock` consumes it to restore the bit to one.
 Each acquisition can observe a fresh value satisfying the invariant.
 
-The shared invariant has one opaque atomic child. The payload's arguments
-determine its initialized memory ranges. The example uses the bundled
-`atomic_exchange` contract with the default C11 ordering. Acquisition
-may diverge. The proof makes no fairness or progress guarantee.
+In this example the shared invariant has one opaque atomic child.
+The payload's argument determines the address of the integer. The
+[linked stack](../../mdtests/shared_stack.md) uses the same protocol
+with a payload whose membership changes on each push or successful pop.
+Both examples use the bundled `atomic_exchange` contract with the
+default C11 ordering. Acquisition may diverge. The proof makes no
+fairness or progress guarantee.
 
 The [nonnegative variant](../../mdtests/shared_counted_payload.md) adds
 `fact *data >= 0;` to the payload. It starts with a nonnegative integer,

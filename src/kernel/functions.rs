@@ -4081,7 +4081,11 @@ fn execute_verified_function_applications_with_suspension(
                 "a shared opening requires one direct atomic call",
             )]);
         }
-        match opening.perform(application.interface, &selected.bindings) {
+        match opening.perform(
+            caller_state.resources(),
+            application.interface,
+            &selected.bindings,
+        ) {
             Ok(spent) => Some(spent),
             Err(reason) => return Ok(vec![resource_call_failure(reason)]),
         }
@@ -11378,7 +11382,7 @@ struct OwnedFootprintDerivation<'a> {
     keeps_held_memory: bool,
     /// Excluding an owner by overlap needs a footprint it must own.
     /// The normal write summary can conservatively include optional bytes.
-    exact_unit: bool,
+    project_unit: bool,
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
@@ -11393,6 +11397,23 @@ struct OwnedFootprintDerivation<'a> {
     /// What remains to visit. The descent is a worklist rather than a
     /// recursion, so a long chain of families costs heap, not stack.
     pending: Vec<OwnedFootprintTask<'a>>,
+}
+
+/// Bytes that every positive unit must own. An incomplete projection
+/// can still establish a conflict through those bytes. The unknown
+/// remainder can invalidate reads, but never proves a conflict.
+struct UnitFootprint {
+    required: Vec<MemoryRange>,
+    complete: bool,
+}
+
+impl UnitFootprint {
+    fn possible_writes(mut self) -> Vec<MemoryRange> {
+        if !self.complete {
+            self.required.push(MemoryRange::unnamed_footprint());
+        }
+        self.required
+    }
 }
 
 /// One pending visit of [`OwnedFootprintDerivation`].
@@ -11419,7 +11440,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             state,
             assumptions,
             keeps_held_memory: false,
-            exact_unit: false,
+            project_unit: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
             evaluation_assumptions: assumptions
@@ -11446,10 +11467,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
 
     /// Project one unit without assuming its quantity is positive. Every
     /// included byte must belong to that unit in every admissible state.
-    fn unit_ranges(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
-        self.exact_unit = true;
-        self.derive(fact)
-            .filter(|ranges| !ranges.iter().any(MemoryRange::is_unnamed_footprint))
+    fn unit_footprint(mut self, fact: &ResourceFact) -> Option<UnitFootprint> {
+        self.project_unit = true;
+        let mut required = self.derive(fact)?;
+        let total = required.len();
+        required.retain(|range| !range.is_unnamed_footprint());
+        Some(UnitFootprint {
+            complete: required.len() == total,
+            required,
+        })
     }
 
     /// The footprint of an instance of `name`, given the fields that `known`
@@ -11552,8 +11578,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// every definition on a cycle of families; in a set assembled otherwise,
     /// a cycle through several families is cut by the work bound.
     fn enters(&mut self, definition: &CompositeResourceDefinition) -> bool {
-        if self.exact_unit
-            && (definition.footprint_reads_memory
+        if self.project_unit
+            && (definition.matched.is_some()
                 || !definition.footprint_reads_only_owned_cells
                 || definition.has_conditional_body()
                 || definition.may_hold_unwritten
@@ -11570,7 +11596,14 @@ impl<'a> OwnedFootprintDerivation<'a> {
             self.abstract_owner(definition.name());
             return false;
         }
-        if definition.owned_footprint_reaches_unnamed_memory() || definition.is_recursive() {
+        // A wrapper can still name mandatory storage even if a descendant
+        // is recursive. Stop at the cycle itself, never unroll it.
+        let unnamed = match definition.owned_footprint_reach {
+            super::primitives::FootprintReach::Named => false,
+            super::primitives::FootprintReach::UnnamedBelow => !self.project_unit,
+            super::primitives::FootprintReach::UnnamedHere => true,
+        };
+        if unnamed || definition.is_recursive() {
             self.reaches_unnamed = true;
             return false;
         }
@@ -11876,6 +11909,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
             return;
         }
         for spec in contains {
+            if self.project_unit && !super::owned_footprint_reach::state_free_clause(spec) {
+                // A stored length or pointer could change before acquisition.
+                // Keep projecting the other clauses of this same unit.
+                self.reaches_unnamed = true;
+                continue;
+            }
             // Footprint discovery need not prove a token's quantity
             // nonnegative; the actual resource exchange still checks it. A
             // population authority is exclusive custody without bytes.
@@ -11908,7 +11947,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 &fact,
                 &self.evaluation_assumptions,
             );
-            if self.exact_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
+            if self.project_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
                 if fact.has_proven_zero_quantity(self.assumptions) {
                     continue;
                 }
@@ -11942,6 +11981,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
             }
         }
         for child in children {
+            if self.project_unit
+                && !child
+                    .arguments
+                    .iter()
+                    .all(super::owned_footprint_reach::state_free_argument)
+            {
+                self.reaches_unnamed = true;
+                continue;
+            }
             let Some(child_definition) = self.definition(&child.resource) else {
                 self.undefined_family = true;
                 continue;
@@ -18007,6 +18055,7 @@ fn evaluate_contract_return_resources(
                             caller_resources_after_requirements,
                             kept,
                             body,
+                            composition,
                             interface,
                             post_state,
                             assumptions,
@@ -20088,18 +20137,30 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             child: child.name.clone(),
         });
     }
-    if let Some(extra) = explicit_children.keys().find(|name| {
-        !body_children
+    // Every declared slot is present and the declaration has unique names.
+    // Only a surplus selection needs a lookup for the diagnostic.
+    if explicit_children.len() > body_children.len() {
+        let slots = body_children
             .iter()
-            .any(|child| child.name.as_str() == **name)
-    }) {
-        return Err(ResourceRewriteRefusal::OwnedMessage(format!(
-            "`{extra}` is not a named child of `{}` here",
-            definition.name()
-        )));
+            .map(|child| child.name.as_str())
+            .collect::<BTreeSet<_>>();
+        if let Some(extra) = explicit_children
+            .keys()
+            .find(|name| !slots.contains(**name))
+        {
+            return Err(ResourceRewriteRefusal::OwnedMessage(format!(
+                "`{extra}` is not a named child of `{}` here",
+                definition.name()
+            )));
+        }
     }
-    let identities = explicit_children.values().copied().collect::<BTreeSet<_>>();
-    if identities.len() != explicit_children.len() || identities.contains(&instance.identity) {
+    let child_slots = body_children
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (explicit_children[slot.name.as_str()], index))
+        .collect::<BTreeMap<_, _>>();
+    if child_slots.len() != explicit_children.len() || child_slots.contains_key(&instance.identity)
+    {
         return Err("child selection must name every selected arm child exactly once".into());
     }
     let body_specs: &[ResourceSpec] = if active {
@@ -20497,9 +20558,6 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
-        if let InstanceBodyOperation::OpenShared(fresh, _) = operation {
-            child_instance = child_instance.introduced(fresh.introduction.clone());
-        }
         resource_bindings.insert_instance(child.binding, identity);
         introduced_children.push(child_instance.clone());
         body = body
@@ -20773,6 +20831,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         let consumption = InstanceConsumption::Opened {
             iterated: opened_iterated,
             instance: std::sync::Arc::new(instance.clone()),
+            child_slots: Arc::new(child_slots),
             children: std::sync::Arc::new(
                 explicit_children
                     .iter()

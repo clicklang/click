@@ -70,36 +70,62 @@ fn input(
     .unwrap()
 }
 
-/// Isolate the invariant operations from C parsing, selection and proof
-/// search. Vary the ledger and the length of the selected path separately.
-#[test]
-fn shared_opening_uses_current_loan() {
-    let _session = VerificationSession::enter();
-    let (schema, invariant, leaf) = shared_definitions();
+/// Exercise the actual opening and closing operations without C parsing
+/// or proof search. Reverse field order so projection must use equations.
+fn shared_opening_work(width: usize) -> impl Fn(u32, usize) -> (usize, usize, usize, usize) {
+    let (leaf_schema, template, leaf) = shared_definitions();
+    let schema = ResourceFieldSchema::new(
+        (0..width)
+            .map(|i| {
+                (
+                    format!("value{i}"),
+                    ResourceFieldType::Program(ProgramType::Int32),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let children = (0..width)
+        .map(|i| ResourceChildSpec {
+            name: format!("cell{i}"),
+            binding: InstanceId::from_variable(Variable(90 + i as u64)),
+            field_bindings: vec![ResourceChildField::Parent(width - 1 - i)],
+            ..template.children[0].clone()
+        })
+        .collect();
+    let invariant = template
+        .with_children(children)
+        .with_instance_schema(Some(schema.clone()));
     let prepared = crate::kernel::PreparedCompositeResourceDefinitions::new(vec![
         invariant.clone(),
         leaf.clone(),
     ]);
     let binder = invariant.children[0].binding;
-    let receiver = input("leaf", binder, &schema, InstanceAccess::Atomic, &prepared);
+    let receiver = input(
+        "leaf",
+        binder,
+        &leaf_schema,
+        InstanceAccess::Atomic,
+        &prepared,
+    );
     let library = ProgramFunction::new(ProgramType::Int32, "op", vec![], ProgramStatement::Skip)
         .with_resource_summary(vec![receiver.clone()], vec![receiver]);
     let function =
         ProgramFunction::new(ProgramType::Int32, "client", vec![], ProgramStatement::Skip)
             .with_composite_resource_definitions(vec![invariant.clone(), leaf]);
-    let definitions = function.composite_resource_definitions();
-    let make_instance = |i: u32| {
+    let make_instance = move |i: u32| {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(1000 + u64::from(i))),
             "invariant".into(),
             vec![int32(i).into()].into(),
             schema.clone(),
-            vec![int32(0).into()].into(),
+            vec![int32(0).into(); width].into(),
         )
         .unwrap()
     };
     let target = make_instance(0).identity();
-    let run = |unrelated: u32, previous: usize| {
+    move |unrelated: u32, previous: usize| {
+        let definitions = function.composite_resource_definitions();
         let facts = PureFactContext::new();
         let mut resources = ResourceContext::new_with_equalities(&facts);
         let mut ledger = BorrowLedger::new();
@@ -130,31 +156,51 @@ fn shared_opening_uses_current_loan() {
                     .state;
             let opening = open.shared_opening.unwrap();
             let mut map = ResourceBindings::new();
-            map.insert_instance(binder, opening.child);
-            let spent = opening.perform(library.contract_interface(), &map).unwrap();
-            assert!(spent.perform(library.contract_interface(), &map).is_err());
+            let child = open
+                .resource_path_identity(target, &[format!("cell{}", width - 1)])
+                .unwrap();
+            map.insert_instance(binder, child);
+            let (spent, selected) = crate::instrumentation::measure_deterministic_work(|| {
+                opening
+                    .perform(open.resources(), library.contract_interface(), &map)
+                    .unwrap()
+            });
+            assert_eq!(spent.updated, Some(width - 1));
+            assert!(
+                spent
+                    .perform(open.resources(), library.contract_interface(), &map)
+                    .is_err()
+            );
             open.shared_opening = Some(spent);
             let closed = close_shared_instance(&open, parent, &invariant, definitions, &facts)
                 .unwrap()
                 .state;
+            assert!(closed.retired_resource_instance(target).is_none());
             assert_ne!(
                 parent.fields(),
                 closed.owned_resource_instance(target).unwrap().fields()
             );
-            closed
+            (closed, selected)
         };
         let (((), total), _) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..previous {
-                    state = exchange(&state, &mut budget);
+                    state = exchange(&state, &mut budget).0;
                 }
             })
         });
-        let ((_, work), persistent) = crate::persistent::measure_persistent_work(|| {
-            crate::instrumentation::measure_deterministic_work(|| exchange(&state, &mut budget))
-        });
-        (work, persistent, total)
-    };
+        let (((_, selected), work), persistent) =
+            crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| exchange(&state, &mut budget))
+            });
+        (work, persistent, total, selected)
+    }
+}
+
+#[test]
+fn shared_opening_uses_current_loan() {
+    let _session = VerificationSession::enter();
+    let run = shared_opening_work(1);
     let sizes = [1, 16, 64, 256];
     for samples in [sizes.map(|n| run(n, 1)), sizes.map(|n| run(1, n as usize))] {
         for pair in samples.windows(2) {
@@ -163,12 +209,28 @@ fn shared_opening_uses_current_loan() {
                 "an opening walked unrelated inputs or earlier openings: {samples:?}"
             );
         }
-        for (n, (_, _, total)) in sizes.into_iter().zip(samples) {
+        for (n, (_, _, total, _)) in sizes.into_iter().zip(samples) {
             assert!(
                 total <= samples[0].2 * n as usize * 2,
                 "repeated openings: {samples:?}"
             );
         }
+    }
+}
+
+#[test]
+fn shared_opening_scales_with_exposed_fields_and_selects_one_child() {
+    let _session = VerificationSession::enter();
+    let samples = [4, 16, 64].map(|width| shared_opening_work(width)(2, 1));
+    for pair in samples.windows(2) {
+        assert!(
+            pair[0].0 > 0 && pair[1].0 <= 7 * pair[0].0,
+            "opening and closing grew faster than the model: {samples:?}"
+        );
+        assert!(
+            pair[0].3 > 0 && pair[1].3 <= 2 * pair[0].3,
+            "selecting one atomic input walked its siblings: {samples:?}"
+        );
     }
 }
 
@@ -339,4 +401,139 @@ fn opening_refreshes_selected_ranges_without_walking_the_retained_frame() {
     let body = [4, 16, 64].map(|n| sample(n, 2));
     assert!(frame[0] > 0 && frame[2] <= 2 * frame[0] + 32, "{frame:?}");
     assert!(body[2] <= 24 * body[0] + 32, "{body:?}");
+}
+
+#[test]
+fn a_variable_payload_keeps_the_frame_without_enumerating_it() {
+    use crate::kernel::{MemorySegment, program_expression as c, test_terms as t};
+    let samples = [4, 16, 64, 256].map(|size| {
+        let _session = VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        let cell = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
+        let segment = |name, end| {
+            ResourceSpec::owned_memory(MemorySegment::new(
+                c::variable(name),
+                c::int32_literal(0),
+                end,
+            ))
+        };
+        let mut definitions = [CompositeResourceDefinition::new(
+            "buffer",
+            vec![
+                program_parameter("length", ProgramType::Int32.ptr()),
+                program_parameter("data", ProgramType::Int32.ptr()),
+            ],
+            None,
+            false,
+            vec![
+                segment("length", c::int32_literal(1)),
+                segment("data", c::load(c::variable("length"))),
+            ],
+            vec![],
+        )];
+        crate::kernel::propagate_body_reach(&mut definitions);
+        let buffer = ResourceFact::own_composite(
+            "buffer".into(),
+            vec![t::int32_pointer(cell(1)), t::int32_pointer(cell(2))],
+        );
+        let frame = (0..size).fold(ResourceContext::new(), |frame, index| {
+            frame.unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(
+                cell(1000 + index),
+                0,
+                1,
+            )))
+        });
+        let state = ExecutionState::new().with_resource_context(frame);
+        let unit = OwnedFootprintDerivation::new(&definitions, &state, &assumptions)
+            .unit_footprint(&buffer)
+            .unwrap();
+        assert!(!unit.complete);
+        assert_eq!(unit.required.len(), 1);
+        assert_eq!(unit.required[0].base(), &cell(1));
+
+        let body = ResourceContext::new().unchecked_with_fact(buffer);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            refresh_memory(
+                &state,
+                &body,
+                &definitions,
+                Variable(999_992),
+                &mut assumptions,
+                &mut Vec::new(),
+            )
+        });
+        let after = result.unwrap();
+        let kept = CallKeptRanges::recorded_on(after.memory()).unwrap();
+        assert!(kept.holds_access(&cell(1000 + size / 2), 4, &assumptions));
+        assert!(!kept.holds_access(&cell(1), 4, &assumptions));
+        assert!(!kept.holds_access(&cell(2), 4, &assumptions));
+        work
+    });
+    assert!(
+        samples[0] > 0 && samples[3] <= 2 * samples[0] + 32,
+        "{samples:?}"
+    );
+}
+
+/// Ordinary wrappers expose the fixed cell before a mutually recursive
+/// suffix. Projection visits each wrapper once and stops at the cycle.
+#[test]
+fn required_bytes_survive_wrapping_a_recursive_payload() {
+    use crate::kernel::{MemorySegment, program_expression as c, test_terms as t};
+    let samples = [2, 8, 32, 128].map(|depth| {
+        let _session = VerificationSession::enter();
+        let name = |i: usize| format!("wrapper_{i:03}");
+        let mut definitions = (0..depth + 2)
+            .map(|i| {
+                let next = if i == depth + 1 { depth } else { i + 1 };
+                let mut clauses = Vec::new();
+                if i == depth - 1 {
+                    clauses.push(ResourceSpec::owned_memory(MemorySegment::new(
+                        c::variable("p"),
+                        c::int32_literal(0),
+                        c::int32_literal(1),
+                    )));
+                }
+                clauses.push(ResourceSpec::composite(
+                    ResourceAccessMode::Own,
+                    name(next),
+                    vec![c::variable("p")],
+                    vec![ProgramType::Int32.ptr()],
+                ));
+                CompositeResourceDefinition::new(
+                    name(i),
+                    vec![program_parameter("p", ProgramType::Int32.ptr())],
+                    None,
+                    false,
+                    clauses,
+                    vec![],
+                )
+            })
+            .collect::<Vec<_>>();
+        crate::kernel::propagate_body_reach(&mut definitions);
+        let definitions =
+            crate::kernel::PreparedCompositeResourceDefinitions::new(definitions).definitions();
+        assert!(
+            definitions
+                .iter()
+                .all(CompositeResourceDefinition::owned_footprint_reaches_unnamed_memory)
+        );
+        let cell = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
+        let head = ResourceFact::own_composite(name(0), vec![t::int32_pointer(cell.clone())]);
+        let state = ExecutionState::new();
+        let assumptions = PureFactContext::new();
+        let (unit, work) = crate::instrumentation::measure_deterministic_work(|| {
+            OwnedFootprintDerivation::new(&definitions, &state, &assumptions)
+                .unit_footprint(&head)
+                .unwrap()
+        });
+        assert!(!unit.complete);
+        assert_eq!(unit.required.len(), 1);
+        assert_eq!(unit.required[0].base(), &cell);
+        work
+    });
+    assert!(
+        samples[3] > 8 * samples[0] && samples.windows(2).all(|pair| pair[1] <= 5 * pair[0] + 64),
+        "{samples:?}"
+    );
 }
