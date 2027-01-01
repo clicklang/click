@@ -2578,7 +2578,10 @@ impl<'a> Proof<'a> {
             self.proposition_goal("`rewrite` requires a proposition goal")?
                 .clone(),
         );
-        let equality = Box::new(kernel_equality.clone());
+        let equality = Box::new(
+            crate::surface::proof::surface_synthesis::observed_rewrite_equality(kernel_equality)
+                .unwrap_or_else(|| kernel_equality.clone()),
+        );
         let view = match self.context.as_ref() {
             ProofContext::FixedState(context) => Some(self.fixed_state_operation_view(context)),
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => Some(
@@ -2613,9 +2616,7 @@ impl<'a> Proof<'a> {
                 .clone(),
         );
         // The equality's direction is the order the tactic wrote it in.
-        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
-            || self.lower_cited_surface_proposition(surface_equality, "`rewrite` equality"),
-        )?);
+        let equality = Box::new(self.lower_rewrite_equality(surface_equality)?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             self.diagnostic_naming_tables()
         })
@@ -2701,9 +2702,7 @@ impl<'a> Proof<'a> {
         ));
         // As in a pure rewrite, lower both sides in the proof's current
         // scope, including algebraic witnesses introduced by obtain.
-        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
-            || self.lower_cited_surface_proposition(surface_equality, "`rewrite` equality"),
-        )?);
+        let equality = Box::new(self.lower_rewrite_equality(surface_equality)?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             let (mut parameters, mut arguments) =
                 crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);
@@ -2719,7 +2718,7 @@ impl<'a> Proof<'a> {
     pub(super) fn finish_rewrite(
         &self,
         goal: Box<Proposition>,
-        equality: Box<Proposition>,
+        mut equality: Box<Proposition>,
         surface_equality: &SyntaxProposition,
         // Naming can scan unrelated locals. Construct these tables only
         // on refusal, preserving the selected fixed state's diagnostic names.
@@ -2731,57 +2730,23 @@ impl<'a> Proof<'a> {
         if self.named_fact(surface_equality).is_some() {
             return Err(self.step_error("a rewrite requires explicit equality operands"));
         }
-        // Name both sides: a rewrite that finds nothing to replace is
-        // almost always an equality whose left side lowered to a different
-        // term than the goal's (a load of another width, a value where the
-        // goal has a load), which only the two lowered forms show.
-        // An equality written over exact observations, `22208 ==
-        // to_integer(n)`, is stated as its native comparison but rewrites the
-        // Integer terms it was written over. Its sides are read as the
-        // Integer operands of the same comparison written as an order, which
-        // keeps each observation's signedness; that Integer equality is a
-        // reading of the native fact, tried first, and the native form only
-        // when it does not apply.
-        let observed_reading = match surface_equality {
-            SyntaxProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right,
-            } if crate::surface::proof::smart_closures::observes_exact_value(left)
-                || crate::surface::proof::smart_closures::observes_exact_value(right) =>
-            {
-                let order = SyntaxProposition::Comparison {
-                    left: left.clone(),
-                    operator: ComparisonOperator::LessEqual,
-                    right: right.clone(),
-                };
-                self.lower_integer_surface_proposition(&order, "`rewrite` equality")
-                    .ok()
-                    .map(|lowered| {
-                        crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
-                            &lowered,
-                        )
-                        .into_iter()
-                        .next()
-                        .unwrap_or(lowered)
-                    })
-                    .and_then(|reading| match reading.written_integer_comparison() {
-                        Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) => Some(Proposition::condition_is(crate::kernel::IntegerComparisonOperator::Equal.shared_condition(left, right), true)),
-                        _ => None,
-                    })
-                    .and_then(|reading| {
-                        self.facts()
-                            .check_equality_rewrite(&goal, &reading)
-                            .ok()
-                            .filter(|rewritten| rewritten.proposition() != goal.as_ref())
-                    })
-            }
-            _ => None,
-        };
-        let checked = match observed_reading {
-            Some(rewritten) => Ok(rewritten),
-            None => self.facts().check_equality_rewrite(&goal, &equality),
-        };
+        // Search hands us its checked equality directly. Try the original
+        // operands first. If they do not rewrite the goal, an observation
+        // equality can also rewrite native terms. Construct that spelling
+        // from the same two roots and check its availability independently.
+        use crate::kernel::IntegerComparisonOperator::Equal;
+        use crate::kernel::machine_integer::comparison::stored_machine_spelling;
+        let mut checked = self.facts().check_equality_rewrite(&goal, &equality);
+        if let Some((Equal, [left, right], true)) = equality.written_integer_comparison()
+            && !checked
+                .as_ref()
+                .is_ok_and(|rewrite| rewrite.proposition() != goal.as_ref())
+            && let Some((condition, truth)) =
+                stored_machine_spelling(Equal, [left.root(), right.root()])
+        {
+            *equality = Proposition::condition_is(condition, truth);
+            checked = self.facts().check_equality_rewrite(&goal, &equality);
+        }
         let mut rewritten = checked.map_err(|message| {
             let (parameters, arguments) = naming_tables();
             let mut reason = message;

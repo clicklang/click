@@ -4211,37 +4211,18 @@ pub fn program_lower_spec_proposition_with_checked_obligations(
         entry_state,
         assumptions,
         obligation_assumptions,
-        false,
+        ProofPropositionUse::Stated,
     )
 }
 
-/// [`program_lower_spec_proposition_with_checked_obligations`] for a `branch
-/// ensuring` fact at its join. Every arm lowered the fact with ordinary
-/// lowering, so the join may introduce its typed calls' argument domains for
-/// the joined values (see `spec::lower_assumed_interface_proposition`).
-pub fn program_lower_assumed_interface_proposition_with_checked_obligations(
-    state: &ExecutionState,
-    proposition: &SpecProposition,
-    entry_state: Option<&ExecutionState>,
-    assumptions: &PureFactContext,
-    obligation_assumptions: &PureFactContext,
-) -> Result<
-    (
-        Proposition,
-        Vec<Proposition>,
-        Vec<ProofObligation>,
-        LoweringIntroductions,
-    ),
-    LoweringRefusal,
-> {
-    lower_checked_proof_proposition(
-        state,
-        proposition,
-        entry_state,
-        assumptions,
-        obligation_assumptions,
-        true,
-    )
+pub enum ProofPropositionUse {
+    Stated,
+    /// A `branch ensuring` fact that every arm has already checked. Its
+    /// typed calls may assume their argument domains for the joined values.
+    AssumedInterface,
+    /// An explicit `rewrite` on exact observations needs the original
+    /// Integer operands, including the signedness erased by word equality.
+    Rewrite,
 }
 
 /// The reasoning policy a proposition a proof states is lowered under: a
@@ -4291,13 +4272,15 @@ fn applies_pure_function(proposition: &SpecProposition) -> bool {
     matches!(walked, Walked::Stopped(()))
 }
 
-fn lower_checked_proof_proposition(
+/// Lower a proof clause in its stated role. The role selects only the
+/// top-level operation. All operand checks use ordinary spec evaluation.
+pub fn lower_checked_proof_proposition(
     state: &ExecutionState,
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
     obligation_assumptions: &PureFactContext,
-    assumed_interface: bool,
+    usage: ProofPropositionUse,
 ) -> Result<
     (
         Proposition,
@@ -4313,10 +4296,12 @@ fn lower_checked_proof_proposition(
         budget.binder_obligation_facts = Some(obligation_assumptions.clone());
     }
     let choices = crate::kernel::fact_stability::ChoiceScope::enter();
-    let lower = if assumed_interface {
-        crate::kernel::spec::lower_assumed_interface_proposition
-    } else {
-        lower_spec_proposition_at_state_with_loop_entry
+    let lower = match usage {
+        ProofPropositionUse::Stated => lower_spec_proposition_at_state_with_loop_entry,
+        ProofPropositionUse::AssumedInterface => {
+            crate::kernel::spec::lower_assumed_interface_proposition
+        }
+        ProofPropositionUse::Rewrite => crate::kernel::spec::lower_rewrite_equality,
     };
     let paths = lower(
         state,
@@ -4380,7 +4365,7 @@ fn lower_checked_proof_proposition(
             }
         };
         let fact_free = crate::kernel::fact_stability::shadow(lower_fact_free);
-        let site = if assumed_interface {
+        let site = if matches!(usage, ProofPropositionUse::AssumedInterface) {
             "assumed interface proposition"
         } else {
             "checked proof proposition"

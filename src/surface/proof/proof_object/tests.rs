@@ -4087,6 +4087,63 @@ fn initial_entry_origins_keep_nonzero_requirement_identity_after_derived_inserti
     );
 }
 
+/// A computed word equality raises as a rewrite of exact observations.
+/// Substituting the raw word instead leaves a different goal in refcount.
+#[test]
+fn cited_computed_rewrite_uses_the_observations_of_its_operands() {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    use crate::surface::proof::smart_closures::CitedPremise;
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let format = MachineIntegerType::Int32;
+    let refs = int32_var(Variable(9_104_100));
+    let amount = int32_var(Variable(9_104_101));
+    let sum = int32_add(int32_literal(1), amount.clone());
+    let context = PureTheoremContext {
+        values: ProgramValueBindings::from([
+            ("amount".into(), int32_value(amount.clone())),
+            ("refs".into(), int32_value(refs.clone())),
+        ]),
+        ..pure_identity_fixture()
+    };
+    let native = Proposition::condition_is(
+        raw_root_comparison(format, CompareRelation::Equal, &refs, &sum),
+        true,
+    );
+    let goal = Proposition::condition_is(
+        raw_root_comparison(format, CompareRelation::LessThan, &amount, &refs),
+        true,
+    );
+    let proof = Proof::for_pure_goal(
+        crate::surface::ClaimId::test("computed rewrite"),
+        std::slice::from_ref(&native),
+        goal.clone(),
+        &context,
+        SpecDefinitions::new(&predicates, &functions),
+        &theorems,
+    );
+    let observed = Proposition::condition_is(
+        Op::Equal.written(
+            integer_observation(format, refs).unwrap().into(),
+            integer_observation(format, sum).unwrap().into(),
+        ),
+        true,
+    );
+    let expected = proof
+        .facts()
+        .check_equality_rewrite(&goal, &observed)
+        .unwrap();
+    let cited = CitedPremise {
+        spelling: proof.structural_proposition_candidate(&native).unwrap(),
+        kernel: native.clone(),
+    };
+    let (result, count) = count_lowerings(|| proof.driver().apply_cited_rewrite(&cited));
+    assert_eq!(result.unwrap().goal(), Some(expected.proposition()));
+    assert_eq!(count, 0);
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
