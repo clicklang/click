@@ -747,7 +747,7 @@ src/surface/proof/smart_closures/quotient_shifts.rs	search	ProofSearch::try_quot
 src/surface/proof/smart_closures/quotient_shifts.rs	search	ProofSearch::try_quotient_shift_using	try_integer_algebra	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_integer_algebra	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_quotient_shift_using	1
-src/surface/proof/smart_closures/address_words.rs	search	ProofSearch::try_address_words_using	driver	12
+src/surface/proof/smart_closures/address_words.rs	search	ProofSearch::try_address_words_using	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_pointer_equality_rewrite_using	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_pointer_equality_rewrite_using	1
 src/surface/proof/smart_closures/specialized.rs	search	ProofSearch::apply_specialized_composition	try_address_words_using	1
@@ -1046,3 +1046,4 @@ src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::arithmetic	ap
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::known	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_equality_from_opposite_bounds	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	apply_cited_arithmetic	1
+src/surface/proof/smart_closures.rs	mixed	::prove_integer_claim	driver	4

@@ -4,29 +4,147 @@
 use super::*;
 use SyntaxTerm as E;
 
-fn number(n: u64) -> E {
+use crate::kernel::KernelTerm;
+use std::rc::Rc;
+
+const WORD: MachineIntegerType = MachineIntegerType::UInt64;
+
+/// Keep the evaluated word and the tree a certificate must write together.
+/// In particular, evaluation can erase a mask or distribute it over an OR.
+/// The corresponding word law still needs the original operands.
+#[derive(Clone, PartialEq, Eq)]
+struct Word {
+    value: KernelTerm,
+    form: Rc<Form>,
+}
+
+#[derive(PartialEq, Eq)]
+enum Form {
+    Atom(E),
+    Binary(MachineBinaryOp, Word, Word),
+    Cast(Word),
+}
+
+impl Word {
+    fn atom(value: KernelTerm, spelling: E) -> Self {
+        Self {
+            value,
+            form: Rc::new(Form::Atom(spelling)),
+        }
+    }
+
+    fn binary(op: MachineBinaryOp, a: Self, b: Self) -> Self {
+        let value = KernelTerm::uint64_total_binary(op, [a.value.clone(), b.value.clone()])
+            .expect("word laws use total uint64 operations");
+        Self {
+            value,
+            form: Rc::new(Form::Binary(op, a, b)),
+        }
+    }
+
+    fn operand(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(&self.value)
+    }
+
+    fn constant(&self) -> Option<u64> {
+        crate::kernel::proof::arithmetic_special::unsigned_word_constant_for_discovery(
+            self.operand(),
+        )
+    }
+
+    fn source(&self) -> Option<&E> {
+        match &*self.form {
+            Form::Atom(source) => Some(source),
+            _ => None,
+        }
+    }
+
+    fn spelling(&self) -> E {
+        match &*self.form {
+            Form::Atom(source) => source.clone(),
+            Form::Cast(inner) => cast_word(inner.spelling()),
+            Form::Binary(op, a, b) => {
+                let (a, b) = (Box::new(a.spelling()), Box::new(b.spelling()));
+                match op {
+                    MachineBinaryOp::Add => E::Add(a, b),
+                    MachineBinaryOp::Subtract => E::Subtract(a, b),
+                    MachineBinaryOp::Multiply => E::Multiply(a, b),
+                    MachineBinaryOp::BitwiseAnd => E::BitwiseAnd(a, b),
+                    MachineBinaryOp::BitwiseOr => E::BitwiseOr(a, b),
+                    _ => unreachable!("not a word law"),
+                }
+            }
+        }
+    }
+
+    fn comparison(&self, operator: ComparisonOperator, right: &Self) -> Option<Proposition> {
+        let relation = match operator {
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
+            ComparisonOperator::LessThan => CompareRelation::LessThan,
+            ComparisonOperator::LessEqual => CompareRelation::LessEqual,
+            ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+            ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
+            ComparisonOperator::In => return None,
+        };
+        let condition = KernelTerm::boolean_comparison(
+            WORD,
+            relation,
+            [self.value.clone(), right.value.clone()],
+        );
+        Some(Proposition::condition_is(
+            StoredConditionTerm::from_root(condition)?,
+            operator != ComparisonOperator::NotEqual,
+        ))
+    }
+
+    fn relation(&self, operator: ComparisonOperator, right: &Self) -> CitedPremise {
+        CitedPremise {
+            kernel: self.comparison(operator, right).expect("a word comparison"),
+            spelling: SyntaxProposition::Comparison {
+                left: cast_word(self.spelling()),
+                operator,
+                right: cast_word(right.spelling()),
+            },
+        }
+    }
+}
+
+fn literal(n: u64) -> E {
     E::ProgramExpression(ProgramExpression::value(
         crate::kernel::ProgramValue::uint64_literal(n),
     ))
 }
-fn eq(a: E, b: E) -> SyntaxProposition {
-    SyntaxProposition::Comparison {
-        left: cast_word(a),
-        operator: ComparisonOperator::Equal,
-        right: cast_word(b),
-    }
+fn number(n: u64) -> Word {
+    Word::atom(
+        KernelTerm::written_machine_literal(WORD, n.into()),
+        literal(n),
+    )
 }
-fn and(a: E, b: E) -> E {
-    E::BitwiseAnd(Box::new(a), Box::new(b))
+fn complement(mask: u64) -> Word {
+    Word::atom(
+        KernelTerm::written_machine_literal(WORD, (!mask).into()),
+        E::BitwiseNot(Box::new(literal(mask))),
+    )
 }
-fn or(a: E, b: E) -> E {
-    E::BitwiseOr(Box::new(a), Box::new(b))
+fn eq(a: Word, b: Word) -> CitedPremise {
+    a.relation(ComparisonOperator::Equal, &b)
 }
-fn add(a: E, b: E) -> E {
-    E::Add(Box::new(a), Box::new(b))
+fn and(a: Word, b: Word) -> Word {
+    Word::binary(MachineBinaryOp::BitwiseAnd, a, b)
 }
-fn sub(a: E, b: E) -> E {
-    E::Subtract(Box::new(a), Box::new(b))
+fn or(a: Word, b: Word) -> Word {
+    Word::binary(MachineBinaryOp::BitwiseOr, a, b)
+}
+fn add(a: Word, b: Word) -> Word {
+    Word::binary(MachineBinaryOp::Add, a, b)
+}
+fn sub(a: Word, b: Word) -> Word {
+    Word::binary(MachineBinaryOp::Subtract, a, b)
+}
+
+struct Identity {
+    claim: CitedPremise,
+    law: Option<(TheoremApplication, Vec<CitedPremise>)>,
 }
 
 fn address(pointer: E) -> E {
@@ -156,19 +274,19 @@ fn alignment_mask(expression: &E) -> Option<(E, &E)> {
 }
 /// A rewrite's result: final, or to be normalized again by the caller.
 enum Rewritten {
-    Done(E),
-    Again(E),
+    Done(Word),
+    Again(Word),
 }
 struct Words<'p, 'a> {
     input: &'p Proof<'a>,
-    alignments: Vec<(E, u64, SyntaxProposition)>,
-    steps: Vec<ProofStep>,
+    alignments: Vec<(Word, u64, CitedPremise)>,
+    steps: Vec<Identity>,
     written_steps: usize,
-    aliases: Vec<(E, E)>,
+    aliases: Vec<(Word, Word)>,
     active_aliases: std::collections::HashSet<usize>,
     /// The terms being normalized on the current recursion path. A rewrite
     /// that leads back to one of them makes no progress.
-    normalizing: Vec<E>,
+    normalizing: Vec<Word>,
 }
 /// The program value of `e`, or `None` when `e` is not a program value, as
 /// for a mathematical `to_integer(..)` observation. Address words only
@@ -190,58 +308,113 @@ impl Words<'_, '_> {
         }
         Ok(())
     }
-    fn constant(&self, e: &E) -> Result<Option<u64>, ClickError> {
-        let Some(value) = program_value(self.input, e) else {
+    /// Read a source operand at its own program point. A non-word is never
+    /// decomposed as word arithmetic. Keep the source conversion on an index
+    /// so the generated pointer theorem observes its declared signed type.
+    fn read(&self, e: &E, depth: usize) -> Result<Option<Word>, ClickError> {
+        self.charge(depth)?;
+        let Some(captured) = program_value(self.input, e) else {
             return Ok(None);
         };
-        let value = value.retained().numeric_value();
-        let Some((ty, word)) = value.value().written_machine() else {
+        let numeric = captured.retained().numeric_value();
+        let Some((format, word)) = numeric.value().written_machine() else {
             return Ok(None);
         };
-        if ty == MachineIntegerType::UInt64 {
-            return Ok(
-                crate::kernel::proof::arithmetic_special::unsigned_word_constant_for_discovery(
-                    word.written_input_view(),
-                ),
-            );
+        let view = word.written_input_view();
+        if format != WORD {
+            if let Some(n) = view.written_literal().and_then(|l| l.constant_at(format)) {
+                let mask: BigInt = (BigInt::one() << 64usize) - BigInt::one();
+                return Ok((n.to_integer() & mask)
+                    .to_u64()
+                    .map(|n| Word::atom(number(n).value, e.clone())));
+            }
+            return Ok(None);
         }
-        let mask: BigInt = (BigInt::one() << 64usize) - BigInt::one();
-        Ok(word
-            .written_input_view()
-            .written_literal()
-            .and_then(|literal| literal.constant_at(ty))
-            .and_then(|n| (n.to_integer() & mask).to_u64()))
+        let value = view.root().with_machine_observation_type(WORD);
+        if view.binary().is_some_and(|(ty, _, _)| ty == WORD) {
+            let parts = match e {
+                E::Add(a, b) => Some((MachineBinaryOp::Add, a, b)),
+                E::Subtract(a, b) => Some((MachineBinaryOp::Subtract, a, b)),
+                E::BitwiseAnd(a, b) => Some((MachineBinaryOp::BitwiseAnd, a, b)),
+                E::BitwiseOr(a, b) => Some((MachineBinaryOp::BitwiseOr, a, b)),
+                E::Multiply(a, b) => Some((MachineBinaryOp::Multiply, a, b)),
+                E::CUnary {
+                    operand,
+                    op:
+                        CUnaryOp::Cast(CastShape {
+                            target_type: ProgramType::UInt64,
+                            ..
+                        }),
+                } if sum_operands(operand).is_none() => {
+                    if let Some(inner) = self.read(operand, depth + 1)?
+                        && value == inner.value
+                    {
+                        return Ok(Some(Word {
+                            value,
+                            form: Rc::new(Form::Cast(inner)),
+                        }));
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some((op, a, b)) = parts
+                && let Some(a) = self.read(a, depth + 1)?
+                && let Some(b) = self.read(b, depth + 1)?
+            {
+                return Ok(Some(Word {
+                    value,
+                    form: Rc::new(Form::Binary(op, a, b)),
+                }));
+            }
+        }
+        Ok(Some(Word::atom(value, e.clone())))
     }
-    fn record(&mut self, a: E, b: E, body: Vec<ProofStep>) -> Result<(), ClickError> {
+
+    fn record(
+        &mut self,
+        a: Word,
+        b: Word,
+        law: Option<(TheoremApplication, Vec<CitedPremise>)>,
+    ) -> Result<(), ClickError> {
         self.charge(0)?;
         if a != b {
-            self.written_steps = self.written_steps.saturating_add(body.len() + 2);
+            self.written_steps =
+                self.written_steps
+                    .saturating_add(if law.is_some() { 4 } else { 3 });
             self.charge(0)?;
-            self.steps.push(have(eq(a, b), body));
+            self.steps.push(Identity {
+                claim: eq(a, b),
+                law,
+            });
         }
         Ok(())
     }
-    fn known(&mut self, a: E, b: E) -> Result<(), ClickError> {
-        self.record(a, b, vec![ProofStep::CloseByFact])
+
+    fn known(&mut self, a: Word, b: Word) -> Result<(), ClickError> {
+        self.record(a, b, None)
     }
+
     fn law(
         &mut self,
         name: &str,
-        arguments: Vec<E>,
-        premises: Vec<SyntaxProposition>,
-        a: E,
-        b: E,
+        arguments: Vec<Word>,
+        premises: Vec<CitedPremise>,
+        a: Word,
+        b: Word,
     ) -> Result<(), ClickError> {
-        self.record(
-            a,
-            b,
-            vec![
-                integer_application(name, arguments, premises),
-                ProofStep::CloseByFact,
-            ],
-        )
+        let application = TheoremApplication {
+            name: format!("click::integer::{name}"),
+            arguments: arguments
+                .iter()
+                .map(Word::spelling)
+                .collect::<Vec<_>>()
+                .into(),
+        };
+        self.record(a, b, Some((application, premises)))
     }
-    fn aligned(&mut self, base: &E, mask: u64) -> Result<Option<SyntaxProposition>, ClickError> {
+
+    fn aligned(&mut self, base: &Word, mask: u64) -> Result<Option<CitedPremise>, ClickError> {
         for (source, large, fact) in self.alignments.clone() {
             self.charge(0)?;
             if large & mask != mask || base != &source {
@@ -261,8 +434,8 @@ impl Words<'_, '_> {
         }
         Ok(None)
     }
-    fn offset(&mut self, e: &E, depth: usize) -> Result<Option<E>, ClickError> {
-        let Some(pointer) = address_pointer(e) else {
+    fn offset(&mut self, e: &Word, depth: usize) -> Result<Option<Word>, ClickError> {
+        let Some(pointer) = e.source().and_then(address_pointer) else {
             return Ok(None);
         };
         let Some((base, index)) = sum_operands(&pointer) else {
@@ -301,22 +474,26 @@ impl Words<'_, '_> {
             Some((MachineIntegerType::Int64, _)) => "int64",
             _ => return Ok(None),
         };
-        let bytes = E::Multiply(Box::new(cast_word(index.clone())), Box::new(number(width)));
-        let result = add(address(base.clone()), bytes);
-        self.law(
-            &format!("{name}_pointer_add_address_{index_type}"),
-            vec![base, index],
-            vec![],
-            e.clone(),
-            result.clone(),
-        )?;
+        let (Some(address), Some(index_word)) = (
+            self.read(&address(base.clone()), depth + 1)?,
+            self.read(&cast_word(index.clone()), depth + 1)?,
+        ) else {
+            return Ok(None);
+        };
+        let bytes = Word::binary(MachineBinaryOp::Multiply, index_word, number(width));
+        let result = add(address, bytes);
+        let application = TheoremApplication {
+            name: format!("click::integer::{name}_pointer_add_address_{index_type}"),
+            arguments: vec![base, index].into(),
+        };
+        self.record(e.clone(), result.clone(), Some((application, vec![])))?;
         Ok(Some(self.normalize(&result, depth + 1)?))
     }
     // Returning paths can name an offset pointer as `result`. Discover the
     // constant displacement from a selected base, then retain both the exact
     // goal-local identity and the named element-offset application.
-    fn relative_offset(&mut self, e: &E, depth: usize) -> Result<Option<E>, ClickError> {
-        let Some(source) = address_pointer(e) else {
+    fn relative_offset(&mut self, e: &Word, depth: usize) -> Result<Option<Word>, ClickError> {
+        let Some(source) = e.source().and_then(address_pointer) else {
             return Ok(None);
         };
         let Some(captured) = program_value(self.input, &source) else {
@@ -329,7 +506,7 @@ impl Words<'_, '_> {
             if e == &base {
                 continue;
             }
-            let Some(pointer) = address_pointer(&base) else {
+            let Some(pointer) = base.source().and_then(address_pointer) else {
                 continue;
             };
             let Some(captured) = program_value(self.input, &pointer) else {
@@ -367,9 +544,11 @@ impl Words<'_, '_> {
             let Ok(index) = i32::try_from(bytes / width) else {
                 continue;
             };
-            let offset = add(
-                pointer,
-                E::ProgramExpression(ProgramExpression::value(int32(index as u32))),
+            let offset = E::Add(
+                Box::new(pointer),
+                Box::new(E::ProgramExpression(ProgramExpression::value(int32(
+                    index as u32,
+                )))),
             );
             // Compare the computed pointer with the captured target. A
             // returning path may have named that target simply `result`.
@@ -382,7 +561,7 @@ impl Words<'_, '_> {
             {
                 continue;
             }
-            let expanded = address(offset);
+            let expanded = Word::atom(e.value.clone(), address(offset));
             self.known(e.clone(), expanded.clone())?;
             return self.offset(&expanded, depth + 1);
         }
@@ -395,10 +574,10 @@ impl Words<'_, '_> {
     fn project_word(
         &self,
         word: crate::kernel::MachineOperandView<'_>,
-        atoms: &[(crate::kernel::SharedMachineIntegerTerm, E)],
+        atoms: &[(crate::kernel::SharedMachineIntegerTerm, Word)],
         root: bool,
         depth: usize,
-    ) -> Result<Option<E>, ClickError> {
+    ) -> Result<Option<Word>, ClickError> {
         self.charge(depth)?;
         if let Some(value) = word.uint64_constant() {
             return Ok(Some(number(value)));
@@ -431,24 +610,24 @@ impl Words<'_, '_> {
         Ok(Some(match op {
             MachineBinaryOp::Add => add(a, b),
             MachineBinaryOp::Subtract => sub(a, b),
-            MachineBinaryOp::Multiply => E::Multiply(Box::new(a), Box::new(b)),
+            MachineBinaryOp::Multiply => Word::binary(op, a, b),
             MachineBinaryOp::BitwiseAnd => and(a, b),
             MachineBinaryOp::BitwiseOr => or(a, b),
             _ => unreachable!(),
         }))
     }
     // Retain the address as the base and put only modular arithmetic in its tag.
-    fn split(&self, value: &E) -> Option<(E, E)> {
+    fn split(&self, value: &Word) -> Option<(Word, Word)> {
         for (base, _, _) in &self.alignments {
             if value == base {
                 return Some((base.clone(), number(0)));
             }
-            if let E::Add(a, b) = value {
-                if a.as_ref() == base {
-                    return Some((base.clone(), b.as_ref().clone()));
+            if let Form::Binary(MachineBinaryOp::Add, a, b) = &*value.form {
+                if a == base {
+                    return Some((base.clone(), b.clone()));
                 }
-                if b.as_ref() == base {
-                    return Some((base.clone(), a.as_ref().clone()));
+                if b == base {
+                    return Some((base.clone(), a.clone()));
                 }
             }
         }
@@ -458,7 +637,7 @@ impl Words<'_, '_> {
     /// normalized further up this path. A self-referential alias such as
     /// `w == address(p) + (w & 1)` otherwise re-expands `w` every time a
     /// mask law hands `w & 1` back, and never terminates.
-    fn normalize(&mut self, e: &E, depth: usize) -> Result<E, ClickError> {
+    fn normalize(&mut self, e: &Word, depth: usize) -> Result<Word, ClickError> {
         self.charge(depth)?;
         if self.normalizing.contains(e) {
             return Ok(e.clone());
@@ -468,7 +647,7 @@ impl Words<'_, '_> {
         self.normalizing.pop();
         result
     }
-    fn normalize_once(&mut self, e: &E, depth: usize) -> Result<E, ClickError> {
+    fn normalize_once(&mut self, e: &Word, depth: usize) -> Result<Word, ClickError> {
         for i in 0..self.aliases.len() {
             if self.active_aliases.contains(&i) {
                 continue;
@@ -483,29 +662,20 @@ impl Words<'_, '_> {
         }
         // The local definitions retain their type. Do not reinterpret signed,
         // narrow or mathematical arithmetic as unsigned word arithmetic.
-        if let Some(c) = self.constant(e)? {
+        if let Some(c) = e.constant() {
             return Ok(number(c));
         }
-        let captured = program_value(self.input, e).map(|value| value.retained().numeric_value());
-        let unsigned = captured
-            .as_ref()
-            .and_then(|captured| captured.value().written_machine())
-            .and_then(|(format, word)| {
-                (format == MachineIntegerType::UInt64).then(|| word.written_input_view())
-            });
         if let Some(offset) = self.offset(e, depth)? {
             return Ok(offset);
         }
         if let Some(offset) = self.relative_offset(e, depth)? {
             return Ok(offset);
         }
-        let Some(word) = unsigned.filter(|word| {
-            word.binary()
-                .is_some_and(|(ty, _, _)| ty == MachineIntegerType::UInt64)
-        }) else {
+        let word = e.operand();
+        if !word.binary().is_some_and(|(ty, _, _)| ty == WORD) {
             return Ok(e.clone());
-        };
-        if named_word(e) {
+        }
+        if e.source().is_some_and(named_word) {
             let mut atoms = Vec::new();
             for source in self
                 .alignments
@@ -514,66 +684,54 @@ impl Words<'_, '_> {
                 .chain(self.aliases.iter().map(|(e, _)| e))
             {
                 self.charge(0)?;
-                let Some(captured) = program_value(self.input, source) else {
-                    continue;
-                };
-                let captured = captured.retained().numeric_value();
-                if let Some((MachineIntegerType::UInt64, value)) =
-                    captured.value().written_machine()
-                {
-                    atoms.push((
-                        value
-                            .written_input_view()
-                            .retain(MachineIntegerType::UInt64),
-                        source.clone(),
-                    ));
-                }
+                atoms.push((source.operand().retain(WORD), source.clone()));
             }
             if let Some(expanded) = self.project_word(word, &atoms, true, depth + 1)? {
                 self.known(e.clone(), expanded.clone())?;
                 return self.normalize(&expanded, depth + 1);
             }
         }
-        match e {
-            E::CUnary {
-                operand,
-                op:
-                    CUnaryOp::Cast(CastShape {
-                        target_type: ProgramType::UInt64,
-                        ..
-                    }),
-            } => self.normalize(operand, depth + 1),
-            E::Add(a, b) | E::Subtract(a, b) => self.normalize_sum(e, a, b, depth),
-            E::BitwiseAnd(a, b) => self.normalize_and(e, a, b, depth),
-            E::BitwiseOr(a, b) => self.normalize_or(a, b, depth),
+        match &*e.form {
+            Form::Cast(operand) => self.normalize(operand, depth + 1),
+            Form::Binary(MachineBinaryOp::Add | MachineBinaryOp::Subtract, a, b) => {
+                self.normalize_sum(e, a, b, depth)
+            }
+            Form::Binary(MachineBinaryOp::BitwiseAnd, a, b) => self.normalize_and(e, a, b, depth),
+            Form::Binary(MachineBinaryOp::BitwiseOr, a, b) => self.normalize_or(a, b, depth),
             _ => Ok(e.clone()),
         }
     }
-    fn normalize_sum(&mut self, e: &E, a: &E, b: &E, depth: usize) -> Result<E, ClickError> {
+    fn normalize_sum(
+        &mut self,
+        e: &Word,
+        a: &Word,
+        b: &Word,
+        depth: usize,
+    ) -> Result<Word, ClickError> {
         let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
-        let value = if matches!(e, E::Add(..)) {
+        let value = if matches!(&*e.form, Form::Binary(MachineBinaryOp::Add, ..)) {
             add(a.clone(), b.clone())
         } else {
             sub(a.clone(), b.clone())
         };
-        if self.constant(&b)? == Some(0) {
+        if b.constant() == Some(0) {
             self.known(value, a.clone())?;
             return Ok(a);
         }
-        if matches!(e, E::Add(..)) && self.constant(&a)? == Some(0) {
+        if matches!(&*e.form, Form::Binary(MachineBinaryOp::Add, ..)) && a.constant() == Some(0) {
             self.known(value, b.clone())?;
             return Ok(b);
         }
         let form = if let Some((base, tag)) = self.split(&a) {
             Some((
                 base,
-                if matches!(e, E::Add(..)) {
+                if matches!(&*e.form, Form::Binary(MachineBinaryOp::Add, ..)) {
                     add(tag, b.clone())
                 } else {
                     sub(tag, b.clone())
                 },
             ))
-        } else if matches!(e, E::Add(..)) {
+        } else if matches!(&*e.form, Form::Binary(MachineBinaryOp::Add, ..)) {
             self.split(&b)
                 .map(|(base, tag)| (base, add(a.clone(), tag)))
         } else {
@@ -581,7 +739,7 @@ impl Words<'_, '_> {
         };
         if let Some((base, tag)) = form {
             let tag = self.normalize(&tag, depth + 1)?;
-            let result = if self.constant(&tag)? == Some(0) {
+            let result = if tag.constant() == Some(0) {
                 base
             } else {
                 add(base, tag)
@@ -592,15 +750,21 @@ impl Words<'_, '_> {
             Ok(value)
         }
     }
-    fn normalize_and(&mut self, e: &E, a: &E, b: &E, depth: usize) -> Result<E, ClickError> {
+    fn normalize_and(
+        &mut self,
+        e: &Word,
+        a: &Word,
+        b: &Word,
+        depth: usize,
+    ) -> Result<Word, ClickError> {
         // Source evaluation distributes a constant OR through a
         // literal mask before checking. Keep the proof in that same
         // shape, rather than emitting a rewrite of an erased subterm.
-        if let Some(mask) = self.constant(b)?
-            && let E::BitwiseOr(x, y) = a
+        if let Some(mask) = b.constant()
+            && let Form::Binary(MachineBinaryOp::BitwiseOr, x, y) = &*a.form
         {
-            for (value, bits) in [(x.as_ref(), y.as_ref()), (y.as_ref(), x.as_ref())] {
-                if let Some(bits) = self.constant(bits)? {
+            for (value, bits) in [(x, y), (y, x)] {
+                if let Some(bits) = bits.constant() {
                     let distributed = or(and(value.clone(), number(mask)), number(bits & mask));
                     self.law(
                         "uint64_and_or",
@@ -614,9 +778,9 @@ impl Words<'_, '_> {
             }
         }
         let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
-        let (inner, mask) = if let Some(m) = self.constant(&b)? {
+        let (inner, mask) = if let Some(m) = b.constant() {
             (a, m)
-        } else if let Some(m) = self.constant(&a)? {
+        } else if let Some(m) = a.constant() {
             self.law(
                 "uint64_and_commute",
                 vec![a.clone(), b.clone()],
@@ -630,7 +794,7 @@ impl Words<'_, '_> {
         };
         self.mask(inner, mask, depth + 1)
     }
-    fn normalize_or(&mut self, a: &E, b: &E, depth: usize) -> Result<E, ClickError> {
+    fn normalize_or(&mut self, a: &Word, b: &Word, depth: usize) -> Result<Word, ClickError> {
         let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
         match self.rewrite_or(a, b)? {
             Rewritten::Done(e) => Ok(e),
@@ -639,8 +803,8 @@ impl Words<'_, '_> {
     }
     /// One `|` rewrite of normalized operands. It does not recurse, so its
     /// large frame is gone before the result is normalized again.
-    fn rewrite_or(&mut self, a: E, b: E) -> Result<Rewritten, ClickError> {
-        if self.constant(&b)? == Some(0) {
+    fn rewrite_or(&mut self, a: Word, b: Word) -> Result<Rewritten, ClickError> {
+        if b.constant() == Some(0) {
             self.law(
                 "uint64_or_zero",
                 vec![a.clone()],
@@ -650,7 +814,7 @@ impl Words<'_, '_> {
             )?;
             return Ok(Rewritten::Done(a));
         }
-        if self.constant(&a)? == Some(0) {
+        if a.constant() == Some(0) {
             self.law(
                 "uint64_or_commute",
                 vec![a.clone(), b.clone()],
@@ -668,8 +832,8 @@ impl Words<'_, '_> {
             return Ok(Rewritten::Done(b));
         }
         for (base, bits, commute) in [(a.clone(), b.clone(), false), (b.clone(), a.clone(), true)] {
-            if let E::BitwiseAnd(tag, mask) = &bits
-                && let Some(mask) = self.constant(mask)?
+            if let Form::Binary(MachineBinaryOp::BitwiseAnd, tag, mask) = &*bits.form
+                && let Some(mask) = mask.constant()
                 && let Some(fact) = self.aligned(&base, mask)?
             {
                 if commute {
@@ -684,14 +848,14 @@ impl Words<'_, '_> {
                 let result = add(base.clone(), bits.clone());
                 self.law(
                     "uint64_or_masked",
-                    vec![base, tag.as_ref().clone(), number(mask)],
+                    vec![base, tag.clone(), number(mask)],
                     vec![fact],
                     or(if commute { b.clone() } else { a.clone() }, bits),
                     result.clone(),
                 )?;
                 return Ok(Rewritten::Done(result));
             }
-            if let Some(bits_value) = self.constant(&bits)?
+            if let Some(bits_value) = bits.constant()
                 && let Some((address, tag)) = self.split(&base)
             {
                 let alignment = bits_value
@@ -709,7 +873,7 @@ impl Words<'_, '_> {
                             or(base.clone(), bits.clone()),
                         )?;
                     }
-                    if self.constant(&tag)? == Some(0) {
+                    if tag.constant() == Some(0) {
                         let disjoint = if mask == bits_value {
                             Some(fact.clone())
                         } else {
@@ -750,7 +914,7 @@ impl Words<'_, '_> {
         }
         Ok(Rewritten::Done(or(a, b)))
     }
-    fn mask(&mut self, inner: E, mask: u64, depth: usize) -> Result<E, ClickError> {
+    fn mask(&mut self, inner: Word, mask: u64, depth: usize) -> Result<Word, ClickError> {
         self.charge(depth)?;
         match self.rewrite_mask(inner, mask, depth)? {
             Rewritten::Done(e) => Ok(e),
@@ -759,51 +923,56 @@ impl Words<'_, '_> {
     }
     /// One mask rewrite. Its result is normalized by `mask`, after this
     /// large frame is gone; only a mask of a strictly smaller tag recurses here.
-    fn rewrite_mask(&mut self, inner: E, mask: u64, depth: usize) -> Result<Rewritten, ClickError> {
+    fn rewrite_mask(
+        &mut self,
+        inner: Word,
+        mask: u64,
+        depth: usize,
+    ) -> Result<Rewritten, ClickError> {
         let original = and(inner.clone(), number(mask));
         if mask == 0 {
             self.law("uint64_and_zero", vec![inner], vec![], original, number(0))?;
             return Ok(Rewritten::Done(number(0)));
         }
         if let Some(fact) = self.aligned(&inner, mask)? {
-            self.steps.push(have(fact, vec![ProofStep::CloseByFact]));
+            self.steps.push(Identity {
+                claim: fact,
+                law: None,
+            });
             return Ok(Rewritten::Done(number(0)));
         }
-        if let E::BitwiseAnd(a, b) = &inner
-            && let Some(m) = self.constant(b)?
+        if let Form::Binary(MachineBinaryOp::BitwiseAnd, a, b) = &*inner.form
+            && let Some(m) = b.constant()
         {
-            let result = and(a.as_ref().clone(), number(m & mask));
+            let result = and(a.clone(), number(m & mask));
             self.law(
                 "uint64_and_associate",
-                vec![a.as_ref().clone(), b.as_ref().clone(), number(mask)],
+                vec![a.clone(), b.clone(), number(mask)],
                 vec![],
                 original,
                 result.clone(),
             )?;
             return Ok(Rewritten::Again(result));
         }
-        if let E::BitwiseOr(a, b) = &inner {
-            let result = or(
-                and(a.as_ref().clone(), number(mask)),
-                and(b.as_ref().clone(), number(mask)),
-            );
+        if let Form::Binary(MachineBinaryOp::BitwiseOr, a, b) = &*inner.form {
+            let result = or(and(a.clone(), number(mask)), and(b.clone(), number(mask)));
             self.law(
                 "uint64_and_or",
-                vec![a.as_ref().clone(), b.as_ref().clone(), number(mask)],
+                vec![a.clone(), b.clone(), number(mask)],
                 vec![],
                 original,
                 result.clone(),
             )?;
             return Ok(Rewritten::Again(result));
         }
-        if let E::Multiply(value, factor) = &inner
+        if let Form::Binary(MachineBinaryOp::Multiply, value, factor) = &*inner.form
             && mask & mask.wrapping_add(1) == 0
-            && let Some(factor) = self.constant(factor)?
+            && let Some(factor) = factor.constant()
             && factor & mask == 0
         {
             self.law(
                 "uint64_mask_multiple",
-                vec![value.as_ref().clone(), number(factor), number(mask)],
+                vec![value.clone(), number(factor), number(mask)],
                 vec![
                     eq(and(number(mask), add(number(mask), number(1))), number(0)),
                     eq(and(number(factor), number(mask)), number(0)),
@@ -820,7 +989,7 @@ impl Words<'_, '_> {
             if (low || high)
                 && let Some(fact) = self.aligned(&base, alignment_mask)?
             {
-                if high && self.constant(&tag)? == Some(0) {
+                if high && tag.constant() == Some(0) {
                     self.law(
                         "uint64_mask_keep",
                         vec![base.clone(), number(mask)],
@@ -834,8 +1003,8 @@ impl Words<'_, '_> {
                 self.known(inner, sum.clone())?;
                 if high && !low {
                     let masked = self.mask(tag.clone(), mask, depth + 1)?;
-                    if self.constant(&masked)? == Some(0) {
-                        let guard = E::BitwiseNot(Box::new(number(mask)));
+                    if masked.constant() == Some(0) {
+                        let guard = complement(mask);
                         self.law(
                             "uint64_mask_add_clear",
                             vec![base.clone(), tag.clone(), number(mask)],
@@ -855,11 +1024,7 @@ impl Words<'_, '_> {
                 } else {
                     add(base.clone(), and(tag.clone(), number(mask)))
                 };
-                let guard = if low {
-                    number(mask)
-                } else {
-                    E::BitwiseNot(Box::new(number(mask)))
-                };
+                let guard = if low { number(mask) } else { complement(mask) };
                 self.law(
                     if low {
                         "uint64_mask_add_low"
@@ -1065,13 +1230,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 operator: ComparisonOperator::Equal,
                 right,
             } = surface_comparison_with_anchored_operands(&premise.spelling)
-                && words.constant(&right)? == Some(0)
+                && words.read(&right, 0)?.and_then(|word| word.constant()) == Some(0)
                 && let Some((base, mask)) = alignment_mask(&left)
-                && let Some(mask) = words.constant(mask)?
+                && let Some(mask) = words.read(mask, 0)?.and_then(|word| word.constant())
+                && let Some(base) = words.read(&base, 0)?
             {
-                words
-                    .alignments
-                    .push((base, mask, premise.spelling.clone()));
+                words.alignments.push((base, mask, premise.clone()));
             }
         }
         if words.alignments.is_empty() {
@@ -1088,28 +1252,30 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 right,
             } = &premise.spelling
             {
-                if named_word(left) {
-                    words.aliases.push((left.clone(), right.clone()));
+                let (name, value) = if named_word(left) {
+                    (left, right)
                 } else if named_word(right) {
-                    words.aliases.push((right.clone(), left.clone()));
+                    (right, left)
+                } else {
+                    continue;
+                };
+                if let (Some(name), Some(value)) = (words.read(name, 0)?, words.read(value, 0)?) {
+                    words.aliases.push((name, value));
                 }
             }
         }
-        let a = words.normalize(left, 0)?;
-        let b = words.normalize(right, 0)?;
-        let final_goal = SyntaxProposition::Comparison {
-            left: cast_word(a.clone()),
-            operator: *operator,
-            right: cast_word(b.clone()),
+        let (Some(original_left), Some(original_right)) =
+            (words.read(left, 0)?, words.read(right, 0)?)
+        else {
+            return Ok(None);
         };
+        let a = words.normalize(&original_left, 0)?;
+        let b = words.normalize(&original_right, 0)?;
         let distinct_tags = if *operator == ComparisonOperator::NotEqual {
             match (words.split(&a), words.split(&b)) {
                 (Some((base, x)), Some((other, y)))
                     if base == other
-                        && words
-                            .constant(&x)?
-                            .zip(words.constant(&y)?)
-                            .is_some_and(|(x, y)| x != y) =>
+                        && x.constant().zip(y.constant()).is_some_and(|(x, y)| x != y) =>
                 {
                     Some((base, x, y))
                 }
@@ -1118,13 +1284,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         } else {
             None
         };
-        let final_computes = match input
-            .lower_cited_surface_proposition(&final_goal, "address-word final calculation")
-        {
-            Ok(proposition) => crate::kernel::proof::fact_reasoning::computes_leaf(&proposition),
-            Err(error) if error.verification_stopped() => return Err(error),
-            Err(_) => false,
-        };
+        let final_computes = a
+            .comparison(*operator, &b)
+            .as_ref()
+            .is_some_and(crate::kernel::proof::fact_reasoning::computes_leaf);
         if !final_computes && distinct_tags.is_none() {
             return Ok(None);
         }
@@ -1133,41 +1296,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if proof.focused_discharged() {
                 return Ok(Some(proof));
             }
-            proof = super::super::without_implicit_solve(|| match step {
-                ProofStep::Have {
-                    name: None,
-                    proposition,
-                    proof: body,
-                } => {
-                    let mut scope = proof.driver().open_have(proposition)?;
-                    for step in body.steps() {
-                        if scope.is_complete() {
-                            break;
-                        }
-                        scope = scope.driver().apply_step(step.clone())?;
-                    }
-                    if !scope.is_complete() {
-                        scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
-                    }
-                    scope.join()
-                }
-                step => proof.driver().apply_step(step),
-            })?;
+            proof = super::super::without_implicit_solve(|| {
+                prove_integer_claim(&proof, step.claim, step.law)
+            })?
+            .0;
         }
         if proof.focused_discharged() {
             return Ok(Some(proof));
         }
         // These are the two final substitutions. Keep the citation
         // produced by each proof through its immediately following rewrite.
-        for (original, normal) in [(left, a), (right, b)] {
-            if !same_word(original, &normal) {
+        for (source, original, normal) in [(left, original_left, a), (right, original_right, b)] {
+            if !same_word(source, &normal.spelling()) {
                 proof = super::super::without_implicit_solve(|| {
-                    let (joined, equality) = proof
-                        .driver()
-                        .open_have(eq(original.clone(), normal))?
-                        .driver()
-                        .apply_step(ProofStep::CloseByFact)?
-                        .join_cited()?;
+                    let (joined, equality) =
+                        prove_integer_claim(&proof, eq(original, normal), None)?;
                     if joined.focused_discharged() {
                         return Ok(joined);
                     }
@@ -1179,25 +1322,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
         }
         if let Some((base, x, y)) = distinct_tags {
-            let distinct = SyntaxProposition::Comparison {
-                left: cast_word(x.clone()),
-                operator: ComparisonOperator::NotEqual,
-                right: cast_word(y.clone()),
-            };
+            let distinct = x.relation(ComparisonOperator::NotEqual, &y);
             proof = super::super::without_implicit_solve(|| {
-                let (joined, bound) = proof
-                    .driver()
-                    .open_have(distinct)?
-                    .driver()
-                    .apply_step(ProofStep::CloseByFact)?
-                    .join_cited()?;
+                let (joined, bound) = prove_integer_claim(&proof, distinct, None)?;
                 if joined.focused_discharged() {
                     return Ok(joined);
                 }
                 joined.driver().apply_cited_planned_theorem(
                     TheoremApplication {
                         name: "click::integer::uint64_add_distinct".into(),
-                        arguments: vec![base, x, y].into(),
+                        arguments: vec![base.spelling(), x.spelling(), y.spelling()].into(),
                     },
                     &[bound],
                 )
@@ -1218,10 +1352,10 @@ mod tests {
     use super::*;
     #[test]
     fn final_word_rewrite_ignores_only_a_redundant_word_cast() {
-        let sum = add(number(1), number(2));
+        let sum = add(number(1), number(2)).spelling();
         let mut cast = cast_word(sum.clone());
         assert!(same_word(&cast, &sum));
-        assert!(!same_word(&cast, &add(number(1), number(3))));
+        assert!(!same_word(&cast, &add(number(1), number(3)).spelling()));
         let E::CUnary {
             op: CUnaryOp::Cast(shape),
             ..

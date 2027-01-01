@@ -51,6 +51,31 @@ fn integer_application(
     }
 }
 
+/// Prove the generated claim using the ordinary theorem and fact checks.
+/// Return the citation from the checked join, including for a known claim.
+fn prove_integer_claim<'a>(
+    proof: &Proof<'a>,
+    claim: CitedPremise,
+    law: Option<(TheoremApplication, Vec<CitedPremise>)>,
+) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+    let mut scope = proof
+        .driver()
+        .open_have_kernel(claim.kernel, claim.spelling)?;
+    if let Some((application, premises)) = law
+        && !scope.is_complete()
+    {
+        let body = scope
+            .body()
+            .driver()
+            .apply_cited_planned_theorem(application, &premises)?;
+        scope = scope.driver().with_checked_body(body);
+    }
+    if !scope.is_complete() {
+        scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
+    }
+    scope.join_cited()
+}
+
 const MAX_SOLVE_SOURCE_PREMISES: usize = 64;
 
 /// Lowered declared bundle-member surfaces cached across one bundle closure
