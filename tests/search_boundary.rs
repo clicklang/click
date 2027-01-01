@@ -1460,6 +1460,62 @@ fn statement_preparation_cannot_search_for_atomic_prerequisites() {
 }
 
 #[test]
+fn search_cannot_reinterpret_surface_propositions() {
+    for call in [
+        "proof.lower_surface_proposition(p, reason)",
+        "Proof::lower_cited_surface_proposition(proof, p, reason)",
+        "use crate::Proof::lower_surface_goal as read",
+        "attempt!(proof.cite_premises(p, reason))",
+        "scope.open_have(p)",
+    ] {
+        for (path, source) in [
+            (
+                "src/surface/proof/smart_closures/new.rs",
+                format!("fn plan() {{ {call}; }}"),
+            ),
+            (
+                "src/surface/planning/new.rs",
+                format!("impl Helper {{ fn plan() {{ {call}; }} }}"),
+            ),
+            (
+                "src/other.rs",
+                format!(
+                    r#"impl ProofSearch<P> {{ fn proves() {{
+                #[cfg(test)] crate::kernel::search::record_discovery("proves");
+                {call};
+            }} }}"#
+                ),
+            ),
+        ] {
+            let file = syn::parse_file(&source).unwrap();
+            let errors = proof_search_boundary::check(path, &file).unwrap_err();
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("lowering in search")),
+                "{errors:?}"
+            );
+        }
+    }
+    for (path, source) in [
+        (
+            "src/surface/proof/driver/new.rs",
+            "fn written() { proof.cite_premises(p, reason); }",
+        ),
+        (
+            "src/surface/proof/smart_closures/new.rs",
+            "fn generated() { scope.open_have_kernel(p, spelling); }",
+        ),
+        (
+            "src/surface/planning/new.rs",
+            "fn expand() { emit(ProofStep::Have { proposition, proof }); }",
+        ),
+    ] {
+        proof_search_boundary::check(path, &syn::parse_file(source).unwrap()).unwrap();
+    }
+}
+
+#[test]
 fn search_entries_cannot_omit_or_delay_runtime_discovery_recording() {
     for body in [
         "{}",

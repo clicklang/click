@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use syn::visit::Visit;
 
 pub const MANIFEST: &str = include_str!("proof_search_edges.tsv");
+const SEARCH_LOWERING_MANIFEST: &str = include_str!("search_lowering_edges.tsv");
 const NORMALIZE_EXPANSION_MANIFEST: &str = include_str!("normalize_expansion_edges.tsv");
 pub const OWNERSHIP_FALLBACK_MANIFEST: &str = include_str!("ownership_fallback_edges.tsv");
 const DRIVER_METHODS: &str = include_str!("proof_driver_methods.txt");
@@ -39,8 +40,57 @@ fn is_normalize_expansion_target(target: &str) -> bool {
     )
 }
 
+// ProofSearch methods sometimes live next to operations. These planner
+// modules also have free functions and local types that do discovery.
+fn search_module(path: &str) -> bool {
+    path.starts_with("src/surface/planning/")
+        || path.strip_prefix("src/surface/proof/").is_some_and(|name| {
+            matches!(
+                name.split(['/', '.']).next(),
+                Some(
+                    "smart_closures"
+                        | "smart_execution"
+                        | "selected_arithmetic"
+                        | "signed_definedness"
+                        | "wide_arithmetic"
+                        | "guarded_consequents"
+                        | "execution_planning"
+                )
+            )
+        })
+}
+
+// Written instructions enter through the driver. Existing search callers
+// are inventoried by file, enclosing function, API and exact count. Neither
+// an expansion-only ProofStep nor a typed claim is a lowering operation.
+fn is_search_lowering_target(target: &str) -> bool {
+    matches!(
+        target,
+        "lower_surface_proposition"
+            | "lower_integer_surface_proposition"
+            | "lower_cited_surface_proposition"
+            | "lower_surface_goal"
+            | "lower_surface_goal_recording_introductions"
+            | "lower_rewrite_equality"
+            | "lower_conjunct_label"
+            | "lower_fixed_state_proposition"
+            | "lower_pure_theorem_proposition"
+            | "lower_proposition_spelling"
+            | "lower_proposition_spelling_owing"
+            | "surface_lowers_to"
+            | "goal_lowers_from"
+            | "cite_premise"
+            | "cite_premises"
+            | "open_have"
+            | "open_have_as_written"
+            | "open_source_have"
+            | "begin_have"
+    )
+}
+
 #[derive(Default)]
 struct Inventory {
+    search_module: bool,
     function: String,
     owner: String,
     edges: BTreeMap<(String, String, String), usize>,
@@ -48,7 +98,8 @@ struct Inventory {
 }
 impl Inventory {
     fn record(&mut self, target: &str) {
-        if is_normalize_expansion_target(target)
+        if (self.search_module || self.owner == "ProofSearch") && is_search_lowering_target(target)
+            || is_normalize_expansion_target(target)
             || TARGETS
                 .lines()
                 .chain(OWNERSHIP_FALLBACK_TARGETS.lines())
@@ -213,14 +264,19 @@ impl<'ast> Visit<'ast> for Inventory {
 }
 
 pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
-    let mut visitor = Inventory::default();
+    let mut visitor = Inventory {
+        search_module: search_module(path),
+        ..Inventory::default()
+    };
     visitor.visit_file(file);
     visitor
         .edges
         .into_iter()
         .map(|((owner, caller, target), count)| {
             // Reviewed roles describe callers, not a transitive complexity proof.
-            let role = if caller.is_empty() {
+            let role = if is_search_lowering_target(&target) {
+                "search-lowering"
+            } else if caller.is_empty() {
                 "import"
             } else if owner == "ProofDriver"
                 && caller == "apply_step_without_outcome_wrapping"
@@ -314,12 +370,14 @@ pub fn expected() -> BTreeMap<String, usize> {
         // Legacy normalization has its own ratchet in required CI. A
         // general proof-search allowance cannot authorize these references.
         .filter(|line| {
-            !line
-                .rsplit('\t')
-                .nth(1)
-                .is_some_and(is_normalize_expansion_target)
+            !line.contains("\tsearch-lowering\t")
+                && !line
+                    .rsplit('\t')
+                    .nth(1)
+                    .is_some_and(is_normalize_expansion_target)
         })
         .chain(NORMALIZE_EXPANSION_MANIFEST.lines())
+        .chain(SEARCH_LOWERING_MANIFEST.lines())
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .map(|line| {
             let (key, count) = line.rsplit_once('\t').expect("dependency record count");
@@ -340,7 +398,11 @@ pub fn check(path: &str, file: &syn::File) -> Result<(), Vec<String>> {
     for (key, count) in &actual {
         if expected.get(key).copied().unwrap_or(0) != *count {
             let target = key.rsplit_once('\t').expect("dependency inventory key").1;
-            if is_normalize_expansion_target(target) {
+            if is_search_lowering_target(target) {
+                errors.push(format!(
+                    "new or changed lowering in search: {key} ({count} references); elaborate written input in the driver and pass typed propositions into search"
+                ));
+            } else if is_normalize_expansion_target(target) {
                 errors.push(format!(
                     "new or changed legacy normalization reference: {key} ({count} references); expand through checked proof steps"
                 ));

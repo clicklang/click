@@ -365,10 +365,26 @@ requesting a spelling. A miss on an unrelated shape should do no raising or
 lowering. A generated proof can retain syntax for its certificate while it
 runs. Its kernel goal is what the producer constructed.
 
+**Search has no general-purpose interface for lowering Surface propositions.**
+Elaborate written instructions in the driver at the state where they run.
+Pass the typed operands, claims, selected evidence and any outstanding
+requirements to search. Keep their spellings for expansion and diagnostics.
+If a proof changes execution state, instantiate the claim at that state
+and check its requirements there. Equality of printed text never licenses
+reuse across states.
+
+The build boundary rejects new direct uses of the proposition lowering,
+spelling probe, written citation and untyped `have` APIs in `ProofSearch`
+and its planner modules. The remaining callers in
+`build_support/search_lowering_edges.tsv` are migration work. Remove their
+entries as they migrate. The check covers named dependencies, so review
+indirect dispatch of generated instructions separately.
+
 When a search proves an intermediate claim, keep its checked citation.
 For a generated `have`, use `open_have_kernel` if the claim and all its
 evaluation requirements have already been established or constructed by a
-checked rule. Otherwise lower the new claim once and discharge its requirements.
+checked rule. Otherwise give the driver a typed, state-specific construction
+that also exposes the requirements it must discharge.
 Use `join_cited` to pass the result directly to a rewrite, theorem application
 or arithmetic step. Even a redundant proof of an existing fact has a claim.
 A citation identifies that claim. The consumer still checks its availability
