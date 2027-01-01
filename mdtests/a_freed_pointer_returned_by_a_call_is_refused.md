@@ -32,6 +32,5 @@ int32 h(int32* p) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation: its value is indeterminate after the free
-  operation: `r == 0`
+pass
 ```

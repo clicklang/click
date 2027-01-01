@@ -52,5 +52,5 @@ int32 f(int32* p) {
 ```
 
 ```expect
-fail: the next pass of the loop may read the local `l`, which this pass leaves pointing into a freed allocation
+pass
 ```

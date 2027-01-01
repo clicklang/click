@@ -3110,13 +3110,11 @@ of a different object by `==` or `!=` is refused, since C11 6.5.9p6 leaves
 the answer to the objects' placement; see
 [Undefined behavior](../../concepts/undefined-behavior.md#pointer-arithmetic-stays-inside-the-object).
 
-After `free(p)`, every pointer into the freed allocation has an
-indeterminate value. Loads and stores through it are invalid memory accesses,
-and comparing it (with null included), subtracting or offsetting it, testing
-its truth, or converting it to an integer or `_Bool` (including implicitly at
-an assignment, a `return`, or a call argument) is undefined behavior. Reading,
-storing, or reassigning the pointer variable is not a use; `free(p); p = 0;`
-is fine. See [Undefined behavior](../../concepts/undefined-behavior.md).
+After `free(p)`, loads and stores through any pointer into the freed allocation
+are invalid memory accesses. The pointer value itself is unchanged. Comparing two
+pointers by `==` or `!=` requires that both are shown to point to live objects, or
+one to be null. See
+[Undefined behavior](../../concepts/undefined-behavior.md#comparing-two-pointers).
 
 GCC, from `-O2` and at `-Os`, may return null for the address of the function's
 own local. Build C that returns one with
@@ -3247,7 +3245,7 @@ refer to the source name at the current proof state.
 A nested block, and the body of a GNU statement expression, ends the lifetimes
 of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
 pointer into one is an invalid access after the block. Comparing,
-offsetting, testing or converting such a pointer is refused like a freed one.
+offsetting, testing or converting such a pointer is refused too.
 
 <!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
 <!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->

@@ -30,5 +30,5 @@ int32 same(int32* q, int32 count) {
 ```
 
 ```expect
-fail: not shown to point to a live
+fail: use together of integers made from two pointers that are not both shown to point to live objects
 ```

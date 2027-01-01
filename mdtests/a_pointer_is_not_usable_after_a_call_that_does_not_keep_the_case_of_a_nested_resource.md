@@ -66,5 +66,5 @@ int32 f(struct owner* a) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

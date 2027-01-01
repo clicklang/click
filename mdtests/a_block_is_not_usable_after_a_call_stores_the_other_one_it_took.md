@@ -23,5 +23,5 @@ int32 f(int32** a, int32* p, int32* q) { owns *a; consumes p[0..2]; consumes all
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

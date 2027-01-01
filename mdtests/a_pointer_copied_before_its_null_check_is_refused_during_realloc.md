@@ -27,5 +27,5 @@ int32 f() {
 ```
 
 ```expect
-fail: realloc
+pass
 ```

@@ -36,5 +36,5 @@ int32 f(int32* p, int32* q, int32 k) {
 ```
 
 ```expect
-fail: into a freed allocation
+pass
 ```

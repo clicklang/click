@@ -43,5 +43,5 @@ extern void drop(struct node* p) { consumes x: list_at(p); }
 int32 f(struct node* p, struct node* q) { consumes x: list_at(p); requires p != 0; requires q == p; ensures result == 7; } by { step(drop, { x: x }); }
 ```
 ```expect
-fail: use of a pointer into a freed allocation
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

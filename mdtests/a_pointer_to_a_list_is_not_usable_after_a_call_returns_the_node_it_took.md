@@ -61,5 +61,5 @@ int32 f(struct node* p, struct node* n) { consumes z: list_at(p); consumes one(n
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

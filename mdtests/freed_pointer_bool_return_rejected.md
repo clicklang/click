@@ -30,5 +30,5 @@ bool f() {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

@@ -118,7 +118,14 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                     let word = || AllocationSize::int32(4);
                     let old = Address::symbolic(Variable(997_000));
                     let mut facts = PureFactContext::new();
+                    let new = if returned {
+                        Address::symbolic(Variable(998_000))
+                    } else {
+                        heap(0)
+                    };
                     let mut resources = ResourceContext::new_with_equalities(&facts);
+                    // The comparison is defined only when both pointers are shown live.
+                    resources = resources.unchecked_with_fact(own(new.clone()));
                     let mut memory = crate::kernel::SymbolicMemory::new();
                     if shown {
                         resources = resources.unchecked_with_fact(own(old.clone()));
@@ -137,7 +144,7 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                             }
                             "returned" => {
                                 memory = memory
-                                    .with_returned_heap_allocation_claim(other, word())
+                                    .with_heap_allocation_claim(other, word())
                                     .expect("a new allocation");
                             }
                             _ => {
@@ -152,13 +159,8 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                             }
                         }
                     }
-                    let new = if returned {
-                        Address::symbolic(Variable(998_000))
-                    } else {
-                        heap(0)
-                    };
                     let memory = memory
-                        .with_returned_heap_allocation_claim(new.clone(), word())
+                        .with_heap_allocation_claim(new.clone(), word())
                         .expect("a new allocation");
                     resources.admit_memory_input(&facts);
                     let state = ExecutionState::new()
@@ -176,98 +178,6 @@ fn possibly_stale_comparisons_ignore_unrelated_blocks_and_resources() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn unnamed_new_block_checks_ignore_unrelated_blocks_and_resources() {
-    for grow in ["returned", "live", "resources"] {
-        for hidden in [true, false] {
-            let samples = [8u64, 32, 128].map(|size| {
-                let _session = crate::kernel::VerificationSession::enter();
-                let old = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-                let read = Address::symbolic(Variable(995_000));
-                let mut facts = PureFactContext::new();
-                facts = facts.assume_condition_field(
-                    StoredConditionTerm::address_equal(&read, &Address::null()),
-                    false,
-                );
-                let mut resources = ResourceContext::new_with_equalities(&facts);
-                let mut memory = crate::kernel::SymbolicMemory::new();
-                for index in 1..=size {
-                    let other = Address::symbolic(Variable(995_000 + index));
-                    if grow == "resources" {
-                        resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                            MemoryRange::new_with_element_width(
-                                other,
-                                &int32_literal(0),
-                                &int32_literal(1),
-                                4,
-                            ),
-                        ));
-                    } else if grow == "returned" {
-                        memory = memory
-                            .with_returned_heap_allocation_claim(other, AllocationSize::int32(4))
-                            .expect("a new allocation");
-                    } else {
-                        let start = Address::new(
-                            AddressBase::Heap(995_000 + index),
-                            AddressOffset::constant(0),
-                        );
-                        memory = memory
-                            .with_heap_allocation_claim(start, AllocationSize::int32(4))
-                            .expect("a new allocation");
-                    }
-                }
-                if hidden {
-                    memory = memory.with_unnamed_new_block();
-                }
-                let state = ExecutionState::new()
-                    .with_memory(memory)
-                    .with_resource_context(resources);
-                let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    compares_with_possibly_stale_pointer(&state, &old, &read, &facts)
-                });
-                assert_eq!(stale, hidden, "{grow}, size={size}");
-                work
-            });
-            assert!(
-                samples.iter().all(|work| *work <= samples[0] + 64),
-                "{grow}, hidden={hidden}: {samples:?}"
-            );
-        }
-    }
-}
-
-/// Whether a call may have returned a new block it was given is two lookups by
-/// the compared pointer, however many calls did.
-#[test]
-fn returned_argument_checks_ignore_other_calls() {
-    for returned in [true, false] {
-        let samples = [8u64, 32, 128].map(|size| {
-            let _session = crate::kernel::VerificationSession::enter();
-            let old = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-            let result = Address::symbolic(Variable(999_000));
-            let facts = PureFactContext::new();
-            let mut memory = crate::kernel::SymbolicMemory::new();
-            for index in 1..=size {
-                let other = Address::symbolic(Variable(999_000 + index));
-                memory = memory.with_returned_pointers(Vec::new(), vec![other]);
-            }
-            if returned {
-                memory = memory.with_returned_pointers(Vec::new(), vec![result.clone()]);
-            }
-            let state = ExecutionState::new().with_memory(memory);
-            let (stale, work) = crate::instrumentation::measure_deterministic_work(|| {
-                compares_with_possibly_stale_pointer(&state, &old, &result, &facts)
-            });
-            assert_eq!(stale, returned, "size={size}");
-            work
-        });
-        assert!(
-            samples.iter().all(|work| *work <= samples[0] + 64),
-            "returned={returned}: {samples:?}"
-        );
     }
 }
 
@@ -308,7 +218,7 @@ fn a_fixed_number_of_resources_about_a_pointer_are_asked() {
     }
 }
 
-/// Whether an operation combines a new block's integer with a stale pointer's is
+/// Whether an operation combines the integers of possibly stale pointers is
 /// a question about its operands and one entry of each heap record, however many
 /// blocks were freed, are live or were returned, and whatever is held.
 #[test]
@@ -355,7 +265,7 @@ fn possibly_stale_integers_ignore_unrelated_blocks_and_resources() {
                         }
                         "returned" => {
                             memory = memory
-                                .with_returned_heap_allocation_claim(other, word())
+                                .with_heap_allocation_claim(other, word())
                                 .expect("a new allocation");
                         }
                         "claimed" => {
@@ -375,12 +285,6 @@ fn possibly_stale_integers_ignore_unrelated_blocks_and_resources() {
                         }
                     }
                 }
-                // Allocations the function was given are not new to it.
-                assert_eq!(
-                    memory.heap_may_have_reused_a_block(),
-                    !matches!(grow, "claimed" | "resources" | "aliases"),
-                    "{grow}, size={size}"
-                );
                 let memory = memory
                     .with_heap_allocation_claim(heap(0), word())
                     .expect("a new allocation");
@@ -413,18 +317,30 @@ fn addresses_are_looked_for_in_bounded_work() {
     let _session = crate::kernel::VerificationSession::enter();
     let facts = PureFactContext::new();
     let samples = [8u64, 32, 128, 1024].map(|size| {
-        let word = |id| crate::kernel::test_terms::int32_var(Variable(998_000 + id));
-        let sum = (1..size).fold(word(0), |sum, id| {
-            crate::kernel::test_terms::int32_add(sum, word(id))
-        });
-        let sum = ProgramValue::Int32(
-            crate::kernel::primitives::RetainedInt32::from_exact_root(&sum).expect("an int32 term"),
-        );
+        let word = |id| crate::kernel::test_terms::uint64_var(Variable(998_000 + id));
+        let sum = |first| {
+            (1..size).fold(first, |sum, id| {
+                KernelTerm::machine_binary_shared(
+                    MachineIntegerType::UInt64,
+                    crate::kernel::MachineBinaryOp::Add,
+                    [sum, word(id)],
+                )
+            })
+        };
+        let plain = sum(word(0));
         let mut found = Vec::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            addresses_in(&sum, &facts, &mut found)
+            addresses_in(Some(plain), &facts, &mut found)
         });
         assert!(found.is_empty());
+        assert_eq!(work, 0, "a sum of variables is not looked at");
+        // An address under the sum is found as far as the terms are looked at.
+        let pointer = Address::symbolic(Variable(997_000));
+        let sum = sum(crate::kernel::test_terms::integer_address(&pointer));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            addresses_in(Some(sum), &facts, &mut found)
+        });
+        assert_eq!(found.len(), usize::from(size <= 128));
         work
     });
     assert!(

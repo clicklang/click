@@ -24,5 +24,5 @@ int32 f(struct box* b, struct box* o, int32* e) { owns token(); owns e[0..1]; co
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

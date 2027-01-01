@@ -73,5 +73,5 @@ int32 f(struct node* p, struct node* q) { consumes x: list_at(p); requires p != 
  step(); step(); step(); step(); step(); }, } } } unfold(x);  step_until(function.exit); close(); }
 ```
 ```expect
-fail: use of a pointer into a freed allocation
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

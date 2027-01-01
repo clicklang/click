@@ -4719,7 +4719,6 @@ impl PureFactContext {
         let address = self.equality_graph.register_address(pointer);
         self.equality_graph.address_class(address)
     }
-
     /// The class of the number `pointer` has as an address. Pointers that only a
     /// comparison in the program found equal share it.
     pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
@@ -4749,23 +4748,6 @@ impl PureFactContext {
         crate::instrumentation::record_deterministic_work(1);
         self.exact_pointer_aliases(pointer)
             .filter(move |alias| self.states_same_pointer(pointer, alias))
-    }
-
-    /// The reads that [`Self::stated_same_pointers`] gives for `pointer`, or
-    /// `None` when equalities join it to more than `limit` pointers.
-    pub(in crate::kernel) fn few_stated_same_reads<'a>(
-        &'a self,
-        pointer: &'a Address,
-        limit: usize,
-    ) -> Option<impl Iterator<Item = &'a Address>> {
-        crate::instrumentation::record_deterministic_work(1);
-        self.exact_pointer_aliases(pointer)
-            .nth(limit)
-            .is_none()
-            .then(|| {
-                self.stated_same_pointers(pointer)
-                    .filter(|alias| matches!(alias.base, AddressBase::Load(_)))
-            })
     }
 
     /// Whether a fact states `left` and `right` to be one pointer, not only

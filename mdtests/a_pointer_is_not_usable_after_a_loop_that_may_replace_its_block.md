@@ -17,5 +17,5 @@ int32 f(int32* a) { consumes h: blk(a); requires a != 0; ensures 0 == 0; } by { 
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

@@ -42,5 +42,5 @@ int32 f(int32* p, int32* q) {
 ```
 
 ```expect
-fail: own or view its object, show it null, or compare before the `free`
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

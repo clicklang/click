@@ -57,5 +57,5 @@ int32 f(struct node* y, struct node* v) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

@@ -616,8 +616,7 @@ including structs whose size is not a multiple of four.
 
 A pending `realloc` keeps its old block live until the result is refined, but
 the call takes that block's allocation and memory resources, so nothing can use
-the block in between, and its pointers cannot be compared either (see
-[Undefined behavior](undefined-behavior.md#freed-pointers-are-indeterminate)).
+the block in between.
 Failure removes the pending result and gives the old resources back. Success records a
 free edge for the old block, allocates a fresh block, copies the initialized
 cells whose complete byte ranges fit in the new size, and transfers the
@@ -641,11 +640,8 @@ Click tracks two different facts on the successful branch:
 `free(NULL)` changes nothing. An interior, stack, opaque, or already-freed
 pointer is not a valid free target. A successful free ends the whole block's
 lifetime; all aliases and derived addresses then reject loads and stores, and
-a second free is diagnosed separately. Their values are also indeterminate,
-so comparing, subtracting, offsetting, truth-testing, or converting such a
-pointer to an integer is refused as undefined behavior, while copying,
-storing, or overwriting it is not (see
-[Undefined behavior](undefined-behavior.md#freed-pointers-are-indeterminate)). Verified function exits also check
+a second free is diagnosed separately. Their values stay ordinary (see
+[Undefined behavior](undefined-behavior.md#freed-pointers-keep-their-value)). Verified function exits also check
 that live allocation authority was returned through the contract or freed.
 
 The allocation/null refinement and allocation/free transitions are recorded

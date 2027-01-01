@@ -27,5 +27,5 @@ int32 f(struct s* s) { owns s->q; ensures 0 <= result; }
 ```
 
 ```expect
-fail: use of a pointer into a block that `realloc` may have freed
+pass
 ```

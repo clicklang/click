@@ -160,6 +160,102 @@ Mode 0 returned 2 at `-O0` and 1 at `-O2` and `-O3`, with 2 in memory each
 time. The optimized result illustrates why a verifier must reject the store
 even when the addresses match.
 
+## Pointers to a freed block
+
+C11 makes the value of every pointer to a block indeterminate once the block is
+freed (§6.2.4p2), and lists each use of such a value as undefined (Annex J.2).
+GCC and Clang keep the number the pointer had. Click follows the compilers: the
+value stays an ordinary one, and only what the compilers do not define is refused.
+Results are from x86-64 Linux at `-O0` to `-O3` with `-std=gnu11
+-fno-strict-aliasing`, all four levels alike unless stated. `p` points to a freed
+block of four `int`s, and `q` to a block allocated after the `free`.
+
+| Case | C11 | GCC 13.3 | Clang 18.1 | Click |
+| --- | --- | --- | --- | --- |
+| Test `p` for null (mode 1) | Undefined | Not null | Not null | Allowed. `p` is null or not as before the `free`. |
+| Compare `p` with a copy of it (mode 2) | Undefined | Equal | Equal | Allowed, equal. |
+| Order `p` and `p + 4` (mode 3) | Undefined | As before the `free` | As before the `free` | Allowed, as before the `free`. |
+| Subtract, or add to `p` (mode 4) | Undefined | As before the `free` | As before the `free` | As before the `free`, where Click still knows the bounds. |
+| Convert `p` to an integer (mode 5) | Undefined | The same integer | The same integer | Allowed, the same integer. |
+| Compare `p` with `q` (mode 6) | Undefined | Equal if `malloc` reused the block | Equal at `-O0`, unequal above it | Refused, unless the facts decide it. |
+| Write through `p` after `p == q` (mode 7) | Undefined | 7 at `-O0`, **1 above it** | 7 | Refuses both the comparison and the write. |
+
+Mode 7 is why the comparison is refused and not only the write. The program never
+writes through `p` as it is written: `t` is `q` whenever the two are equal. GCC
+replaces `p == q ? q : p` by `p` (pass `phiopt1`), since the two are then the same
+number, and drops the store through `t` (pass `dse`), since a pointer to a freed
+block cannot reach a live one. `-fno-ssa-phiopt` gives 7 at every level. The same
+happens when `q` comes from a caller, when the pointers are compared as integers,
+and when a function compares them and is inlined, so Click asks that both pointers
+of a comparison be shown live or that one be null. See
+[Comparing two pointers](undefined-behavior.md#comparing-two-pointers) for the rule.
+
+A pointer to a local whose lifetime has ended is not such a value: GCC returns null
+for `return &x;`. Its uses stay refused.
+
+### Reproduce the freed-pointer results
+
+```console
+cat > freed.c <<'END'
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    int *p = malloc(16);
+    if (p == 0) return 0;
+    int *copy = p;
+    uintptr_t before = (uintptr_t)p;
+#if MODE == 1      /* null */
+    free(p);
+    printf("%d %d\n", p == 0, !p);
+#elif MODE == 2    /* copy */
+    free(p);
+    printf("%d\n", copy == p);
+#elif MODE == 3    /* order */
+    int *end = p + 4;
+    free(p);
+    printf("%d %d\n", p < end, p <= copy);
+#elif MODE == 4    /* arithmetic */
+    int *end = p + 4;
+    free(p);
+    printf("%td %d\n", end - p, p + 4 == end);
+#elif MODE == 5    /* integer */
+    free(p);
+    printf("%d\n", (uintptr_t)p == before);
+#elif MODE == 6    /* a new allocation at the same address */
+    free(p);
+    int *q = malloc(16);
+    if (q == 0) return 0;
+    printf("%d %d\n", (uintptr_t)q == before, p == q);
+    free(q);
+#elif MODE == 7    /* a write through the old name */
+    free(p);
+    int *q = malloc(16);
+    if (q == 0) return 0;
+    *q = 0;
+    int *t = p;
+    if (p == q) t = q;
+    *q = 1;
+    if (p == q) *t = 7; else *q = 7;
+    printf("%d\n", *q);
+    free(q);
+#endif
+}
+END
+for cc in gcc clang; do
+    for o in 0 1 2 3; do
+        for m in 1 2 3 4 5 6 7; do
+            echo "$cc -O$o mode $m"
+            "$cc" -std=gnu11 -O"$o" -fno-strict-aliasing -w -DMODE="$m" freed.c -o freed && ./freed
+        done
+    done
+done
+```
+
+The results of modes 6 and 7 need `malloc` to return the block just freed, as
+glibc does here; mode 6 prints first whether it did, in what the compiler made of
+the program. A run where it does not says nothing about these modes.
+
 ## Recording another difference
 
 Record the smallest operation that distinguishes the models, the C edition

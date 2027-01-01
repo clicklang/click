@@ -167,8 +167,8 @@ the bytes are `defined` shows that at the exit, for a range of any length.
 
 ### Copies a contract states
 
-One step does look at the equalities in a contract. A comparison of two
-pointers has to refuse a pointer whose block was freed, also when it was copied
+One step does look at the equalities in a contract. An operation on two
+integers has to find the pointers they were made from, also when one was copied
 into the cell it is read from. `compile_stated_copies` in
 `src/kernel/primitives/contracts.rs` lists each postcondition that equates a
 current snapshot with an entry one, for any function. Where the arguments place
@@ -394,10 +394,8 @@ A copied pointer keeps its allocation identity, and nothing else:
 - **Lifetime.** Restoring a representation does not restore a freed
   allocation. `mdtests/byte_representation_use_after_free_rejected.md` frees
   the pointee and refuses `*dst->target` as an invalid access.
-  `mdtests/byte_representation_freed_pointer_compare_rejected.md` refuses
-  even `dst->target == pointee` after the free, because both values are
-  indeterminate (C11 6.2.4p2); the same comparison before the free verifies
-  (`mdtests/byte_representation_compare_before_free.md`).
+  `dst->target == pointee` keeps its answer after the free
+  (`mdtests/byte_representation_freed_pointer_compare_rejected.md`).
 - **Heap authority.** Resource normalization never merges `allocation` tokens
   for blocks it proves distinct, so the several live heap authorities of a
   round trip stay unique through copies and frees

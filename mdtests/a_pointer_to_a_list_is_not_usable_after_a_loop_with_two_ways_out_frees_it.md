@@ -77,5 +77,5 @@ int32 f(struct node* p, struct node* q) { consumes x: list_at(p); requires q == 
  step(); step(); step(); step(); step();  }, } } } step(dropl, { z: x }); step_until(function.exit); close(); }
 ```
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

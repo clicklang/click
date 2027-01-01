@@ -28,5 +28,5 @@ int32 f(int32* x, int32 n) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

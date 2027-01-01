@@ -50,5 +50,5 @@ int32 f(struct box* b, int32 k, int32* e) { owns e[0..1]; owns token(); owns acc
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

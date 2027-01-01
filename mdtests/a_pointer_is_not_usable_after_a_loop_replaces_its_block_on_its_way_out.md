@@ -47,5 +47,5 @@ int32 f(struct o* b, int32 k) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

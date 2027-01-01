@@ -52,5 +52,5 @@ int32 f(struct box* b) { owns b->mu; requires aligned(&b->mu, 8); consumes s: st
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

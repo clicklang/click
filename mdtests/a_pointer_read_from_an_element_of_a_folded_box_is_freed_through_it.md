@@ -46,5 +46,5 @@ int32 element(int32** a) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

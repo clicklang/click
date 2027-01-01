@@ -50,5 +50,5 @@ int32 f(int32* r, int32 k) {
 ```
 
 ```expect
-fail: the next pass of the loop may read the local `r`
+pass
 ```

@@ -1942,7 +1942,7 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
 /// An object the state does not show to be live may have ended, and its
 /// address may be the other object's.
 #[test]
-fn pointers_into_an_object_not_known_live_are_undecided() {
+fn pointers_into_an_object_not_known_live_are_not_compared() {
     let state = ExecutionState::new()
         .with_memory(crate::kernel::SymbolicMemory::new().with_block("live", 4))
         .with_local(
@@ -1963,7 +1963,17 @@ fn pointers_into_an_object_not_known_live_are_undecided() {
         crate::kernel::program_expression::variable("p"),
         crate::kernel::program_expression::variable("q"),
     );
-    assert!(prove_program_expression_evaluation(state, comparison).is_none());
+    let theorem = prove_program_expression_evaluation(state, comparison)
+        .expect("the comparison is refused on one path");
+    assert!(matches!(
+        theorem.proposition(),
+        Proposition::ProgramExpressionEvaluates {
+            outcome: ExpressionOutcome::UndefinedBehavior(
+                UndefinedBehavior::PossiblyStaleComparison
+            ),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -3453,11 +3463,12 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
         )
         .expect("external pointer equality should stay within its execution budget");
         assert!(!paths.is_empty());
-        assert!(
-            paths
-                .iter()
-                .all(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
-        );
+        // Nothing shows either object live, so one may be a freed block whose
+        // address the other took over.
+        assert!(paths.iter().all(|path| matches!(
+            path.outcome,
+            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PossiblyStaleComparison)
+        )));
     }
 }
 

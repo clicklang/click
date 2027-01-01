@@ -75,5 +75,5 @@ int32 f(struct box* b, struct bex* e, int32 n, int32 s) {
 ```
 
 ```expect
-fail: the loop before this may have replaced the block in `held(b)`, which `x` was read from; if no pass does, state it in the loop: invariant hb.q == at(loop(0).entry, hb.q);
+pass
 ```

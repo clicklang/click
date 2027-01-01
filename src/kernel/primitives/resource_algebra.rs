@@ -2715,20 +2715,6 @@ impl ResourceContext {
             .collect()
     }
 
-    /// The facts held here at an occurrence `before` does not hold. Persistent
-    /// differences visit only the changed entries.
-    pub(in crate::kernel) fn facts_added_since(&self, before: &Self) -> Vec<&ResourceFact> {
-        before
-            .storage
-            .entry_by_occurrence
-            .diff(&self.storage.entry_by_occurrence)
-            .filter_map(|(_, _, new)| {
-                crate::instrumentation::record_deterministic_work(1);
-                new.map(|entry| self.fact(*entry))
-            })
-            .collect()
-    }
-
     /// Carry the resource delta of a constructed logical exchange onto its
     /// retained execution state. Occurrence identities survive publication;
     /// persistent differences visit only the producer's changed entries.
@@ -9131,49 +9117,6 @@ impl ResourceContext {
             .filter(|fact| fact.is_own())
     }
 
-    /// The families of the folded resources here, instances left out, in name
-    /// order: one visit for each family, not for each member.
-    pub(in crate::kernel) fn owned_composite_families(&self) -> impl Iterator<Item = &str> {
-        let mut last = None;
-        self.storage
-            .index
-            .exact_shapes
-            .iter()
-            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
-            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
-            .map(|((_, name, _), _)| name.as_ref())
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-            .filter(move |name: &&str| last.replace(*name) != Some(*name))
-    }
-
-    /// The families of the owned resources with fields here, in name order.
-    pub(in crate::kernel) fn owned_instance_families(&self) -> impl Iterator<Item = &str> {
-        self.storage
-            .index
-            .instance_shapes
-            .keys()
-            .map(|(name, _)| name.as_str())
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-    }
-
-    /// Whether an owned resource, folded or abstract, may own a block that only
-    /// its body names, or that a call moved into it. `folded`
-    /// answers for a defined family; each family costs one question.
-    pub(in crate::kernel) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool + Copy) -> bool {
-        self.owned_folded_of_families(folded).next().is_some()
-            || self
-                .storage
-                .index
-                .exact_shapes
-                .iter()
-                .skip_while(|((family, _, _), _)| *family < ResourceFamily::Token)
-                .take_while(|((family, _, _), _)| *family == ResourceFamily::Token)
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter(|((_, name, _), _)| super::token_may_hold_memory(name))
-                .flat_map(|(_, entries)| entries.iter())
-                .any(|entry| self.fact(*entry).is_own())
-    }
-
     /// The rights to receive a published payload, each with the payload's
     /// family.
     pub(in crate::kernel) fn owned_subscribers(
@@ -10602,16 +10545,6 @@ impl ResourceContext {
         self.without_fact_delaying_normalization(&access, assumptions)
     }
 
-    /// `pointer` as the owned range that holds its byte spells it.
-    pub(in crate::kernel) fn owned_spelling(
-        &self,
-        pointer: &Address,
-        assumptions: &PureFactContext,
-    ) -> Option<Address> {
-        let access = self.owned_storage_access(pointer, None, 1, None, assumptions)?;
-        access.memory_range().map(|range| range.base().clone())
-    }
-
     fn owned_storage_access(
         &self,
         pointer: &Address,
@@ -10819,50 +10752,6 @@ impl ResourceContext {
                             })
                     })
             })
-    }
-
-    /// The entry, owned or viewed, that holds all of an access and is not the
-    /// owner of the bytes at `written`. A view is apart from that owner only
-    /// with its borrow: an owner's own observation is not. `known` is an
-    /// entry found to hold the access in another context under the same facts;
-    /// where it is held here too, its range is not compared again. A view is
-    /// asked for before an owner, whose range costs more to compare.
-    pub(in crate::kernel) fn member_keeping_access(
-        &self,
-        pointer: &Address,
-        extent: crate::kernel::AccessExtent,
-        written: Option<(&Address, u32)>,
-        known: Option<&ResourceFact>,
-        assumptions: &PureFactContext,
-    ) -> Option<&ResourceFact> {
-        let writer = match written {
-            Some((written, bytes)) => Some(
-                self.owned_memory_member_covering_access(written, bytes, assumptions)?
-                    .0,
-            ),
-            None => None,
-        };
-        let view = |entry| match writer {
-            Some(_) => self.borrowed_memory_member(entry),
-            None => self.fact(entry).memory_view_range(),
-        };
-        let known = known
-            .and_then(|fact| self.storage.index.exact.get(fact)?.iter().next().copied())
-            .filter(|entry| self.fact(*entry).is_own() || view(*entry).is_some());
-        let viewed = || {
-            let bytes = extent.bytes()?;
-            let entries = self.read_access(pointer, bytes, assumptions)?;
-            crate::instrumentation::record_deterministic_work(1);
-            let (address, range) = entries.address().zip(view(entries.entry()))?;
-            assumptions
-                .kept_range_holds_access(range, &address, bytes)
-                .then(|| entries.entry())
-        };
-        let entry = known.or_else(viewed).or_else(|| {
-            self.owned_memory_member_covering_extent(pointer, extent, assumptions)
-                .map(|(entry, _)| entry)
-        })?;
-        (Some(entry) != writer).then(|| self.fact(entry))
     }
 
     /// [`Self::owned_memory_member_covering_access`] for an access of any
@@ -17901,21 +17790,6 @@ impl Resource {
                 *shown
                     && matches!(argument.as_program_value(), Some(ProgramValue::Pointer(argument))
                         if argument.address() == pointer)
-            })
-    }
-
-    /// The pointer a folded resource is about: its first pointer argument.
-    pub(in crate::kernel) fn first_pointer_argument(&self) -> Option<&Address> {
-        let arguments = match self {
-            Self::Composite { arguments, .. } => arguments,
-            Self::Instance(instance) => &instance.arguments,
-            _ => return None,
-        };
-        arguments
-            .iter()
-            .find_map(|argument| match argument.as_program_value()? {
-                ProgramValue::Pointer(pointer) => Some(pointer.address()),
-                _ => None,
             })
     }
 }

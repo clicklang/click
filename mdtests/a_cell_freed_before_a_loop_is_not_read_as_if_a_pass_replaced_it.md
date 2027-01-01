@@ -40,5 +40,5 @@ int32 f(int32** a, int32 n, int32 c) {
 ```
 
 ```expect
-fail: the cell it is read from held such a pointer before a loop
+pass
 ```

@@ -47,5 +47,5 @@ int32 f(struct box* b, int32 k) { owns access: mutex_use(&b->mu, st(b)); require
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

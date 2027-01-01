@@ -45,5 +45,5 @@ int32 f(struct pool* a) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

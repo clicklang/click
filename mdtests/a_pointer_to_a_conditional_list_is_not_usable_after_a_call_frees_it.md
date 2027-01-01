@@ -16,5 +16,5 @@ int32 f(struct node* p, struct node* q) { consumes lst(p);  requires q == p; ens
     step(drop); step_until(function.exit); close(); }
 ```
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

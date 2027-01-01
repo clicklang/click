@@ -50,5 +50,5 @@ int32 f(int32* r) {
 ```
 
 ```expect
-fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

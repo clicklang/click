@@ -36,5 +36,5 @@ int32 f() {
 ```
 
 ```expect
-fail: the next pass of the loop may read the local `z`, which this pass leaves pointing into a freed allocation
+pass
 ```

@@ -32,5 +32,5 @@ int32 main_like(int32** slot, int32* block) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

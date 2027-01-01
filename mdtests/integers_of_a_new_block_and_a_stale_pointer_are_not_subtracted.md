@@ -28,5 +28,5 @@ int32 f(int32* q) {
 ```
 
 ```expect
-fail: use together of integers made from a new allocation and from a pointer that is not shown to point to a live object
+fail: use together of integers made from two pointers that are not both shown to point to live objects
 ```

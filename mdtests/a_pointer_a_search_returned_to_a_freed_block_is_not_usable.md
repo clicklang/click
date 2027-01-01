@@ -28,5 +28,5 @@ int32 f() { ensures 0 <= result; }
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

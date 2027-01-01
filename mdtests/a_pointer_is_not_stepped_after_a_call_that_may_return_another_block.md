@@ -17,5 +17,5 @@ int32 f(int32* a) { consumes a[0..2]; consumes allocation(a, 8); requires a != 0
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

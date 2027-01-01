@@ -33,5 +33,5 @@ int32 grow(size_t n, size_t m) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: invalid memory access
 ```

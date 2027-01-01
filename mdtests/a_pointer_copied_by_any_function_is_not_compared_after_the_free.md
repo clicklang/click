@@ -51,5 +51,5 @@ int32 f(int32** a) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

@@ -472,7 +472,7 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
     let left_step_width = program_expression_pointer_step_width(state, left);
     let right_step_width = program_expression_pointer_step_width(state, right);
     for mut left_path in evaluate_expression_value_paths(state, left, assumptions, budget)? {
-        retained_expression::refuse_freed_pointer(state, &mut left_path, assumptions);
+        retained_expression::refuse_ended_local_pointer(state, &mut left_path, assumptions);
         let ExpressionPath {
             outcome: ExpressionOutcome::Value(left),
             facts: left_facts,
@@ -489,7 +489,7 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
         for mut right_path in
             evaluate_expression_value_paths(state, right, &right_assumptions, budget)?
         {
-            retained_expression::refuse_freed_pointer(state, &mut right_path, assumptions);
+            retained_expression::refuse_ended_local_pointer(state, &mut right_path, assumptions);
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &left_facts,
                 &left_obligations,
@@ -956,8 +956,8 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
         };
 
         // A binary operator operating on a freed pointer uses its
-        // indeterminate value; see `freed_pointer_use`.
-        if let Some(undefined_behavior) = freed_pointer_use(state, &left, assumptions) {
+        // indeterminate value; see `ended_local_pointer_use`.
+        if let Some(undefined_behavior) = ended_local_pointer_use(state, &left, assumptions) {
             paths.push(ExpressionPath {
                 outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
                 facts: left_facts,
@@ -967,7 +967,7 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
         }
         let right_assumptions =
             assumptions_with_path_context(assumptions, &left_facts, &left_obligations);
-        for right_path in refuse_freed_pointer_value_paths(
+        for right_path in refuse_ended_local_pointer_paths(
             state,
             evaluate_program_expression_paths(state, right, &right_assumptions, budget)?,
             assumptions,
@@ -8320,7 +8320,9 @@ fn live_objects_differ(
 ) -> bool {
     left.blocks_proven_distinct(right)
         && [left, right].into_iter().all(|pointer| {
-            object_is_live(state, pointer, assumptions)
+            // A `realloc` with an undecided result may have freed the block.
+            !state.memory().is_in_reallocating_block(pointer)
+                && object_is_live(state, pointer, assumptions)
                 && (!at_bytes || holds_byte_at(state, pointer, assumptions))
         })
 }
@@ -8351,6 +8353,11 @@ pub(super) fn is_shown_live_or_null(
     pointer: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
+    // A `realloc` whose result is not yet compared with null may have freed
+    // the block, and another may be at its address.
+    if state.memory().is_in_reallocating_block(pointer) {
+        return is_known_null(pointer, assumptions);
+    }
     state.memory().is_unfreed_own_allocation(pointer)
         || object_is_live(state, pointer, assumptions)
         || object_is_live(state, &pointer.object_base(), assumptions)
@@ -8389,6 +8396,39 @@ fn is_shown_by_held_resource(
             .is_some()
 }
 
+/// The term of an integer value as an operand of 32 or 64 bits.
+fn integer_term_of(value: &ProgramValue) -> Option<KernelTerm> {
+    let value = value.numeric_value();
+    let width = scalar_width(value, value)?;
+    promote_program_path_root(value, width.format())
+}
+
+/// An operand asked which pointers it is or is made from.
+enum PossiblyStaleOperand<'a> {
+    Pointer(std::borrow::Cow<'a, ProgramValue>),
+    Integer(Option<KernelTerm>),
+}
+
+impl<'a> PossiblyStaleOperand<'a> {
+    fn native(value: std::borrow::Cow<'a, ProgramValue>) -> Self {
+        match &*value {
+            ProgramValue::Pointer(_) => Self::Pointer(value),
+            integer => Self::Integer(integer_term_of(integer)),
+        }
+    }
+
+    /// A retained integer is asked by its own term, without exporting it: an
+    /// export costs the whole prefix at every step of a chain of arithmetic.
+    fn retained(value: &'a ExecutionValue) -> Self {
+        match value.shared() {
+            Some(root) if value.shared_pointer().is_none() && !value.is_pointer_integer() => {
+                Self::Integer(Some(root.clone()))
+            }
+            _ => Self::native(value.native()),
+        }
+    }
+}
+
 /// The most terms of an integer's value looked at for addresses in it.
 const INTEGER_TERMS_CHECKED: usize = 256;
 
@@ -8398,16 +8438,14 @@ const INTEGER_READS_FOLLOWED: usize = 16;
 /// Adds the addresses an integer value is computed from, as far as the first
 /// [`INTEGER_TERMS_CHECKED`] terms of it show them. A 64-bit read that did not
 /// resolve to one store may give what any of the last ones left there.
-fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut Vec<Address>) {
-    let term_of = |value: &ProgramValue| {
-        let value = value.numeric_value();
-        let width = scalar_width(value, value)?;
-        promote_program_path_root(value, width.format())
-    };
-    let mut pending: Vec<_> = term_of(value).into_iter().collect();
+fn addresses_in(term: Option<KernelTerm>, assumptions: &PureFactContext, into: &mut Vec<Address>) {
+    let mut pending: Vec<_> = term.into_iter().collect();
     let mut reads = 0;
     let mut steps = 0;
     while let Some(term) = pending.pop() {
+        if !term.may_show_address() {
+            continue;
+        }
         steps += 1;
         crate::instrumentation::record_deterministic_work(1);
         if steps > INTEGER_TERMS_CHECKED {
@@ -8433,96 +8471,80 @@ fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut 
             for stored in recent_values_possibly_read(read.address(), read.point(), assumptions) {
                 match stored {
                     ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
-                    stored => pending.extend(term_of(&stored)),
+                    stored => pending.extend(integer_term_of(&stored)),
                 }
             }
         }
     }
 }
 
-/// The addresses that integers the last writes may have left in the cell a
-/// pointer was read from were made from.
-fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -> Vec<Address> {
-    let mut found = Vec::new();
-    if let AddressBase::Load(load) = &pointer.base {
-        for stored in recent_values_possibly_read(load.cell(), load.point(), assumptions) {
-            if stored.pointer().is_none() {
-                addresses_in(&stored, assumptions, &mut found);
-            }
-        }
-    }
-    found
-}
-
-/// The addresses that the last writes to the cell a pointer was read from may
-/// have left there, as pointers or as integers made from them.
-pub(super) fn addresses_written_where_read(
-    pointer: &Address,
-    assumptions: &PureFactContext,
-) -> Vec<Address> {
-    let mut found = Vec::new();
-    if let AddressBase::Load(load) = &pointer.base {
-        for stored in recent_values_written_to(load.cell(), load.point(), assumptions) {
-            match stored {
-                ProgramValue::Pointer(pointer) => found.push(pointer.address().clone()),
-                stored => addresses_in(&stored, assumptions, &mut found),
-            }
-        }
-    }
-    found
-}
-
-/// Whether an operation takes integers made from a new block's pointer and from
-/// one that may have been kept from the freed block it replaced. GCC takes the
-/// two to differ whatever the addresses are, in a comparison or in arithmetic,
-/// as in [`compares_with_possibly_stale_pointer`]. Facts only allow the
-/// operation; they do not choose its term.
+/// Whether an operation takes integers made from two pointers that
+/// [`compares_with_possibly_stale_pointer`]. GCC knows the pointers behind the
+/// integers and answers the same way. Facts only allow the operation; they do
+/// not choose its term.
 pub(in crate::kernel) fn combines_possibly_stale_integers(
     state: &ExecutionState,
     values: [&ProgramValue; 2],
     assumptions: &PureFactContext,
 ) -> bool {
-    if SpecificationAccessScope::is_active() || !state.heap_may_have_reused_a_block() {
-        return false;
-    }
+    !SpecificationAccessScope::is_active()
+        && combines_possibly_stale_operands(
+            state,
+            values.map(|value| PossiblyStaleOperand::native(std::borrow::Cow::Borrowed(value))),
+            assumptions,
+        )
+}
+
+/// [`combines_possibly_stale_integers`] for retained values. Arithmetic with an
+/// operand that [`KernelTerm::may_show_address`] rules out is answered at once.
+pub(in crate::kernel) fn combines_possibly_stale_retained_integers(
+    state: &ExecutionState,
+    values: [&ExecutionValue; 2],
+    assumptions: &PureFactContext,
+) -> bool {
+    let ruled_out = |value: &&ExecutionValue| {
+        value.shared().is_some_and(|root| {
+            value.shared_pointer().is_none()
+                && !value.is_pointer_integer()
+                && !root.may_show_address()
+        })
+    };
+    !SpecificationAccessScope::is_active()
+        && !values.iter().any(ruled_out)
+        && !values.iter().all(|value| value.shared_pointer().is_some())
+        && combines_possibly_stale_operands(
+            state,
+            values.map(PossiblyStaleOperand::retained),
+            assumptions,
+        )
+}
+
+fn combines_possibly_stale_operands(
+    state: &ExecutionState,
+    operands: [PossiblyStaleOperand<'_>; 2],
+    assumptions: &PureFactContext,
+) -> bool {
     let mut integer = false;
-    let [left, right] = values.map(|value| {
+    let [left, right] = operands.map(|operand| {
         let mut addresses = Vec::new();
-        if let ProgramValue::Pointer(pointer) = value {
-            addresses.push(pointer.address().clone());
-        } else {
-            addresses_in(value, assumptions, &mut addresses);
-            integer |= !addresses.is_empty();
+        match operand {
+            PossiblyStaleOperand::Pointer(value) => {
+                if let ProgramValue::Pointer(pointer) = &*value {
+                    addresses.push(pointer.address().clone());
+                }
+            }
+            PossiblyStaleOperand::Integer(term) => {
+                addresses_in(term, assumptions, &mut addresses);
+                integer |= !addresses.is_empty();
+            }
         }
         addresses
     });
-    // The integer of a block this function made and freed again still tells its
-    // storage from the one a pointer was kept from.
-    let made_here_and_freed = |pointer: &Address| {
-        matches!(pointer.base, AddressBase::Heap(_))
-            && state.memory().is_formed_from_freed_block(pointer)
-    };
-    let unshown = |pointer: &Address| {
-        !made_here_and_freed(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
-    };
-    // A pointer to a block known to have ended, or that a call returned here,
-    // can only have been converted while the block was live.
-    let converted_live = |pointer: &Address| {
-        state.memory().is_formed_from_freed_block(pointer)
-            || state.memory().is_new_heap_object(pointer)
-    };
-    let may_be_stale = |pointer: &Address| {
-        !converted_live(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
-    };
     integer
         && left.iter().any(|left| {
-            right.iter().any(|right| {
-                (may_be_stale(left) || may_be_stale(right))
-                    && (compares_with_possibly_stale_pointer(state, left, right, assumptions)
-                        || (made_here_and_freed(left) && unshown(right)
-                            || made_here_and_freed(right) && unshown(left))
-                            && !answer_does_not_use_equality(left, right, assumptions))
-            })
+            right
+                .iter()
+                .any(|right| compares_with_possibly_stale_pointer(state, left, right, assumptions))
         })
 }
 
@@ -8532,70 +8554,28 @@ fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
     ) == Some(true)
 }
 
-/// Whether a program compares a new allocation with a pointer nothing shows
-/// to be to a live object, and the facts do not decide the answer. If the two
-/// are equal, the pointer may have been kept from a block since freed. Its value
-/// is then indeterminate (C11 6.2.4p2), and GCC takes them to differ whatever
-/// the addresses are. The freed block may have ended in a caller or a callee, so
-/// this does not ask whether anything was freed here. Facts only allow the
-/// comparison; they do not choose its term.
+/// Whether a program compares two pointers that are not both shown to point to
+/// live objects, and neither the facts nor the terms decide the answer. One may
+/// have been kept from a freed block whose address the other's block took over.
+/// GCC then replaces `p == q ? q : p` by `p` and drops the stores through it, so
+/// neither answer is right. The block may have ended in a caller or a callee,
+/// and the other pointer may have come from one, so this asks both pointers and
+/// not where they came from. Facts only allow the comparison; they do not choose
+/// its term.
 fn compares_with_possibly_stale_pointer(
     state: &ExecutionState,
     left: &Address,
     right: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    // A resource may own the block under another name than the compared value.
-    let as_new = |pointer: &Address| {
-        let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
-        if is_new(pointer)
-            || (state.memory().may_be_a_named_new_block(pointer)
-                || state.memory().may_be_an_unnamed_new_block(pointer)
-                    && !read_predates_unnamed_blocks(pointer, assumptions))
-                // Stated to be one pointer with one passed in, as by a loop's
-                // `invariant z == p`.
-                && assumptions
-                    .pointer_in_block(pointer, &AddressBase::ExternalArgument)
-                    .is_none()
-            || integers_possibly_read_as(pointer, assumptions)
-                .iter()
-                .any(is_new)
-        {
-            return Some(pointer.clone());
-        }
-        state
-            .resources()
-            .owned_spelling(pointer, assumptions)
-            .filter(is_new)
-    };
-    // A new block may itself have been given to a call that freed it, so being
-    // new does not show that a pointer is still good.
-    let is_shown = |pointer: &Address| {
-        state.memory().is_unfreed_own_allocation(pointer)
-            || object_is_live(state, pointer, assumptions)
-            || is_shown_by_held_resource(state, pointer, assumptions)
-    };
-    let may_be_stale = |new: Option<Address>, other: &Address| {
-        new.is_some_and(|new| {
-            !is_shown(other) && !(is_shown(&new) && is_in_block_of(other, &new, assumptions))
-        })
-    };
-    (may_be_stale(as_new(left), right) || may_be_stale(as_new(right), left))
+    left.object_base() != right.object_base()
         && ![left, right]
             .into_iter()
             .any(|pointer| is_known_null(pointer, assumptions))
+        && ![left, right]
+            .into_iter()
+            .all(|pointer| is_shown_live_or_null(state, pointer, assumptions))
         && !answer_does_not_use_equality(left, right, assumptions)
-}
-
-/// Whether a stated equality of pointers places `pointer` at a displacement
-/// from the new block `new`, such as the end a call returned. Pointers that
-/// callers passed in share one block, so a block tied to them shows nothing.
-fn is_in_block_of(pointer: &Address, new: &Address, assumptions: &PureFactContext) -> bool {
-    let start = Address::new(new.base.clone(), AddressOffset::constant(0));
-    assumptions
-        .pointer_in_block(&start, &AddressBase::ExternalArgument)
-        .is_none()
-        && assumptions.pointer_in_block(pointer, &new.base).is_some()
 }
 
 /// Whether the facts show that two compared pointers have different addresses,

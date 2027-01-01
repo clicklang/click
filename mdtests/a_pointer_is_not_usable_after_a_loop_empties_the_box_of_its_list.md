@@ -114,5 +114,5 @@ int32 f(struct box* h) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

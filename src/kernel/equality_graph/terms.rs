@@ -22,7 +22,7 @@ pub(super) mod constants;
 mod constructor_matches;
 mod coverage_ranges;
 pub(super) use coverage_ranges::{CoverageKind, CoverageQuery};
-mod freed_places;
+mod pointer_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
@@ -580,10 +580,7 @@ pub(super) struct TermClasses {
     // Retained concrete address evidence follows typed class merges. This
     // disambiguates parameters sharing the external address-space block.
     storage_addresses: PersistentMap<u64, Option<Address>>,
-    // One freed allocation base per address class; see
-    // `EqualityGraph::freed_spellings`.
-    freed_addresses: PersistentMap<u64, Address>,
-    freed_places: freed_places::FreedPlaces,
+    pointer_places: pointer_places::PointerPlaces,
     /// Pointers a comparison found to have one numeric address, whose places
     /// are related when the closure ends.
     compared_addresses: imbl::Vector<(AddressOffset, AddressOffset)>,
@@ -1108,14 +1105,6 @@ impl TermClasses {
             .get(&self.root(id))
             .cloned()
             .flatten()
-    }
-
-    pub(super) fn retain_freed_address(&mut self, id: u64, freed: &Address) {
-        self.freed_addresses.insert(self.root(id), freed.clone());
-    }
-
-    pub(super) fn freed_address(&self, id: u64) -> Option<&Address> {
-        self.freed_addresses.get(&self.root(id))
     }
 
     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
@@ -2276,7 +2265,7 @@ impl TermClasses {
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
         // Two pointers with nothing added become one class.
-        if [left, right].map(freed_places::is_sum) != [false; 2] {
+        if [left, right].map(pointer_places::is_sum) != [false; 2] {
             self.relate_places(left, right);
         }
         self.register_pending_loads();
@@ -2990,11 +2979,7 @@ impl TermClasses {
                 self.addresses_by_offset.insert(kept, kept_addresses);
             }
             self.merge_storage_addresses(moved, kept);
-            if let Some(freed) = self.freed_addresses.get(&moved).cloned() {
-                self.freed_addresses.remove(&moved);
-                self.freed_addresses.insert(kept, freed);
-            }
-            if let Some(joined) = self.freed_places.merge(moved, kept) {
+            if let Some(joined) = self.pointer_places.merge(moved, kept) {
                 for ranges in &mut self.coverage_ranges {
                     ranges.merge_places(joined);
                 }

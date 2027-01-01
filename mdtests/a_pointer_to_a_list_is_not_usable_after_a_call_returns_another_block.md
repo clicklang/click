@@ -62,5 +62,5 @@ int32 f(struct node* p) { consumes z: list_at(p); requires p != 0; ensures 0 == 
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

@@ -31,5 +31,5 @@ int32 f(struct hd* h, struct node* p) { requires h != 0; requires h->first == p;
     step(); step(); step(clear, { x: x }); step_until(function.exit); close(); }
 ```
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```

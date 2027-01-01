@@ -665,6 +665,7 @@ struct NodeKeyData {
     conditional_machine_rewrites: bool,
     machine_conditionals: bool,
     contains_bool_cast: bool,
+    may_show_address: bool,
     machine_folds: bool,
     machine_matches: bool,
     plain_machine_without_binders: bool,
@@ -1230,6 +1231,24 @@ impl NodeKey {
         };
         let contains_bool_cast = matches!(&node, KernelTermNode::BoolCast { .. })
             || node.operands().iter().any(KernelTerm::contains_bool_cast);
+        let may_show_address = match &node {
+            KernelTermNode::Variable(_)
+            | KernelTermNode::MachineLiteral(_)
+            | KernelTermNode::BoolLiteral(_)
+            | KernelTermNode::IntegerLiteral(_) => false,
+            KernelTermNode::MachineBinary { .. }
+            | KernelTermNode::MachineUnary { .. }
+            | KernelTermNode::MachineCast { .. }
+            | KernelTermNode::BoolCast { .. }
+            | KernelTermNode::BoolCompare { .. }
+            | KernelTermNode::If { .. } => node.operands().iter().any(KernelTerm::may_show_address),
+            // Only a 64-bit cell can hold the integer of a pointer.
+            KernelTermNode::MemoryLoad { .. } => matches!(
+                ty,
+                KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+            ),
+            _ => true,
+        };
         let mentions_binder = matches!(&node, KernelTermNode::Variable(variable) if variable.is_binder())
             || payload_mentions_binder(&node)
             || node.operands().iter().any(KernelTerm::mentions_binder);
@@ -1276,6 +1295,7 @@ impl NodeKey {
             conditional_machine_rewrites,
             machine_conditionals,
             contains_bool_cast,
+            may_show_address,
             machine_folds,
             machine_matches,
             plain_machine_without_binders,
@@ -1827,6 +1847,14 @@ impl KernelTerm {
     /// scalar equation. Cited rewriting must select its evidence accordingly.
     pub(in crate::kernel) fn contains_bool_cast(&self) -> bool {
         self.0.key.0.contains_bool_cast
+    }
+
+    /// Whether an integer computed as this term may be made from a pointer's
+    /// address: from an integer of an address, from a 64-bit read, or from a
+    /// producer whose operands are not looked at. False for arithmetic over
+    /// variables, literals and narrower reads.
+    pub(in crate::kernel) fn may_show_address(&self) -> bool {
+        self.0.key.0.may_show_address
     }
 
     pub(crate) fn has_machine_conditionals(&self) -> bool {

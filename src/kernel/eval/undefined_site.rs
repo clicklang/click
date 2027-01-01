@@ -60,39 +60,6 @@ pub fn locate_undefined_behavior_in_condition(
         .map(|site| UndefinedBehaviorSite::Expression(site.clone()))
 }
 
-/// The first pointer operand of `site`, or `site` itself, whose value at `state`
-/// is into a freed allocation, with that value. Like the rest of this file, it
-/// runs only to word a refusal.
-pub fn locate_freed_pointer<'a>(
-    state: &ExecutionState,
-    site: &'a ProgramExpression,
-    assumptions: &PureFactContext,
-) -> Option<(&'a ProgramExpression, Address)> {
-    let mut candidates = Vec::new();
-    unconditional_operands(site, &mut candidates);
-    candidates.push(site);
-    candidates.into_iter().find_map(|operand| {
-        let mut budget = ExecutionBudget::beside_live_state();
-        let paths = evaluate_expression_value_paths(state, operand, assumptions, &mut budget);
-        paths.ok()?.into_iter().find_map(|path| {
-            let ExpressionOutcome::Value(value) = path.outcome else {
-                return None;
-            };
-            let address = value.pointer()?.address().clone();
-            is_known_freed_at(state, &address, assumptions).then_some((operand, address))
-        })
-    })
-}
-
-/// Whether `address` is into an allocation that counts as freed at `state`.
-pub fn is_known_freed_at(
-    state: &ExecutionState,
-    address: &Address,
-    assumptions: &PureFactContext,
-) -> bool {
-    freed_allocation_at(state, address, assumptions).is_some()
-}
-
 /// The expressions `statement` evaluates itself, each with whether its value
 /// is tested for truth. Nested statement bodies are not stepped with it.
 pub(super) fn statement_expressions<'a>(
