@@ -845,7 +845,7 @@ known unsound gaps:
   from memory. Compared with another such integer, it owes nothing. Compared with
   one that shows its pointer, only that pointer's requirement is owed, and a false
   result can be proved
-  ([a program that GCC gets wrong](c-model-differences.md#a-known-gap-an-integer-from-elsewhere));
+  ([what GCC does](c-model-differences.md#a-known-gap-an-integer-from-elsewhere));
 - two integers each compared with a third, as in
   `x == (uintptr_t)a && x == (uintptr_t)b`, when `a` was live at the first and
   freed before the second;
