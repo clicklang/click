@@ -38,6 +38,10 @@ model to fix. What this fixture states at the exit is what the loop proved on
 the way: `plug(c.model, t.model)` is unchanged from the entry model at every
 iteration, and the focused node is not null.
 
+The comparison owes that `node` and `parent->rb_right` can be compared, but only where
+`parent != 0`. The contract and an invariant say so, and each pass shows it for the next
+frame: the right child is null, or is the sibling beside `node`, or is `node`.
+
 ```c filename=rbtree.h
 #ifndef RBTREE_H
 #define RBTREE_H
@@ -188,6 +192,8 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
     consumes c: ctx_at(node, parent, root);
     consumes t: rb_at(node, parent);
     requires t.model != RbTree::Empty;
+    requires parent != 0 implies (node == parent->rb_right
+        or address(node) != address(parent->rb_right));
     ensures result != 0;
 } by {
     loop {
@@ -196,53 +202,278 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
         owns t: rb_at(node, parent);
         invariant t.model != RbTree::Empty;
         invariant plug(c.model, t.model) == plug(old(c.model), old(t.model));
+        invariant parent != 0 implies (node == parent->rb_right
+            or address(node) != address(parent->rb_right));
 
         initialize by close();
         maintain by {
             match c.model {
                 Context::Top => { close(); },
                 Context::Left(identity, grandparent, color, sibling_model, up_model) => {
-                    finish();
-                    have plug(up_model,
-                              RbTree::Node(identity, color, t.model, sibling_model))
-                        == plug(old(c.model), old(t.model)) by {
-                        reveal(plug(Context::Left(identity, grandparent, color,
-                                                  sibling_model, up_model), t.model));
-                        rewrite(plug(up_model,
-                                     RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
-                                                  sibling_model, up_model), t.model));
-                        rewrite(Context::Left(identity, grandparent, color,
-                                              sibling_model, up_model), c.model);
-                        close();
+                    match up_model {
+                        Context::Top => {
+                            finish();
+                            have plug(up_model,
+                                      RbTree::Node(identity, color, t.model, sibling_model))
+                                == plug(old(c.model), old(t.model)) by {
+                                reveal(plug(Context::Left(identity, grandparent, color,
+                                                          sibling_model, up_model), t.model));
+                                rewrite(plug(up_model,
+                                             RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
+                                                          sibling_model, up_model), t.model));
+                                rewrite(Context::Left(identity, grandparent, color,
+                                                      sibling_model, up_model), c.model);
+                                close();
+                            }
+                            let { sibling: s, up: u } = unfold(c);
+                            step_until(loop(0).back_edge);
+                            unfold(u);
+                            have parent != 0 implies (node == parent->rb_right
+                                    or address(node) != address(parent->rb_right)) by { close(); }
+                            let next = fold(ctx_at(node, parent, root), { model: Context::Top });
+                            let lifted = fold(rb_at(node, parent), {
+                                model: RbTree::Node(identity, color, t.model, sibling_model),
+                                left: t, right: s
+                            });
+                        },
+                        Context::Left(up_identity, up_grandparent, up_color, up_sibling, up_up) => {
+                            match up_sibling {
+                                RbTree::Empty => {
+                                    finish();
+                                    have plug(up_model,
+                                              RbTree::Node(identity, color, t.model, sibling_model))
+                                        == plug(old(c.model), old(t.model)) by {
+                                        reveal(plug(Context::Left(identity, grandparent, color,
+                                                                  sibling_model, up_model), t.model));
+                                        rewrite(plug(up_model,
+                                                     RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
+                                                                  sibling_model, up_model), t.model));
+                                        rewrite(Context::Left(identity, grandparent, color,
+                                                              sibling_model, up_model), c.model);
+                                        close();
+                                    }
+                                    let { sibling: s, up: u } = unfold(c);
+                                    step_until(loop(0).back_edge);
+                                    let { sibling: beside, up: above } = unfold(u);
+                                    unfold(beside);
+                                    have parent != 0 implies (node == parent->rb_right
+                                            or address(node) != address(parent->rb_right)) by { close(); }
+                                    let other = fold(rb_at(parent->rb_right, parent), { model: RbTree::Empty });
+                                    let next = fold(ctx_at(node, parent, root), {
+                                        model: Context::Left(up_identity, up_grandparent, up_color,
+                                                       up_sibling, up_up),
+                                        sibling: other, up: above
+                                    });
+                                    let lifted = fold(rb_at(node, parent), {
+                                        model: RbTree::Node(identity, color, t.model, sibling_model),
+                                        left: t, right: s
+                                    });
+                                },
+                                RbTree::Node(s_identity, s_color, s_left, s_right) => {
+                                    finish();
+                                    have plug(up_model,
+                                              RbTree::Node(identity, color, t.model, sibling_model))
+                                        == plug(old(c.model), old(t.model)) by {
+                                        reveal(plug(Context::Left(identity, grandparent, color,
+                                                                  sibling_model, up_model), t.model));
+                                        rewrite(plug(up_model,
+                                                     RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
+                                                                  sibling_model, up_model), t.model));
+                                        rewrite(Context::Left(identity, grandparent, color,
+                                                              sibling_model, up_model), c.model);
+                                        close();
+                                    }
+                                    let { sibling: s, up: u } = unfold(c);
+                                    step_until(loop(0).back_edge);
+                                    let { sibling: beside, up: above } = unfold(u);
+                                    let { left: beside_left, right: beside_right } = unfold(beside);
+                                    have separate(memory(node->__rb_parent_color),
+                                                 memory(parent->rb_right->__rb_parent_color)) by { close(); }
+                                    have address(node) != address(parent->rb_right) by deduce(
+                                        separate(memory(node->__rb_parent_color),
+                                                     memory(parent->rb_right->__rb_parent_color))
+                                    );
+                                    have parent != 0 implies (node == parent->rb_right
+                                            or address(node) != address(parent->rb_right)) by { close(); }
+                                    let other = fold(rb_at(parent->rb_right, parent), {
+                                        model: RbTree::Node(s_identity, s_color, s_left, s_right),
+                                        left: beside_left, right: beside_right
+                                    });
+                                    let next = fold(ctx_at(node, parent, root), {
+                                        model: Context::Left(up_identity, up_grandparent, up_color,
+                                                       up_sibling, up_up),
+                                        sibling: other, up: above
+                                    });
+                                    let lifted = fold(rb_at(node, parent), {
+                                        model: RbTree::Node(identity, color, t.model, sibling_model),
+                                        left: t, right: s
+                                    });
+                                },
+                            }
+                        },
+                        Context::Right(up_identity, up_grandparent, up_color, up_sibling, up_up) => {
+                            finish();
+                            have plug(up_model,
+                                      RbTree::Node(identity, color, t.model, sibling_model))
+                                == plug(old(c.model), old(t.model)) by {
+                                reveal(plug(Context::Left(identity, grandparent, color,
+                                                          sibling_model, up_model), t.model));
+                                rewrite(plug(up_model,
+                                             RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
+                                                          sibling_model, up_model), t.model));
+                                rewrite(Context::Left(identity, grandparent, color,
+                                                      sibling_model, up_model), c.model);
+                                close();
+                            }
+                            let { sibling: s, up: u } = unfold(c);
+                            step_until(loop(0).back_edge);
+                            let { sibling: beside, up: above } = unfold(u);
+                            have parent != 0 implies (node == parent->rb_right
+                                    or address(node) != address(parent->rb_right)) by { close(); }
+                            let next = fold(ctx_at(node, parent, root), {
+                                model: Context::Right(up_identity, up_grandparent, up_color,
+                                               up_sibling, up_up),
+                                sibling: beside, up: above
+                            });
+                            let lifted = fold(rb_at(node, parent), {
+                                model: RbTree::Node(identity, color, t.model, sibling_model),
+                                left: t, right: s
+                            });
+                        },
                     }
-                    let { sibling: s, up: u } = unfold(c);
-                    // Finish the assignment from the inlined rb_parent call before folding.
-                    step_until(loop(0).back_edge);
-                    let lifted = fold(rb_at(node, parent), {
-                        model: RbTree::Node(identity, color, t.model, sibling_model),
-                        left: t, right: s
-                    });
                 },
                 Context::Right(identity, grandparent, color, sibling_model, up_model) => {
-                    finish();
-                    have plug(up_model,
-                              RbTree::Node(identity, color, sibling_model, t.model))
-                        == plug(old(c.model), old(t.model)) by {
-                        reveal(plug(Context::Right(identity, grandparent, color,
-                                                   sibling_model, up_model), t.model));
-                        rewrite(plug(up_model,
-                                     RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,
-                                                   sibling_model, up_model), t.model));
-                        rewrite(Context::Right(identity, grandparent, color,
-                                               sibling_model, up_model), c.model);
-                        close();
+                    match up_model {
+                        Context::Top => {
+                            finish();
+                            have plug(up_model,
+                                      RbTree::Node(identity, color, sibling_model, t.model))
+                                == plug(old(c.model), old(t.model)) by {
+                                reveal(plug(Context::Right(identity, grandparent, color,
+                                                           sibling_model, up_model), t.model));
+                                rewrite(plug(up_model,
+                                             RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,
+                                                           sibling_model, up_model), t.model));
+                                rewrite(Context::Right(identity, grandparent, color,
+                                                       sibling_model, up_model), c.model);
+                                close();
+                            }
+                            let { sibling: s, up: u } = unfold(c);
+                            step_until(loop(0).back_edge);
+                            unfold(u);
+                            have parent != 0 implies (node == parent->rb_right
+                                    or address(node) != address(parent->rb_right)) by { close(); }
+                            let next = fold(ctx_at(node, parent, root), { model: Context::Top });
+                            let lifted = fold(rb_at(node, parent), {
+                                model: RbTree::Node(identity, color, sibling_model, t.model),
+                                left: s, right: t
+                            });
+                        },
+                        Context::Left(up_identity, up_grandparent, up_color, up_sibling, up_up) => {
+                            match up_sibling {
+                                RbTree::Empty => {
+                                    finish();
+                                    have plug(up_model,
+                                              RbTree::Node(identity, color, sibling_model, t.model))
+                                        == plug(old(c.model), old(t.model)) by {
+                                        reveal(plug(Context::Right(identity, grandparent, color,
+                                                                   sibling_model, up_model), t.model));
+                                        rewrite(plug(up_model,
+                                                     RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,
+                                                                   sibling_model, up_model), t.model));
+                                        rewrite(Context::Right(identity, grandparent, color,
+                                                               sibling_model, up_model), c.model);
+                                        close();
+                                    }
+                                    let { sibling: s, up: u } = unfold(c);
+                                    step_until(loop(0).back_edge);
+                                    let { sibling: beside, up: above } = unfold(u);
+                                    unfold(beside);
+                                    have parent != 0 implies (node == parent->rb_right
+                                            or address(node) != address(parent->rb_right)) by { close(); }
+                                    let other = fold(rb_at(parent->rb_right, parent), { model: RbTree::Empty });
+                                    let next = fold(ctx_at(node, parent, root), {
+                                        model: Context::Left(up_identity, up_grandparent, up_color,
+                                                       up_sibling, up_up),
+                                        sibling: other, up: above
+                                    });
+                                    let lifted = fold(rb_at(node, parent), {
+                                        model: RbTree::Node(identity, color, sibling_model, t.model),
+                                        left: s, right: t
+                                    });
+                                },
+                                RbTree::Node(s_identity, s_color, s_left, s_right) => {
+                                    finish();
+                                    have plug(up_model,
+                                              RbTree::Node(identity, color, sibling_model, t.model))
+                                        == plug(old(c.model), old(t.model)) by {
+                                        reveal(plug(Context::Right(identity, grandparent, color,
+                                                                   sibling_model, up_model), t.model));
+                                        rewrite(plug(up_model,
+                                                     RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,
+                                                                   sibling_model, up_model), t.model));
+                                        rewrite(Context::Right(identity, grandparent, color,
+                                                               sibling_model, up_model), c.model);
+                                        close();
+                                    }
+                                    let { sibling: s, up: u } = unfold(c);
+                                    step_until(loop(0).back_edge);
+                                    let { sibling: beside, up: above } = unfold(u);
+                                    let { left: beside_left, right: beside_right } = unfold(beside);
+                                    have separate(memory(node->__rb_parent_color),
+                                                 memory(parent->rb_right->__rb_parent_color)) by { close(); }
+                                    have address(node) != address(parent->rb_right) by deduce(
+                                        separate(memory(node->__rb_parent_color),
+                                                     memory(parent->rb_right->__rb_parent_color))
+                                    );
+                                    have parent != 0 implies (node == parent->rb_right
+                                            or address(node) != address(parent->rb_right)) by { close(); }
+                                    let other = fold(rb_at(parent->rb_right, parent), {
+                                        model: RbTree::Node(s_identity, s_color, s_left, s_right),
+                                        left: beside_left, right: beside_right
+                                    });
+                                    let next = fold(ctx_at(node, parent, root), {
+                                        model: Context::Left(up_identity, up_grandparent, up_color,
+                                                       up_sibling, up_up),
+                                        sibling: other, up: above
+                                    });
+                                    let lifted = fold(rb_at(node, parent), {
+                                        model: RbTree::Node(identity, color, sibling_model, t.model),
+                                        left: s, right: t
+                                    });
+                                },
+                            }
+                        },
+                        Context::Right(up_identity, up_grandparent, up_color, up_sibling, up_up) => {
+                            finish();
+                            have plug(up_model,
+                                      RbTree::Node(identity, color, sibling_model, t.model))
+                                == plug(old(c.model), old(t.model)) by {
+                                reveal(plug(Context::Right(identity, grandparent, color,
+                                                           sibling_model, up_model), t.model));
+                                rewrite(plug(up_model,
+                                             RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,
+                                                           sibling_model, up_model), t.model));
+                                rewrite(Context::Right(identity, grandparent, color,
+                                                       sibling_model, up_model), c.model);
+                                close();
+                            }
+                            let { sibling: s, up: u } = unfold(c);
+                            step_until(loop(0).back_edge);
+                            let { sibling: beside, up: above } = unfold(u);
+                            have parent != 0 implies (node == parent->rb_right
+                                    or address(node) != address(parent->rb_right)) by { close(); }
+                            let next = fold(ctx_at(node, parent, root), {
+                                model: Context::Right(up_identity, up_grandparent, up_color,
+                                               up_sibling, up_up),
+                                sibling: beside, up: above
+                            });
+                            let lifted = fold(rb_at(node, parent), {
+                                model: RbTree::Node(identity, color, sibling_model, t.model),
+                                left: s, right: t
+                            });
+                        },
                     }
-                    let { sibling: s, up: u } = unfold(c);
-                    step_until(loop(0).back_edge);
-                    let lifted = fold(rb_at(node, parent), {
-                        model: RbTree::Node(identity, color, sibling_model, t.model),
-                        left: s, right: t
-                    });
                 },
             }
         }

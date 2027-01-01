@@ -134,6 +134,12 @@ matching child instance through the call binder map, and refolds the root from
 the returned children on every path. Recursion therefore descends through a
 matched, modeled resource without losing or duplicating any subtree.
 
+`requires tree_apart(t.model, target);` answers the
+[pointer comparison](../../docs/concepts/undefined-behavior.md#comparing-two-pointers)
+`root == target` at every node: each one is `target` itself or has another address. It
+holds for a node of the tree and for a live node outside it. A target that points to a
+freed node may share the address of a newer one, so it is not accepted.
+
 The membership guarantee is where the model's identity payload earns its place.
 The C tests the address `root == target`, so `heap_member` tests
 `address(node) == address(target)` against the payload: equal addresses are

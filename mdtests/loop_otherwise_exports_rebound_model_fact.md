@@ -24,6 +24,8 @@ resource walk_at() { field model: Walk; }
 
 void finish(int32* p, int32* stop) {
     owns w: walk_at();
+    views p[0..1];
+    views stop[0..1];
     requires address(p) != address(stop) or pending(w.model) == 0;
     ensures pending(w.model) == 0;
 } by {

@@ -2,6 +2,46 @@ use super::*;
 
 const LOGS: &str = include_str!("../../design/charon-trial/struct-vectors/logs.click");
 
+/// The copied parameter gets its field type from its recorded layout. After
+/// the call, a fresh load at the same address can return the stored value,
+/// while the quantified precondition still refers to the indexed read.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction and raise-lower audit"]
+fn copied_generic_fields_retain_their_type_and_read_point() {
+    let p = Project::with_crate_roots(
+        "pub struct Packet<V> { contents: Vec<V> }
+         pub fn discard<T>(x: T) { drop(x); }
+         pub fn caller<V>(d: Packet<V>) { discard(d); }",
+        &["borrow::caller"],
+    );
+    p.refresh().unwrap();
+    fs::write(
+        p.root.join("borrow.click"),
+        r#"import click::rust::vec;
+verifying "borrow.rs";
+fn borrow::discard<T>(x: T) {
+    consumes T(x);
+    requires Destruct::ready<T>(x);
+}
+fn borrow::caller<V>(d: borrow::Packet<V>) {
+    consumes Vec<V>(d.contents);
+    requires Destruct::ready<Vec<V>>(d.contents);
+} by {
+    step_until(statement(0).call(borrow::discard<borrow::Packet<V>>, 0).entry);
+    have statement(0).call(borrow::discard<borrow::Packet<V>>, 0).parameter(x).contents == d.contents;
+    step_until(function.exit);
+}
+"#,
+    )
+    .unwrap();
+    let records = check_project_round_trip(&p, "borrow.click");
+    assert!(records.lines().any(|line| {
+        let fields: Vec<_> = line.split('\t').collect();
+        fields[4] == "step" && fields[6].contains("vec::len<V>") && fields[7].contains("at(")
+    }));
+}
+
 /// A struct holding a vector owns it, and its drop frees it. When a plain
 /// struct counted as owning nothing, each function below could return the
 /// owner of a vector it had freed.
@@ -117,7 +157,7 @@ fn single_file_record_glue_calls_the_method_before_dropping_the_vector() {
         fn wrapped(v: Vec<u32>) { consumes Vec<u32>(v); }
     "#;
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-    ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+    ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
         .unwrap_or_else(|error| panic!("{}", error.report()));
 }
 

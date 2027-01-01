@@ -333,6 +333,24 @@ pub(super) struct ImplReceiver {
     pub destructor: Option<crate::languages::rust::names::RustDestructor>,
 }
 
+impl ImplReceiver {
+    /// From an owned receiver to the start of its contract. A generic
+    /// instance has the same signature, with an `extern` before the method.
+    pub(super) fn consuming_receiver(&self, source: &[Spanned]) -> Option<std::ops::Range<usize>> {
+        use crate::languages::rust::names::RustDestructor;
+        let target @ RustDestructor::Glue(_) = self.destructor.as_ref()? else {
+            return None;
+        };
+        let start = self.path.end + 1;
+        let method = start + usize::from(is_ident(source.get(start), "extern"));
+        matches!(source.get(method..)?,
+            [(Token::Ident(f), _), (Token::Ident(name), _), (Token::LParen, _),
+            (Token::Ident(receiver), _), (Token::RParen, _), (Token::LBrace, _), ..]
+            if f == "fn" && name == target.method() && receiver == "self")
+        .then_some(method + 3..method + 6)
+    }
+}
+
 pub(super) fn impl_receiver(source: &[Spanned], index: usize) -> Option<ImplReceiver> {
     use crate::languages::rust::names::RustDestructor;
     if !is_ident(source.get(index), "impl") {
@@ -441,6 +459,9 @@ pub(super) struct Ownership<'a> {
     /// The resources the sidecar declares, which a type's name never
     /// shadows.
     declared: BTreeSet<String>,
+    /// A consuming contract takes the ordinary field resources, even
+    /// when the implementation runs compiler glue at the record's place.
+    consuming: BTreeSet<String>,
 }
 
 impl<'decl> Ownership<'decl> {
@@ -450,21 +471,28 @@ impl<'decl> Ownership<'decl> {
         enums: &'decl EnumInstances,
         copy: BTreeSet<String>,
     ) -> Self {
-        let declared = source
-            .windows(2)
-            .filter_map(|pair| match pair {
-                [(Token::Ident(keyword), _), (Token::Ident(name), _)] if keyword == "resource" => {
-                    Some(name.clone())
-                }
-                _ => None,
-            })
-            .collect();
+        let mut declared = BTreeSet::new();
+        let mut consuming = BTreeSet::new();
+        for (at, pair) in source.windows(2).enumerate() {
+            if let [(Token::Ident(keyword), _), (Token::Ident(name), _)] = pair
+                && keyword == "resource"
+            {
+                declared.insert(name.clone());
+            }
+            if let Some(implementation) = impl_receiver(source, at)
+                && struct_layouts.contains_key(&implementation.name)
+                && implementation.consuming_receiver(source).is_some()
+            {
+                consuming.insert(implementation.name);
+            }
+        }
         Self {
             struct_layouts,
             enums,
             cache: Default::default(),
             parameters: type_parameters(source, struct_layouts, enums, copy),
             declared,
+            consuming,
         }
     }
 
@@ -476,6 +504,13 @@ impl<'decl> Ownership<'decl> {
             Owned::Declared(resource) => Some(Transfer::Declared(resource)),
             _ => Some(Transfer::Folded),
         }
+    }
+
+    /// A consuming record must have an unambiguous structural owner.
+    /// In particular a sidecar resource sharing its name cannot stand in
+    /// for the field permissions supplied by a move.
+    pub(super) fn transfers_fields(&self, name: &str) -> bool {
+        matches!(self.owned(name), Some(Owned::Nothing | Owned::Fields(_)))
     }
 
     /// In a variant a record is a single-constructor product, not the
@@ -513,7 +548,12 @@ impl<'decl> Ownership<'decl> {
         owned
     }
 
-    /// Inside a variant an embedded record is represented by its
+    pub(super) fn product_type(&self, name: &str) -> Option<crate::kernel::TypeParameterName> {
+        self.struct_layouts.get(name)?;
+        Some(self.enums.get(name)?.value_type)
+    }
+
+    /// Inside a value an embedded record is represented by its
     /// single constructor. A standalone record uses the object layout.
     pub(super) fn shape(&self, name: &str, embedded: bool) -> Option<ValueShape<'decl>> {
         if super::rust_syntax::rust_scalar_type(name).is_some()
@@ -561,7 +601,7 @@ impl<'decl> Ownership<'decl> {
             ValueShape::Parameter => Some(Owned::Abstract(name.to_string())),
             ValueShape::Declared(resource) => Some(Owned::Declared(resource)),
             ValueShape::Record(layout) => {
-                if layout.has_rust_drop_glue() {
+                if !self.implicit_field(name) {
                     // The explicit destructor contract carries the recursive
                     // invariant instead of expanding it one link at a time.
                     return Some(Owned::Nothing);
@@ -640,7 +680,7 @@ impl<'decl> Ownership<'decl> {
     /// second time by the implicit field rule.
     fn implicit_field(&self, name: &str) -> bool {
         if let Some(layout) = self.struct_layouts.get(name) {
-            return !layout.has_rust_drop_glue();
+            return !layout.has_rust_drop_glue() || self.consuming.contains(name);
         }
         split_type(name).1.iter().all(|ty| self.implicit_field(ty))
     }

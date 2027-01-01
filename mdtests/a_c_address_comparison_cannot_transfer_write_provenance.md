@@ -14,6 +14,7 @@ int32 probe(struct Pair* pair) {
 ```click
 verifying "probe.c";
 int32 write_equal(int32* q, int32* p) {
+    requires viewable(q[0..1]);
     consumes p[0..1];
 }
 int32 probe(struct Pair* pair) {

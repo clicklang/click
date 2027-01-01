@@ -1,3 +1,48 @@
+/// Both edges of `discard(pass(d))` move a record. Only the first edge
+/// reads a named local. Neither may be relabeled as a copy.
+#[test]
+fn a_retained_record_result_and_its_input_are_each_moved_once() {
+    use crate::languages::rust::{names::qualified_name, schema::MirTerminator, test_support};
+
+    let fixture = test_support::owned_drop_fixture();
+    let finish = qualified_name(["owned_drop", "finish"]);
+    for (local, expected) in [
+        (true, "record copies require"),
+        (false, "owned call metadata disagrees with operand"),
+    ] {
+        let mut export = fixture.clone();
+        let mir = export
+            .functions
+            .iter_mut()
+            .find(|f| f.name == finish)
+            .unwrap()
+            .mir
+            .as_mut()
+            .unwrap();
+        let argument = mir
+            .blocks
+            .iter_mut()
+            .find_map(|block| {
+                let MirTerminator::Call {
+                    owned_arguments, ..
+                } = &mut block.terminator
+                else {
+                    return None;
+                };
+                owned_arguments
+                    .iter_mut()
+                    .find(|a| a.local.is_some() == local)
+            })
+            .expect("the local and the retained result each feed an owned parameter");
+        assert!(argument.moved);
+        argument.moved = false;
+        let Err(error) = super::lower(&export) else {
+            panic!("an owning record was copied")
+        };
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
 #[test]
 fn generated_call_results_do_not_reuse_later_mir_call_identities() {
     use crate::kernel::ProgramStatement;

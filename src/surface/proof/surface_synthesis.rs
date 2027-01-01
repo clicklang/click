@@ -2648,15 +2648,56 @@ fn synthesize_viewable_segment(
             )
         })
     };
-    segment.or_else(|| {
-        synthesize_slice_loadable_segment(
+    segment
+        .or_else(|| {
+            synthesize_slice_loadable_segment(
+                base,
+                bytes,
+                wide,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            synthesize_pointer_expression_viewable(
+                base,
+                bytes,
+                wide,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+}
+
+/// `viewable((e as (uint8*))[0..n])` for a constant number of bytes at a
+/// pointer `e` that names no range base, such as a loaded or computed pointer.
+fn synthesize_pointer_expression_viewable(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    wide: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let count = bytes.word32_constant().filter(|_| !wide)?;
+    let pointer = match base.shared().integer_address_root() {
+        Some(word) => {
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?
+        }
+        None => {
+            synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)?
+        }
+    };
+    let base = synthesize_observation_operand(pointer, ProgramType::UInt8.ptr())?;
+    let literal = |value| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value)));
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
             base,
-            bytes,
-            wide,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
+            start: literal(0),
+            end: Some(literal(count)),
+        },
     })
 }
 
@@ -7769,6 +7810,13 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // A pointer cast from an integer is that cast, at the pointer's type.
+    if let Some(word) = pointer.address().shared().integer_address_root() {
+        return synthesize_observation_operand(
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?,
+            pointer.program_type(),
+        );
+    }
     if let Some(member) = raise_member_byte_view(
         pointer,
         pointer.program_type(),
@@ -13438,10 +13486,11 @@ fn synthesize_spelled_point_read(
                 let ProgramType::Parameter(parameter) = ty else {
                     return None;
                 };
-                // An explicit exact read can share a point with the
-                // whole-object version. Keep it exact when a plain
-                // load could return a stored value instead.
-                if version.is_exact_read() && !version.is_cell_version() {
+                // Only a whole-object read can use this fallback. A call
+                // can preserve the bytes but end the typed store's index.
+                // A plain load then returns the stored value, not the read
+                // at the store. Name that read at its recorded point.
+                if !version.is_cell_version() {
                     return None;
                 }
                 point.point_for_read(pointer, crate::kernel::LoadKind::Algebraic(parameter))

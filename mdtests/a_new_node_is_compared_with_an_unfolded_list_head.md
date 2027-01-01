@@ -41,6 +41,17 @@ int32 f(struct node* h) {
         step_until(function.exit);
     } else {
         unfold(list(h));
+        step_until(statement(2).entry);
+        have viewable(*h) by { observe(*h); }
+        have contains(memory(*h), memory((h as (uint8*))[0..1])) by { close(); }
+        have viewable((h as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(*h), memory((h as (uint8*))[0..1]))); close(); }
+        have viewable(*n) by { observe(*n); }
+        have contains(memory(*n), memory((n as (uint8*))[0..1])) by { close(); }
+        have viewable((n as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(*n), memory((n as (uint8*))[0..1]))); close(); }
+        branch {
+            true => { step(); }
+            false => { }
+        }
         step_until(function.exit);
         fold(list(h));
     }

@@ -19,7 +19,6 @@ enum Fields {
     Parameter,
     Value,
     Place,
-    RecordMethod,
 }
 
 /// How a field delegates to a checked user destructor. An enum's
@@ -54,7 +53,7 @@ impl Declaration {
     fn embedded(self) -> Fields {
         match self.method {
             Method::Enum => Fields::Value,
-            Method::Record => Fields::RecordMethod,
+            Method::Record => Fields::Place,
             Method::None if self.fields == Fields::Parameter => Fields::Empty,
             Method::None => self.fields,
         }
@@ -79,11 +78,6 @@ impl DropTypes {
 
     pub(super) fn has_value_glue(&self, id: a::TypeDeclId) -> bool {
         self.get(id).is_some_and(|decl| decl.method == Method::Enum)
-    }
-
-    pub(super) fn needs_record_method(&self, id: a::TypeDeclId) -> bool {
-        self.get(id)
-            .is_some_and(|decl| decl.embedded() == Fields::RecordMethod)
     }
 
     /// Each upgrade propagates along reverse field edges. A declaration

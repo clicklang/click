@@ -79,12 +79,14 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
 }
 
 #[test]
-fn writing_an_instance_does_not_revisit_the_generic_proof() {
+fn writing_an_instance_does_not_revisit_the_generic_proof_or_measure() {
     let mut baseline = None;
     for count in [16, 64, 256] {
         let proof = "step();".repeat(count);
-        let input =
-            format!("fn m::identity<T>(x: T) -> T {{ ensures result == x by {{ {proof} }} }}");
+        let measure = "0, ".repeat(count);
+        let input = format!(
+            "fn m::identity<T>(x: T) -> T {{ decreases ({measure}0); ensures result == x by {{ {proof} }} }}"
+        );
         let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
         let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
         let (parsed, preparation) =

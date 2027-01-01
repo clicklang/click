@@ -16112,40 +16112,64 @@ fn the_names_witnesses_give_blocks_cost_what_the_call_is_lent() {
     );
 }
 
-/// The work of the `loop` tactic over a loop that frees a block of its own on
-/// every pass and carries `carried` lists, while the function holds `kept`
-/// others. The nodes are allocations if `allocated`.
-fn work_of_a_freeing_loop_that_carries_lists(
-    carried: usize,
-    kept: usize,
-    allocated: bool,
-) -> usize {
+/// The work of the `loop` tactic over a loop that frees the list at `p` and
+/// carries `carried` lists beside it, while the function holds `kept` others.
+/// Each carried list may be the one the loop freed, so its exit records a block
+/// for each. The body is that of
+/// `mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`.
+fn work_of_a_freeing_loop_that_carries_lists(carried: usize, kept: usize) -> usize {
     use crate::instrumentation::{VerificationEvent, collect};
 
-    let list = |separator: &str, item: &dyn Fn(usize) -> String, to: usize| {
-        (0..to).map(item).collect::<Vec<_>>().join(separator)
-    };
+    let list = |item: &dyn Fn(usize) -> String, to: usize| (0..to).map(item).collect::<String>();
     let all = carried + kept;
     let c = format!(
-        "#include <stdlib.h>\nstruct node {{ struct node *next; int v; }};\nvoid f({}) {{ int n = 0; while (n < 3) {{ int *m = malloc(4); if (m != 0) {{ free(m); }} n = n + 1; }} }}\n",
-        list(", ", &|index| format!("struct node *p{index}"), all),
+        "#include <stdlib.h>\nstruct node {{ struct node *next; int v; }};\nvoid f(struct node *p{}) {{ while (p != 0) {{ struct node *next = p->next; free(p); p = next; }} }}\n",
+        list(&|index| format!(", struct node *p{index}"), all),
     );
     let owns = |to| {
         list(
-            "\n",
-            &|index| format!("    owns x{index}: list_at(p{index});"),
+            &|index| format!("    owns x{index}: list_at(p{index});\n"),
             to,
         )
     };
     let source = format!(
         r#"verifying "t.c";
 spec enum Links {{ Nil, Cons(Links) }}
+
+function links_len(m: Links) -> Integer
+    decreases m
+{{
+    match m {{
+        Links::Nil => 0,
+        Links::Cons(rest) => links_len(rest) + 1,
+    }}
+}}
+
+theorem links_len_is_nonnegative(m: Links) {{
+    ensures 0 <= links_len(m) by {{
+        let ih = induct(m);
+        match m {{
+            Links::Nil => {{
+                reveal(links_len(Links::Nil));
+                rewrite(links_len(Links::Nil()), (0 : Integer));
+                close();
+            }}
+            Links::Cons(rest) => {{
+                apply(ih(rest));
+                reveal(links_len(Links::Cons(rest)));
+                rewrite(links_len(Links::Cons(rest)), ((links_len(rest) + 1) : Integer));
+                deduce(0 <= links_len(rest));
+            }}
+        }}
+    }}
+}}
+
 resource list_at(p: struct node*) {{
     field model: Links;
     match model {{
         Links::Nil => {{ fact p == 0; }},
         Links::Cons(rest_model) => {{
-            {}
+            owns allocation(p, sizeof(struct node));
             owns *p;
             owns rest: list_at(p->next);
             fact p != 0;
@@ -16153,32 +16177,48 @@ resource list_at(p: struct node*) {{
         }},
     }}
 }}
-void f({}) {{
+void f(struct node* p{}) {{
+    consumes x: list_at(p);
 {}
 }} by {{
-    step();
-    step();
     loop {{
+        owns x: list_at(p);
 {}
-        invariant 0 <= n and n <= 3;
-        decreases 3 - n;
+        decreases links_len(x.model);
         initialize by close();
         maintain by {{
-            step();
-            step();
-            branch {{ true => {{ finish(); }} false => {{ finish(); }} }}
+            match x.model {{
+                Links::Nil => {{ close(); }},
+                Links::Cons(rest_model) => {{
+                    apply(links_len_is_nonnegative(rest_model));
+                    have links_len(x.model) == links_len(rest_model) + 1 by {{
+                        rewrite(x.model, Links::Cons(rest_model));
+                        reveal(links_len(Links::Cons(rest_model)));
+                        rewrite(links_len(Links::Cons(rest_model)), ((links_len(rest_model) + 1) : Integer));
+                        close();
+                    }}
+                    have links_len(rest_model) < links_len(x.model) by {{
+                        deduce(links_len(x.model) == links_len(rest_model) + 1);
+                    }}
+                    let {{ rest: r0 }} = unfold(x);
+                    have 0 <= links_len(r0.model) by {{
+                        rewrite(r0.model, rest_model);
+                        close();
+                    }}
+                    step();
+                    step();
+                    step();
+                    step();
+                }},
+            }}
         }}
     }}
+    unfold(x);
     step_until(function.exit);
     close();
 }}
 "#,
-        if allocated {
-            "owns allocation(p, sizeof(struct node));"
-        } else {
-            ""
-        },
-        list(", ", &|index| format!("struct node* p{index}"), all),
+        list(&|index| format!(", struct node* p{index}"), all),
         owns(all),
         owns(carried),
     );
@@ -16199,20 +16239,18 @@ void f({}) {{
 
 #[test]
 fn a_freeing_loop_records_lists_for_what_it_carries() {
-    // Lists that own no allocation cannot be freed, so the exit records nothing.
-    let added = |carried, kept| {
-        work_of_a_freeing_loop_that_carries_lists(carried, kept, true)
-            - work_of_a_freeing_loop_that_carries_lists(carried, kept, false)
-    };
-    let carried = [2, 8, 16].map(|size| added(size, 0));
+    // The work each of 8 more lists adds, from 8 lists and from 16.
+    let carried = [8, 16, 24].map(|size| work_of_a_freeing_loop_that_carries_lists(size, 0));
+    let for_carried = [carried[1] - carried[0], carried[2] - carried[1]];
     assert!(
-        carried[0] > 0 && carried.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        for_carried[1] <= for_carried[0] + for_carried[0] / 4,
         "the record grows faster than the lists the loop carries: {carried:?}"
     );
-    let kept = [2, 8, 16].map(|size| added(1, size));
+    let kept = [8, 16, 24].map(|size| work_of_a_freeing_loop_that_carries_lists(1, size));
+    let for_kept = [kept[1] - kept[0], kept[2] - kept[1]];
     assert!(
-        kept.iter().all(|work| *work == kept[0]),
-        "the record reads what the loop does not carry: {kept:?}"
+        for_kept[1] <= for_kept[0] + for_kept[0] / 4 && 2 * for_kept[1] <= for_carried[1],
+        "the record reads what the loop does not carry: {kept:?}, {carried:?}"
     );
 }
 

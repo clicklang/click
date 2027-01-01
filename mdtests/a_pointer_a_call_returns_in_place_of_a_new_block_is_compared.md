@@ -1,8 +1,8 @@
-# A pointer a call returns in place of a new block is compared with any pointer
+# A pointer a call returns is compared when it is shown live
 
-The contract of `other` says that the result is the older pointer it was given. The
-result of `pick` may be the new block, which matters only to a comparison of that
-result: a null test and `z == q` are allowed.
+The contract of `other` says that the result is `r`, and a view shows `q` live. In `g`
+the result of `pick` may be the new block. Its null test owes nothing, and `z == q`
+compares two other pointers that the contract shows live.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -50,11 +50,14 @@ int32* pick(int32* p, int32 c) {
 }
 
 int32 f(int32* q) {
+    views q[0..1];
     ensures result == 0 or result == 1;
 }
 
 int32 g(int32** a, int32* q, int32 c) {
     owns a[0..1];
+    owns a[0][0..1];
+    views q[0..1];
     ensures result == 0 or result == 1;
 }
 ```

@@ -19,6 +19,7 @@ int32 compare_with_integer(struct node* node, unsigned long word) {
 verifying "pointer_address_unrelated_integer_undecided.c";
 
 int32 compare_with_integer(struct node* node, unsigned long word) {
+    views (node as (uint8*))[0..1];
     ensures result == 0;
 } by {
     step_until(function.exit);
@@ -27,5 +28,5 @@ int32 compare_with_integer(struct node* node, unsigned long word) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `4:5 (in compare_with_integer)`
+fail: did not retain a complete proof for `5:5 (in compare_with_integer)`
 ```

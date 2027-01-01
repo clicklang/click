@@ -3856,6 +3856,9 @@ fn loop_exit_residual_difference(
             witness.locals.restore_binding(name, binding);
         }
     }
+    // Seating this exit's locals is no store the path made, so it drops no
+    // view the successor holds of memory an owner supports.
+    let resources = witness.resources.clone();
     for (name, program_type, sync_slot) in locals {
         let value = seated.locals().get(name)?.clone();
         if *sync_slot {
@@ -3871,6 +3874,7 @@ fn loop_exit_residual_difference(
             false,
         );
     }
+    witness.resources = resources;
     // The successor takes every exit's record of the pointers calls returned.
     // Restoring a local above may have added to it, by storing a new block's
     // pointer.
@@ -4508,6 +4512,12 @@ fn execute_program_loop_exit_paths(
                     mut facts,
                     mut obligations,
                 } = assumption;
+                // Decided from the invariants, as at the head of the loop.
+                let stated = assumptions_with_path_context(assumptions, &invariant_facts, &[]);
+                obligations.retain(|obligation| {
+                    !(obligation.is_pointer_comparison()
+                        && obligation.comparison_is_stated(&stated))
+                });
                 append_required_proof_obligations(
                     &mut obligations,
                     assumptions,
@@ -6067,10 +6077,12 @@ pub(crate) fn restore_loop_exit_state(
     if state.resources() == body {
         return state.with_resource_context(frame.into_owned());
     }
-    let Some(resources) = state
-        .resources()
-        .restore_frame_after_exchange(body, &frame, assumptions)
-    else {
+    let Some(resources) = state.resources().restore_frame_after_exchange(
+        body,
+        &frame,
+        &state.opened_resource_views,
+        assumptions,
+    ) else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
         return state;
@@ -9273,6 +9285,7 @@ pub(super) fn assume_condition_branches(
             assumptions,
             prefix_facts,
             prefix_obligations,
+            prefix_facts.len(),
             budget,
         );
     }
@@ -9341,6 +9354,7 @@ fn assume_guard_conjunct_branches(
                 assumptions,
                 &facts,
                 &obligations,
+                prefix_facts.len(),
                 budget,
             )? {
                 match assumption.branch {
@@ -9389,19 +9403,22 @@ fn with_guard_prefix_arm_views(
     with_arm_views_preserving_support(state, views)
 }
 
-/// One evaluation of a whole guard at one state.
+/// One evaluation of a whole guard at one state, or of one conjunct of it.
+/// `prefix_facts` holds what the earlier conjuncts decided after the first
+/// `before_guard` facts.
 fn assume_condition_branches_at_state(
     state: &ExecutionState,
     condition: &ProgramExpression,
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
+    before_guard: usize,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ConditionAssumption>> {
     let effective_assumptions =
         assumptions_with_path_context(assumptions, prefix_facts, prefix_obligations);
     let mut contexts = Vec::new();
-    for condition_path in
+    for mut condition_path in
         evaluate_retained_condition_paths(state, condition, &effective_assumptions, budget)?
     {
         if matches!(condition_path.outcome, ExpressionOutcome::Value(_))
@@ -9409,6 +9426,10 @@ fn assume_condition_branches_at_state(
         {
             continue;
         }
+        crate::kernel::eval::guard_conjunct_comparisons(
+            prefix_facts.fact_iter().skip(before_guard),
+            &mut condition_path.obligations,
+        );
         let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
             prefix_facts,
             prefix_obligations,

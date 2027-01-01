@@ -1,7 +1,7 @@
-# Elements apart from stored new blocks are compared with any pointer
+# An element apart from a stored new block is compared only when it is shown to be live
 
-`1 < k` shows that `a[k]` is neither cell that holds a new block. In `g` the
-block's pointer was overwritten before the read.
+`1 < k` shows that `a[k]` is neither cell that holds the new block. It may still
+be a pointer to a block that was freed before the call to `f`.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -52,5 +52,5 @@ int32 g(int32** a, int32* q, int32 k) {
 ```
 
 ```expect
-pass
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

@@ -29,15 +29,16 @@ fn record_cleanup_uses_the_declaration_and_its_inline_fields() {
         selected("record_drop::Inline"),
         RecordDrop::Glue { has_drop: false }
     );
-    // The caller's Copy parameter has a scoped compiler name. It and
-    // the impl's own parameter both select just the user method.
+    // The caller, Drop implementation and compiler glue each bind a
+    // different Copy parameter. A direct drop still selects the method
+    // alone, even when the glue is available for an owned contract.
     let guards = export.records.iter().filter(|r| {
         let (base, _) = split_type_arguments(&r.name);
         display_rust_names(&base) == "record_drop::Guard"
     });
     assert_eq!(
         guards.map(|r| r.destructor).collect::<Vec<_>>(),
-        [RecordDrop::Method; 2]
+        [RecordDrop::Method; 3]
     );
     for name in [
         "record_drop::Batch<T>",
@@ -159,8 +160,7 @@ fn a_record_drop_needs_both_contracts_and_consumes_the_current_fields() {
     let (line, column) = claims::position(&weakened, "requires true;\n    } ‸by {");
     let error = session
         .verify_at_prepared(&weakened, line, column)
-        .err()
-        .expect("a proof rewrite cannot remove its contract's guard");
+        .expect_err("a proof rewrite cannot remove its contract's guard");
     assert!(
         error
             .report()

@@ -20,6 +20,7 @@ verifying "address-equal.c";
 void f(struct node *p, struct node *g) {
     owns *p;
     owns *g;
+    requires same_allocation(g->left, p);
 }
 ```
 

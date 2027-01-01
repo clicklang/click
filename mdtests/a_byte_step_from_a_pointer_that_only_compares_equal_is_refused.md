@@ -3,9 +3,7 @@
 ```c filename=step.c
 int f(int *a, int *p, int n)
 {
-    if (p == a + n) {
-        unsigned char *q = (unsigned char *)(void *)p - 1;
-    }
+    unsigned char *q = (unsigned char *)(void *)p - 1;
     return 0;
 }
 ```
@@ -18,6 +16,7 @@ verifying "step.c";
 
 int32 f(int32* a, int32* p, int32 n) {
     requires 1 <= n;
+    requires address(p) == address(a + n);
     owns a[0..n];
     owns p[0..1];
     ensures result == 0;

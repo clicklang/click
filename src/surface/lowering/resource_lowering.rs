@@ -3052,7 +3052,8 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         }
         SyntaxTerm::ResourceField(_) => Err(ClickError::new(
             "resource fields are symbolic Click values, not C arguments",
-        )),
+        )
+        .with_kind(ClickErrorKind::Type)),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms }
             if let Some(projection) = crate::surface::projections::Projection::of(arms) =>
         {

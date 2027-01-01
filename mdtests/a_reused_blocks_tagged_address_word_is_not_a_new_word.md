@@ -30,5 +30,5 @@ int32 reuse() {
 ```
 
 ```expect
-fail: `ensures result == 0` failed
+fail: using an integer made from a pointer with another integer requires the pointer to be live or null
 ```

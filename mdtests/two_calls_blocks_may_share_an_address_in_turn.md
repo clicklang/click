@@ -44,5 +44,5 @@ int32 reuse() {
 ```
 
 ```expect
-fail: ensures result == 0
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

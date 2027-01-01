@@ -35,9 +35,9 @@ int32 f(int32* p, int32* q, int32 k) {
     step();
     step();
     step();
-    branch {
-        true => { step(); }
-        false => {}
+    branch ensuring { fact viewable(z[0..1]); } {
+        true => { step(); have viewable(z[0..1]) by { close(); } }
+        false => { have viewable(z[0..1]) by { close(); } }
     }
     branch {
         true => {

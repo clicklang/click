@@ -924,25 +924,20 @@ fn apply_to_right_paths(
             });
             continue;
         };
-        if state.heap_may_have_reused_a_block()
-            && super::operators::combines_possibly_stale_integers(
-                state,
-                [
-                    &left_value.clone().into_native(),
-                    &right_value.clone().into_native(),
-                ],
-                assumptions,
-            )
-        {
-            paths.push(ExecutionValuePath {
-                outcome: ExpressionOutcome::UndefinedBehavior(
-                    UndefinedBehavior::PossiblyStaleIntegers,
-                ),
-                facts,
-                obligations,
-            });
-            continue;
-        }
+        let mut obligations = obligations;
+        obligations.extend(super::operators::integers_used_together_requirement(
+            state,
+            match operation {
+                Binary::Comparison(_) | Binary::Equality(_) => {
+                    super::operators::IntegerUse::Comparison
+                }
+                _ => super::operators::IntegerUse::Arithmetic,
+            },
+            [
+                &left_value.clone().into_native(),
+                &right_value.clone().into_native(),
+            ],
+        ));
         if let Binary::SliceFromRawParts = operation {
             paths.push(ExecutionValuePath {
                 outcome: slice_from_raw_parts(left_value, right_value),

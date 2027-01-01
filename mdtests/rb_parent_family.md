@@ -266,6 +266,7 @@ int32 relinked_is_empty(struct rb_node* node, struct rb_node* parent) {
     requires aligned(node, 8);
     requires aligned(parent, 8);
     requires address(parent) != address(node);
+    views (parent as (uint8*))[0..1];
     owns node->__rb_parent_color;
     ensures result == 0;
 } by {
@@ -294,6 +295,9 @@ int32 relinked_is_empty(struct rb_node* node, struct rb_node* parent) {
     have address(node) == (address(node) & ~3) by deduce(
         aligned(node, 8)
     );
+    have viewable(node->__rb_parent_color) by { observe(node->__rb_parent_color); }
+    have contains(memory(node->__rb_parent_color), memory((node as (uint8*))[0..1])) by { close(); }
+    have viewable((node as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(node->__rb_parent_color), memory((node as (uint8*))[0..1]))); close(); }
     have node->__rb_parent_color != address(node) by {
         if node->__rb_parent_color == address(node) {
             apply(equal_words_keep_mask(node->__rb_parent_color, address(node), ~3u64));

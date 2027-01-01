@@ -13477,6 +13477,8 @@ mod integer_widths;
 mod loop_control;
 #[path = "rust_import/moved_capture.rs"]
 mod moved_capture;
+#[path = "rust_import/owned_drop.rs"]
+mod owned_drop;
 #[path = "rust_import/panics.rs"]
 mod panics;
 #[path = "rust_import/parameterized_contracts.rs"]

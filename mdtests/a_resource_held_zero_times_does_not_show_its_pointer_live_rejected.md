@@ -30,5 +30,5 @@ int32 same(int32* q, int32 count) {
 ```
 
 ```expect
-fail: not shown to point to a live
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

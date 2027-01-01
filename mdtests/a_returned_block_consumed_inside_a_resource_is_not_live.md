@@ -1,8 +1,8 @@
 # A returned block consumed inside a resource is not live
 
 `eat` takes the block's allocation two resources deep and may free it. The next
-block may be placed at the same address, so `same` may be 1.
-`a_returned_block_consumed_inside_a_resource_may_be_reused.md` is the control.
+block may be placed at the same address, so `k` may not be compared with its
+address.
 
 ```c filename=returned_blocks.c
 int *mk(int n);
@@ -50,5 +50,5 @@ int32 f() {
 ```
 
 ```expect
-fail: result == 0
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

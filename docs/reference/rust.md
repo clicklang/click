@@ -2743,7 +2743,7 @@ Scope exit, explicit `drop(x)` and the destruction of a boxed record use
 the same operation. A record with its own `Drop` method and only trivial
 fields needs just the method contract. This includes fields of a parameter
 bounded by `Copy`. When fields also need cleanup, give both the user method
-and the compiler's `Destruct::drop_glue(&mut self)` a contract. Callers
+and the compiler's `Destruct::drop_glue` a contract. Callers
 establish the glue's requirements once. The glue proof applies the method
 contract, then discharges the obligations for the fields left on return.
 
@@ -2767,9 +2767,50 @@ storage of a `Box<Drain>`. In `Pair<T>`, the method writes through the
 box in the second field. The glue retains the record while dropping the
 first field with `Cleanup<T>`'s consuming contract, then frees the box.
 
-A record destructor that takes an address
-requires its explicit memory contract. A pure readiness predicate alone
-cannot supply that access.
+### Consuming a record through a generic operation
+
+Use `fn drop_glue(self)` when the record's storage and the resources
+its fields own suffice to destroy it. Keep the Rust method's ordinary
+`fn drop(&mut self)` contract. The consuming signature supplies
+`owns *self` for the initialized place and consumes the record's type
+resource. State the value requirements on its fields. Click checks the
+compiler's entire glue body under those permissions, including the call
+to the method and cleanup of the fields it leaves behind.
+
+In the [owned record proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-drop/records.click),
+`Drain` needs only the option it owns. Its `impl Destruct` declares
+`fn drop_glue(self) {}` with no extra preconditions. The proof steps through
+`call(owned_drop::Drain::drop, 0)` and uses the method's postcondition
+`self.slot == Option<Box<u32>>::None` to finish cleanup. This lets
+`discard<T>` consume either a `Drain` or a `Vec<Option<Drain>>` with only
+the corresponding type resource. In `finish`, `discard(pass(d))` moves
+the returned record straight into the next call. Neither operation
+requires `Copy`.
+
+In `choose`, two such vectors pass through a conditional swap. The
+`swap<T>` contract consumes the owners in the two input slots and
+produces them in the output slots. For example, `consumes T(*left)`
+names the value before the call and `produces T(*left)` names the
+value after it. This lets `choose` discard the unselected vector and
+return the selected one with its resources intact.
+
+`Ticket` owns nothing and still requires `self.state == 0u32`.
+In `optional_ticket`, a `Some` arm applies `Destruct::ready` directly to
+the bound ticket. The `None` arm has no requirement.
+`Batch<T>` requires both that guard and
+`Destruct::ready<Vec<T>>(self.contents)`. For `Vec<Option<Batch<T>>>`
+these conditions apply to each live `Some` payload. Use the whole
+option's readiness predicate to keep quantifiers outside Boolean match
+arms. In `batches`, a quantified precondition applies the record predicate
+to the value returned by `click::rust::vec::get`. In `boxed_batches` the same
+conditions read each record through its box. Moving a batch
+through `pass<T>` or exchanging vectors with `swap<T>` requires no
+readiness proof. See [generic destructor effects](#generic-destructor-effects).
+
+Use `fn drop_glue(&mut self)` to state an explicit memory contract when
+the operation depends on the record's address or needs another permission,
+such as access through a borrowed pointer. A move can change the address.
+The pure readiness predicate cannot supply a memory permission.
 
 ## Option values
 
@@ -3088,9 +3129,12 @@ the last read through `&v[i][j]` ends both shared loans. The function
 can then write through `&mut v[i][j]` and return the value it read.
 
 An indexing function can [return its loan](#returning-a-borrowed-element)
-to its caller. The element type restriction still applies. The importer accepts
-type parameters, scalars, boxes and supported algebraic values as direct
-elements. It cannot import a vector of a concrete record type.
+to its caller. Element loans support type parameters, scalars, boxes and
+supported algebraic values. A vector can also carry inline records through
+[generic cleanup](#consuming-a-record-through-a-generic-operation).
+Borrowing a concrete inline record by index and pushing a standalone
+record directly still require a conversion between a record place and
+its constructor value. The importer does not support these operations.
 
 At a loop back edge Click requires the same [stable view
 identities](../internals/stable-views.md#loops-and-branches) as at the
@@ -3804,13 +3848,14 @@ outer vector. In `recover_row`,
 `remove(0)` transfers the entire first slot to the result. Its row may
 contain `Pending`. The proof shows that the only remaining slot is `None`.
 
-A by-value consuming contract can state `consumes` for its own type
+An enum's by-value consuming contract can state `consumes` for its own type
 resource or use the default transfer. Its `requires` clauses give the
 conditions to prove at each live value. Its own proof checks all
 postconditions. If the type resource is empty, add `ensures true;` to
 give the method a body-safety claim. A separately owned memory location
 needs an explicit memory contract. A collection cannot supply that
-permission on behalf of an element.
+permission on behalf of an element. A [consuming record](#consuming-a-record-through-a-generic-operation)
+receives its field resources and storage implicitly.
 
 ### Generic destructor effects
 

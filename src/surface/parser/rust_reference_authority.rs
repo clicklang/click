@@ -608,25 +608,62 @@ pub(super) fn derive_reference_authority(
         {
             receiver = None;
         }
-        if let Some(implementation) = super::rust_type_resources::impl_receiver(source, index)
-            && (implementation.destructor.is_none()
-                || enum_types.contains_key(&implementation.name))
-            && let Some(close) = matching(source, implementation.path.end)
-        {
+        if let Some(implementation) = super::rust_type_resources::impl_receiver(source, index) {
             let open = implementation.path.end;
-            receiver = Some((
-                &source[implementation.path],
-                close,
-                written.contains(&index),
-            ));
-            for at in index..=open {
-                copy(&mut output, &mut moved, at);
+            let path = &source[implementation.path.clone()];
+            if struct_layouts.contains_key(&implementation.name)
+                && let Some(parameter) = implementation.consuming_receiver(source)
+            {
+                // Compiler glue runs on the initialized place of the moved
+                // record. Combine the authority of the place with the same
+                // type resource that an ordinary move transfers.
+                let position = &source[parameter.start].1;
+                if !ownership.transfers_fields(&implementation.name) {
+                    return Err(error_at(
+                        position,
+                        "a consuming receiver needs its record's field resources",
+                    ));
+                }
+                for at in index..parameter.start {
+                    copy(&mut output, &mut moved, at);
+                }
+                output.extend(at(position, vec![Token::Amp, ident("mut")]));
+                index = parameter.end;
+                for at in parameter {
+                    copy(&mut output, &mut moved, at);
+                }
+                for grant in [
+                    Grant::Reference {
+                        mutable: true,
+                        referent: Referent::Value,
+                    },
+                    Grant::Owned {
+                        owner: path.iter().map(|(token, _)| token.clone()).collect(),
+                    },
+                ] {
+                    output.extend(clause_for(&ReferenceParameter {
+                        name: "self".into(),
+                        grant,
+                        position: position.clone(),
+                    }));
+                }
+                output.push((Token::RustReceiverEnd, position.clone()));
+                continue;
             }
-            index = open + 1;
-            continue;
+            if (implementation.destructor.is_none()
+                || enum_types.contains_key(&implementation.name))
+                && let Some(close) = matching(source, open)
+            {
+                receiver = Some((path, close, written.contains(&index)));
+                for at in index..=open {
+                    copy(&mut output, &mut moved, at);
+                }
+                index = open + 1;
+                continue;
+            }
         }
         // The trait-object rule supplies authority in trait blocks and
-        // their implementations. Record destructors state their own.
+        // their implementations. Address-taking destructors state their own.
         if (is_ident(source.get(index), "trait") || is_ident(source.get(index), "impl"))
             && let Some(open) = (index..source.len())
                 .find(|&at| matches!(source[at].0, Token::LBrace | Token::Semicolon))

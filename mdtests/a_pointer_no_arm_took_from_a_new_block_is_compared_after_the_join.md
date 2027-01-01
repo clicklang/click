@@ -1,7 +1,8 @@
-# A pointer no arm took from a new block is compared after the join
+# A pointer two arms assign is compared after the join
 
-`z` is `p` or null after the first `if`, never the new block. In `g`, `z` may be
-the new block, and the function owns `q`.
+The join forgets which pointer `z` is. `branch ensuring` carries what the comparison
+needs: in `f`, `z` is null or live, and in `g`, `z` is live whether it is `q` or the
+new block.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -37,6 +38,8 @@ int g(int *q, int c) {
 verifying "t.c";
 
 int32 f(int32* p, int32* q, int32 c) {
+    views p[0..1];
+    views q[0..1];
     ensures 0 == 0;
 } by {
     step_until(statement(1).entry);
@@ -45,9 +48,9 @@ int32 f(int32* p, int32* q, int32 c) {
         false => { }
     }
     step_until(statement(3).entry);
-    branch {
-        true => { step(); }
-        false => { }
+    branch ensuring { fact z == 0 or viewable(z[0..1]); } {
+        true => { step(); have z == 0 or viewable(z[0..1]) by { close(); } }
+        false => { have viewable(z[0..1]) by { close(); } have z == 0 or viewable(z[0..1]) by { close(); } }
     }
     step_until(function.exit);
     close();
@@ -63,9 +66,9 @@ int32 g(int32* q, int32 c) {
         false => { }
     }
     step_until(statement(3).entry);
-    branch {
-        true => { step(); }
-        false => { }
+    branch ensuring { fact viewable(z[0..1]); } {
+        true => { step(); have viewable(z[0..1]) by { close(); } }
+        false => { have viewable(z[0..1]) by { close(); } }
     }
     step_until(function.exit);
     close();

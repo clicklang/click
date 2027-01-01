@@ -213,6 +213,7 @@ int32 two_locals() {
     step();
     loop {
         invariant 0 <= i and i <= 3;
+        invariant l == 0;
         decreases 3 - i;
         initialize by close();
         maintain by {

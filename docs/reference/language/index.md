@@ -5974,8 +5974,14 @@ refused when one owned cell would have to supply both
 write footprint is the memory it owns, so the function's other owned memory
 keeps its pre-loop value with no invariant naming it. A loop that declares only
 `views` owns nothing and so
-writes nothing. With no declaration, a loop inherits everything the function
-owns, which is the default footprint an omitted clause already means.
+writes nothing. What the body opens out of such a view stays in the loop
+(`mdtests/a_view_opened_in_a_loop_does_not_outlive_its_resource.md`): after the
+loop, open the resource again, or `observe` it. A view that an owned resource
+holds comes back with it
+(`mdtests/a_loop_returns_the_view_of_a_resource_it_opened.md`).
+
+With no declaration, a loop inherits everything the function owns, which is the
+default footprint an omitted clause already means.
 
 Loop frames are described in [proof-workflow.md](../../concepts/proof-workflow.md)
 and [memory-model.md](../../concepts/memory-model.md).

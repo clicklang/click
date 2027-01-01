@@ -231,7 +231,11 @@ pub(super) fn lower(
         }
     }
     let drop_operands = super::super::charon::moved_drop_operands(mir);
+    let mut operands = PreparedOperands { owner, next: 0 };
     for (&local, &site) in &drop_operands {
+        operands.next = operands
+            .next
+            .max(site.checked_add(1).ok_or("too many Rust drop sites")?);
         cx.bindings.insert(
             local.to_owned(),
             LocalBindingId::prepared_argument(owner.clone(), site).into(),
@@ -515,7 +519,7 @@ pub(super) fn lower(
                 // projection, even when the variant has no destructor.
                 let retained = cx.scalar_operands.get(local).map(|(step, _, _)| *step);
                 cx.mir_point = None;
-                let drop = value_drop(cx, &place, action, (owner, block, 0))?;
+                let drop = value_drop(cx, &place, action, &mut operands)?;
                 match retained {
                     Some(step) => program_seq(
                         drop,
@@ -697,24 +701,7 @@ pub(super) fn lower(
                         .get(record.as_str())
                         .ok_or("missing moved record layout")?
                         .to_kernel_aggregate_layout();
-                    // Prepared objects made here are numbered from the top of
-                    // the ordinal range, by block and argument, apart from the
-                    // drop operands numbered by their MIR sites.
-                    let ordinal = u32::try_from(block)
-                        .ok()
-                        .and_then(|block| block.checked_mul(64))
-                        .and_then(|base| base.checked_add(u32::try_from(index).ok()?))
-                        .filter(|_| index < 64)
-                        .map(|key| u32::MAX - key)
-                        .ok_or("too many Rust call blocks or arguments")?;
-                    let id = match &callee.parameters[index].name {
-                        MirLocalId::Source(parameter) => {
-                            LocalBindingId::prepared_argument_for(owner.clone(), ordinal, parameter)
-                        }
-                        _ => LocalBindingId::prepared_argument(owner.clone(), ordinal),
-                    };
-                    id.initialize_program_type(ProgramType::struct_type(record));
-                    let object = BindingName::from(id);
+                    let object = operands.place(record, Some(&callee.parameters[index].name))?;
                     let (copy, pointer) =
                         prepare_record_argument(&object, layout, arguments_values[index].clone());
                     binding = program_seq(binding, copy);
@@ -726,10 +713,11 @@ pub(super) fn lower(
                     binding_call = Some((block, region_count(&prefix)));
                 }
                 let call = if let Some(step) = result {
-                    // A call step: its successor reads the result as the
-                    // value of the expression that holds the call.
+                    // This is the result's own storage. Materializing a
+                    // result does not copy a live owner. The receiving
+                    // call checks its move metadata above and ends the
+                    // retained result's lifetime with its arguments.
                     let aggregate_layout = if let Type::Record { name } = &callee.return_type {
-                        check_copyable(cx, name)?;
                         Some(
                             cx.layouts
                                 .get(name.as_str())
@@ -1833,13 +1821,42 @@ fn check_copyable(cx: &Context<'_>, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// An operand that needs an address has one identity for its lifetime.
+/// Reserve the source drop sites first, then allocate in lowering order.
+/// Sibling payloads of one variant can each need storage at the same site.
+struct PreparedOperands<'a> {
+    owner: &'a LocalFunctionId,
+    next: u32,
+}
+
+impl PreparedOperands<'_> {
+    fn place(
+        &mut self,
+        record: &str,
+        parameter: Option<&MirLocalId>,
+    ) -> Result<BindingName, String> {
+        let ordinal = self.next;
+        self.next = ordinal
+            .checked_add(1)
+            .ok_or("too many Rust call operands")?;
+        let id = match parameter {
+            Some(MirLocalId::Source(name)) => {
+                LocalBindingId::prepared_argument_for(self.owner.clone(), ordinal, name)
+            }
+            _ => LocalBindingId::prepared_argument(self.owner.clone(), ordinal),
+        };
+        id.initialize_program_type(ProgramType::struct_type(record));
+        Ok(id.into())
+    }
+}
+
 /// Lower drop glue in the same way as an ordinary match. An inactive
 /// variant never projects its fields or runs their destructors.
 fn value_drop(
     cx: &mut Context<'_>,
     place: &E,
     action: &ValueDrop,
-    point: (&LocalFunctionId, usize, u32),
+    operands: &mut PreparedOperands<'_>,
 ) -> Result<ProgramStatement, String> {
     match action {
         ValueDrop::Nothing => Ok(program_skip()),
@@ -1850,7 +1867,7 @@ fn value_drop(
             record, contents, ..
         } => {
             let boxed = cx.expr(place)?;
-            box_drop(cx, place, boxed, record, contents, point)
+            box_drop(cx, place, boxed, record, contents, operands)
         }
         ValueDrop::Abstract { value_type } => {
             let name = super::super::charon::boxed_type_name(value_type);
@@ -1878,7 +1895,7 @@ fn value_drop(
                         variant: variant.clone(),
                         index,
                     };
-                    body = program_seq(body, value_drop(cx, &payload, field, point)?);
+                    body = program_seq(body, value_drop(cx, &payload, field, operands)?);
                 }
                 let test = ProgramExpression::EnumIs {
                     value: Box::new(cx.expr(place)?),
@@ -1904,8 +1921,63 @@ fn value_drop(
                 Ok(otherwise)
             }
         }
-        ValueDrop::Destructor { .. } => Err("a record destructor needs a place".into()),
+        ValueDrop::Destructor { record } => drop_product(cx, place, record, operands),
     }
+}
+
+/// Move a product out of its active variant into an initialized place.
+/// The ordinary method call must supply its field owners at this place.
+fn drop_product(
+    cx: &mut Context<'_>,
+    place: &E,
+    record: &str,
+    operands: &mut PreparedOperands<'_>,
+) -> Result<ProgramStatement, String> {
+    let missing = "missing record destructor for a moved product";
+    let method = destructor_name(cx, record, missing)?.ok_or(missing)?;
+    let ty = ImportedTypes::get(record)?.algebraic_type();
+    let [product] = ty.variants() else {
+        return Err("a record must have one constructor".into());
+    };
+    let layout = cx.layouts.get(record).ok_or("missing record layout")?;
+    let object = operands.place(record, None)?;
+    let pointer = crate::kernel::program_expression::variable(object.clone());
+    let fields = (0..product.fields.len())
+        .map(|index| E::EnumField {
+            name: record.to_owned(),
+            base: Box::new(place.clone()),
+            variant: product.name.clone(),
+            index,
+        })
+        .collect::<Vec<_>>();
+    let start =
+        program_begin_aggregate_construction(object.clone(), layout.to_kernel_aggregate_layout());
+    let init = write_fields(cx, pointer.clone(), record, &fields)?;
+    Ok(call_with_temporary(
+        method,
+        object,
+        program_seq(start, init),
+        pointer,
+    ))
+}
+
+/// A temporary used as a call operand lives through the call.
+fn call_with_temporary(
+    method: String,
+    object: BindingName,
+    initialize: ProgramStatement,
+    pointer: ProgramExpression,
+) -> ProgramStatement {
+    program_seq(
+        initialize,
+        program_seq(
+            program_call(method, vec![pointer]),
+            ProgramStatement::EndAutomaticLifetimes {
+                names: vec![object],
+                steps: Vec::new(),
+            },
+        ),
+    )
 }
 
 /// Rust's drop of the box `place`, whose value is `boxed`: the drop of the
@@ -1917,7 +1989,7 @@ fn box_drop(
     boxed: ProgramExpression,
     record: &str,
     contents: &ValueDrop,
-    (owner, block, depth): (&LocalFunctionId, usize, u32),
+    operands: &mut PreparedOperands<'_>,
 ) -> Result<ProgramStatement, String> {
     let free = program_call(
         super::super::standard_library::owner_function(
@@ -1953,29 +2025,10 @@ fn box_drop(
                     .get(name.as_str())
                     .ok_or("missing boxed record layout")?
                     .to_kernel_aggregate_layout();
-                // Numbered in the call arguments' range of this block, from
-                // its top by box depth: a drop block has no call arguments.
-                let ordinal = u32::try_from(block)
-                    .ok()
-                    .and_then(|block| block.checked_mul(64))
-                    .and_then(|base| base.checked_add(63u32.checked_sub(depth)?))
-                    .map(|key| u32::MAX - key)
-                    .ok_or("too many Rust call blocks or nested boxes")?;
-                let id = LocalBindingId::prepared_argument(owner.clone(), ordinal);
-                id.initialize_program_type(ProgramType::struct_type(name));
-                let object = BindingName::from(id);
+                let object = operands.place(name, None)?;
                 let (copy, pointer) =
                     prepare_record_argument(&object, layout, observe_operand(boxed.clone()));
-                program_seq(
-                    copy,
-                    program_seq(
-                        program_call(function, vec![pointer]),
-                        ProgramStatement::EndAutomaticLifetimes {
-                            names: vec![object],
-                            steps: Vec::new(),
-                        },
-                    ),
-                )
+                call_with_temporary(function, object, copy, pointer)
             } else {
                 let value = cx.expr(&E::Deref {
                     reference: Box::new(place.clone()),
@@ -1995,14 +2048,7 @@ fn box_drop(
                 value_type: value_type.clone(),
             };
             let value = cx.expr(&inner_place)?;
-            box_drop(
-                cx,
-                &inner_place,
-                value,
-                inner,
-                contents,
-                (owner, block, depth + 1),
-            )?
+            box_drop(cx, &inner_place, value, inner, contents, operands)?
         }
     };
     Ok(program_seq(drop, free))

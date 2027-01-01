@@ -2424,6 +2424,16 @@ pub(in crate::surface) fn describe_borrow_refusal(
             render_resource_fact_diagnostic(view, parameter_binding)
         );
     }
+    if diagnostic.is_ambiguous_input_view()
+        && let Some(view) = subject
+            .resource_fact()
+            .filter(|resource| resource.is_view())
+    {
+        return format!(
+            "more than one `views` clause of the contract covers `{}`. Keep only one of them.",
+            render_resource_fact_diagnostic(view, parameter_binding)
+        );
+    }
     let operation = match diagnostic.operation() {
         BorrowRefusalOperation::Validate => "cannot use this borrow",
         BorrowRefusalOperation::Plan => "cannot prepare the call's borrow",

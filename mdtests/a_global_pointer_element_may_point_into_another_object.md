@@ -21,6 +21,9 @@ int32 points_elsewhere() {
 verifying "a_global_pointer_element_may_point_into_another_object.c";
 
 int32 points_elsewhere() {
+    views ptrs[7];
+    views (ptrs[7] as (int32*))[0..1];
+    views g[0..1];
     ensures result == 0;
 }
 ```

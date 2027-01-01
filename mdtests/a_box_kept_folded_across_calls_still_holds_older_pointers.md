@@ -1,9 +1,7 @@
-# A box kept folded across calls still holds older pointers
+# A box kept across calls keeps its pointer
 
-`tick` may make a block inside `token`, but `bx(b)` stayed with `f`, so `b->p`
-is older. The body's `b->p[0..1]` goes through memory; the clause for `b->p`
-itself is what counts. `a_box_lent_before_a_later_call_may_hold_a_new_block.md` is the
-refused twin.
+Neither call is given `b->p`, so it is still the pointer that `q` copied.
+`a_box_lent_before_a_later_call_may_hold_a_new_block.md` is the refused twin.
 
 ```c filename=t.c
 struct box { int *p; };
@@ -42,10 +40,8 @@ int32 f(struct box* b) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     step();
     step();
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

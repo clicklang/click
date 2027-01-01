@@ -19,7 +19,6 @@ fn structural_cleanup_propagates_over_each_owning_edge_boundedly() {
         let (_, work) = measure_deterministic_work(|| types.propagate(&owners));
         assert!((2 * count..=7 * count).contains(&work), "{count}: {work}");
         for i in 0..count {
-            assert!(types.needs_record_method(id(i)));
             assert_eq!(
                 types.record(id(i)).unwrap(),
                 RecordDrop::Glue { has_drop: i == 0 }

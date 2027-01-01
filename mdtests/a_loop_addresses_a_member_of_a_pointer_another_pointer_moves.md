@@ -13,12 +13,13 @@ verifying "t.c";
 int32 f(struct cell* s, struct cell* q) {
     owns *s;
     owns *q;
-    requires s != q;
+    requires address(s) != address(q);
     ensures result == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 2;
+        invariant s == q or address(s) != address(q);
         decreases 2 - i;
     }
     step_until(function.exit);

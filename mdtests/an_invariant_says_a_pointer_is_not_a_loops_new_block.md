@@ -1,7 +1,7 @@
-# An invariant says that a pointer is not a loop's new block
+# An invariant says which pointer a loop leaves
 
-The loop head forgets `z`, and the body makes blocks. `z == p` says that `z` is
-the pointer `f` was given, so it may be compared with any pointer.
+The loop head forgets `z`, and the body makes and frees blocks. `z == p` says that `z`
+is the pointer `f` was given, whose block it owns.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -24,6 +24,7 @@ verifying "t.c";
 int32 f(int32* p, int32* q) {
     owns p[0..1];
     owns allocation(p, 4);
+    views q[0..1];
     ensures result == 0 or result == 1;
 } by {
     step_until(loop(0).entry);

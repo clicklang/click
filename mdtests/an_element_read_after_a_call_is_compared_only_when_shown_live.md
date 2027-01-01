@@ -1,7 +1,8 @@
-# An element kept across a call is not a block the call made
+# An element read after a call is compared only when it is shown to be live
 
-`renew` may make a new block, but `f` keeps `a` across the call. Each `a[i]` was
-there before that block, so it may be compared with any pointer.
+Nothing in the contract says what the elements of `a` point to, so `a[i]` may
+be a pointer to a block that was freed before the call to `f`. Keeping `a`
+across `renew` doesn't show that `a[i]` is live.
 
 ```c filename=t.c
 void renew(int **b);
@@ -49,5 +50,5 @@ int32 f(int32** b, int32** a, int32* q) {
 ```
 
 ```expect
-pass
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

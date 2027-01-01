@@ -368,10 +368,15 @@ pub(in crate::surface::proof) fn certified_proof_condition_split(
                 context_label,
             )?;
             for obligation in path.obligations() {
-                if !crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                    successor_facts.assumptions(),
-                    obligation.proposition(),
-                ) {
+                let stated = if obligation.is_pointer_comparison() {
+                    obligation.comparison_is_stated(pure_facts.assumptions())
+                } else {
+                    crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                        successor_facts.assumptions(),
+                        obligation.proposition(),
+                    )
+                };
+                if !stated {
                     return Err(missing_condition_prerequisite_error(
                         context_label,
                         obligation,
@@ -428,6 +433,7 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
         | StatementPrerequisitePolicy::Retained
         | StatementPrerequisitePolicy::Fast => context.cloned().unwrap_or_else(pure_context),
     };
+    let before_condition = assumptions.clone();
     if matches!(prerequisite_policy, StatementPrerequisitePolicy::Exact) {
         assumptions = assumptions.defer_non_exact_loadability_obligations();
         assumptions = assumptions.defer_non_exact_condition_reasoning();
@@ -488,6 +494,17 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
                 context_label,
             )?;
             for obligation in path.obligations() {
+                // The condition's own result cannot prove its comparison's
+                // requirement, here as in a branch that is not yet decided.
+                if obligation.is_pointer_comparison() {
+                    if !obligation.comparison_is_stated(&before_condition) {
+                        refuse_or_probe(
+                            prerequisite_policy,
+                            missing_condition_prerequisite_error(context_label, obligation, state),
+                        )?;
+                    }
+                    continue;
+                }
                 match prerequisite_policy {
                     StatementPrerequisitePolicy::Exact => {
                         if exact_fact_is_available(obligation.proposition(), pure_facts)
@@ -848,6 +865,14 @@ fn certified_transitions_from_execution(
                 if !rejected_contract_call
                     && live_view_write == Some(false)
                     && state.write_misses_view(proposition, executed_under)
+                {
+                    continue;
+                }
+                // The direct check that decides a branch condition's comparison
+                // decides any other, from the facts at statement entry.
+                if !rejected_contract_call
+                    && obligation.is_pointer_comparison()
+                    && obligation.comparison_is_stated(executed_under)
                 {
                     continue;
                 }

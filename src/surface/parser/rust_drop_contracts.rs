@@ -10,14 +10,17 @@ use super::rust_type_resources::{Ownership, ValueShape, type_at};
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use crate::languages::interface::RecordLayout;
-use crate::languages::rust::{
-    EnumInstances,
-    names::{RustDestructor, display_rust_names},
-    standard_library,
-};
+use crate::languages::rust::{EnumInstances, names::display_rust_names, standard_library};
 use std::ops::Range;
 
 use super::program_predicates::Member;
+
+pub(super) fn missing_consuming_contract(ty: &str) -> String {
+    format!(
+        "generic destruction of `{}` needs a consuming `fn drop_glue(self)`. Use an explicit memory contract for additional permissions",
+        display_rust_names(ty)
+    )
+}
 
 pub(super) fn consuming_predicate() -> Result<Member<'static>, ClickError> {
     let (module, name) = standard_library::precondition_predicate("Destruct::drop_glue")
@@ -243,21 +246,11 @@ struct ConsumingMethod {
 
 fn destructor(source: &[Spanned], at: usize, instance: bool) -> Option<(String, ConsumingMethod)> {
     let implementation = super::rust_type_resources::impl_receiver(source, at)?;
-    let method_name = implementation.destructor?;
-    let RustDestructor::Glue(_) = &method_name else {
-        return None;
-    };
-    let start = implementation.path.end + 1;
-    let external = instance && is_ident(source.get(start), "extern");
-    let method = source.get(start + usize::from(external)..)?;
-    // Address-taking destructors can require separate memory. An owned
-    // value supplies only its own resource and the stated value facts.
-    if !matches!(method, [(Token::Ident(f), _), (Token::Ident(name), _), (Token::LParen, _),
-        (Token::Ident(receiver), _), (Token::RParen, _), (Token::LBrace, _), ..]
-        if f == "fn" && name == "drop_glue" && receiver == "self")
-    {
+    if !instance && is_ident(source.get(implementation.path.end + 1), "extern") {
         return None;
     }
+    implementation.consuming_receiver(source)?;
+    let method_name = implementation.destructor?;
     Some((
         implementation.name,
         ConsumingMethod {

@@ -1,0 +1,35 @@
+{
+  "units": {
+    "owned_drop": {
+      "language": "rust",
+      "sources": {
+        "records.rs": {}
+      },
+      "crate": {
+        "name": "owned_drop",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "owned_drop::finish",
+          "owned_drop::run",
+          "owned_drop::release",
+          "owned_drop::optional_ticket",
+          "owned_drop::relay",
+          "owned_drop::exchange",
+          "owned_drop::close",
+          "owned_drop::clear",
+          "owned_drop::build",
+          "owned_drop::boxed_ticket",
+          "owned_drop::ticket_slots",
+          "owned_drop::batches",
+          "owned_drop::boxed_batches",
+          "owned_drop::nested_boxes",
+          "owned_drop::choose"
+        ],
+        "files": [
+          "records.rs"
+        ]
+      }
+    }
+  }
+}

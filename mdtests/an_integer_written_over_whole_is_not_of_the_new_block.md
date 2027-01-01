@@ -33,6 +33,7 @@ extern int32* make() {
 }
 
 int32 f(int32* q) {
+    views (q as (uint8*))[0..1];
     ensures 0 == 0;
 } by {
     step_until(call(memcpy, 1).entry);
