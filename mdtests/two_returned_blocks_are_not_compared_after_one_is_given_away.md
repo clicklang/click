@@ -27,5 +27,5 @@ int32 f(struct pool* a) { owns a->slot; ensures 0 == 0; }
 ```
 
 ```expect
-fail: comparison of two pointers that are not both shown to point to live objects
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

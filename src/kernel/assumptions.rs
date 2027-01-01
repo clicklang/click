@@ -11694,10 +11694,18 @@ impl ProofObligation {
                         bytes,
                         ..
                     } => Some(
-                        guarded
-                            || before.contains_assumed_exact(side)
-                            || readable(memory, base, bytes),
+                        // A `realloc` whose result is not yet known may have
+                        // freed the block, though it still counts as held.
+                        !memory.is_in_reallocating_block(base)
+                            && (guarded
+                                || before.contains_assumed_exact(side)
+                                || readable(memory, base, bytes)),
                     ),
+                    // Only what is stated of it whole. Its sides are asked one
+                    // by one, so none is taken as readable some other way.
+                    Proposition::And(..) | Proposition::Or(..) => {
+                        Some(guarded || before.states_required_goal(side))
+                    }
                     _ => guarded.then_some(true),
                 }
             };

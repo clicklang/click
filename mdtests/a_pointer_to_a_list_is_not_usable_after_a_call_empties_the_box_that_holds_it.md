@@ -59,5 +59,5 @@ int32 f(struct box* h, struct node* r) {
 ```
 
 ```expect
-fail: comparison of two pointers that are not both shown to point to live objects
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

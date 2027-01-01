@@ -73,5 +73,5 @@ int32 f(struct node* p, struct node* q) { consumes x: list_at(p); requires p != 
  step(); step(); step(); step(); step(); }, } } } unfold(x);  step_until(function.exit); close(); }
 ```
 ```expect
-fail: comparison of two pointers that are not both shown to point to live objects
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

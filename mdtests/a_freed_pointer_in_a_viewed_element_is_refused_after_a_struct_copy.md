@@ -38,5 +38,5 @@ int32 f(int32** a, int32 i, int32* p, struct pair* o, struct pair* s) {
 ```
 
 ```expect
-fail: comparison of two pointers that are not both shown to point to live objects
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

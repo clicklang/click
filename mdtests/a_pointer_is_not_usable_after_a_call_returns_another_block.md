@@ -30,5 +30,5 @@ int32* f(int32* p, int32* q, int32* other) {
 }
 ```
 ```expect
-fail: comparison of two pointers that are not both shown to point to live objects
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```
