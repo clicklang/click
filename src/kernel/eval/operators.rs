@@ -2925,10 +2925,18 @@ fn apply_same_allocation_pointer_operation(
     )
 }
 
+/// Whether an operation may record the precondition it owes as a fact of its
+/// path. A statement checks its requirements at entry, and a specification
+/// under the premises in scope where it is stated, neither with the path's
+/// facts. The condition of a branch is checked with them, so there the fact,
+/// or a consequence of it, would help to prove its own obligation.
+fn records_owed_precondition(assumptions: &PureFactContext) -> bool {
+    retains_written_statement_domains(assumptions) || SpecificationAccessScope::is_active()
+}
+
 /// `same_allocation(left, right)`, the precondition of a relational
 /// comparison or subtraction (`design/pointer-model.md`): decided from the
-/// two provenances, or else the path continues with the fact and the
-/// undefined-behavior path records its negation. Both raise as written.
+/// two provenances, or else owed as written.
 fn apply_same_allocation_guard(
     left: &Pointer,
     right: &Pointer,
@@ -2951,12 +2959,13 @@ fn apply_same_allocation_guard(
             obligations,
         }],
         // Undecided here: C's precondition is the proof's to establish. It
-        // becomes an obligation at the operation, stated as written, and the
-        // path continues under it; the operation itself decides nothing more.
+        // becomes an obligation at the operation, stated as written.
         None => {
             obligations
                 .push(ProofObligation::verification_condition(fact.clone()).with_context(context));
-            if add_path_fact(&mut facts, assumptions, fact).is_none() {
+            if records_owed_precondition(assumptions)
+                && add_path_fact(&mut facts, assumptions, fact).is_none()
+            {
                 return Vec::new();
             }
             apply(facts, obligations)
@@ -3537,7 +3546,12 @@ fn apply_pointer_distance_guard(
             )));
         }
     };
-    if !written && (assumptions.contains_known(&fact) || facts.contains_proposition(&fact)) {
+    if !written
+        && (assumptions.contains_known(&fact)
+            || facts.contains_proposition(&fact)
+            || (!records_owed_precondition(assumptions)
+                && pointer_distance_follows(assumptions, left, right)))
+    {
         keep_consequences(&mut facts);
         return apply(facts, obligations);
     }
@@ -3548,10 +3562,12 @@ fn apply_pointer_distance_guard(
             )
             .with_statement_entry_required(written),
     );
-    if add_path_fact(&mut facts, assumptions, fact).is_none() {
-        return Vec::new();
+    if records_owed_precondition(assumptions) {
+        if add_path_fact(&mut facts, assumptions, fact).is_none() {
+            return Vec::new();
+        }
+        keep_consequences(&mut facts);
     }
-    keep_consequences(&mut facts);
     apply(facts, obligations)
 }
 

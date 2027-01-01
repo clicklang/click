@@ -469,6 +469,10 @@ Relational pointer comparison requires its operands to belong to the same
 object, and pointer subtraction also requires their distance to fit in
 `ptrdiff_t`. A written step can prove `same_allocation(left, right)` or
 `defined(left - right)` at the operation even when it is already known.
+The condition of a C `if` owes the same requirement. State it in the contract, or
+prove it with `have` before the branch: the branch does not take it from the
+comparison itself
+(`mdtests/a_condition_compares_and_subtracts_pointers_its_contract_relates.md`).
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
