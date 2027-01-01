@@ -1305,3 +1305,72 @@ fn a_back_edge_population_check_ignores_unrelated_populations() {
     }
     assert!(samples[2] <= samples[0] + 64, "{samples:?}");
 }
+
+#[test]
+fn reacquisition_looks_up_one_population_and_one_historical_count() {
+    let sample = |depth: usize, unrelated: usize| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let description = member_description(AddressBase::ExternalArgument);
+        let mut events = CreationEvents::new();
+        for index in 0..unrelated {
+            let pointer = crate::kernel::test_terms::int32_pointer(Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(Variable(990_000 + index as u64)),
+            ));
+            let other = ResourceDescription::new(
+                "other".into(),
+                vec![pointer.into()].into(),
+                ResourceFieldSchema::new(vec![]).unwrap(),
+            );
+            events = events
+                .import_acquired_control_population(&other, 0, None)
+                .unwrap();
+        }
+        let point = ExecutionState::new().program_point().id().unwrap();
+        events = events
+            .import_acquired_control_population(&description, 0, Some(point))
+            .unwrap();
+        let first = events
+            .0
+            .opaque_imports
+            .get(&description)
+            .unwrap()
+            .entry_count_variable()
+            .unwrap();
+        let reopen = |caller: &CreationEvents| {
+            let deposited = caller.deposit_shared_control(&description);
+            let callee = deposited.enter_call();
+            let acquired = callee
+                .reacquire_shared_control(&deposited, &description, Some(point))
+                .unwrap();
+            let returned = acquired
+                .transfer_call_fact(&acquired, &deposited, &description, true)
+                .unwrap();
+            returned.return_to(&deposited)
+        };
+        assert!(
+            events
+                .enter_call()
+                .reacquire_shared_control(&events, &description, Some(point))
+                .is_err()
+        );
+        for _ in 0..depth {
+            events = reopen(&events);
+        }
+        let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let next = reopen(&events);
+            assert_eq!(next.entry_count_population(first), Some(&description));
+            assert_eq!(next.entry_count_acquired_point(first), Some(point));
+            next
+        });
+        assert_eq!(next, reopen(&events));
+        assert!(!next.imported_total_unchanged(first));
+        work
+    };
+    for measures in [
+        [4, 16, 64].map(|size| sample(size, 0)),
+        [4, 16, 64].map(|size| sample(1, size)),
+    ] {
+        assert!(measures[2] <= measures[0] * 3 + 32, "{measures:?}");
+    }
+}

@@ -2416,20 +2416,28 @@ impl Printer<'_> {
             };
         }
         let entry_count = self.labels.population_entry_count(*variable);
-        if let Some(count) = &entry_count
-            && let Some(member) = &count.member
-        {
-            let member = self.resource_arguments(&count.family, &member.clone().into());
-            return Some(atom(format!("old(count({member}))")));
-        }
-        if let Some(count) = entry_count
-            && let Some(anchor) = self.pointer(&count.anchor, depth + 1)
-        {
-            let wildcards = ", _".repeat(count.wildcards);
-            return Some(atom(format!(
-                "old(count({}({}{wildcards})))",
-                count.family, anchor.text
-            )));
+        if let Some(count) = entry_count {
+            let resource = if let Some(member) = &count.member {
+                self.resource_arguments(&count.family, &member.clone().into())
+            } else if let Some(anchor) = self.pointer(&count.anchor, depth + 1) {
+                let wildcards = ", _".repeat(count.wildcards);
+                format!("{}({}{wildcards})", count.family, anchor.text)
+            } else {
+                return self.placeholder(|printer| printer.unnamed_variable(*variable));
+            };
+            if !count.acquired {
+                return Some(atom(format!("old(count({resource}))")));
+            }
+            // An acquired total belongs to the exit of that acquisition.
+            // A later acquisition may give the same resource another value.
+            if let Some(state) = &self.labels.current_state
+                && let Some(point) = state.population_count_acquired_point(*variable)
+                && let Some(points) = &self.labels.recorded_states
+                && let Some(exit) = points.acquired_total_point(*variable, point)
+            {
+                let name = crate::surface::diagnostics::describe_program_point_selector(&exit);
+                return Some(atom(format!("at({name}, count({resource}))")));
+            }
         }
         self.placeholder(|printer| printer.unnamed_variable(*variable))
     }

@@ -377,7 +377,8 @@ fn transfer_controls(
             for description in descriptions {
                 events = events
                     .transfer_call_fact(&events, origin, &description, true)
-                    .map_err(failure)?;
+                    .map_err(failure)?
+                    .deposit_shared_control(&description);
             }
         }
     }
@@ -393,10 +394,20 @@ fn transfer_controls(
             .map_err(RuntimeError::FunctionContract)?;
         for description in descriptions {
             if events.recognizes_population_authority(&description) {
+                if let Some((caller, _)) = application {
+                    let origin = caller
+                        .population_effects
+                        .creation
+                        .as_ref()
+                        .expect("checked caller");
+                    events = events
+                        .reacquire_shared_control(origin, &description, caller.program_point().id())
+                        .map_err(failure)?;
+                    continue;
+                }
                 // Reconstructing a checked body outcome can encounter the
                 // same imported ledger. It must still own that exact head.
-                if application.is_none()
-                    && events.owns_population_authority(&description)
+                if events.owns_population_authority(&description)
                     && post
                         .resources()
                         .owns_exact_unit(fact.resource(), assumptions)

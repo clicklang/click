@@ -195,6 +195,15 @@ struct Root {
     /// Exact declared population inputs. Each carries no creator right,
     /// storage event, or asserted total.
     opaque_imports: PersistentMap<ResourceDescription, OpaqueImport>,
+    /// Earlier observations remain nameable at their acquisition points.
+    /// This index carries no custody or current-count evidence.
+    past_counts: PersistentMap<
+        Variable,
+        (
+            ResourceDescription,
+            crate::kernel::program_point::ProgramPointId,
+        ),
+    >,
     /// Number of authority/member fragments held by each opaque actor.
     /// Call completion checks this index without visiting unrelated imports.
     opaque_holders: PersistentMap<Holder, u32>,
@@ -230,7 +239,11 @@ struct OpaqueImport {
     /// The checked definition used to open this exact entry control for a
     /// read-only count observation. Current ownership is checked on each read.
     control: Option<(ResourceFact, Arc<CompositeResourceDefinition>)>,
+    /// Basis of the cumulative member effect checked at function return.
     entry_owned_members: u32,
+    /// Basis of the current count, renewed when interference was possible.
+    observed_owned_members: u32,
+    deposited: bool,
     owned_members: u32,
     /// Symbolic cardinality is admitted only through a checked control wrapper.
     entry_symbolic_members: Option<StoredMachineTerm>,
@@ -332,7 +345,7 @@ impl OpaqueImport {
     fn owned_delta(&self) -> Option<i32> {
         i32::try_from(self.owned_members)
             .ok()?
-            .checked_sub(i32::try_from(self.entry_owned_members).ok()?)
+            .checked_sub(i32::try_from(self.observed_owned_members).ok()?)
     }
 
     /// Whether this import, reached at a loop back edge, holds the custody and
@@ -341,6 +354,7 @@ impl OpaqueImport {
     fn returns_custody_of(&self, head: &Self) -> bool {
         self.authority_holder == head.authority_holder
             && self.retired_authority == head.retired_authority
+            && self.deposited == head.deposited
             && self.entry_count == head.entry_count
             && self.owned_members == head.owned_members
             && self.symbolic_member_holder == head.symbolic_member_holder
@@ -402,6 +416,11 @@ enum StorageEvent {
     Retired(AddressBase),
     InstanceMember(ResourceReference, bool),
     TransferredAnchor(Holder, Holder, AddressBase),
+    DepositedControl(ResourceDescription),
+    ReacquiredControl(
+        ResourceDescription,
+        crate::kernel::program_point::ProgramPointId,
+    ),
     AcquiredControl(
         ResourceDescription,
         u32,
@@ -616,6 +635,7 @@ impl CreationEvents {
             symbolic_holders: self.0.symbolic_holders.clone(),
             tainted: self.0.tainted.clone(),
             opaque_imports: self.0.opaque_imports.clone(),
+            past_counts: self.0.past_counts.clone(),
             opaque_holders: self.0.opaque_holders.clone(),
             opaque_transfers: Mutex::new(BTreeMap::new()),
             opaque_entry_counts: Mutex::new(BTreeMap::new()),
@@ -782,6 +802,93 @@ impl CreationEvents {
             .entry(key)
             .or_insert(next)
             .clone()
+    }
+
+    /// Record the checked transfer back into a shared invariant. A held
+    /// authority or an ordinary entry import cannot be refreshed on demand.
+    pub(in crate::kernel) fn deposit_shared_control(
+        &self,
+        description: &ResourceDescription,
+    ) -> Self {
+        let Some(import) = self.0.opaque_imports.get(description) else {
+            return self.clone();
+        };
+        if import.acquired_at.is_none() {
+            return self.clone();
+        }
+        self.memoized_storage_event(StorageEvent::DepositedControl(description.clone()), || {
+            let mut updated = import.clone();
+            updated.deposited = true;
+            Self(Arc::new(Root {
+                opaque_imports: self
+                    .0
+                    .opaque_imports
+                    .with_inserted(description.clone(), updated),
+                ..self.successor()
+            }))
+        })
+    }
+
+    /// Reopen the same population after a release. The checked call moves
+    /// authority from the caller to this invocation, leaving all member
+    /// holders intact. Only the total and its numerical basis change.
+    pub(in crate::kernel) fn reacquire_shared_control(
+        &self,
+        caller: &Self,
+        description: &ResourceDescription,
+        point: Option<crate::kernel::program_point::ProgramPointId>,
+    ) -> Result<Self, CreationRefusal> {
+        let import = self
+            .0
+            .opaque_imports
+            .get(description)
+            .ok_or(CreationRefusal::MissingAuthority)?;
+        let (Some(previous), Some(point), Some(variable)) =
+            (import.acquired_at, point, import.entry_count_variable())
+        else {
+            return Err(CreationRefusal::OpaqueImportConflict);
+        };
+        if !import.deposited
+            || description.population_arity().is_some()
+            || Self::acquired_member_delta(import).is_none()
+            || !caller
+                .0
+                .opaque_imports
+                .get(description)
+                .is_some_and(|prior| prior.deposited && prior.identity == import.identity)
+        {
+            return Err(CreationRefusal::OpaqueImportConflict);
+        }
+        let acquired = self.transfer_call_fact(caller, self, description, true)?;
+        Ok(acquired.memoized_storage_event(
+            StorageEvent::ReacquiredControl(description.clone(), point),
+            || {
+                let mut updated = acquired
+                    .0
+                    .opaque_imports
+                    .get(description)
+                    .expect("transferred import")
+                    .clone();
+                updated.deposited = false;
+                updated.acquired_at = Some(point);
+                updated.observed_owned_members = updated.owned_members;
+                updated.entry_count = Some(StoredMachineTerm::variable(
+                    MachineIntegerType::Int32,
+                    Variable::allocate_fresh().expect("opaque count identity exhausted"),
+                ));
+                Self(Arc::new(Root {
+                    past_counts: acquired
+                        .0
+                        .past_counts
+                        .with_inserted(variable, (description.clone(), previous)),
+                    opaque_imports: acquired
+                        .0
+                        .opaque_imports
+                        .with_inserted(description.clone(), updated),
+                    ..acquired.successor()
+                }))
+            },
+        ))
     }
 
     /// A typed mutex acquisition in a standalone proof enters one population
@@ -1192,6 +1299,8 @@ impl CreationEvents {
                 exact_entry_members: Arc::new(Mutex::new(HashMap::new())),
                 control,
                 entry_owned_members: owned_members,
+                observed_owned_members: owned_members,
+                deposited: false,
                 owned_members,
                 symbolic_member_holder: has_symbolic_members.then_some(self.0.opaque_actor),
                 entry_symbolic_members: symbolic_members,
@@ -1692,6 +1801,9 @@ impl CreationEvents {
         &self,
         variable: crate::kernel::Variable,
     ) -> Option<&ResourceDescription> {
+        if let Some((description, _)) = self.0.past_counts.get(&variable) {
+            return Some(description);
+        }
         self.0
             .opaque_imports
             .iter()
@@ -1715,19 +1827,25 @@ impl CreationEvents {
                 .pointer(0)
                 .map(|anchor| anchor.address().clone())
         };
+        let total = |description: &ResourceDescription, acquired| {
+            Some(crate::kernel::model_fields::PopulationEntryCount {
+                family: Arc::from(description.family()),
+                anchor: anchor_of(description)?,
+                wildcards: description.population_arity().map_or(0, |arity| arity - 1),
+                member: None,
+                acquired,
+            })
+        };
+        if let Some((description, _)) = self.0.past_counts.get(&variable) {
+            return total(description, true);
+        }
         self.0
             .opaque_imports
             .iter()
             .find_map(|(description, import)| {
                 crate::instrumentation::record_deterministic_work(1);
                 if import.entry_count_variable() == Some(variable) {
-                    return Some(crate::kernel::model_fields::PopulationEntryCount {
-                        family: Arc::from(description.family()),
-                        anchor: anchor_of(description)?,
-                        wildcards: description.population_arity().map_or(0, |arity| arity - 1),
-                        member: None,
-                        acquired: import.acquired_at.is_some(),
-                    });
+                    return total(description, import.acquired_at.is_some());
                 }
                 let members = import
                     .exact_entry_members
@@ -1749,6 +1867,9 @@ impl CreationEvents {
         &self,
         variable: crate::kernel::Variable,
     ) -> Option<crate::kernel::program_point::ProgramPointId> {
+        if let Some((_, point)) = self.0.past_counts.get(&variable) {
+            return Some(*point);
+        }
         self.0.opaque_imports.iter().find_map(|(_, import)| {
             crate::instrumentation::record_deterministic_work(1);
             (import.entry_count_variable() == Some(variable))
@@ -1786,7 +1907,7 @@ impl CreationEvents {
             // Only deaths of distinct entry occurrences bound the entry count.
             // Consuming a newly born occurrence contributes no entry bound and
             // neither transition grants anonymous custody in member_holders.
-            entry_owned_members: import.entry_owned_members.max(
+            entry_owned_members: import.observed_owned_members.max(
                 import
                     .named_counts
                     .get(description)
@@ -2548,7 +2669,8 @@ impl CreationEvents {
         {
             if produce && amount > 0 && !import.has_composable_symbolic_birth() {
                 let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
-                let delta = i64::from(import.owned_members) - i64::from(import.entry_owned_members);
+                let delta =
+                    i64::from(import.owned_members) - i64::from(import.observed_owned_members);
                 let entry = entry.operand_view();
                 let zero = KernelTerm::int32_literal(0);
                 let zero_entry = assumptions.exact_written_condition_value(
@@ -3075,7 +3197,7 @@ impl CreationEvents {
                 if produce {
                     let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
                     let delta =
-                        i64::from(import.owned_members) - i64::from(import.entry_owned_members);
+                        i64::from(import.owned_members) - i64::from(import.observed_owned_members);
                     let entry = entry.operand_view();
                     if !assumptions.is_some_and(|facts| {
                         // Try the indexed entry bound before constructing
@@ -3336,6 +3458,7 @@ impl CreationEvents {
             exact_members: PersistentMap::default(),
             opaque_types: PersistentMap::default(),
             opaque_imports: PersistentMap::default(),
+            past_counts: PersistentMap::default(),
         }))
     }
 

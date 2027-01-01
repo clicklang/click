@@ -859,8 +859,11 @@ remains historical. The regressions are `authority_mutex_control_helpers.md`,
 A helper's own proof may also open the control it acquires. The typed lock
 enters the control's population into that proof with a fresh total, bounded
 below only by the members the helper already owns and carrying no creator
-right. A proof enters each population at most once, so a second acquisition
-in the same helper is refused rather than allowed to reuse the first total.
+right. A checked release allows another acquisition of the same unary
+population. As with a shared payload, the new total has a fresh identity.
+The ledger retains the original member balance for checking the helper's
+net effect and uses the balance at the latest acquisition for count reads.
+An earlier total remains available at its own lock exit.
 Under that authority the helper may observe the total and use `create`
 or `destroy` to change membership.
 
@@ -899,7 +902,7 @@ The regressions are `authority_mutex_control_helper_open.md`,
 `authority_mutex_locked_release_other_population_rejected.md`,
 `authority_mutex_locked_release_stale_rejected.md`,
 `authority_mutex_locked_undeclared_birth_rejected.md`, and
-`authority_mutex_locked_reacquire_rejected.md`.
+`authority_mutex_locked_reacquire.md`.
 
 A locked helper may also run as a `pthread_create` worker, and several may be
 outstanding at once. Create lends no authority; each worker's declared change
