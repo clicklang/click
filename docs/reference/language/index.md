@@ -2663,13 +2663,25 @@ Unfolding it recovers the memory and the lower bound. The caller must
 prove the bound again to fold the payload before releasing it. Another
 participant can change the value between acquisitions.
 
-The invariant can hold one such memory payload. Its arguments must be
-parameters of the invariant and its body must directly own initialized
-memory ranges with constant, nonempty bounds. Alternatively, the invariant
-can hold one `int32` prefix such as `owns data[0..c.value];`. In both
-forms the atomic field selects the quantity or length. Besides this storage
-the invariant can hold tokens and empty-bodied units at checked quantities.
-A folded share grants no direct read access.
+An invariant may protect several resources and memory ranges. In the
+[multiple payload example](https://github.com/clicklang/click/blob/master/mdtests/shared_multiple_payloads.md)
+one exchange transfers a nested integer resource and a byte array whose
+length is a parameter. Direct ranges such as `owns data[0..c.value];`
+use the element width of the declared pointer type.
+
+A folded share grants no direct read access. Each opening forgets the
+previous contents of every range the invariant may now expose. If the
+caller already owns a byte required by a payload, the invariant must
+hold zero units of that payload. A range of length zero contributes no
+such evidence. Click checks returned storage against the caller's
+retained ownership.
+
+Keep the atomic cell at a fixed address. The invariant's facts can use
+the sampled value and parameters. Its storage must be initialized and
+its extent must be computable without reading mutable memory. Folded
+payloads can nest ordinary resources with known footprints. Click can
+refuse an opening if it cannot determine a nested quantity, identify
+the required bytes, or establish separation.
 
 An ordinary memory payload can also own a population authority. The
 [two-worker counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)

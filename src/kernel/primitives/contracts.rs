@@ -2567,6 +2567,50 @@ impl CompositeResourceDefinition {
         self
     }
 
+    /// One atomic operation supplies the entire fresh model. Its binding
+    /// and the invariant's dependencies must be stable while folded. The
+    /// actual storage is projected from the evaluated clauses at opening.
+    pub(in crate::kernel) fn atomic_binding(
+        &self,
+        definitions: &[Self],
+    ) -> Result<&super::ResourceChildSpec, &'static str> {
+        let [cell] = self.children.as_slice() else {
+            return Err("`shares` requires one opaque cell at a fixed address");
+        };
+        if !self
+            .instance_field_schema()
+            .is_some_and(|schema| schema.fields().len() == 1)
+            || cell.field_bindings.as_slice() != [super::ResourceChildField::Parent(0)]
+            || !cell
+                .arguments
+                .iter()
+                .all(super::super::owned_footprint_reach::state_free_argument)
+            || !definitions
+                .binary_search_by(|d| d.name().cmp(&cell.resource))
+                .is_ok_and(|index| definitions[index].is_sealed())
+        {
+            return Err("`shares` requires one opaque cell at a fixed address");
+        }
+        if self.footprint_reads_memory
+            || !self.footprint_reads_only_owned_cells
+            || self.owned_footprint_reaches_unnamed_memory()
+            || self.may_hold_unwritten
+            || self.may_own_allocation
+            || self.has_conditional_body()
+            || !self.resource_parameters.is_empty()
+            || self.owns_population_authority()
+            || !self
+                .facts
+                .iter()
+                .all(super::super::owned_footprint_reach::is_model_fact)
+        {
+            return Err(
+                "`shares` requires a stable owned footprint and a pure invariant over its value and the resource arguments",
+            );
+        }
+        Ok(cell)
+    }
+
     pub fn has_conditional_body(&self) -> bool {
         self.condition.is_some() || self.payloads.is_some()
     }
