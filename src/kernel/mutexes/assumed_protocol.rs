@@ -29,6 +29,8 @@ pub(super) struct AssumedMutexGuard {
     pub(super) fact: ResourceFact,
     pub(super) hold: BorrowHoldId,
     pub(super) payload: Option<crate::kernel::ResourceInstance>,
+    /// Exact imports this receipt can return on a checked release.
+    populations: Vec<crate::kernel::ResourceDescription>,
 }
 
 pub(super) struct AssumedMutexTransition {
@@ -146,6 +148,7 @@ impl AssumedMutexProtocol {
                 fact,
                 hold,
                 payload,
+                populations: Vec::new(),
             },
             evidence,
         ))
@@ -198,7 +201,7 @@ impl AssumedMutexProtocol {
                 ))
             })?;
         let mut state = state.clone();
-        let (guard, evidence) = self.hold(&mut state, fact, payload.clone())?;
+        let (mut guard, evidence) = self.hold(&mut state, fact, payload.clone())?;
         if let Some(payload) = &payload {
             state.record_mint(
                 payload
@@ -230,6 +233,7 @@ impl AssumedMutexProtocol {
                     definition,
                     assumptions,
                     acquired_from,
+                    &mut guard.populations,
                 )
                 .map_err(MutexTransitionError::OwnedRefusal)?;
             // As for a control a call returns: a flat authority control's
@@ -429,6 +433,13 @@ impl AssumedMutexProtocol {
         state.resources = resources;
         super::ProtocolSite::Own.install(&mut state, memory, &forgotten, assumptions);
         state.borrow_ledger = Some(next);
+        for description in &guard.populations {
+            let events = Arc::make_mut(&mut state.population_effects)
+                .creation
+                .as_mut()
+                .ok_or("missing creation ledger for returned control")?;
+            *events = events.deposit_shared_control(description);
+        }
         if let (Some(released), Some(protected)) = (&restored, &usage.protected)
             && let Ok(index) = definitions.binary_search_by(|d| d.name().cmp(protected.family()))
             && definitions[index].may_own_allocation()

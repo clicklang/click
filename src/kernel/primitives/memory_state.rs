@@ -14118,14 +14118,15 @@ impl ExecutionState {
     /// A standalone helper's typed lock returns a fresh authority-bearing
     /// control. Its contained authority enters this proof as an arbitrary
     /// existing population: a fresh total, bounded below only by the members
-    /// already owned here, with no creator right. Each population may enter
-    /// once per proof, so a later acquisition cannot reuse an earlier total.
+    /// already owned here, with no creator right. A later acquisition
+    /// renews the total only after a checked release of its predecessor.
     pub(crate) fn import_acquired_control_authorities(
         &self,
         instance: &super::super::ResourceInstance,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
         acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
+        populations: &mut Vec<super::super::ResourceDescription>,
     ) -> Result<Self, String> {
         if !definition.contains().iter().any(|spec| {
             matches!(
@@ -14168,11 +14169,13 @@ impl ExecutionState {
                 .creation
                 .as_ref()
                 .ok_or("acquired control authority requires the creation ledger")?;
+            populations.push(description.clone());
             if events.recognizes_population_authority(description) {
-                return Err(format!(
-                    "this proof already holds a total for {}(...); acquire its control at most once",
-                    description.family()
-                ));
+                let renewed = events
+                    .reacquire_shared_control(events, description, acquired_from)
+                    .map_err(|refusal| format!("acquired control authority refused: {refusal}"))?;
+                Arc::make_mut(&mut next.population_effects).creation = Some(renewed);
+                continue;
             }
             let member = ResourceFact::own(Resource::Composite {
                 name: description.family().to_owned(),

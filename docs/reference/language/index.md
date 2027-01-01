@@ -2677,8 +2677,15 @@ uses a fact about the integer and the current population of increment
 credits. Acquiring one whole payload lets a worker unfold it and observe
 the population. The acquisition starts with an unknown total. A member
 the worker already holds supplies a lower bound. The worker spends its
-credit and proves the fact again before releasing the payload. A proof
-cannot acquire the same population twice.
+credit and proves the fact again before releasing the payload.
+
+A worker can release and reacquire the same payload. Another worker may
+have changed the population in between. Each acquisition gives a fresh
+total, bounded below by the members still held. For example,
+`at(statement(0).exit, count(credit(data)))` names the total when the
+first lock call returned. After the next acquisition, `count(credit(data))`
+reads the new total. The worker must account for the credits it spent
+across all its critical sections.
 
 A [worker](c.md#conditional-modeled-pthread-binding) can borrow an existing
 `shares` input or a folded owner. Click selects a unique held instance by

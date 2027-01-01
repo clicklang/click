@@ -1,11 +1,10 @@
-# A standalone helper enters an acquired population at most once
+# A second typed lock acquires a new population total
 
-Each typed lock in a helper's proof enters the control's population with a
-fresh total. A second acquisition in the same proof would need a second fresh
-total for a population the proof already accounts for, so it is refused
-rather than allowed to reuse facts from the first critical section.
+The same authority comes back after release. Each observation refers to
+the total when its own lock returned. The proof can still name the first
+observation while the second guard is held.
 
-```c filename=authority_mutex_locked_reacquire_rejected.c
+```c filename=authority_mutex_locked_reacquire.c
 #include <pthread.h>
 struct object { pthread_mutex_t mu; int refs; };
 void twice(struct object *obj) {
@@ -19,7 +18,7 @@ void twice(struct object *obj) {
 ```click
 target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
-verifying "authority_mutex_locked_reacquire_rejected.c";
+verifying "authority_mutex_locked_reacquire.c";
 authorized resource reference(obj: struct object*) {}
 resource control(obj: struct object*) {
     field refs: int32;
@@ -32,8 +31,10 @@ void twice(struct object *obj) {
     owns access: mutex_use(&obj->mu, control(obj));
 } by {
     let { guard: first, state: entered } = step(pthread_mutex_lock, { access: access });
+    have count(reference(obj)) == at(statement(0).exit, count(reference(obj))) by close();
     step(pthread_mutex_unlock, { access: access, guard: first, state: entered });
     let { guard: second, state: reentered } = step(pthread_mutex_lock, { access: access });
+    have count(reference(obj)) == at(statement(2).exit, count(reference(obj))) by close();
     step(pthread_mutex_unlock, { access: access, guard: second, state: reentered });
     step();
     close();
@@ -41,5 +42,5 @@ void twice(struct object *obj) {
 ```
 
 ```expect
-fail: acquire its control at most once
+pass
 ```
