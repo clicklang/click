@@ -213,6 +213,20 @@ cleanup are needed, the glue is the entry point. Its checked body calls
 the method and drops the current fields in compiler order. A caller
 uses just the entry point's contract.
 
+A record can offer that same checked glue as a consuming operation.
+In [the owned-record example](charon-trial/owned-drop/records.click),
+`fn drop_glue(self)` takes the field resources of a move. Rust gives the
+implementation a place for the moved value. The ordinary contract checker
+uses the permissions for that place and the fields to verify the whole
+glue, including the method call. The bound predicate projects only the
+written value preconditions. A record stored inline in a variant or an
+indexed collection uses a single constructor. Bind fields in declaration
+order, even if rustc changes their order in memory. An owning pointer
+already supplies the record's address, so its guard uses the usual field
+reads. In all three representations the same operation supplies the guard.
+The address of a moved record does not travel with its value. A contract
+needing it or additional permissions stays explicit as `fn drop_glue(&mut self)`.
+
 This choice follows inline fields and the parameter slots they actually
 store. In `enum Bucket<K, V> { Missing(K), Items(Vec<V>) }`, a box in
 `K` is inline and a box in `V` belongs to the vector. The

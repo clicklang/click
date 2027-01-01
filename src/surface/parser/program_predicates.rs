@@ -7,7 +7,7 @@ use crate::instrumentation::record_deterministic_work as work;
 use std::ops::Range;
 
 mod selections;
-pub(super) use selections::{Selection, Selections, Variant};
+pub(super) use selections::{ProductReceiver, Selection, Selections, Variant};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Member<'a> {

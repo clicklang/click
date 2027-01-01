@@ -1355,7 +1355,7 @@ impl Adapter<'_> {
                 }
             }
             a::TyKind::Adt(_) if let Some((name, element)) = self.borrowed_iterator(t) => {
-                self.borrowed_type(name, self.type_argument(element)?)?
+                self.borrowed_type(name, self.ty(element)?)?
             }
             a::TyKind::Adt(_) if self.range_element(t, false).is_some() => Type::Range {
                 element: Box::new(self.ty(self.range_element(t, false).unwrap())?),
@@ -1433,16 +1433,19 @@ impl Adapter<'_> {
             a::TyKind::RawPtr(..) => return Err(unsupported("raw pointer type")),
             // A library enum keeps the source type of each field.
             a::TyKind::Adt(_) if let Some(payload) = self.option_payload(t) => {
-                self.option_enum(self.enum_field_type(payload)?)?
+                self.option_enum(self.embedded_type(payload)?)?
             }
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
-                self.result_enum(self.enum_field_type(ok)?, self.enum_field_type(err)?)?
+                self.result_enum(self.embedded_type(ok)?, self.embedded_type(err)?)?
             }
             a::TyKind::Adt(_) if let Some(Owner::Indexed(owner, element)) = owner => {
-                let element = self.type_argument(element)?;
+                let element = self.embedded_type(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
-                    && !matches!(element, Type::Parameter { .. } | Type::Box { .. })
+                    && !matches!(
+                        element,
+                        Type::Parameter { .. } | Type::Box { .. } | Type::Record { .. }
+                    )
                 {
                     return Err(unsupported(&format!(
                         "type `{}`: the element must have a direct value type",
@@ -1467,7 +1470,7 @@ impl Adapter<'_> {
                     .generics
                     .types
                     .iter()
-                    .map(|argument| self.type_argument(argument))
+                    .map(|argument| self.ty(argument))
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut name = base.clone();
                 for argument in &arguments {
@@ -1496,7 +1499,7 @@ impl Adapter<'_> {
                 let mut name = base.clone();
                 let mut arguments = Vec::new();
                 for ty in &r.generics.types {
-                    let argument = self.type_argument(ty)?;
+                    let argument = self.ty(ty)?;
                     self.register_product(ty, &argument)?;
                     let spelling = argument.enum_argument_name().ok_or_else(|| {
                         unsupported("generic enum argument without a resource spelling")
@@ -1891,23 +1894,6 @@ impl Adapter<'_> {
             _ => out::ValueDrop::Nothing,
         })
     }
-    /// An embedded argument must have a value representation. An
-    /// address-taking record destructor still needs a separate place.
-    /// For a value, the operation's contract decides what cleanup needs,
-    /// even when another generic owner carries it or a loan borrows it.
-    fn type_argument(&self, ty: &a::Ty) -> Result<Type, String> {
-        let value = self.ty(ty)?;
-        if matches!(value, Type::Record { .. }) {
-            let id = self.struct_id(ty)?;
-            if self.drop_types.record(id)?.needs_place() {
-                return Err(unsupported(&format!(
-                    "type parameter instantiated at `{}`, whose destructor needs an explicit memory contract",
-                    self.describe_type(ty)
-                )));
-            }
-        }
-        Ok(value)
-    }
     /// Like record glue, a method on an enum may be needed at different
     /// arguments in the caller than in the checked implementation.
     fn enum_destructor(&self, ty: &a::Ty, name: &str) -> Result<Option<String>, String> {
@@ -1949,7 +1935,11 @@ impl Adapter<'_> {
                 target.contract_name()
             ))
         })?;
-        self.destructor_instance(*method, target, r.generics.types.iter())?;
+        // Glue is instantiated with the record declaration, including
+        // when only another contract (and no direct call) names it.
+        if matches!(target, RustDestructor::Drop(_)) {
+            self.destructor_instance(*method, target, r.generics.types.iter())?;
+        }
         Ok(action)
     }
 
@@ -4156,8 +4146,8 @@ pub(super) fn decode_with_interfaces(
                         .get(trait_ref.id)
                         .ok_or_else(|| unsupported("missing trait"))?;
                     if tr.item_meta.lang_item == Some(LangItem::Destruct) {
-                        // Only import a body when the record needs a checked
-                        // sequence of operations at its place.
+                        // An owned contract can also name the compiler's
+                        // sequence when it consists of just the user method.
                         let imp = krate
                             .trait_impls
                             .get(impl_ref.id)
@@ -4171,7 +4161,7 @@ pub(super) fn decode_with_interfaces(
                         else {
                             continue;
                         };
-                        if !adapter.drop_types.record(rec)?.has_glue() {
+                        if !adapter.drop_types.record(rec)?.needs_place() {
                             continue;
                         }
                         if !matches!(imp.src, a::TraitImplSource::Destruct) {
@@ -5006,33 +4996,37 @@ pub(super) fn decode_with_interfaces(
     // Each instance of a generic function a call names is declared at its
     // types, with the generic function's parameter names; its contract is
     // the generic function's, which is verified once for every type.
+    let mut declare_instance =
+        |name: String, id: a::FunDeclId, types: &[Option<Type>]| -> Result<(), String> {
+            if function_indices.contains_key(name.as_str()) {
+                return Err(unsupported("colliding proof function names"));
+            }
+            let generic_name = adapter
+                .functions
+                .get(&id)
+                .ok_or_else(|| unsupported("unmodeled generic function"))?;
+            let generic = &functions[function_indices[generic_name.as_str()]];
+            let callee = &krate.fun_decls[id];
+            let (inputs, output) = adapter.signature_types_at(callee, types)?;
+            let parameters = generic
+                .parameters
+                .iter()
+                .zip(inputs)
+                .map(|(parameter, value_type)| out::Place {
+                    name: parameter.name.clone(),
+                    value_type,
+                    span: parameter.span.clone(),
+                })
+                .collect();
+            functions.push(out::Function {
+                instance_of: Some(generic_name.clone()),
+                implements: instance_interfaces.remove(&name),
+                ..external_declaration(name, output, parameters, generic.span.clone())
+            });
+            Ok(())
+        };
     for (target, (id, types)) in adapter.generic_instances.borrow().iter() {
-        let name = target.contract_name();
-        if function_indices.contains_key(name.as_str()) {
-            return Err(unsupported("colliding proof function names"));
-        }
-        let generic_name = adapter
-            .functions
-            .get(id)
-            .ok_or_else(|| unsupported("unmodeled generic function"))?;
-        let generic = &functions[function_indices[generic_name.as_str()]];
-        let callee = &krate.fun_decls[*id];
-        let (inputs, output) = adapter.signature_types_at(callee, types)?;
-        let parameters = generic
-            .parameters
-            .iter()
-            .zip(inputs)
-            .map(|(parameter, value_type)| out::Place {
-                name: parameter.name.clone(),
-                value_type,
-                span: parameter.span.clone(),
-            })
-            .collect();
-        functions.push(out::Function {
-            instance_of: Some(generic_name.clone()),
-            implements: instance_interfaces.remove(&name),
-            ..external_declaration(name, output, parameters, generic.span.clone())
-        });
+        declare_instance(target.contract_name(), *id, types)?;
     }
     for imp in krate.trait_impls.iter() {
         let id = imp.impl_trait.id;
@@ -5067,6 +5061,12 @@ pub(super) fn decode_with_interfaces(
             }
             let declarations = adapter.fields(id)?;
             let instance = arguments.into_iter().map(Some).collect::<ParameterScope>();
+            if let Some(&glue) = adapter.drop_glues.get(&id) {
+                let method = RustDestructor::Glue(name.clone()).contract_name();
+                if adapter.functions[&glue] != method {
+                    declare_instance(method, glue, &instance)?;
+                }
+            }
             let concrete = spellings.iter().all(Option::is_some);
             let field_types = adapter.with_callable_parameters(instance, || {
                 adapter.parameter_spellings.replace(spellings);

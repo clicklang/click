@@ -12,6 +12,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+// Keep a program place's field snapshot in the same private namespace
+// for every language. An inline product, e.g. a Rust enum payload, may
+// already use the record's source type name for its logical carrier.
+const STRUCT_PREFIX: &str = "struct ";
+
+pub(in crate::surface) fn type_name(record: &str) -> String {
+    format!("{STRUCT_PREFIX}{record}")
+}
+
+pub(in crate::surface) fn record_name(ty: &str) -> Option<&str> {
+    ty.strip_prefix(STRUCT_PREFIX)
+}
+
 /// The field names of a struct's value type, in its constructor's order,
 /// and whether the struct is a Rust struct. The parser records it on the
 /// program's own datatype for the struct, so each program spells its own
@@ -91,8 +104,7 @@ pub(in crate::surface) fn spell(name: &str, spelled_fields: &[String]) -> Option
     if let Some(place) = common_place(&fields, spelled_fields, rust) {
         return Some(place);
     }
-    let display = crate::languages::rust::names::display_rust_names(name);
-    let display = display.strip_prefix("struct ").unwrap_or(&display);
+    let display = crate::languages::rust::names::display_rust_names(record_name(name)?);
     use std::fmt::Write;
     let mut literal = if rust {
         format!("{display} {{ ")

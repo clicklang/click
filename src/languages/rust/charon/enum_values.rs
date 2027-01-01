@@ -64,9 +64,9 @@ impl EnumInstances {
 }
 
 impl Adapter<'_> {
-    /// A record in a variant is one value. Keep the compiler's ordinary
+    /// An embedded record is one value. Keep the compiler's ordinary
     /// record for a separate local, argument or reference of the same type.
-    pub(super) fn enum_field_type(&self, ty: &a::Ty) -> Result<Type, String> {
+    pub(super) fn embedded_type(&self, ty: &a::Ty) -> Result<Type, String> {
         let value = self.signature_type(ty)?;
         self.register_product(ty, &value)?;
         Ok(value)
@@ -77,9 +77,6 @@ impl Adapter<'_> {
             && !self.enum_instances.borrow().names.contains(name)
         {
             let id = self.struct_id(ty)?;
-            if self.drop_types.needs_record_method(id) {
-                return Err(unsupported("an embedded record whose drop runs crate code"));
-            }
             let instance = self.record_instances.borrow().get(name).cloned();
             let (_, arguments, spellings) =
                 instance.unwrap_or_else(|| (id, Vec::new(), Vec::new()));
@@ -130,7 +127,7 @@ impl Adapter<'_> {
         let mut types = Vec::new();
         for field in fields.iter() {
             crate::instrumentation::record_deterministic_work(1);
-            let ty = self.enum_field_type(&field.ty)?;
+            let ty = self.embedded_type(&field.ty)?;
             if ty.enum_argument_name().is_none() || matches!(ty, Type::Borrowed { .. }) {
                 return Err(unsupported("enum field without a supported value type"));
             }
@@ -232,7 +229,12 @@ impl Adapter<'_> {
         let Ok(id) = self.struct_id(ty) else {
             return self.value_drop(ty);
         };
-        let (a::TyKind::Adt(r), Type::Record { name }) = (ty.kind(), self.enum_field_type(ty)?)
+        // Materialize only the receiver of a method. A structural
+        // container delegates that job to the field with the method.
+        if self.drop_types.record(id)?.has_method() {
+            return self.value_drop(ty);
+        }
+        let (a::TyKind::Adt(r), Type::Record { name }) = (ty.kind(), self.embedded_type(ty)?)
         else {
             return Err(unsupported("record payload"));
         };

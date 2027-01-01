@@ -2986,6 +2986,15 @@ impl SubstitutionSourceMap for BTreeMap<&str, SyntaxTerm> {
     }
 }
 
+/// Project a record's value through its fields. For an addressable record
+/// keep the field reads. A product pattern supplies each field directly.
+/// Neither representation grants a predicate access to the storage address.
+#[derive(Debug)]
+pub(in crate::surface) struct RecordReceiver<'a> {
+    pub name: &'a str,
+    pub fields: Option<&'a BTreeMap<&'a str, SurfaceBinder>>,
+}
+
 /// What one substitution pass replaces: values keyed by the name they replace,
 /// and instance renames keyed by the declared instance name.
 ///
@@ -3000,6 +3009,7 @@ pub(in crate::surface) struct ContractSubstitutions<'a> {
     /// A selected operation in a composed precondition. A normal value
     /// substitution has no such bindings.
     projections: Option<&'a bounds::preconditions::Projections>,
+    record: Option<&'a RecordReceiver<'a>>,
     source: Option<&'a dyn SubstitutionSourceMap>,
     values: PersistentBinderMap<SyntaxTerm>,
     // Only reveal substitutes array parameters with state-bearing arguments.
@@ -3027,13 +3037,27 @@ pub(in crate::surface) struct ContractSubstitutions<'a> {
 }
 
 impl<'a> ContractSubstitutions<'a> {
-    pub(in crate::surface) fn for_projections(
-        projections: &'a bounds::preconditions::Projections,
+    pub(in crate::surface) fn for_projection(
+        projections: Option<&'a bounds::preconditions::Projections>,
+        record: Option<&'a RecordReceiver<'a>>,
     ) -> Self {
         Self {
-            projections: Some(projections),
+            projections,
+            record,
             ..Self::indexed(std::iter::empty())
         }
+    }
+
+    fn check_value(&self, name: Option<&str>) -> Result<(), String> {
+        if let Some(record) = self.record
+            && name == Some(record.name)
+        {
+            return Err(format!(
+                "a consuming precondition may use the fields of `{}`. Its storage address needs an explicit memory contract",
+                record.name
+            ));
+        }
+        Ok(())
     }
 
     /// Value substitutions with no instance renamed.
@@ -3107,6 +3131,7 @@ impl<'a> ContractSubstitutions<'a> {
         let mut result = Self {
             source: None,
             projections: None,
+            record: None,
             values: PersistentBinderMap::default(),
             revealed_arrays: PersistentBinderMap::default(),
             program_values: PersistentMap::default(),
@@ -3150,14 +3175,22 @@ impl<'a> ContractSubstitutions<'a> {
         self.program_values.insert(name, (value, references));
     }
 
-    fn program_value(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
-        self.program_values
+    fn program_value(
+        &self,
+        name: &crate::kernel::BindingName,
+    ) -> Result<Option<&SyntaxTerm>, String> {
+        self.check_value(name.named())?;
+        Ok(self
+            .program_values
             .get(name)
             .map(|(value, _)| value)
-            .or_else(|| self.value(name))
+            .or_else(|| self.value(name)))
     }
 
     fn remove_value(&mut self, name: &SurfaceBinder) {
+        if self.record.is_some_and(|r| name.written() == Some(r.name)) {
+            self.record = None;
+        }
         if let Some(references) = self.references.get(name) {
             for binding in references.iter() {
                 let count = *self
@@ -3854,7 +3887,7 @@ fn substitute_contract_expression_node(
     let boxed =
         |child: &SyntaxTerm| substitute_contract_expression_in(child, substitutions).map(Box::new);
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = expression
-        && let Some(value) = substitutions.program_value(name)
+        && let Some(value) = substitutions.program_value(name)?
     {
         return Ok(value.clone());
     }
@@ -3990,10 +4023,13 @@ fn substitute_contract_expression_node(
             .value(name)
             .cloned()
             .unwrap_or_else(|| expression.clone())),
-        SyntaxTerm::Binding(name) => Ok(substitutions
-            .value(name)
-            .cloned()
-            .unwrap_or_else(|| expression.clone())),
+        SyntaxTerm::Binding(name) => {
+            substitutions.check_value(Some(name))?;
+            Ok(substitutions
+                .value(name)
+                .cloned()
+                .unwrap_or_else(|| expression.clone()))
+        }
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -4022,7 +4058,11 @@ fn substitute_contract_expression_node(
         SyntaxTerm::SequenceConcat(left, right) => {
             Ok(SyntaxTerm::SequenceConcat(boxed(left)?, boxed(right)?))
         }
-        SyntaxTerm::QualifiedC { .. } | SyntaxTerm::ProgramBinding(_) => Ok(expression.clone()),
+        SyntaxTerm::QualifiedC { .. } => Ok(expression.clone()),
+        SyntaxTerm::ProgramBinding(name) => {
+            substitutions.check_value(Some(name))?;
+            Ok(expression.clone())
+        }
         SyntaxTerm::ArrayIndex {
             base,
             indexes,
@@ -4102,6 +4142,17 @@ fn substitute_contract_expression_node(
             lowered,
             offset_bytes,
         } => {
+            if let Some(record) = substitutions.record
+                && matches!(base.as_ref(), SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) if name.named() == Some(record.name))
+            {
+                let Some(fields) = record.fields else {
+                    return Ok(expression.clone());
+                };
+                return fields
+                    .get(field.as_str())
+                    .map(SurfaceBinder::reference)
+                    .ok_or_else(|| format!("missing field `{field}` of `{}`", record.name));
+            }
             let substituted_base = substitute_contract_expression_in(base, substitutions)?;
             // SymbolicMemory state field lowering uses the Surface base and only the
             // operation/type shape of `lowered`. An `old(...)` base cannot
@@ -4110,18 +4161,22 @@ fn substitute_contract_expression_node(
                 &substituted_base,
                 SyntaxTerm::Old(_) | SyntaxTerm::At { .. } | SyntaxTerm::Exact(_)
             ) || has_call_value_base(&substituted_base);
+            let lowered = if state_base
+                || (substitutions.is_contract_result_binding()
+                    && contract_expression_has_explicit_program_result_base(base))
+            {
+                lowered.clone()
+            } else {
+                match substitute_read(lowered, substitutions)? {
+                    SyntaxTerm::ProgramExpression(read) => read,
+                    symbolic => return Ok(symbolic),
+                }
+            };
             Ok(SyntaxTerm::Field {
                 base: Box::new(substituted_base),
                 field: field.clone(),
                 field_type: *field_type,
-                lowered: if state_base
-                    || (substitutions.is_contract_result_binding()
-                        && contract_expression_has_explicit_program_result_base(base))
-                {
-                    lowered.clone()
-                } else {
-                    substitute_program_expression_in(lowered, substitutions)?
-                },
+                lowered,
                 offset_bytes: *offset_bytes,
             })
         }
@@ -4247,6 +4302,45 @@ fn substitute_contract_expression_node(
     }
 }
 
+/// Retain the resolved steps of a read even when its base is a logical
+/// pointer (for instance the result of an accessor). Such a pointer has
+/// no C fragment. Keep the ordinary program form whenever it exists.
+fn substitute_read(
+    expression: &ProgramExpression,
+    substitutions: &ContractSubstitutions<'_>,
+) -> Result<SyntaxTerm, String> {
+    let mut base = expression;
+    let mut steps = Vec::new();
+    while let Some((op, operand)) = CUnaryOp::split(base)
+        && op.accepts_operand_without_c_form()
+    {
+        crate::instrumentation::record_deterministic_work(1);
+        steps.push(op);
+        base = operand;
+    }
+    let fragment = if let ProgramExpression::Variable(name) = base
+        && let Some(value) = substitutions.program_value(name)?
+    {
+        let Some(fragment) = contract_expression_as_program_expression(value) else {
+            return Ok(steps.into_iter().rev().fold(value.clone(), |operand, op| {
+                SyntaxTerm::CUnary {
+                    operand: Box::new(operand),
+                    op,
+                }
+            }));
+        };
+        fragment
+    } else {
+        substitute_program_expression_in(base, substitutions)?
+    };
+    Ok(SyntaxTerm::ProgramExpression(
+        steps
+            .into_iter()
+            .rev()
+            .fold(fragment, |operand, op| op.apply(operand)),
+    ))
+}
+
 fn substitute_program_expression_as_contract_in(
     expression: &ProgramExpression,
     substitutions: &ContractSubstitutions<'_>,
@@ -4319,6 +4413,9 @@ fn substitute_program_expression_as_contract_with_numerals_in(
                 },
             })
         }
+        ProgramExpression::Load(_) | ProgramExpression::TypedLoad { .. } => {
+            substitute_read(expression, substitutions)
+        }
         ProgramExpression::Value(_) => Ok(SyntaxTerm::ProgramExpression(expression.clone())),
         // A step's result is spelled by its step.
         ProgramExpression::StepResult { step, origin, .. } => {
@@ -4342,7 +4439,7 @@ fn substitute_program_expression_as_contract_with_numerals_in(
             })
         }
         ProgramExpression::Variable(name) => Ok(substitutions
-            .program_value(name)
+            .program_value(name)?
             .cloned()
             .or_else(|| substitutions.call_capture(name))
             .or_else(|| {
@@ -4468,7 +4565,7 @@ pub(in crate::surface) fn substitute_program_expression_in(
         | ProgramExpression::FunctionAddress(_)
         | ProgramExpression::StepResult { .. } => Ok(expression.clone()),
         ProgramExpression::Variable(name) => {
-            let Some(substitution) = substitutions.program_value(name) else {
+            let Some(substitution) = substitutions.program_value(name)? else {
                 return Ok(substitutions.source_name(name).map_or_else(
                     || expression.clone(),
                     |source| ProgramExpression::Variable(source.into()),
@@ -4968,6 +5065,12 @@ fn rust_slice_component_program_expression(
         }
         _ => None,
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/surface/lowering/contract_substitution.rs");
 }
 
 #[cfg(test)]
