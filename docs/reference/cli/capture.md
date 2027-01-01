@@ -758,8 +758,9 @@ function holds for a Clang build only with `-fno-finite-loops`.
 
 GCC replaces a returned pointer by null when it finds that the pointer
 addresses one of the function's own locals, from `-O2` and at `-Os`, for C and
-C++. With a contract `ensures result == p` for `same`, Click proves
-`result != 0` for `int x; return same(&x);`, and GCC returns 0. What Click
+C++. When `q` is not null, Click can prove `result != 0` for
+`int x; int *z = q; if (c) z = &x; return z;` by joining the two branches, and
+GCC returns 0 when `c` is not 0. What Click
 proves about such a pointer, or about code that receives one, holds for a GCC
 build only with `-fno-isolate-erroneous-paths-dereference` and without
 `-fisolate-erroneous-paths-attribute`, which turns the replacement on again.

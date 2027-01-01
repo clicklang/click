@@ -813,7 +813,11 @@ contract, invariant or `have` can prove it null, non-null, or equal to or
 different from another pointer, including a copy of the same address stored
 elsewhere: GCC returns null for `return &x;` and Clang does not
 (`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
-returns a record by value returns its contents and is unaffected. A `return` of
+returns a record by value returns its contents and is unaffected. A pointer that
+only may be such an address, after branches or a loop that the proof joined,
+keeps its value, so what Click proves about it holds for a GCC build only with
+`-fno-isolate-erroneous-paths-dereference`
+([optimizer promises](../reference/cli/capture.md#optimizer-promises)). A `return` of
 a pointer known to be such an address only through a fact, such as a callee's
 `ensures result == p`, is refused, since the fact does not hold of what GCC
 returns (`mdtests/the_address_of_a_local_is_not_returned_through_a_call.md`).
