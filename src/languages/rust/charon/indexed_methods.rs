@@ -49,7 +49,7 @@ impl Adapter<'_> {
             }
             _ => return Ok(None),
         };
-        let Some((owner, _)) = self.indexed_type(receiver) else {
+        let Some(Owner::Indexed(owner, _)) = self.owner_type(receiver) else {
             return Ok(None);
         };
         let mut function = super::super::names::qualified_name([owner.name, method]);

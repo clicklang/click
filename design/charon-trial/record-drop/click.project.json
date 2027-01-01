@@ -1,0 +1,31 @@
+{
+  "units": {
+    "record_drop": {
+      "language": "rust",
+      "sources": {
+        "records.rs": {}
+      },
+      "crate": {
+        "name": "record_drop",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "record_drop::queue",
+          "record_drop::finish",
+          "record_drop::discard",
+          "record_drop::concrete",
+          "record_drop::clear",
+          "record_drop::boxed",
+          "record_drop::wrapped",
+          "record_drop::inline",
+          "record_drop::archive",
+          "record_drop::finish_pair",
+          "record_drop::guard"
+        ],
+        "files": [
+          "records.rs"
+        ]
+      }
+    }
+  }
+}

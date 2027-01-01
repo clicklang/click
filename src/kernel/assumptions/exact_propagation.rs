@@ -364,7 +364,9 @@ impl Index {
             {
                 // Knowing the result of a choice constrains only its selected
                 // arm. Watch both implications so guard and result may arrive
-                // in either order. Nested choices are admitted by the queue.
+                // in either order. At the proposition boundary a negated
+                // Boolean is a claim of the opposite truth on its guard,
+                // just as when lowering a written Boolean comparison.
                 let Some([guard, yes, no]) = condition
                     .operand_view()
                     .conditional()
@@ -376,8 +378,8 @@ impl Index {
                 for (selected, arm) in [(true, yes), (false, no)] {
                     self.register_clause(
                         &Proposition::Implies(
-                            Box::new(Proposition::condition_is(guard.clone(), selected)),
-                            Box::new(Proposition::condition_is(arm, *truth)),
+                            Box::new(guard.producer_view().truth_claim(selected)),
+                            Box::new(arm.producer_view().truth_claim(*truth)),
                         ),
                         &mut derived,
                     );

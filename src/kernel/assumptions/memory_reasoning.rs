@@ -2672,7 +2672,18 @@ impl PureFactContext {
         let candidates = self
             .kept_frame_address_keys(pointer)
             .into_iter()
-            .filter_map(|key| ranges.unique_memory_member_with_base(&key, include_views))
+            .filter_map(|key| {
+                // An owner and its surviving view share a base. The view
+                // cannot hide the unique owner, even for an uncached read.
+                // As for whole objects, check the selected range's extent
+                // below. Never enumerate views or choose between owners.
+                let member = ranges.unique_memory_member_with_base(&key, include_views);
+                if include_views && member.is_none() {
+                    ranges.unique_memory_member_with_base(&key, false)
+                } else {
+                    member
+                }
+            })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
             return None;

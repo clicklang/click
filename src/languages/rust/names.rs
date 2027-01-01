@@ -266,6 +266,13 @@ pub enum RustDestructor {
 }
 
 impl RustDestructor {
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::Drop(_) => "drop",
+            Self::Glue(_) => "drop_glue",
+        }
+    }
+
     /// The generic method named by this instance and its receiver arguments.
     pub fn split_instance(&self) -> (Self, Vec<String>) {
         let (base, arguments) = match self {

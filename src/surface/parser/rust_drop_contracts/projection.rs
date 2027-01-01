@@ -116,7 +116,7 @@ impl Operations<'_> {
                                 .collect(),
                         }
                     }
-                    Some(ValueShape::Record(_)) if self.destructors.records.contains(&ty) => {
+                    Some(ValueShape::Record(_)) if self.destructors.records.contains_key(&ty) => {
                         return Err(error_at(
                             position,
                             format!(

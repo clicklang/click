@@ -40,9 +40,20 @@ pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 #[derive(Clone, Debug, Default)]
 pub struct Destructors {
     /// Address-taking methods may require access to separate memory.
-    pub records: std::collections::BTreeSet<String>,
+    pub records: std::collections::BTreeMap<String, schema::RecordDrop>,
     /// Methods a generic contract can name, without a direct call.
     pub contract_methods: std::collections::BTreeSet<String>,
+}
+
+impl Destructors {
+    /// Resolve a method named by a proof selector at the source receiver.
+    pub fn record_method(&self, record: &str, method: &str) -> Option<String> {
+        self.records
+            .get(record)?
+            .targets(record)
+            .find(|target| target.method() == method)
+            .map(|target| target.contract_name())
+    }
 }
 
 /// The exact Rust instances in scope, keyed by their importer names.

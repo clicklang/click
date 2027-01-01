@@ -1535,6 +1535,38 @@ pass
     }
 
     #[test]
+    fn a_negated_comparison_in_a_selected_arm_round_trips_as_a_fact() {
+        let source = r#"
+            theorem item(x: uint32, y: uint32, z: uint32) {
+                requires y < z;
+                requires forall (i: uint32) {
+                    if i < z { if x == i { false } else { true } } else { true }
+                };
+                ensures x != y by {
+                    instantiate(forall (i: uint32) {
+                        if i < z { if x == i { false } else { true } } else { true }
+                    }, y);
+                    close();
+                }
+            }
+        "#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            lines.iter().any(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                fields[1] == "fact" && fields[4] == "instantiate" && fields[6] == "x != y"
+            }),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|line| line.starts_with("same\t")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn a_theorem_resource_parameter_round_trips_by_name() {
         let source = r#"
             import click::separation;

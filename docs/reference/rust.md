@@ -1043,9 +1043,9 @@ a method `fn release<U>(&self, x: U)` on `Cell<T>` can consume `U(x)`
 and require the readiness of `x` even when `T` is `Copy`.
 
 A generic struct's field can have a parameter, scalar, enum,
-vector or box type. Its inherent `impl` blocks name its parameters in
-order, and it has no `Drop`
-([`design/charon-trial/generic-structs`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)).
+vector or box type. Its [inherent `impl` blocks](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)
+name its parameters in order. A generic struct can also implement
+[`Drop`](#record-destructors). Its method may rename the parameters.
 A struct's type parameter declared `T: ?Sized` is refused, and so is a
 function's unless a crate trait bounds it: a box of an unsized type is wider
 than an address.
@@ -2661,9 +2661,9 @@ the node and `nodes(p.next)`. With it, a stack's
 }))`, and `clear`, which assigns `None` and so frees every node, verify.
 
 A field that is a crate enum is dropped like an `Option` field. If a variant
-holds a box, at any depth of nested enums, the struct has drop glue: the glue
-consumes the enum's resource, and a proof folds it before the drop. For
-`struct W { e: E }` with `enum E { A(u32), B(Box<u32>) }`:
+stores a box inline, even through several enums, the struct has drop glue.
+The glue consumes the enum's resource, which the proof folds before the drop.
+This example uses `struct W { e: E }` with `enum E { A(u32), B(Box<u32>) }`.
 
 ```text
 impl Destruct for m::W {
@@ -2676,9 +2676,10 @@ fn m::f(v: Box<u32>) { consumes Box<u32>(v); } by {
 }
 ```
 
-If a variant holds a vector or a value of a type parameter instead, dropping
-the struct is the abstract drop, `mem::drop<m::W>`, which needs the same fold.
-The same holds for an `Option<T>` field of a generic struct.
+For a struct without a user method or other cleanup at its address, a
+variant holding a vector or a type parameter selects `mem::drop<m::W>`,
+which needs the same fold. This includes an `Option<T>` field. A vector
+of boxes is still a vector here. Its consuming contract covers the elements.
 
 A struct holding a box may be owned by value. Its drop calls its glue, and the
 glue's contract takes the resource the caller holds over the struct's box
@@ -2736,13 +2737,39 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 `set` gets its input and output permissions from the mutable reference.
 `cleared` folds the box and the surrounding option before lending `&mut o`.
 
-A box can hold a record with a `Drop` implementation, as in `latched`
-above. Import refuses a struct that has both its own `Drop` implementation
-and compiler-generated drop glue for its fields
-("destructor of a struct holding a box"). The same restriction applies
-to a struct with its own `Drop` and a field holding a `Vec` or `VecDeque`,
-including through nested `Option` and `Result` payloads. The refusal names
-the indexed owner in the field.
+### Record destructors
+
+Scope exit, explicit `drop(x)` and the destruction of a boxed record use
+the same operation. A record with its own `Drop` method and only trivial
+fields needs just the method contract. This includes fields of a parameter
+bounded by `Copy`. When fields also need cleanup, give both the user method
+and the compiler's `Destruct::drop_glue(&mut self)` a contract. Callers
+establish the glue's requirements once. The glue proof applies the method
+contract, then discharges the obligations for the fields left on return.
+
+In the [record proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/record-drop/records.click),
+`Batch<T>` holds an enum with a `Vec<Option<Cleanup<T>>>` variant.
+The method requires `self.state == 0u32` and preserves `self.contents`.
+The glue consumes the payload resource and requires its readiness.
+`call(record_drop::Batch<T>::drop, 0)` selects the method inside the glue,
+including when the `Drop` implementation calls its parameter `U`.
+
+An enum field with a user destructor delegates to its checked consuming
+`Destruct::drop_glue(self)`. In `Queue<T>` the head is a `Cleanup<T>`
+and the tail can contain a vector of optional cleanups. The two field
+resources and their readiness suffice for the whole queue. If either
+guard is missing, `mem::drop<Queue<T>>` cannot discharge its precondition.
+
+`Drain::drop` assigns `None` to an `Option<Box<u32>>` field and consumes
+the old option. Its postcondition lets the glue prove that the field
+no longer holds a box. The same glue runs before `Box::drop` frees the
+storage of a `Box<Drain>`. In `Pair<T>`, the method writes through the
+box in the second field. The glue retains the record while dropping the
+first field with `Cleanup<T>`'s consuming contract, then frees the box.
+
+A record destructor that takes an address
+requires its explicit memory contract. A pure readiness predicate alone
+cannot supply that access.
 
 ## Option values
 

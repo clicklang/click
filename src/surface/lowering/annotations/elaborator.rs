@@ -584,6 +584,11 @@ impl Elaborator<'_> {
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)
             }
+            // A saved read keeps its enum type. A call selector may
+            // also change which program bindings the read names.
+            SyntaxTerm::At { selector, expression } => {
+                self.enum_program_value_type(expression, &typing.at_call(selector))
+            }
             // A projection can be the scrutinee of another match.
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 let projection = crate::surface::projections::Projection::of(arms)?;

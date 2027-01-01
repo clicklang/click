@@ -1846,6 +1846,8 @@ struct Parser {
     rust_impl_module: Option<String>,
     /// Qualified inherent methods indexed without the module of their impl.
     rust_inherent_methods: std::cell::OnceCell<BTreeMap<String, Option<String>>>,
+    /// Selected operations for Rust method call selectors.
+    rust_destructors: std::sync::Arc<crate::languages::rust::Destructors>,
     /// The crate trait the `impl` block being read implements, as the
     /// importer names it: its methods are `<Type as Trait>::name`.
     rust_impl_trait: Option<String>,
@@ -2641,6 +2643,7 @@ impl Parser {
         parser.locals_by_function = layouts.function_locals;
         parser.closure_captures = layouts.closure_captures;
         parser.rust_generic_instances = layouts.rust_generic_instances;
+        parser.rust_destructors = layouts.rust_destructors.clone();
         if parser.language == SourceLanguage::Rust {
             parser.rust_declared_implementations = std::mem::take(&mut layouts.virtual_overrides)
                 .into_iter()
@@ -2686,10 +2689,7 @@ impl Parser {
         for target in layouts.rust_destructor_instances {
             let (method, arguments) = target.split_instance();
             if !arguments.is_empty() {
-                let name = match target {
-                    crate::languages::rust::names::RustDestructor::Drop(_) => "drop",
-                    crate::languages::rust::names::RustDestructor::Glue(_) => "drop_glue",
-                };
+                let name = target.method();
                 impl_instances
                     .entry(ImplKey::Destructor(method))
                     .or_default()
@@ -3082,6 +3082,7 @@ impl Parser {
             rust_impl_method_suffix: None,
             rust_impl_module: None,
             rust_inherent_methods: std::cell::OnceCell::new(),
+            rust_destructors: Default::default(),
             rust_impl_trait: None,
             rust_impl_destruct: false,
             rust_trait_interface: None,

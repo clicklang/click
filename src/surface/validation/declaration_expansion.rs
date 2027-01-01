@@ -1366,6 +1366,14 @@ fn expand_declarations(
             .collect::<Result<Vec<_>, _>>()?;
     }
 
+    // Every selected program predicate is now part of the contract or
+    // proof that used it. The temporary selection table also contained
+    // proof-only applications. Keeping it would make spelling out one
+    // such application look like a change to the file's declarations.
+    drop(resource_definitions);
+    if !file.bounds.projections.is_empty() {
+        std::sync::Arc::make_mut(&mut file.bounds).projections = Default::default();
+    }
     crate::surface::clear_ambient_proof_source();
     Ok(file)
 }

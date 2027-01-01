@@ -916,11 +916,21 @@ impl Parser {
         }
     }
 
-    /// The function a non-generic Rust path names, as an `impl` header
-    /// resolves it: `crate_name::Type::method` is the type's inherent
-    /// method when the import has one, and any other path is the item at
-    /// that path. Rust keeps modules and types in one namespace, so the
-    /// path's parent names a type or a module, never both.
+    /// A selector can name the method called by compiler-generated
+    /// record glue. Resolve it from the same receiver as the call.
+    fn rust_selected_method(
+        &self,
+        receiver: &str,
+        method: &str,
+    ) -> Result<Option<String>, ClickError> {
+        if let Some(name) = self.rust_imported_inherent_method(receiver, method, &[])? {
+            return Ok(Some(name));
+        }
+        Ok(self.rust_destructors.record_method(receiver, method))
+    }
+
+    /// Rust keeps modules and types in one namespace, so the path's
+    /// parent names a type or a module, never both.
     fn rust_path_function(&self, path: &[String]) -> Result<String, ClickError> {
         // The enum path pass joins the receiver path before this
         // selector is read. Resolve it like an explicit type instance.
@@ -930,10 +940,10 @@ impl Parser {
             return self.rust_inherent_method(None, receiver, method, &[]);
         }
         if let [parent @ .., _, method] = path
-            && !parent.is_empty()
+            && (!parent.is_empty() || self.struct_layouts.contains_key(&path[0]))
         {
             let impl_type = trait_instance_name(&path[..path.len() - 1], &[]);
-            if let Some(name) = self.rust_imported_inherent_method(&impl_type, method, &[])? {
+            if let Some(name) = self.rust_selected_method(&impl_type, method)? {
                 return Ok(name);
             }
         }
@@ -1091,12 +1101,19 @@ impl Parser {
                 self.position += 1;
                 let method = self.expect_ident("method name")?;
                 let impl_type = rust_type_instance_name(&path, &arguments);
+                if let Some(name) = self.rust_selected_method(&impl_type, &method)? {
+                    return Ok(name);
+                }
                 let module = (path.len() > 1).then(|| {
                     crate::languages::rust::names::qualified_name(
                         path[..path.len() - 1].iter().map(String::as_str),
                     )
                 });
-                return self.rust_inherent_method(module.as_deref(), &impl_type, &method, &[]);
+                return Ok(crate::languages::rust::names::inherent_method_name(
+                    module.as_deref(),
+                    &impl_type,
+                    &method,
+                ));
             }
             if self.peek() != Some(&Token::ColonColon) {
                 return self.rust_path_function(&path);

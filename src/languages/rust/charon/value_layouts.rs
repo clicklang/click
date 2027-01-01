@@ -183,14 +183,17 @@ impl Adapter<'_> {
         {
             return;
         }
+        // Like a record, a generic enum can have a fixed layout for
+        // every argument. The compiler can supply it on the declaration
+        // even when there is no concrete instance to look up.
         let layout = match t.kind() {
-            a::TyKind::Adt(r) if r.generics.types.is_empty() => {
-                self.krate.type_decls.get(r.id).and_then(declared_layout)
-            }
-            _ => self
-                .instance_spelling(t)
-                .and_then(|name| self.instance_layouts.0.get(&name).copied()),
+            a::TyKind::Adt(r) => self.krate.type_decls.get(r.id).and_then(declared_layout),
+            _ => None,
         }
+        .or_else(|| {
+            self.instance_spelling(t)
+                .and_then(|name| self.instance_layouts.0.get(&name).copied())
+        })
         // Only use the library's size guarantee with the allocator it
         // names. A different collection must supply its own layout.
         .or_else(|| {

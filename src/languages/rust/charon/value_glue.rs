@@ -24,7 +24,7 @@ impl Adapter<'_> {
         element: &Type,
     ) -> Result<out::ValueDrop, String> {
         use super::super::standard_library::owner_function;
-        let Some((owner, _)) = self.indexed_type(ty) else {
+        let Some(Owner::Indexed(owner, _)) = self.owner_type(ty) else {
             return Err(unsupported("missing collection element"));
         };
         let function = owner_function(owner.cleanup, &boxed_type_name(element));

@@ -693,6 +693,12 @@ impl ConstructorTypes {
                 .unapplied(algebraic_type))
             .then(|| ClickType::Algebraic(algebraic_type.clone())),
             SyntaxTerm::ResourceField(access) => access.click_type.clone(),
+            // A match on a record field binds the same payload types as
+            // a match on a local of that field's declared type.
+            SyntaxTerm::Field {
+                field_type: Some(ty),
+                ..
+            } => Some(ClickType::Program(*ty)),
             SyntaxTerm::ProgramBinding(name) => self.program.borrow().get(name),
             // An address is the program's pointer even under a binder
             // with the same spelling. Indexing it reads the referent.

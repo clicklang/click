@@ -5,9 +5,8 @@
 use super::*;
 mod flow;
 mod loans;
-use crate::languages::rust::names::RustDestructor;
 use crate::languages::rust::schema::{
-    Destructor, MirBody, MirStatement as S, MirTerminator as T, ValueDrop,
+    MirBody, MirStatement as S, MirTerminator as T, RecordDrop, ValueDrop,
 };
 
 /// A lowered statement and the source statement each of its regions comes
@@ -1810,11 +1809,13 @@ fn destructor_name(
     missing: &str,
 ) -> Result<Option<String>, String> {
     let r = cx.records.get(record).ok_or("unknown drop type")?;
-    let name = match &r.destructor {
-        Some(Destructor::Explicit(name)) => name.clone(),
-        Some(Destructor::Implicit) => RustDestructor::Glue(record.to_owned()).contract_name(),
-        None => return Ok(None),
+    let Some(target) = r.destructor.entry(record) else {
+        if r.destructor == RecordDrop::Value {
+            return Err("abstract record drop requires a consuming call".into());
+        }
+        return Ok(None);
     };
+    let name = target.contract_name();
     if !cx.functions.contains_key(name.as_str()) {
         return Err(missing.into());
     }
@@ -1823,7 +1824,7 @@ fn destructor_name(
 
 fn check_copyable(cx: &Context<'_>, name: &str) -> Result<(), String> {
     let record = cx.records.get(name).ok_or("unknown copied record")?;
-    if record.destructor.is_some() || record.fields.iter().any(|field| {
+    if record.destructor.needs_place() || record.fields.iter().any(|field| {
         !field.value_type.is_scalar()
             && !matches!(&field.value_type, Type::Array { element, .. } if matches!(element.as_ref(), Type::I32 | Type::U8 | Type::U32))
     }) {
@@ -2040,7 +2041,7 @@ mod tests {
                 offset: 0,
                 value_type: Type::I32,
             }],
-            destructor: None,
+            destructor: RecordDrop::Nothing,
             symbolic: false,
         };
         let owned = crate::languages::rust::test_support::mir_function(

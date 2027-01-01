@@ -85,29 +85,40 @@ fn a_dropped_struct_of_a_single_file_gives_up_its_vector() {
     );
 }
 
-/// A struct's own `Drop` runs before its fields are dropped, and its
-/// contract says nothing of them.
+/// Single-file imports have no module qualifier. The method selector in
+/// the compiler's glue must still name the checked Drop implementation.
 #[test]
-fn a_destructor_of_a_struct_holding_an_indexed_owner_is_refused() {
-    for (ty, owner) in [
-        ("Vec<u32>", "Vec"),
-        (
-            "Option<Result<u32, std::collections::VecDeque<u32>>>",
-            "VecDeque",
-        ),
-    ] {
-        let error = Project::new(&format!(
-            "pub struct Log {{ entries: {ty} }}
-             impl Drop for Log {{ fn drop(&mut self) {{}} }}
-             pub fn wrapped(v: {ty}) {{ let log = Log {{ entries: v }}; }}"
-        ))
-        .refresh()
-        .unwrap_err();
-        assert!(
-            error.contains(&format!("destructor of a struct holding `{owner}`")),
-            "{error}"
-        );
-    }
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of single-file drop glue"]
+fn single_file_record_glue_calls_the_method_before_dropping_the_vector() {
+    let p = Project::new(
+        "pub struct Log { entries: Vec<u32> }
+         impl Drop for Log { fn drop(&mut self) {} }
+         pub fn wrapped(v: Vec<u32>) { let log = Log { entries: v }; }",
+    );
+    p.refresh().unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+        impl Drop for Log {
+            fn drop(&mut self) {
+                owns *self;
+                ensures self.entries == old(self.entries);
+            }
+        }
+        impl Destruct for Log {
+            fn drop_glue(&mut self) {
+                owns *self;
+                consumes Vec<u32>(self.entries);
+            } by {
+                step_until(call(Log::drop, 0).entry);
+                step();
+                step_until(function.exit);
+            }
+        }
+        fn wrapped(v: Vec<u32>) { consumes Vec<u32>(v); }
+    "#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        .unwrap_or_else(|error| panic!("{}", error.report()));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! Compiler-owned typed Rust source vocabulary. No printed compiler dumps.
+use super::names::RustDestructor;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -388,7 +389,7 @@ pub struct Record {
     pub size: u32,
     pub alignment: u32,
     pub fields: Vec<Field>,
-    pub destructor: Option<Destructor>,
+    pub destructor: RecordDrop,
     /// An instance of a generic struct at an abstract type, `Cell<T>`: its
     /// size and its fields' offsets are terms the instance fixes, so `size`
     /// and each field's `offset` are 0 and unused.
@@ -441,13 +442,49 @@ impl ValueDrop {
         )
     }
 }
-/// Destruction of a record's fields, or a source-written `Drop::drop` method.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// How the compiler destroys a record, including a record inside a box.
+/// Only a place operation takes the address of the record as a receiver.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Destructor {
-    Implicit,
-    Explicit(String),
+pub enum RecordDrop {
+    Nothing,
+    /// The structural type resource and its value preconditions suffice.
+    Value,
+    /// The user method has no subsequent field cleanup.
+    Method,
+    /// Check the compiler's whole function, including any user method.
+    Glue {
+        has_drop: bool,
+    },
 }
+
+impl RecordDrop {
+    pub(super) fn needs_place(self) -> bool {
+        matches!(self, Self::Method | Self::Glue { .. })
+    }
+
+    pub(super) fn has_glue(self) -> bool {
+        matches!(self, Self::Glue { .. })
+    }
+
+    pub(super) fn entry(self, name: &str) -> Option<RustDestructor> {
+        match self {
+            Self::Nothing | Self::Value => None,
+            Self::Method => Some(RustDestructor::Drop(name.into())),
+            Self::Glue { .. } => Some(RustDestructor::Glue(name.into())),
+        }
+    }
+
+    /// A checked glue function may itself call the method. Keep both
+    /// targets available for generic contract instantiation.
+    pub(super) fn targets(self, name: &str) -> impl Iterator<Item = RustDestructor> {
+        self.entry(name).into_iter().chain(
+            matches!(self, Self::Glue { has_drop: true })
+                .then(|| RustDestructor::Drop(name.into())),
+        )
+    }
+}
+
 /// A crate enum's fields in the parameter scope of its declaration.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

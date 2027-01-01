@@ -271,6 +271,45 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
     );
 }
 
+/// A call can leave both the record owner and a view of the same bytes.
+/// Later calls preserve a field through the owner even if many views share
+/// its base. Neither those views nor unrelated owners should be searched.
+#[test]
+fn a_kept_owner_preserves_a_field_beside_surviving_views() {
+    let base = Address::symbolic(Variable(984_000));
+    let owner = memory_range(base.clone(), 0, 64);
+    let last = base.offset_by_bytes(252);
+    let assumptions = PureFactContext::new();
+    let mut previous = None;
+    for count in [1u32, 8, 64] {
+        let mut ranges =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(owner.clone()));
+        for i in 0..count {
+            ranges = ranges
+                .unchecked_with_fact(view_memory_fact(base.clone(), 0, 64 - i))
+                .unchecked_with_fact(ResourceFact::own_memory(memory_range(
+                    Address::symbolic(Variable(985_000 + u64::from(i))),
+                    0,
+                    1,
+                )));
+        }
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let lookup =
+                |bytes| assumptions.kept_read_range_holding_access(&ranges, || None, &last, bytes);
+            assert!(lookup(8).is_none(), "straddles the owner's end");
+            lookup(4)
+        });
+        assert_eq!(found, Some(&owner));
+        if let Some(previous) = previous {
+            assert!(
+                work <= previous,
+                "kept field lookup grew with {count} views: {work} after {previous}"
+            );
+        }
+        previous = Some(work);
+    }
+}
+
 /// A materialized run writes back its own source loads. Framing an unknown
 /// address across it must not enumerate the run or require a disjointness fact.
 #[test]
