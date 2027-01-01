@@ -117,7 +117,7 @@ fn single_file_record_glue_calls_the_method_before_dropping_the_vector() {
         fn wrapped(v: Vec<u32>) { consumes Vec<u32>(v); }
     "#;
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-    ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+    ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
         .unwrap_or_else(|error| panic!("{}", error.report()));
 }
 

@@ -1773,6 +1773,42 @@ int32 check(struct link* node) {
                 "fact 1 of 1 of the resource body is not established",
             ),
             (
+                "a_contract_that_owns_one_mutex_twice_is_a_contract_error.md",
+                "contract error",
+                "duplicate resource fact `owns mutex_use(m)`",
+            ),
+            (
+                "a_contract_that_owns_one_mutex_with_and_without_contents_is_a_contract_error.md",
+                "contract error",
+                "duplicate resource fact `owns mutex_use(&c->mu)`",
+            ),
+            (
+                "a_contract_that_owns_one_mutex_without_and_with_contents_is_a_contract_error.md",
+                "contract error",
+                "duplicate resource fact `owns mutex_use(&c->mu",
+            ),
+            (
+                "a_contract_that_owns_one_mutex_with_two_contents_is_a_contract_error.md",
+                "contract error",
+                "duplicate resource fact `owns mutex_use(&c->mu",
+            ),
+            (
+                "a_resource_field_as_a_resource_argument_is_a_type_error.md",
+                "type error",
+                "resource fields are symbolic Click values",
+            ),
+            (
+                "an_extern_contract_for_a_function_the_source_defines_is_a_type_error.md",
+                "type error",
+                "is also defined by a `verifying` source",
+            ),
+            (
+                // The call site owes the duplicate, not a contract.
+                "authority_wildcard_transfer_private_body_aliased_pools.md",
+                "tactic error",
+                "duplicate resource fact",
+            ),
+            (
                 "a_resource_on_a_variable_itself_is_a_contract_error.md",
                 "contract error",
                 "alone names the variable itself",

@@ -5839,7 +5839,8 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
         {
             return Err(ClickError::new(format!(
                 "external function `{name}` is also defined by a `verifying` source"
-            )));
+            ))
+            .with_kind(ClickErrorKind::Type));
         }
     }
     {
