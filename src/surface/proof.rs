@@ -3136,6 +3136,9 @@ fn contract_entry_runtime_refusal(
         {
             return diagnostic.with_proof_refusal(ProofRefusal::Contract);
         }
+        if borrow.is_ambiguous_input_view() {
+            return diagnostic.with_kind(ClickErrorKind::Unsupported);
+        }
     }
     let kind = crate::surface::diagnostics::runtime_refusal_kind(error);
     if kind == ClickErrorKind::Proof {

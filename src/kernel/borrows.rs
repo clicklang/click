@@ -1671,6 +1671,12 @@ impl BorrowRefusalDiagnostic {
         self.operation
     }
 
+    /// Whether more than one input view covers the subject, so that no single
+    /// occurrence can be borrowed for it.
+    pub fn is_ambiguous_input_view(&self) -> bool {
+        self.refusal == BorrowRefusal::AmbiguousInputView
+    }
+
     pub fn overlap(&self) -> BorrowOverlapStatus {
         self.overlap
     }
@@ -1713,6 +1719,7 @@ pub enum BorrowRefusal {
     ActiveDependency,
     MissingBacking,
     MissingBorrowBinding,
+    AmbiguousInputView,
     IdentitySpaceExhausted,
 }
 
@@ -1743,6 +1750,7 @@ impl std::fmt::Display for BorrowRefusal {
             Self::ActiveDependency => "the access overlaps a live borrowed footprint",
             Self::MissingBacking => "the required borrow backing is missing",
             Self::MissingBorrowBinding => "the required borrow binding is missing",
+            Self::AmbiguousInputView => "two input views cover the same resource",
             Self::IdentitySpaceExhausted => "the borrow identity space is exhausted",
         })
     }
@@ -1807,7 +1815,8 @@ impl BorrowRefusal {
             Self::MissingBorrow
             | Self::MissingShare
             | Self::MissingBacking
-            | Self::MissingBorrowBinding => (
+            | Self::MissingBorrowBinding
+            | Self::AmbiguousInputView => (
                 BorrowRefusalCategory::Missing,
                 BorrowRefusalSubject::none(),
                 BorrowOverlapStatus::NotApplicable,

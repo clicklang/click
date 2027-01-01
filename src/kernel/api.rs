@@ -5041,6 +5041,22 @@ fn install_borrowed_contract_inputs(
             .resources()
             .principal_input_view_occurrence(&input.fact, assumptions)
         else {
+            // Several `views` clauses reach this resource, so none of their
+            // occurrences is the one this clause borrows.
+            let resources = state.resources();
+            let candidates = resources.view_occurrences_for_fact(&input.fact, assumptions);
+            if !candidates.is_empty()
+                && candidates
+                    .iter()
+                    .all(|occurrence| resources.owned_projection_support(*occurrence).is_none())
+            {
+                return Err(BorrowRefusal::AmbiguousInputView
+                    .diagnostic_with_subject(
+                        BorrowRefusalOperation::Entry,
+                        BorrowRefusalSubject::for_resource(input.fact.clone()),
+                    )
+                    .into());
+            }
             return Err(BorrowRefusal::MissingBorrowBinding
                 .diagnostic_with_subject(
                     BorrowRefusalOperation::Entry,
@@ -5238,7 +5254,7 @@ fn install_borrowed_contract_inputs(
                     );
                 }
                 _ => {
-                    return Err(BorrowRefusal::MissingBorrowBinding
+                    return Err(BorrowRefusal::AmbiguousInputView
                         .diagnostic_with_subject(
                             BorrowRefusalOperation::Entry,
                             BorrowRefusalSubject::for_resource(piece),
