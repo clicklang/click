@@ -71,6 +71,10 @@ fn owned_drop::pass<T>(x: T) -> T {
 fn owned_drop::swap<T>(left: &mut T, right: &mut T) {
     owns *left;
     owns *right;
+    consumes T(*left);
+    consumes T(*right);
+    produces T(*left);
+    produces T(*right);
     ensures *left == old(*right);
     ensures *right == old(*left);
 }
@@ -161,4 +165,13 @@ fn owned_drop::boxed_batches<T>(rows: Vec<Box<owned_drop::Batch<T>>>) {
 fn owned_drop::nested_boxes<T>(items: Vec<Box<Box<T>>>) {
     requires Destruct::ready<Vec<Box<Box<T>>>>(items);
     consumes Vec<Box<Box<T>>>(items);
+}
+
+// Only the unselected vector is destroyed. The caller keeps the other owner.
+fn owned_drop::choose(
+    a: Vec<Option<owned_drop::Drain>>,
+    b: Vec<Option<owned_drop::Drain>>,
+    second: bool,
+) -> Vec<Option<owned_drop::Drain>> {
+    ensures result == (if second { b } else { a });
 }

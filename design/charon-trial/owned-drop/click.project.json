@@ -23,7 +23,8 @@
           "owned_drop::ticket_slots",
           "owned_drop::batches",
           "owned_drop::boxed_batches",
-          "owned_drop::nested_boxes"
+          "owned_drop::nested_boxes",
+          "owned_drop::choose"
         ],
         "files": [
           "records.rs"

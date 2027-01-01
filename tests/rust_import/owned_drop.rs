@@ -79,6 +79,7 @@ fn owned_record_proofs_expand_and_replay() {
             "batches",
             "boxed_batches",
             "nested_boxes",
+            "choose",
         ],
     );
 }
@@ -182,6 +183,12 @@ fn a_move_supplies_only_its_storage_and_field_owners() {
         "owns *left;",
         "owns *left; requires Destruct::ready<T>(*left);",
         &["vec::get(*a", "== 0u32", "Destruct::ready<A>"],
+    );
+    refuse(
+        "fn owned_drop::choose",
+        "ensures result == (if second { b } else { a });",
+        "ensures result == a;",
+        &["ensures result == a", "second"],
     );
     refuse(
         "fn owned_drop::finish",

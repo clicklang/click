@@ -109,3 +109,13 @@ pub fn boxed_batches<T>(rows: Vec<Box<Batch<T>>>) {
 pub fn nested_boxes<T>(items: Vec<Box<Box<T>>>) {
     discard(items);
 }
+
+pub fn choose(a: Vec<Option<Drain>>, b: Vec<Option<Drain>>, second: bool) -> Vec<Option<Drain>> {
+    let mut left = pass(a);
+    let mut right = b;
+    if second {
+        swap(&mut left, &mut right);
+    }
+    discard(right);
+    left
+}

@@ -2785,6 +2785,13 @@ In the [owned record proofs](https://github.com/clicklang/click/blob/master/desi
 `discard<T>` consume either a `Drain` or a `Vec<Option<Drain>>` with only
 the corresponding type resource.
 
+In `choose`, two such vectors pass through a conditional swap. The
+`swap<T>` contract consumes the owners in the two input slots and
+produces them in the output slots. For example, `consumes T(*left)`
+names the value before the call and `produces T(*left)` names the
+value after it. This lets `choose` discard the unselected vector and
+return the selected one with its resources intact.
+
 `Ticket` owns nothing and still requires `self.state == 0u32`.
 In `optional_ticket`, a `Some` arm applies `Destruct::ready` directly to
 the bound ticket. The `None` arm has no requirement.
