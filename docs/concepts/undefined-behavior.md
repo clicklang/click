@@ -749,9 +749,10 @@ blocks are live.
 
 Memory that is owned or viewed where the comparison runs is live, so a contract that
 says `owns *a` needs nothing more, before or after a store
-(`mdtests/owned_objects_are_compared_after_a_store.md`). It counts even if it is not
-initialized. `allocation(p, n)` alone does not, since `n` may be 0 and two empty blocks may share an address. A
-function that returns a block should produce its memory too, as
+(`mdtests/owned_objects_are_compared_after_a_store.md`). Memory inside a folded
+resource does not count, so keep the resource unfolded until after the comparison.
+Owned memory counts even if it is not initialized. `allocation(p, n)` alone does not,
+since `n` may be 0 and two empty blocks may share an address. A function that returns a block should produce its memory too, as
 `produces uninitialized(result[0..n])` does
 (`mdtests/two_live_returned_blocks_have_different_addresses.md`,
 `mdtests/blocks_that_may_be_empty_may_share_an_address.md`). The end of an array is
@@ -840,9 +841,11 @@ Click follows a pointer's origin only through the value being used. It does not 
 an integer through memory, a loop, a join of branches, a call or a byte copy. These are
 known unsound gaps:
 
-- an integer a called function returned, or one read from memory, compared with
-  another such integer. If one side still shows its pointer, only that pointer's
-  requirement is owed;
+- an integer that is a parameter, that a called function returned, or that was read
+  from memory. Compared with another such integer, it owes nothing. Compared with
+  one that shows its pointer, only that pointer's requirement is owed, and a false
+  result can be proved
+  ([a program that GCC gets wrong](c-model-differences.md#a-known-gap-an-integer-from-elsewhere));
 - two integers each compared with a third, as in
   `x == (uintptr_t)a && x == (uintptr_t)b`, when `a` was live at the first and
   freed before the second;

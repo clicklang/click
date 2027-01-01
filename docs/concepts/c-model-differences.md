@@ -215,8 +215,9 @@ int f(int *a, int n, int *b, int m) {
 
 Clang 18.1 at `-O2` and `-O3` returns **5** when `f` is inlined into a caller that
 passes two static arrays. So it does when the test is
-`(uintptr_t)p == (uintptr_t)q`, or `<=` both ways. It returns 7 at `-O0` and `-O1`, and
-GCC 13.3 returns 7 at every level. Click refuses all three:
+`(uintptr_t)p == (uintptr_t)q`, or `<=` both ways. It returns 7 at `-O0` and `-O1`.
+GCC 13.3 returns 7 for this program at every level, but it makes the same mistake in
+[others](#a-known-gap-an-integer-from-elsewhere). Click refuses all three:
 [pointers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_is_not_compared_with_another_array.md),
 [integers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_compared_with_another_array.md)
 and [an ordering](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_ordered_with_another_array.md).
@@ -236,6 +237,34 @@ int main(int argc, char **argv) {
 END
 clang -std=gnu11 -O2 -fno-strict-aliasing main.c -o main && ./main 4 0
 ```
+
+### A known gap: an integer from elsewhere
+
+Click sees that an integer came from a pointer only where the expression shows the
+conversion. An integer that is a parameter, a call's result or a loaded value does not
+show it, so comparing one with a pointer's address owes only that this pointer is null or
+live. **Click verifies `result == 7` for `f(0)` in the program below, and GCC 13.3
+returns 5** at `-O2` and `-O3`:
+
+```console
+cat > integer.c <<'END'
+#include <stdint.h>
+#include <stdio.h>
+int t[4];
+int s[4];
+static inline int g(uintptr_t u, int z) {
+    t[0] = 5;
+    if (u == (uintptr_t)t) { t[z] = 7; return t[0]; }
+    return 7;
+}
+int f(int z) { return g((uintptr_t)(s + 4), z); }
+int main(int argc, char **argv) { printf("%d\n", f(argc - 1)); }
+END
+gcc -std=gnu11 -O2 -fno-strict-aliasing integer.c -o integer && ./integer
+```
+
+Passing the integer of a freed block to a function that allocates the next one fails in
+the same way.
 
 ### Reproduce the reuse
 

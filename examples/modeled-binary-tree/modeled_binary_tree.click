@@ -519,11 +519,28 @@ struct tree_node* tree_rotate_right(struct tree_node* root) {
     }
 }
 
+// Each node is `target` itself or has another address. This holds when `target`
+// is a node of the tree and when it is live outside it.
+function tree_apart(tree: HeapTree, target: struct tree_node*) -> Bool
+    decreases tree
+{
+    match tree {
+        HeapTree::Empty => true,
+        HeapTree::Node(node, value, left, right) =>
+            if address(node) != address(target) {
+                if tree_apart(left, target) { tree_apart(right, target) } else { false }
+            } else {
+                if node == target {
+                    if tree_apart(left, target) { tree_apart(right, target) } else { false }
+                } else { false }
+            },
+    }
+}
+
 int tree_contains(struct tree_node* root, struct tree_node* target) {
     owns t: tree_at(root);
     decreases t;
-    requires viewable(target[0..1]);
-    ensures viewable(target[0..1]);
+    requires tree_apart(t.model, target);
     ensures t.model == old(t.model);
     ensures result == heap_member(old(t.model), target) as int32;
 } by {
@@ -535,7 +552,38 @@ int tree_contains(struct tree_node* root, struct tree_node* target) {
             close();
         },
         HeapTree::Node(node, value, left_model, right_model) => {
+            have tree_apart(HeapTree::Node(node, value, left_model, right_model), target) by {
+                rewrite(HeapTree::Node(node, value, left_model, right_model), t.model);
+                close();
+            }
+            have (if address(node) != address(target) {
+                (if tree_apart(left_model, target) { tree_apart(right_model, target) } else { false })
+            } else {
+                (if node == target {
+                    (if tree_apart(left_model, target) { tree_apart(right_model, target) } else { false })
+                } else { false })
+            }) by {
+                reveal(tree_apart(HeapTree::Node(node, value, left_model, right_model), target));
+                close();
+            }
+            have node == target or address(node) != address(target) by {
+                if address(node) != address(target) { close(); } else {
+                    if node == target { close(); } else { close(); }
+                }
+            }
+            have (if tree_apart(left_model, target) { tree_apart(right_model, target) } else { false }) by {
+                if address(node) != address(target) { close(); } else {
+                    if node == target { close(); } else { close(); }
+                }
+            }
+            have tree_apart(left_model, target) by {
+                if tree_apart(left_model, target) { close(); } else { close(); }
+            }
+            have tree_apart(right_model, target) by {
+                if tree_apart(left_model, target) { close(); } else { close(); }
+            }
             let { left: l, right: r } = unfold(t);
+            have root == target or address(root) != address(target) by { rewrite(root, node); close(); }
             branch { true => { step(); close(); } false => {} }
             branch {
                 true => {
