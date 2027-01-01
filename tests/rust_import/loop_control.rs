@@ -141,3 +141,69 @@ fn assert_proof_failure(
     let rendered = format!("{error:?} {error}");
     assert!(rendered.contains(function), "{function}: {rendered}");
 }
+
+/// Every exit of an imported `while` with a `break` is a `break`, and these two
+/// disagree on `x`. Both leave the view the body opened in the loop, so they
+/// hold the same resources. Once `take` has `cell(p)`, neither gives `*p`.
+#[test]
+fn a_while_with_a_break_opens_a_view_between_its_exits() {
+    let p = Project::new(
+        "pub fn take(p: &mut i32) { *p = 7; }
+pub fn scan(p: &mut i32, n: i32) -> i32 {
+    let mut k = 0;
+    let mut x = 0;
+    while k < n {
+        x = *p;
+        if x > 3 {
+            break;
+        }
+        k += 1;
+    }
+    0
+}
+pub fn stale(p: &mut i32, n: i32) -> i32 {
+    let mut k = 0;
+    let mut x = 0;
+    while k < n {
+        x = *p;
+        if x > 3 {
+            break;
+        }
+        k += 1;
+    }
+    take(p);
+    *p
+}",
+    );
+    p.refresh().unwrap();
+    let verify = |function: &str, clauses: &str| {
+        let sidecar = format!(
+            "verifying \"borrow.rs\";
+resource cell(p: *mut i32) {{ owns *p; }}
+fn take(p: &mut i32) {{ consumes cell(p); }} by {{
+    unfold(cell(p)); step_until(function.exit); close();
+}}
+fn {function}(p: &mut i32, n: i32) -> i32 {{ {clauses} requires 0 <= n; }} by {{
+    step_until(loop(0).entry);
+    loop {{
+        decreases n - k;
+        invariant 0 <= k and k <= n;
+        views cell(p);
+        maintain by {{ unfold(cell(p)); close(); }}
+    }}
+    step_until(function.exit); close();
+}}
+"
+        );
+        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    verify("scan", "owns cell(p); ensures result == 0;").unwrap();
+    let error = verify("stale", "consumes cell(p);").unwrap_err();
+    assert!(
+        error.contains("missing resource fact `views p[0]`"),
+        "{error}"
+    );
+}

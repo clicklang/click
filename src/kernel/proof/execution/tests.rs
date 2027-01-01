@@ -163,7 +163,7 @@ fn frame_exchange_retains_the_exits_exact_stable_view_dependency() {
     let outside = ResourceFact::own_composite("outside".into(), Vec::new());
     let frame = body.clone().unchecked_with_fact(outside.clone());
     let restored = exit
-        .restore_frame_after_exchange(body, &frame, &PureFactContext::new())
+        .restore_frame_after_exchange(body, &frame, &Default::default(), &PureFactContext::new())
         .unwrap();
     assert!(restored.contains_exact_representation(&outside));
     assert_eq!(restored.borrow_dependency(final_occurrence), Some(&binding));

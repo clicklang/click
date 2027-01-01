@@ -60,7 +60,7 @@ fn frame_exchange_preserves_occurrences_and_does_not_scan_unrelated_frame() {
             ));
         }
         let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
-            exit.restore_frame_after_exchange(&body, &frame, &assumptions)
+            exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &assumptions)
                 .unwrap()
         });
         assert!(!restored.contains_exact_representation(&before));

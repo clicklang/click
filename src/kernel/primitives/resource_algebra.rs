@@ -3182,13 +3182,17 @@ impl ResourceContext {
     /// authority: remove affected cached projections and let later reads derive
     /// them again from the surviving supports. Keep direct occurrences so the
     /// exit's checked borrow bindings still name exactly the same authority.
+    /// A view leaves with the body only when a loan names what it depends on
+    /// or an owned resource held it, which `opened` records. The frame lent
+    /// any other, and may go on to consume its owner.
     pub(crate) fn restore_frame_after_exchange(
         &self,
         body: &Self,
         frame: &Self,
+        opened: &super::OpenedResourceViews,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
-        self.apply_exchange_to_frame(body, frame, false, assumptions)
+        self.apply_exchange_to_frame(body, frame, Some(opened), assumptions)
     }
 
     /// The same exchange when the body held every fact of its frame. The
@@ -3200,14 +3204,14 @@ impl ResourceContext {
         frame: &Self,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
-        self.apply_exchange_to_frame(body, frame, true, assumptions)
+        self.apply_exchange_to_frame(body, frame, None, assumptions)
     }
 
     fn apply_exchange_to_frame(
         &self,
         body: &Self,
         frame: &Self,
-        nothing_withheld: bool,
+        withheld: Option<&super::OpenedResourceViews>,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         let changed = self.changed_facts_since(body)?;
@@ -3231,6 +3235,24 @@ impl ResourceContext {
                 .get(&fact)
                 .cloned()
                 .unwrap_or_default();
+            let (returned, lent): (Vec<&ResourceEntryId>, Vec<&ResourceEntryId>) = self
+                .storage
+                .index
+                .exact
+                .get(&fact)
+                .into_iter()
+                .flat_map(ResourceEntryIds::iter)
+                .filter(|entry| !self.storage.supported_by.contains_key(entry))
+                .partition(|entry| {
+                    let occurrence = self.occurrence(**entry);
+                    !fact.is_view()
+                        || withheld.is_none_or(|opened| opened.contains(occurrence))
+                        || self.borrow_dependency(occurrence).is_some()
+                });
+            if returned.is_empty() && !lent.is_empty() {
+                // The frame keeps its own view, under its own support.
+                continue;
+            }
             let mut removed = 0;
             for entry in entries.iter().copied() {
                 if !restored.storage.facts.contains_key(&entry) {
@@ -3248,18 +3270,9 @@ impl ResourceContext {
             if fact.is_own() && removed != body_direct {
                 return None;
             }
-            for entry in self
-                .storage
-                .index
-                .exact
-                .get(&fact)
-                .into_iter()
-                .flat_map(ResourceEntryIds::iter)
-            {
-                if !self.storage.supported_by.contains_key(entry) {
-                    // As held now: equality leaves out what a clause claims.
-                    additions.push((self.fact(*entry).clone(), self.occurrence(*entry)));
-                }
+            for entry in returned {
+                // As held now: equality leaves out what a clause claims.
+                additions.push((self.fact(*entry).clone(), self.occurrence(*entry)));
             }
         }
         // Unfolded children carry their selected body root's framing rule.
@@ -3281,7 +3294,7 @@ impl ResourceContext {
             })
             .collect::<Vec<_>>();
         for (fact, occurrence) in additions {
-            if nothing_withheld
+            if withheld.is_none()
                 || self
                     .framed_origins
                     .get(&occurrence)
@@ -19100,13 +19113,13 @@ mod support_removal_tests {
         let frame = body.clone().unchecked_with_fact(authority.clone());
         let exit = body.clone().unchecked_with_fact(authority.clone());
         assert!(
-            exit.restore_frame_after_exchange(&body, &frame, &assumptions)
+            exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &assumptions)
                 .is_none()
         );
         let unrelated = ResourceContext::new().unchecked_with_fact(authority);
         assert!(
             unrelated
-                .restore_frame_after_exchange(&body, &frame, &assumptions)
+                .restore_frame_after_exchange(&body, &frame, &Default::default(), &assumptions)
                 .is_none()
         );
     }
@@ -19146,7 +19159,7 @@ mod support_removal_tests {
             .unwrap();
         let occurrence = exit.unique_owned_occurrence_for_fact(&child).unwrap().0;
         let restored = exit
-            .restore_frame_after_exchange(&body, &frame, &facts)
+            .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
             .unwrap();
         assert_eq!(restored.owned_fact_for_occurrence(occurrence), Some(&child));
         assert!(restored.contains_exact_representation(&held));
@@ -19157,7 +19170,7 @@ mod support_removal_tests {
             .unchecked_with_fact(child.clone());
         assert!(
             unclassified
-                .restore_frame_after_exchange(&body, &frame, &facts)
+                .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
                 .is_none()
         );
         let replaced = exit
@@ -19166,7 +19179,7 @@ mod support_removal_tests {
             .unchecked_with_fact(child);
         assert!(
             replaced
-                .restore_frame_after_exchange(&body, &frame, &facts)
+                .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
                 .is_none(),
             "a removed child's custody must not authorize a later description"
         );
@@ -19182,7 +19195,7 @@ mod support_removal_tests {
             .clone()
             .unchecked_with_supported_facts(&owner, vec![projection.clone()]);
         let restored = exit
-            .restore_frame_after_exchange(&body, &body, &assumptions)
+            .restore_frame_after_exchange(&body, &body, &Default::default(), &assumptions)
             .unwrap();
         assert!(restored.contains_exact_representation(&owner));
         assert!(!restored.contains_exact_representation(&projection));

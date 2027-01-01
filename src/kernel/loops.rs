@@ -3856,6 +3856,9 @@ fn loop_exit_residual_difference(
             witness.locals.restore_binding(name, binding);
         }
     }
+    // Seating this exit's locals is no store the path made, so it drops no
+    // view the successor holds of memory an owner supports.
+    let resources = witness.resources.clone();
     for (name, program_type, sync_slot) in locals {
         let value = seated.locals().get(name)?.clone();
         if *sync_slot {
@@ -3871,6 +3874,7 @@ fn loop_exit_residual_difference(
             false,
         );
     }
+    witness.resources = resources;
     // The successor takes every exit's record of the pointers calls returned.
     // Restoring a local above may have added to it, by storing a new block's
     // pointer.
@@ -6067,10 +6071,12 @@ pub(crate) fn restore_loop_exit_state(
     if state.resources() == body {
         return state.with_resource_context(frame.into_owned());
     }
-    let Some(resources) = state
-        .resources()
-        .restore_frame_after_exchange(body, &frame, assumptions)
-    else {
+    let Some(resources) = state.resources().restore_frame_after_exchange(
+        body,
+        &frame,
+        &state.opened_resource_views,
+        assumptions,
+    ) else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
         return state;
