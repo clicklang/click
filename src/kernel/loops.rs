@@ -3458,7 +3458,9 @@ fn join_loop_exit_storage_bookkeeping(
                 .collect(),
             Vec::new(),
         );
-        *successor = successor.clone().with_memory(memory);
+        *successor = successor
+            .clone()
+            .with_joined_memory(memory, successor.memory());
     }
     Ok(true)
 }
@@ -3731,7 +3733,7 @@ fn abstract_loop_exit_memory(
         );
         *successor = successor
             .clone()
-            .with_memory_relative_to(memory, successor.memory());
+            .with_joined_memory(memory, successor.memory());
     }
     Ok(abstracted)
 }

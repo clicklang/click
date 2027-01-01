@@ -15159,6 +15159,23 @@ impl ExecutionState {
         self.with_memory(memory)
     }
 
+    /// Install the memory that joins several paths, built from a shared base.
+    /// No path takes this step: each kept, through its own stores, the views
+    /// it still holds of memory an owner supports, so the join drops none.
+    pub(in crate::kernel) fn with_joined_memory(
+        mut self,
+        memory: SymbolicMemory,
+        base: &SymbolicMemory,
+    ) -> Self {
+        super::intern_memory_with(std::borrow::Cow::Borrowed(&memory), Some(base), None);
+        let resources = std::mem::take(&mut self.resources);
+        self.resources =
+            resources.invalidate_iterated_facts(self.memory(), &memory, false, None, None);
+        self.install_memory(memory);
+        self.complete_staged_memory();
+        self
+    }
+
     /// Replace the memory state after proof-only cell naming.
     ///
     /// Materializing a canonical load does not write program memory or
