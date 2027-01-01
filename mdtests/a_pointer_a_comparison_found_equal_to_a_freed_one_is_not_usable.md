@@ -1,11 +1,9 @@
 # a pointer a comparison found equal to a freed one is not usable
 
-The test leaves `q` with the same address as `p`, so `free(p)` may have
-freed the block `q` points into, and `f(p, p)` does free it. Comparing `q`
-afterwards is undefined: an optimizing compiler may take `q == n` as false
-while `q` and `n` share an address. The comparison equates the two addresses
-as numbers, without saying the pointers are the same, and that is enough to
-refuse the use.
+`f(p, p)` frees the block `q` points into, and `malloc` may put `n` at the same
+address. GCC 13.3 then takes `q == n` both ways at `-O2` and `go` returns 1, not
+7. `viewable(q[0..1])` was true at entry and says nothing after the free, even
+though no fact says that `q` was freed.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -43,5 +41,5 @@ int32 go() { ensures result == 7; }
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

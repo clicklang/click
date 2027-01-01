@@ -937,8 +937,6 @@ pub struct LoopBackEdges {
     /// The fresh-variable counter after the head was built: identities
     /// below it may belong to the head.
     pub(super) next_kernel_variable: u64,
-    /// The head's overwritten locals some pass leaves freed.
-    pub(super) freed_locals: super::loops::LocalsLeftFreed,
 }
 
 /// The loop rule joins these paths with its direct guard-false exit into the
@@ -1215,30 +1213,13 @@ impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to the
     /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
     /// may leave at a false guard and has no exit candidate of its own.
-    pub fn back_edges(
-        &self,
-        states: Vec<ExecutionState>,
-        freed_locals: super::loops::LocalsLeftFreed,
-        exits_at_head: bool,
-    ) -> LoopBackEdges {
+    pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
             exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
-            freed_locals,
         }
-    }
-
-    /// Add to `left` the locals the loop always assigns before reading that a
-    /// pass ending in `state` leaves pointing into a freed allocation.
-    pub fn note_locals_left_freed(
-        &self,
-        left: &mut super::loops::LocalsLeftFreed,
-        state: &ExecutionState,
-        assumptions: &PureFactContext,
-    ) {
-        left.note_pass(&self.head, state, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the
@@ -2335,13 +2316,7 @@ fn abstract_execution_state_for_join_across_with_policy(
         .max()
         .unwrap_or(state.next_local_lifetime);
     let mut abstract_objects = Vec::new();
-    let mut possibly_new = Vec::new();
     let mut preserved_blocks = BTreeSet::new();
-    let no_facts = PureFactContext::new();
-    for sibling in sibling_states {
-        abstract_state.keep_maybe_freed_of(sibling);
-        abstract_state.keep_joined_values_of(sibling);
-    }
 
     // A local that some arm of an interface join left uninitialized is
     // uninitialized after the join: the path through that arm never gave it
@@ -2459,27 +2434,6 @@ fn abstract_execution_state_for_join_across_with_policy(
                 let joined = program_type
                     .symbolic_binding(variable)
                     .expect("array objects use LocalBinding::ArrayObject");
-                // The joined value may be the one an arm holds freed.
-                if let ProgramValue::Pointer(pointer) = &joined
-                    && let Some(mark) = sibling_states
-                        .iter()
-                        .filter_map(|arm| super::loops::local_freed_mark(arm, name, &no_facts))
-                        .reduce(|left, right| super::loops::FreedMark::either(Some(left), right))
-                {
-                    let block = pointer.address().base.clone();
-                    abstract_state.maybe_freed.insert(block, mark);
-                }
-                if let ProgramValue::Pointer(pointer) = &joined {
-                    abstract_state.note_joined_value(pointer.address(), name, sibling_states);
-                }
-                // Or the one an arm holds to a new block.
-                if let ProgramValue::Pointer(pointer) = &joined
-                    && sibling_states
-                        .iter()
-                        .any(|arm| arm.local_may_hold_a_new_block(name))
-                {
-                    possibly_new.push(pointer.address().clone());
-                }
                 joined.into()
             }
         };
@@ -2548,10 +2502,6 @@ fn abstract_execution_state_for_join_across_with_policy(
                 );
             abstract_state.set_memory(memory);
         }
-    }
-    if !possibly_new.is_empty() {
-        let memory = abstract_state.memory().clone();
-        abstract_state.set_memory(memory.with_returned_pointers(Vec::new(), possibly_new));
     }
     for (name, value, raw_byte, program_type) in abstract_objects {
         let cell = raw_byte.as_ref().unwrap_or(&value);

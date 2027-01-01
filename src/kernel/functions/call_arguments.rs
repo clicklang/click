@@ -358,11 +358,11 @@ pub(super) fn complete_aggregate_return(
 }
 
 /// The undefined behavior of the implicit conversion a `return` performs when
-/// it converts a pointer into a freed allocation to a non-pointer return type
-/// such as `_Bool`; see [`freed_pointer_use`]. Returning the pointer from a
+/// it converts a pointer to an ended local to a non-pointer return type
+/// such as `_Bool`; see [`ended_local_pointer_use`]. Returning the pointer from a
 /// pointer-returning function only moves it and is not refused. `state` is the
 /// state at the `return`.
-pub(super) fn freed_pointer_return_conversion(
+pub(super) fn ended_local_return_conversion(
     state: &ExecutionState,
     function: &ProgramFunction,
     value: &StoredExecutionValue,
@@ -373,25 +373,25 @@ pub(super) fn freed_pointer_return_conversion(
     if return_type == ProgramType::Void
         || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
-        || state.has_no_stale_pointers()
+        || !state.memory().has_ended_local()
     {
         return None;
     }
-    freed_shared_pointer_use(state, pointer, assumptions)
+    ended_local_shared_pointer_use(state, pointer, assumptions)
 }
 
 /// The undefined behavior of the implicit conversion a call performs when it
-/// passes a pointer into a freed allocation to a non-pointer parameter such as
-/// `_Bool`; see [`freed_pointer_use`]. Passing the pointer to a pointer
+/// passes a pointer to an ended local to a non-pointer parameter such as
+/// `_Bool`; see [`ended_local_pointer_use`]. Passing the pointer to a pointer
 /// parameter only moves it and is not refused. `state` is the caller state the
 /// arguments were evaluated in.
-pub(super) fn freed_pointer_argument_conversion(
+pub(super) fn ended_local_argument_conversion(
     state: &ExecutionState,
     interface: &FunctionContractInterface,
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.has_no_stale_pointers() {
+    if !state.memory().has_ended_local() {
         return None;
     }
     interface
@@ -401,21 +401,21 @@ pub(super) fn freed_pointer_argument_conversion(
         .filter(|(parameter, _)| {
             parameter.aggregate_layout().is_none() && !parameter.program_type().is_thin_pointer()
         })
-        .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
+        .find_map(|(_, value)| ended_local_pointer_use(state, value, assumptions))
 }
 
 /// The undefined behavior of passing a pointer whose object is gone, itself or
 /// in a field of a struct passed by value, to a function applied by its
 /// contract. The callee was proved for arguments with a value, so its contract
 /// may say something about the pointer that no compiled program keeps; see
-/// [`freed_pointer_use`]. An executed body checks its own uses instead.
+/// [`ended_local_pointer_use`]. An executed body checks its own uses instead.
 pub(super) fn stale_pointer_contract_argument(
     state: &ExecutionState,
     parameters: &[ProgramParameter],
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.has_no_stale_pointers() {
+    if !state.memory().has_ended_local() {
         return None;
     }
     parameters
@@ -425,7 +425,7 @@ pub(super) fn stale_pointer_contract_argument(
             let (Some(layout), ProgramValue::Pointer(source)) =
                 (parameter.aggregate_layout(), value)
             else {
-                return freed_pointer_use(state, value, assumptions);
+                return ended_local_pointer_use(state, value, assumptions);
             };
             layout
                 .fields()
@@ -433,7 +433,7 @@ pub(super) fn stale_pointer_contract_argument(
                 .filter(|field| field.program_type().is_thin_pointer())
                 .find_map(|field| {
                     let cell = source.address().offset_by_layout(field.offset());
-                    freed_pointer_use(state, &state.memory().known_value(&cell)?, assumptions)
+                    ended_local_pointer_use(state, &state.memory().known_value(&cell)?, assumptions)
                 })
         })
 }
@@ -1137,10 +1137,6 @@ fn callee_entry_state(
     // The frame goes on from the caller's path, with the mints it made and
     // the origins of the model fields they drew.
     callee_state.mint_log = caller_state.mint_log.clone();
-    callee_state.kept_since = caller_state.kept_since.clone();
-    callee_state.maybe_freed = caller_state.maybe_freed.clone();
-    callee_state.joined_from = caller_state.joined_from.clone();
-    callee_state.joined_paths = caller_state.joined_paths.clone();
     callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);

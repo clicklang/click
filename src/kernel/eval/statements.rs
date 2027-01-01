@@ -697,10 +697,10 @@ fn write_program_lvalue_paths_for_initialization(
     let volatile_pointer = is_volatile.then(|| lvalue.pointer(state)).flatten();
     // Storing a freed pointer moves it without using it, but an implicit
     // conversion to `_Bool` (or any non-pointer type) tests its value; see
-    // `freed_pointer_use`.
+    // `ended_local_pointer_use`.
     if !lvalue.value_type.is_thin_pointer()
         && let Some(undefined_behavior) =
-            retained_expression::freed_expression_value_pointer_use(state, &value, assumptions)
+            retained_expression::ended_local_expression_value_use(state, &value, assumptions)
     {
         return Ok(vec![StatementExecutionPath::new(
             StatementOutcome::UndefinedBehavior(undefined_behavior),
@@ -1338,11 +1338,7 @@ fn write_program_lvalue_paths_for_initialization(
             {
                 next_memory = next_memory.without_uninitialized_object(&object);
             }
-            let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);
-            if let Some(bytes) = extent.bytes() {
-                state.note_kept_by_store(&before, written_pointer.clone(), bytes);
-            }
             if !iterated_plan.is_empty() {
                 match iterated_plan.after_store(
                     state
@@ -2168,11 +2164,9 @@ fn execute_program_aggregate_copy_paths(
                 &copy_assumptions,
             );
             if matches!(destination, AggregateCopyDestination::Assignment)
-                && let Some(bytes) = layout.size().extent().bytes()
+                && layout.size().extent().bytes().is_some()
             {
-                // Its reads are kept from the point the copy reaches.
                 state.complete_staged_memory();
-                state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
                 state = crate::kernel::functions::without_claims_an_assignment_ended(
                     state,
                     target_pointer.address(),
@@ -4119,13 +4113,11 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         }
-        let earlier_names = names_before_kept_calls(pointer.address(), &effective_assumptions);
         let (memory, pointer_frames) = working_memory
             .free_heap_block_and_owned_pointer_frames(
                 pointer.address(),
                 &effective_assumptions,
                 &resources,
-                earlier_names,
             )
             .expect("validated live heap base should free");
         // The freed memory is the next state; its reads are made at its point.
@@ -4134,7 +4126,6 @@ fn execute_program_heap_free_paths(
             .with_memory(memory.clone())
             .with_resource_context(resources);
         let after_point = next.program_point();
-        next.note_kept_since(state, &next.resources().clone());
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {

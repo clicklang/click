@@ -227,8 +227,7 @@ pub use eval::with_load_variable_registry_capacity;
 pub use eval::written_read_operand;
 pub use eval::{ScalarReadObservation, scalar_read_observation};
 pub use eval::{
-    UndefinedBehaviorSite, is_known_freed_at, locate_freed_pointer, locate_undefined_behavior,
-    locate_undefined_behavior_in_condition,
+    UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
 pub use eval::{load_term_access_extent_at, load_term_access_width_at};
 pub use eval::{registered_load_for_variable, registered_load_point_for_variable};
@@ -258,10 +257,10 @@ pub use functions::{
     quantified_resource_requirement_assumptions, resource_clause_position_note,
     resource_clause_stall_note, unmatched_instance_body_views,
 };
+pub use loops::LoopBinder;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
 pub use loops::memory_range_bounds_refusal;
-pub use loops::{LocalsLeftFreed, LoopBinder};
 pub use loops::{
     LoopConditionFeasibility, classify_loop_condition,
     loop_binder_state_components_match_at_back_edge, loop_structural_descent_failure,

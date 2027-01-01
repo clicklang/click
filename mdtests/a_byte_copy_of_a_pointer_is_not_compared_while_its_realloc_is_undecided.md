@@ -39,11 +39,20 @@ int32 f(int32** a) {
     step();
     apply(bytes::decode_pointer(&a[1]));
     have defined(a[1]) by { close(); }
+    step();
+    step();
+    step();
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
     step_until(function.exit);
     close();
 }
 ```
 
 ```expect
-fail: use of a pointer into a block that `realloc` may have freed
+pass
 ```

@@ -44,5 +44,5 @@ int32 f(struct box* e) {
 ```
 
 ```expect
-fail: invalid memory access
+fail: missing resource fact `views e->p[0..1]`
 ```
