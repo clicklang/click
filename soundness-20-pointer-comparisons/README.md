@@ -105,3 +105,40 @@ shows which shapes are affected, not how often real code has them.
 | swap_same | kept | - | - |
 | switch_ptr | kept | - | - |
 | two_new | kept | - | - |
+
+## Callers of the light clause
+
+`callers/` has one program per way of calling a function whose contract has
+the light clause. The second column is what bb58d28ede does today with no
+proof lines. None of the contracts makes a false claim.
+
+Two live pointers with one address need not be one pointer, so "both live" does
+not prove the light clause: a pointer to a struct's first member has narrower
+bounds than a byte view of the struct, and compilers merge equal string
+literals. It does follow from `separate`, which holds when one object is owned.
+
+| Caller | Today | Light clause |
+|---|---|---|
+| owns-both-ints | refused | could be proved |
+| views-both-ints | refused | undecided, may be one object |
+| owns-both-structs | refused | could be proved |
+| node-and-its-next-owned | refused | could be proved |
+| two-locals | refused | could be proved |
+| two-mallocs | refused | could be proved |
+| same-array-a-i-a-j | refused | could be proved |
+| null-literal | accepted | could be proved |
+| same-pointer-twice | accepted | could be proved |
+| passes-its-own-clause-on | accepted | could be proved |
+| owns-one-other-null-by-requires | accepted | could be proved |
+| two-fields-of-one-struct | refused | could be proved |
+| same-pointer-by-requires-a-b | accepted | could be proved |
+| two-lists-heads-unfolded | refused | could be proved |
+| two-lists-heads-folded | refused | could be proved |
+| views-both-structs | refused | undecided, may be one object |
+| array-element-and-array-end | refused | could be proved |
+| owns-one-views-the-other | accepted | could be proved |
+| refuse-freed-pointer | refused | must be refused |
+| refuse-two-unknown-pointers | refused | must be refused |
+| refuse-array-end-and-another-array | refused | must be refused |
+| refuse-member-and-whole-struct | refused | must be refused |
+| refuse-two-string-literals | refused | must be refused |
