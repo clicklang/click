@@ -1,8 +1,7 @@
 # A field is compared after a loop that clears another
 
-The loops store null and integers, never the new block's pointer, and no arm of
-the `if` touches `b->q`. So `b->q` still holds `r`, which is no new block, though
-`b->p` held one.
+The loops change `b->n` and `b->p`. The invariant `b->q == r` says that `b->q` is still
+`r`, which the view shows live.
 
 ```c filename=t.c
 #include <stdlib.h>

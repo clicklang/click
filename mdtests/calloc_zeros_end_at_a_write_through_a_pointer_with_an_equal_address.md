@@ -8,6 +8,7 @@ not put `q` in `x`. Here `q` is the allocation, and the call writes it.
 #include <stdlib.h>
 int *id(int *p) { return p; }
 void put(int *a) { *a = 5; }
+int at_one_place(int *p, int *q);
 int f(void) {
     int x[1];
     x[0] = 0;
@@ -15,7 +16,7 @@ int f(void) {
     if (!p) return 0;
     int *q = id(p);
     int r = 0;
-    if ((uintptr_t)q == (uintptr_t)(x + 1)) {
+    if (at_one_place(q, x + 1)) {
         put(q);
         r = p[0];
     }
@@ -28,9 +29,12 @@ int f(void) {
 verifying "equal_address.c";
 int32* id(int32* p) { ensures result == p; }
 void put(int32* a) { owns *a; ensures *a == 5; }
+extern int32 at_one_place(int32* p, int32* q) {
+    ensures result != 0 implies address(p) == address(q);
+}
 int32 f() { ensures result == 0; }
 ```
 
 ```expect
-fail: a pointer comparison requires both pointers to be live, or one to be null
+fail: unclosed goal
 ```

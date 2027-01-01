@@ -1,7 +1,7 @@
 # A pointer is compared after a loop stores integers elsewhere
 
-`y->p` holds an older pointer. The loop stores integers it read from memory, which
-may be parts of the new block's pointer, but only in cells apart from `y->p`.
+The loop writes half of `x->p`. The invariant says that `y->p` is still `r`, which the
+view shows live.
 
 ```c filename=t.c
 #include <stdlib.h>

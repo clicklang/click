@@ -1,7 +1,7 @@
-# A loop that stores no pointer hides no new block
+# An array's pointer is compared after a loop that stores integers
 
-A new block exists, but the loop stores only integers, so `a[0]` is still what
-the caller put there.
+The loop stores only in `b`. The invariant says that `a[0]` is still `q`, which the view
+shows live.
 
 ```c filename=t.c
 #include <stdlib.h>

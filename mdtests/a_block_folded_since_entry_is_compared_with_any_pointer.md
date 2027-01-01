@@ -1,7 +1,7 @@
-# A block folded since entry is compared with any pointer
+# A block in a folded resource is compared after an unfold
 
-No call returned or replaced a block here, so `b->p` holds the pointer it held
-at entry, which is to no new block.
+`box_block(b)` owns the block that `b->p` points to. Opened, it shows that `b->p` is
+live, and the view shows that `q` is.
 `a_block_still_folded_is_not_compared_with_a_stale_pointer.md` is the refusal.
 
 ```c filename=t.c

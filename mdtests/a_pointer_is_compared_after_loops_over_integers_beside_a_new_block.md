@@ -1,8 +1,7 @@
-# A pointer is compared after loops over integers beside a new block
+# A pointer is compared after loops over integers
 
-An integer read from memory may be half of the new block's pointer. The first
-loop reads none but to put it back where it was, and the second says what it
-writes, which is not `y`.
+The loops write only `a` and `b`. Each has the invariant that `y->p` is still `r`, which
+the view shows live.
 
 ```c filename=t.c
 #include <stdlib.h>

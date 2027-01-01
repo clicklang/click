@@ -1,7 +1,8 @@
-# A pointer no arm took from a new block is compared after the join
+# A pointer two arms assign is compared after the join
 
-`z` is `p` or null after the first `if`, never the new block. In `g`, `z` may be
-the new block, and the function owns `q`.
+The join forgets which pointer `z` is. `branch ensuring` carries what the comparison
+needs: in `f`, `z` is null or live, and in `g`, `z` is live whether it is `q` or the
+new block.
 
 ```c filename=t.c
 #include <stdlib.h>

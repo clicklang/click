@@ -2,7 +2,7 @@
 
 A view shows that the object is live. So does a folded resource whose body owns it,
 or owns it unless the pointer is null, and one that passes the pointer to such a
-resource. Two integers of older pointers are not checked.
+resource. Integers of two older pointers owe the same.
 
 ```c filename=t.c
 #include <stdint.h>

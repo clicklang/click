@@ -3,7 +3,7 @@
 C11 6.5.9p6 lets one past the end of `a` coincide with the start of `b`. The
 pointer comparison is refused
 (`a_one_past_the_end_pointer_is_not_compared_with_another_object.md`); the
-comparison of the two addresses as integers is defined, and its answer depends
+comparison of the two addresses as integers is refused too, since its answer depends
 on object placement. Previously the distinct blocks decided it `0`.
 
 ```c filename=an_integer_one_past_address_may_be_another_objects_start.c

@@ -2,8 +2,8 @@
 
 `fill` returns a new block inside `box_block(&s)`. The comparison is refused
 before the `unfold` as it is after it: opening a resource does not change what
-the C compares. `a_block_folded_since_entry_is_compared_with_any_pointer.md` is
-the control.
+the C compares. The control is
+`a_block_folded_since_entry_is_compared_with_any_pointer.md`.
 
 ```c filename=t.c
 #include <stdlib.h>

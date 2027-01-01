@@ -1,8 +1,7 @@
-# Integers apart from a stored one of a new block are compared with any pointer's
+# Integers read from memory are compared with a live pointer's
 
-In `apart`, `0 < k` shows that `u[k]` is not the cell that holds the new block's
-integer. In `over` that cell was overwritten before the read. A table of tags may be
-searched for a new block, since no pointer that may be stale was stored in it here.
+Nothing shows which pointer `u[k]` came from, if any. The pointer on the other side is
+visible and is live, which is all the comparison owes.
 
 ```c filename=t.c
 #include <stdint.h>

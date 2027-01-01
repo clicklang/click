@@ -1,8 +1,7 @@
-# A pointer is compared after a loop copies an older global pointer
+# An element is compared after a loop stores a pointer beside it
 
-The loop copies the pointer in `last`, a global. That pointer is older than the new
-block at `m`, and a pointer is not a part of another one, so `a[2]` still holds an
-older pointer.
+The loop writes `a[1]`. The invariant says that `a[2]` is still `r`, which the view shows
+live.
 
 ```c filename=t.c
 #include <stdlib.h>

@@ -481,6 +481,7 @@ of the forms in
 A step proves it like any other obligation. The condition of an `if` or a loop
 does not: no search runs there, so it has to be a fact already, in the written form
 of one of the alternatives. Expansion writes nothing for a condition.
+
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer

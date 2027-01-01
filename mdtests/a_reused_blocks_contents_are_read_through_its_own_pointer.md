@@ -1,7 +1,8 @@
-# A new block at a freed address is read through its own pointer
+# A new block is not compared with an unknown pointer before it is used
 
-The control for `a_reused_blocks_contents_are_not_a_freed_pointers.md`: the same
-C, with `same` claiming nothing about the memory, proves what the program returns.
+The program uses the new block only through its own pointer `q`, and GCC and Clang can
+still decide `old == q` from the blocks. The twin is
+`a_reused_blocks_contents_are_not_a_freed_pointers.md`.
 
 ```c filename=reused_block.c
 #include <stdlib.h>

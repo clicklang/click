@@ -1,8 +1,7 @@
-# An integer copied from a live pointer's bytes is compared
+# An integer copied from a pointer's bytes is compared with a live pointer's
 
-`a` holds the bytes of the new block's pointer, but the contract shows `q` live.
-`b` is copied from the slot beside it, which holds `r`, so neither side of its
-comparison is new.
+`a` and `b` hold the bytes of two pointers. Each is compared with an integer converted
+from a pointer that the contract shows live.
 
 ```c filename=t.c
 #include <stdint.h>

@@ -1,7 +1,7 @@
-# A pointer a loop took from elsewhere is compared after it
+# A pointer a loop assigned is compared after it
 
-The loop assigns and stores only `r` while a new block exists, so neither `x` nor
-`b->p` can be to that block.
+The loop head forgets `x` and `b->p`. The invariants say that each is `r` once a pass
+has run, and a view shows `r` live.
 
 ```c filename=t.c
 #include <stdlib.h>
