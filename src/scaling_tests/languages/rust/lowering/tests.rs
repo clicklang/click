@@ -392,3 +392,79 @@ fn shared_element_loans_follow_selected_uses() {
         assert_eq!(measure(count), work);
     }
 }
+
+/// Every product in one variant can need a place, even though all of
+/// them are dropped at the same MIR site. Grow the constructor and its
+/// matching drop action together, retaining the same method and fields.
+#[test]
+fn sibling_drops_allocate_one_place_each_at_a_shared_site() {
+    use crate::languages::rust::schema::{MirTerminator, ValueDrop};
+    fn places(statement: &ProgramStatement, seen: &mut BTreeSet<BindingName>) {
+        match statement {
+            ProgramStatement::Seq(body) => {
+                for child in body.iter() {
+                    places(child, seen);
+                }
+            }
+            ProgramStatement::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                places(then_branch, seen);
+                places(else_branch, seen);
+            }
+            ProgramStatement::EndAutomaticLifetimes { names, .. } => {
+                for name in names {
+                    assert!(seen.insert(name.clone()), "reused product storage");
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut export = crate::languages::rust::test_support::owned_drop_fixture();
+    let run = super::super::names::qualified_name(["owned_drop", "run"]);
+    let index = export.functions.iter().position(|f| f.name == run).unwrap();
+    let costs = [16, 64, 256].map(|n| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mir = export.functions[index].mir.as_mut().unwrap();
+        let (name, actions) = mir
+            .blocks
+            .iter_mut()
+            .find_map(|block| match &mut block.terminator {
+                MirTerminator::DropValue {
+                    action: ValueDrop::Enum { name, variants, .. },
+                    ..
+                } => {
+                    let (_, actions) = variants.iter_mut().find(|(v, _)| v == "Pair")?;
+                    Some((name, actions))
+                }
+                _ => None,
+            })
+            .unwrap();
+        actions.resize(n, actions[0].clone());
+        let datatype = export.enums.iter_mut().find(|ty| &ty.name == name).unwrap();
+        let variant = datatype
+            .variants
+            .iter_mut()
+            .find(|v| v.name == "Pair")
+            .unwrap();
+        variant.fields.resize(n, variant.fields[0].clone());
+        let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| lower(&export));
+        let (functions, _) = lowered.unwrap();
+        let mut seen = BTreeSet::new();
+        places(
+            functions[index]
+                .prelowered_kernel_function()
+                .unwrap()
+                .body(),
+            &mut seen,
+        );
+        assert_eq!(seen.len(), n);
+        work
+    });
+    assert!(
+        costs[0] > 0 && costs.windows(2).all(|p| p[1] <= 5 * p[0]),
+        "{costs:?}"
+    );
+}

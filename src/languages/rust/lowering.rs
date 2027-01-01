@@ -114,6 +114,14 @@ impl ImportedTypes {
         Ok(guard)
     }
 
+    /// A component of a logical value has no address of its own.
+    fn embedded_type(ty: &Type) -> Result<InterfaceType, String> {
+        match ty {
+            Type::Record { name } => Ok(InterfaceType::Parameter(Self::get(name)?)),
+            _ => scalar_type(ty),
+        }
+    }
+
     fn declare(declared: &super::schema::Enum) -> Result<(), String> {
         // A library instance keeps the same logical application in a
         // field and in its type arguments. An enum contributes its
@@ -126,10 +134,7 @@ impl ImportedTypes {
             if let Some(slice) = shared_slice_type(field)? {
                 return Ok(AlgebraicValueType::Program(slice));
             }
-            let ty = match field {
-                Type::Record { name } => InterfaceType::Parameter(Self::get(name)?),
-                _ => scalar_type(field)?,
-            };
+            let ty = Self::embedded_type(field)?;
             if ty == InterfaceType::Void
                 || (ty.is_thin_pointer()
                     && !matches!(field, Type::Box { .. } | Type::Reference { .. }))
@@ -199,7 +204,7 @@ impl ImportedTypes {
         if let Some(carrier) = VALUE_TYPES.with(|known| known.borrow().get(&name).copied()) {
             return Ok(carrier);
         }
-        let argument = match scalar_type(element)? {
+        let argument = match Self::embedded_type(element)? {
             InterfaceType::Parameter(ty) if !ty.is_type_parameter() => {
                 ty.algebraic_type().value_type()
             }
@@ -963,7 +968,7 @@ pub(super) fn lower_with_types(
         );
     }
     types.carriers = imported.into_carriers();
-    // A record contributes its product only inside variants. Elsewhere
+    // A record contributes its product only inside values. Elsewhere
     // its type name denotes the usual addressable aggregate.
     types
         .carriers

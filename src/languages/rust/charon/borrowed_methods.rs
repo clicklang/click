@@ -62,9 +62,9 @@ impl Adapter<'_> {
             let Some((_, inner)) = self.borrowed_iterator(element) else {
                 return Ok(None);
             };
-            self.type_argument(inner)?
+            self.ty(inner)?
         } else {
-            self.type_argument(element)?
+            self.ty(element)?
         };
         if element.is_integer() && !matches!(method.as_str(), "deref" | "deref_mut") {
             return Ok(None);
