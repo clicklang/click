@@ -1,7 +1,7 @@
-# a live pointer a comparison found at the end of a freed block stays usable
+# The end of a block is not compared with a static array
 
-Two objects can sit side by side, so a held `q` and a static `table` stay usable
-when a test, stored or not, finds them at the end of `*p`.
+`p + 1` is the end of the block at `p`, which may be the address of `table`. gcc
+then decides `table == p + 1` from the objects and not the addresses.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -31,5 +31,5 @@ int32 f(int32* p, int32* q) {
 ```
 
 ```expect
-pass
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

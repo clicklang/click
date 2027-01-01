@@ -18,6 +18,9 @@ int f(int *a, int *c, int *d) {
 verifying "t.c";
 
 int32 f(int32* a, int32* c, int32* d) {
+    views a[0..1];
+    views c[0..1];
+    views d[0..1];
     consumes (d - 5)[0..4];
     consumes allocation(d - 5, 16);
     ensures 0 == 0;

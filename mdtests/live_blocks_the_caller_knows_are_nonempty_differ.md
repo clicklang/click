@@ -23,14 +23,18 @@ int f(int n) {
 verifying "sized_blocks.c";
 
 extern int32* mk(int32 n) {
-    requires n >= 0;
+    requires n >= 4;
     allocates(result, n);
+    produces uninitialized(result[0..1]);
 }
 
-extern void drop(int32* p, int32 n) { consumes allocation(p, n); }
+extern void drop(int32* p, int32 n) {
+    consumes allocation(p, n);
+    consumes uninitialized(p[0..1]);
+}
 
 int32 f(int32 n) {
-    requires n >= 1;
+    requires n >= 4;
     ensures result == 0;
 }
 ```

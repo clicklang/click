@@ -54,6 +54,7 @@ verifying "t.c";
 extern int32* find(int32* a, int32 n) {
     requires 0 < n;
     ensures exists (k: int32) { 0 <= k and k < n and result == a + k };
+    ensures same_allocation(result, a);
 }
 
 int32 other_local() { ensures 0 <= result; }

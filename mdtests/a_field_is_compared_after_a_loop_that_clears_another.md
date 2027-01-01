@@ -1,8 +1,7 @@
 # A field is compared after a loop that clears another
 
-The loops store null and integers, never the new block's pointer, and no arm of
-the `if` touches `b->q`. So `b->q` still holds `r`, which is no new block, though
-`b->p` held one.
+The loops change `b->n` and `b->p`. The invariant `b->q == r` says that `b->q` is still
+`r`, which the view shows live.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -58,16 +57,19 @@ extern int32* make() {
 
 int32 f(struct box* b, int32* r) {
     owns *b;
+    views r[0..1];
     ensures 0 == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 1;
+        invariant b->q == r;
         decreases 1 - i;
     }
     step_until(loop(1).entry);
     loop {
         invariant 0 <= i and i <= 1;
+        invariant b->q == r;
         decreases 1 - i;
     }
     step_until(function.exit);
@@ -76,17 +78,22 @@ int32 f(struct box* b, int32* r) {
 
 int32 g(struct box* b, int32* r, int32 c) {
     owns *b;
+    views r[0..1];
     ensures 0 == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 1;
+        invariant b->q == r;
         decreases 1 - i;
     }
-    branch {
+    branch ensuring { fact b->q == r; } {
         true => { step(); }
         false => { }
     }
+    step_until(statement(8).entry);
+    have b->q == r by { close(); }
+    have viewable(b->q[0..1]) by { rewrite(b->q, r); close(); }
     step_until(function.exit);
     close();
 }

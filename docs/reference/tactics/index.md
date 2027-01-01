@@ -473,6 +473,15 @@ The condition of a C `if` owes the same requirement. State it in the contract, o
 prove it with `have` before the branch: the branch does not take it from the
 comparison itself
 (`mdtests/a_condition_compares_and_subtracts_pointers_its_contract_relates.md`).
+
+`==` and `!=` between two pointers, and a comparison of integers made from
+pointers, owe a requirement of their own: both pointers live, one null, or another
+of the forms in
+[Comparing two pointers](../../concepts/undefined-behavior.md#comparing-two-pointers).
+A step proves it like any other obligation. The condition of an `if` or a loop
+does not: no search runs there, so it has to be a fact already, in the written form
+of one of the alternatives. Expansion writes nothing for a condition.
+
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer

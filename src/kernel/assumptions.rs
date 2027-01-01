@@ -4075,6 +4075,30 @@ impl PureFactContext {
             && self.provenance_equal(left.provenance(), right.provenance())
     }
 
+    /// `p == q or address(p) != address(q)` for two pointers of one origin. A
+    /// pointer value is its address and its provenance, so where the
+    /// provenances agree, equal addresses make one pointer. This holds for a
+    /// null or freed pointer too. The origins are compared through their
+    /// maintained classes; no fact is searched for.
+    pub(in crate::kernel) fn is_one_pointer_or_apart(&self, proposition: &Proposition) -> bool {
+        let Proposition::Or(same, apart) = proposition else {
+            return false;
+        };
+        let Proposition::ConditionIs(same, true) = same.as_ref() else {
+            return false;
+        };
+        let Some([left, right]) = same.producer_view().written_pointer_values() else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        **apart
+            == Proposition::condition_is(
+                StoredConditionTerm::numeric_pointer_address_equal(left.address(), right.address()),
+                false,
+            )
+            && self.pointer_provenance_match(&left, &right)
+    }
+
     /// The two pointers a proposition states equal.
     pub(in crate::kernel) fn stated_pointer_equality(
         proposition: &Proposition,
@@ -7750,6 +7774,7 @@ impl PureFactContext {
                         self,
                     ) && self.pointers_known_equal(left.address(), right.address()))
             }
+            Proposition::Or(..) => self.is_one_pointer_or_apart(proposition),
             Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
                 use crate::kernel::equality_graph::AlgebraicOperand;
                 self.equality_graph
@@ -11464,6 +11489,8 @@ impl ProofObligation {
             invalid_mutex_held_observation: false,
             unsigned_divisor: false,
             float_to_integer_bound: false,
+            pointer_comparison: false,
+            held_when_compared: None,
             signed_arithmetic_bound: false,
             statement_entry_required: false,
             live_view_write: false,
@@ -11486,6 +11513,8 @@ impl ProofObligation {
             invalid_mutex_held_observation: false,
             unsigned_divisor: false,
             float_to_integer_bound: false,
+            pointer_comparison: false,
+            held_when_compared: None,
             signed_arithmetic_bound: false,
             statement_entry_required: false,
             live_view_write: false,
@@ -11638,6 +11667,56 @@ impl ProofObligation {
         .then_some(UndefinedBehavior::FloatToIntegerOutOfRange)
     }
 
+    /// Whether this is the requirement of a program `==` or `!=` of pointers.
+    pub fn is_pointer_comparison(&self) -> bool {
+        self.pointer_comparison
+    }
+
+    /// Whether `before` states this comparison's requirement. `before` holds
+    /// the facts from before the comparison ran: its own result says nothing
+    /// about whether the pointers could be compared. The conclusion also
+    /// states a guarded form.
+    pub fn comparison_is_stated(&self, before: &PureFactContext) -> bool {
+        // What is owned or viewed where the comparison runs can be read there.
+        // One keyed lookup, the one a load through the pointer asks.
+        let readable = |side: &Proposition| {
+            let Proposition::MemoryLoadable { base, bytes, .. } = side else {
+                return false;
+            };
+            match (&self.held_when_compared, bytes.as_const()) {
+                (Some(held), Some(bytes)) => held.permits_memory_read(base, bytes, before),
+                _ => false,
+            }
+        };
+        let mut guards: Vec<&Proposition> = Vec::new();
+        let mut goal = self.proposition();
+        loop {
+            // In `p != 0 && q == p->next` the requirement is owed under
+            // `p != 0`, so a fact may state a side of it under that guard too:
+            // one exact lookup for each operand before the comparison.
+            let known = |side: &Proposition| {
+                readable(side)
+                    || guards.iter().any(|guard| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        before.contains_proposition_fact(&Proposition::Implies(
+                            Box::new((*guard).clone()),
+                            Box::new(side.clone()),
+                        ))
+                    })
+            };
+            if crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged_or(
+                before, goal, &known,
+            ) {
+                return true;
+            }
+            let Proposition::Implies(guard, conclusion) = goal else {
+                return false;
+            };
+            guards.push(guard);
+            goal = conclusion;
+        }
+    }
+
     pub(in crate::kernel) fn with_statement_entry_required(mut self, required: bool) -> Self {
         self.statement_entry_required = required;
         self
@@ -11757,6 +11836,9 @@ impl ProofObligation {
             invalid_mutex_held_observation: self.invalid_mutex_held_observation,
             unsigned_divisor: self.unsigned_divisor,
             float_to_integer_bound: self.float_to_integer_bound,
+            pointer_comparison: self.pointer_comparison,
+            // A rewrite can name memory the recorded ownership does not.
+            held_when_compared: None,
             signed_arithmetic_bound: self.signed_arithmetic_bound,
             statement_entry_required: self.statement_entry_required,
             live_view_write: self.live_view_write,

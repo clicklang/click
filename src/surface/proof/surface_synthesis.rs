@@ -2648,15 +2648,56 @@ fn synthesize_viewable_segment(
             )
         })
     };
-    segment.or_else(|| {
-        synthesize_slice_loadable_segment(
+    segment
+        .or_else(|| {
+            synthesize_slice_loadable_segment(
+                base,
+                bytes,
+                wide,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            synthesize_pointer_expression_viewable(
+                base,
+                bytes,
+                wide,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+}
+
+/// `viewable((e as (uint8*))[0..n])` for a constant number of bytes at a
+/// pointer `e` that names no range base, such as a loaded or computed pointer.
+fn synthesize_pointer_expression_viewable(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    wide: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let count = bytes.word32_constant().filter(|_| !wide)?;
+    let pointer = match base.shared().integer_address_root() {
+        Some(word) => {
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?
+        }
+        None => {
+            synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)?
+        }
+    };
+    let base = synthesize_observation_operand(pointer, ProgramType::UInt8.ptr())?;
+    let literal = |value| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value)));
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
             base,
-            bytes,
-            wide,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
+            start: literal(0),
+            end: Some(literal(count)),
+        },
     })
 }
 
@@ -7769,6 +7810,13 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // A pointer cast from an integer is that cast, at the pointer's type.
+    if let Some(word) = pointer.address().shared().integer_address_root() {
+        return synthesize_observation_operand(
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?,
+            pointer.program_type(),
+        );
+    }
     if let Some(member) = raise_member_byte_view(
         pointer,
         pointer.program_type(),

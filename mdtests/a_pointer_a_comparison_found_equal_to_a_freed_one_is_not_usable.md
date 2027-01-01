@@ -34,6 +34,7 @@ int go(void) {
 ```click
 verifying "t.c";
 int32 f(int32* p, int32* q) {
+    requires viewable(q[0..1]);
     consumes p[0..1];
     consumes allocation(p, 4);
     ensures result == 7;

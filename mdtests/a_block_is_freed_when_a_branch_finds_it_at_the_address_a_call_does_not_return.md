@@ -33,6 +33,7 @@ extern void release(int32* x) {
     consumes allocation(x, 4);
 }
 int32 f(int32* p, int32* x) {
+    requires viewable(x[0..1]);
     consumes p[0..1];
     consumes allocation(p, 4);
     ensures 0 == 0;

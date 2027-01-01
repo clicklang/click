@@ -38,9 +38,7 @@ int32 f(struct box* b, struct box* c) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     step();
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

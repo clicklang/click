@@ -2,8 +2,8 @@
 
 `fill` returns a new block inside `box_block(&s)`. The comparison is refused
 before the `unfold` as it is after it: opening a resource does not change what
-the C compares. `a_block_folded_since_entry_is_compared_with_any_pointer.md` is
-the control.
+the C compares. The control is
+`a_block_folded_since_entry_is_compared_with_any_pointer.md`.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -48,5 +48,5 @@ int32 f(int32* p, int32* q) {
 ```
 
 ```expect
-fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

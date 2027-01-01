@@ -397,9 +397,11 @@ outlives its object, whose storage a later object may reuse. So `==` between
 pointers into distinct objects is decided unequal when each object is shown to
 be live at the comparison: a global, a local or allocation that has not ended,
 or memory the function holds through `owns` or `views`. Otherwise both branches
-are checked. A parameter compared with a local or a new allocation needs
-`views p[0..1]` or ownership in the contract. Integer addresses (`uintptr_t`)
-follow the same rule, and each must also be known to lie inside its object: one
+are checked. A comparison in the program also has to show that it does not depend on
+a reused address, so a parameter that is compared needs `views p[0..1]` or
+ownership in the contract
+([Comparing two pointers](undefined-behavior.md#comparing-two-pointers)).
+Integer addresses (`uintptr_t`) follow the same rule, and each must also be known to lie inside its object: one
 past the end of an object may be the start of another. Saved words with tag bits
 are never decided from the objects.
 

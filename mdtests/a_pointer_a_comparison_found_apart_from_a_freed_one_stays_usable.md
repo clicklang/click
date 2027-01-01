@@ -19,6 +19,7 @@ verifying "t.c";
 int32 f(int32* p, int32* q) {
     consumes p[0..1];
     consumes allocation(p, 4);
+    views q[0..1];
     ensures 0 <= result;
 }
 ```

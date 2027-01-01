@@ -37,5 +37,5 @@ int32 f(int32** a, int32* q, int32 k) {
 ```
 
 ```expect
-fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

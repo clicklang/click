@@ -36,13 +36,19 @@ int32 f(int32** b, int32* w, int32 n) {
     unfold(boxed(b));
     step();
     step();
-    fold(boxed(b));
     step_until(loop(0).entry);
     loop {
         decreases n - i;
         invariant 0 <= i and i <= n;
+        invariant b[0] == x;
     }
+    fold(boxed(b));
+    step();
+    unfold(boxed(b));
+    have b[0] == x by { close(); }
+    have viewable(x[0..1]) by { close(); }
     step_until(function.exit);
+    fold(boxed(b));
     close();
 }
 ```

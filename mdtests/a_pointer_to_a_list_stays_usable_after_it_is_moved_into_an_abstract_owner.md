@@ -26,12 +26,29 @@ abstract resource kept(p: struct node*);
 extern void put(struct node* p) {
     moves_in list(p);
     produces kept(p);
+    ensures p == 0 or viewable(p[0..1]);
 }
 
 int32 f(struct node* p, struct node* q) {
     consumes list(p);
     produces kept(p);
+    views q[0..1];
     ensures 0 == 0;
+} by {
+    step();
+    have viewable(q[0..1]) by { observe(q[0..1]); }
+    have contains(memory(q[0..1]), memory((q as (uint8*))[0..1])) by { close(); }
+    have viewable((q as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(q[0..1]), memory((q as (uint8*))[0..1]))); close(); }
+    have p == 0 or viewable((p as (uint8*))[0..1]) by {
+        if p == 0 { close(); } else {
+            have viewable(p[0..1]) by { close(); }
+            have contains(memory(p[0..1]), memory((p as (uint8*))[0..1])) by { close(); }
+            have viewable((p as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(p[0..1]), memory((p as (uint8*))[0..1]))); close(); }
+            close();
+        }
+    }
+    step_until(function.exit);
+    close();
 }
 ```
 ```expect

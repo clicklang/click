@@ -1,8 +1,7 @@
-# A pointer is compared after a loop copies an older global pointer
+# An element is compared after a loop stores a pointer beside it
 
-The loop copies the pointer in `last`, a global. That pointer is older than the new
-block at `m`, and a pointer is not a part of another one, so `a[2]` still holds an
-older pointer.
+The loop writes `a[1]`. The invariant says that `a[2]` is still `r`, which the view shows
+live.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -35,11 +34,14 @@ extern int32* make() {
 int32 f(int32* r, int32** a) {
     owns a[0..4];
     owns last;
+    views r[0..1];
+    requires a[2] == r;
     ensures 0 == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 2;
+        invariant a[2] == r;
         decreases 2 - i;
     }
     step_until(function.exit);

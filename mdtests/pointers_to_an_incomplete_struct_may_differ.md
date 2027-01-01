@@ -11,6 +11,8 @@ int same(struct s *a, struct s *b) { return a == b; }
 ```click
 verifying "same.c";
 int32 same(struct s* a, struct s* b) {
+    views (a as (uint8*))[0..1];
+    views (b as (uint8*))[0..1];
     ensures result == 1;
 }
 ```

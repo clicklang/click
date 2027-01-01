@@ -4514,6 +4514,12 @@ fn execute_program_loop_exit_paths(
                     mut facts,
                     mut obligations,
                 } = assumption;
+                // Decided from the invariants, as at the head of the loop.
+                let stated = assumptions_with_path_context(assumptions, &invariant_facts, &[]);
+                obligations.retain(|obligation| {
+                    !(obligation.is_pointer_comparison()
+                        && obligation.comparison_is_stated(&stated))
+                });
                 append_required_proof_obligations(
                     &mut obligations,
                     assumptions,
@@ -9300,6 +9306,7 @@ pub(super) fn assume_condition_branches(
             assumptions,
             prefix_facts,
             prefix_obligations,
+            prefix_facts.len(),
             budget,
         );
     }
@@ -9368,6 +9375,7 @@ fn assume_guard_conjunct_branches(
                 assumptions,
                 &facts,
                 &obligations,
+                prefix_facts.len(),
                 budget,
             )? {
                 match assumption.branch {
@@ -9416,19 +9424,22 @@ fn with_guard_prefix_arm_views(
     with_arm_views_preserving_support(state, views)
 }
 
-/// One evaluation of a whole guard at one state.
+/// One evaluation of a whole guard at one state, or of one conjunct of it.
+/// `prefix_facts` holds what the earlier conjuncts decided after the first
+/// `before_guard` facts.
 fn assume_condition_branches_at_state(
     state: &ExecutionState,
     condition: &ProgramExpression,
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
+    before_guard: usize,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ConditionAssumption>> {
     let effective_assumptions =
         assumptions_with_path_context(assumptions, prefix_facts, prefix_obligations);
     let mut contexts = Vec::new();
-    for condition_path in
+    for mut condition_path in
         evaluate_retained_condition_paths(state, condition, &effective_assumptions, budget)?
     {
         if matches!(condition_path.outcome, ExpressionOutcome::Value(_))
@@ -9436,6 +9447,10 @@ fn assume_condition_branches_at_state(
         {
             continue;
         }
+        crate::kernel::eval::guard_conjunct_comparisons(
+            prefix_facts.fact_iter().skip(before_guard),
+            &mut condition_path.obligations,
+        );
         let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
             prefix_facts,
             prefix_obligations,

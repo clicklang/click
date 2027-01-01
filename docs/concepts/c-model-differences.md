@@ -160,6 +160,148 @@ Mode 0 returned 2 at `-O0` and 1 at `-O2` and `-O3`, with 2 in memory each
 time. The optimized result illustrates why a verifier must reject the store
 even when the addresses match.
 
+## Reused addresses
+
+`malloc` may return the address that an earlier `free` gave up. The old pointer and the
+new one then have equal bytes, but both compilers know they come from different
+blocks, and may use that to answer a comparison or to reorder the accesses it
+guards. C11 makes the old pointer's value indeterminate (§6.2.4p2), and gives no rule
+for an integer that was made from it before the `free`.
+
+In the program below `t` is `q` whenever the comparison is true, so the store
+through `t` should be visible through `q` and the result should be 7. The program never
+loads or stores through the old pointer. It checks at run time that the two
+addresses are equal. Results are from x86-64 Linux, `-std=gnu11 -fno-strict-aliasing`.
+
+| Case | Test | GCC 13.3 at `-O2`, `-O3` | Clang 18.1 at `-O2`, `-O3` | Click |
+| --- | --- | --- | --- | --- |
+| 0 | `s == q`, with `s` a copy of the old pointer | **1** | **1** | Refused unless `s` is live, null or the same pointer. |
+| 1 | `u == v`, the addresses as integers | **1** | **1** | Refused |
+| 2 | `v - u == 0` | **1** | **1** | Refused |
+| 3 | `u <= v && v <= u` | **1** | 7 | Refused |
+| 4 | `u + 1 == v + 1` | **1** | **1** | Refused |
+| 5 | The same with the low two bits masked off | 7 | 7 | Refused, by the same rule as cases 1–4. |
+
+Both returned 7 for every case at `-O0` and `-O1`.
+
+Click therefore requires every `==` and `!=` between two pointers to be shown
+independent of a reused address, and the same of integers made from pointers
+([Comparing two pointers](undefined-behavior.md#comparing-two-pointers)). Fixtures:
+[a pointer parameter](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_parameter_not_shown_live_is_not_compared.md),
+[integers](https://github.com/clicklang/click/blob/master/mdtests/an_integer_of_a_freed_block_is_not_compared_with_a_new_block.md),
+[a difference](https://github.com/clicklang/click/blob/master/mdtests/a_difference_of_a_freed_and_a_new_blocks_integers_is_refused.md),
+[an ordering](https://github.com/clicklang/click/blob/master/mdtests/integers_of_a_freed_and_a_new_block_are_not_ordered.md)
+and [displaced integers](https://github.com/clicklang/click/blob/master/mdtests/shifted_integers_of_a_freed_and_a_new_block_are_not_compared.md).
+
+### The end of an array
+
+No `free` is needed. A pointer one past the end of one array may have the address of
+another, and is not accepted as live. Below, `a` and `b` are adjacent, `n` is 4 and
+`m` is 0, so `p` and `q` have one address and the result should be 7:
+
+<!-- verified-example: mdtests/the_end_of_an_array_is_not_compared_with_another_array.md -->
+```c
+int f(int *a, int n, int *b, int m) {
+    int *p = a + n;
+    int *q = b + m;
+    b[0] = 5;
+    if (p == q) {
+        *q = 7;
+        return b[0];
+    }
+    return 7;
+}
+```
+
+Clang 18.1 at `-O2` and `-O3` returns **5** when `f` is inlined into a caller that
+passes two static arrays. So it does when the test is
+`(uintptr_t)p == (uintptr_t)q`, or `<=` both ways. It returns 7 at `-O0` and `-O1`.
+GCC 13.3 returned 7 for these three tests from `-O0` to `-O3`, run with the two arrays
+adjacent, but it makes the same mistake in [others](#a-known-gap-an-integer-from-elsewhere). Click refuses all three:
+[pointers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_is_not_compared_with_another_array.md),
+[integers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_compared_with_another_array.md)
+and [an ordering](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_ordered_with_another_array.md).
+To reproduce it, put `f` in `t.c` and run this in the same directory:
+
+```console
+cat > main.c <<'END'
+#include <stdio.h>
+#include <stdlib.h>
+#include "t.c"
+int main(int argc, char **argv) {
+    static int s[4], t[4];
+    int n = atoi(argv[1]), m = atoi(argv[2]);
+    if (s + 4 == t) printf("%d\n", f(s, n, t, m));
+    else printf("%d\n", f(t, n, s, m));
+}
+END
+clang -std=gnu11 -O2 -fno-strict-aliasing main.c -o main && ./main 4 0
+```
+
+### A known gap: an integer from elsewhere
+
+Click sees that an integer came from a pointer only where the expression shows the
+conversion. An integer that is a parameter, a call's result or a loaded value does not
+show it, so comparing one with a pointer's address owes only that this pointer is null or
+live. That is not enough, and **Click can prove a false result**: GCC 13.3 at `-O2` and
+`-O3` returns a wrong value for a verified program that passes the end of one array as a
+`uintptr_t` to a function that compares it with the address of another array. Passing the
+integer of a freed block to a function that allocates the next one fails in the same way.
+
+### Reproduce the reuse
+
+Run in an empty directory. A result of -2 means that the allocator did not reuse the
+address, so the case was not tested.
+
+```console
+cat > reuse.c <<'END'
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define OLD p
+#if CASE == 0
+#undef OLD
+#define OLD s
+#define SAME (s == q)
+#elif CASE == 1
+#define SAME (u == v)
+#elif CASE == 2
+#define SAME (v - u == 0)
+#elif CASE == 3
+#define SAME (u <= v && v <= u)
+#elif CASE == 4
+#define SAME (u + 1 == v + 1)
+#elif CASE == 5
+#define SAME ((u & ~(uintptr_t)3) == (v & ~(uintptr_t)3))
+#endif
+__attribute__((noinline)) int f(int *p, int *s) {
+    uintptr_t u = (uintptr_t)p;
+    free(p);
+    int *q = malloc(4);
+    if (!q) return -1;
+    uintptr_t v = (uintptr_t)q;
+    volatile uintptr_t x = u, y = v;
+    if (x != y) return -2;
+    int *t = OLD;
+    if (SAME) t = q;
+    *q = 1;
+    if (SAME) *t = 7; else *q = 7;
+    int r = *q;
+    free(q);
+    return r;
+}
+int main(void) { int *p = malloc(4); printf("%d ", f(p, p)); }
+END
+for cc in gcc clang; do
+    for o in 0 1 2 3; do
+        for c in 0 1 2 3 4 5; do
+            "$cc" -w -std=gnu11 -O"$o" -fno-strict-aliasing -DCASE="$c" reuse.c -o reuse
+            echo "$cc -O$o case $c: $(./reuse)"
+        done
+    done
+done
+```
+
 ## Recording another difference
 
 Record the smallest operation that distinguishes the models, the C edition

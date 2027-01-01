@@ -1610,6 +1610,14 @@ pub fn loop_phase_preservation_context(
             } = assumption;
             let context_assumptions = assumptions_with_path_context(assumptions, &facts, &[]);
             if let Some(obligation) = obligations.iter().find(|obligation| {
+                // A comparison's own result cannot prove its requirement.
+                if obligation.is_pointer_comparison() {
+                    return !obligation.comparison_is_stated(&assumptions_with_path_context(
+                        assumptions,
+                        &invariant_facts,
+                        &[],
+                    ));
+                }
                 !required_obligation_is_exactly_discharged(
                     &context_assumptions,
                     obligation.proposition(),

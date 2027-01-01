@@ -20,5 +20,5 @@ int32 past_the_end(int32 i) {
 ```
 
 ```expect
-fail: requires proof excluding comparison of a one-past-the-end pointer
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

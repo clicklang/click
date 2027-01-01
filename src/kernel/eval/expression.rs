@@ -1778,6 +1778,7 @@ pub(super) fn evaluate_native_expression_paths(
                   budget: &mut ExecutionBudget| {
         evaluate_program_value_binary_paths(
             state,
+            super::operators::IntegerUse::Arithmetic,
             left,
             right,
             assumptions,
@@ -1791,6 +1792,7 @@ pub(super) fn evaluate_native_expression_paths(
                    budget: &mut ExecutionBudget| {
         evaluate_program_value_binary_paths(
             state,
+            super::operators::IntegerUse::Arithmetic,
             left,
             right,
             assumptions,
@@ -2022,6 +2024,7 @@ pub(super) fn evaluate_native_expression_paths(
         ProgramExpression::SliceFromRawParts { data, count } => {
             evaluate_program_value_binary_paths(
                 state,
+                super::operators::IntegerUse::Arithmetic,
                 data,
                 count,
                 assumptions,
@@ -2456,6 +2459,7 @@ fn evaluate_narrow_arithmetic_paths(
     };
     evaluate_program_value_binary_paths(
         state,
+        super::operators::IntegerUse::Arithmetic,
         left,
         right,
         assumptions,
