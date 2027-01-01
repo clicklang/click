@@ -202,10 +202,17 @@ pub(super) fn refresh_memory(
             }
             // A nonempty range owns its first element, at the declared
             // start and width. Its endpoint may depend on the sample.
+            let start = range.start_pointer();
+            let width = range.element_width();
+            let first = MemoryRange::object(start.clone(), crate::kernel::LayoutSize::Bytes(width));
             if state
                 .resources
-                .memory_write_range(&range.start_pointer(), range.element_width(), assumptions)
+                .memory_write_range(&start, width, assumptions)
                 .is_none()
+                && state
+                    .resources
+                    .intersecting_borrowed_view(&first, assumptions)
+                    .is_none()
             {
                 exposed.push((member, vec![range.clone()], None));
                 continue;
@@ -230,11 +237,17 @@ pub(super) fn refresh_memory(
                 .unit_footprint(member)
                 .ok_or("unknown shared member")?;
             let ranges = &footprint.required;
-            // One exact held unit with a nonempty footprint suffices.
-            // A zero-length array by itself excludes nothing.
-            let held = state
-                .resources
-                .is_independent_member(&ResourceFact::own(member.resource().clone()))
+            // A separate owner or stable view excludes a simultaneous
+            // owner of the same bytes. A possibly empty unit cannot.
+            let held = (state.resources.holds_as_member(member.resource())
+                || state
+                    .borrow_bindings()
+                    .select_bound_view(
+                        &ResourceFact::View(member.resource().clone()),
+                        state.resources(),
+                        assumptions,
+                    )
+                    .is_some())
                 && ranges.iter().any(|range| {
                     range
                         .known_constant_span(assumptions)
@@ -305,7 +318,8 @@ pub(super) fn refresh_memory(
 
 /// A unit needs every byte in its footprint. Check flat owners with
 /// the ordinary partition index and select a folded owner by block.
-/// Only definite overlap with a positive owner implies a zero sample.
+/// A definite overlap with retained ownership or a stable view excludes
+/// the whole unit. A missing candidate proves no exclusion.
 pub(super) fn excludes_unit(
     frame: &ResourceContext,
     memory: &[ResourceFact],
@@ -324,6 +338,12 @@ pub(super) fn excludes_unit(
     for range in memory.iter().filter_map(ResourceFact::memory_own_range) {
         if range.is_unnamed_footprint() {
             return Err(UNKNOWN);
+        }
+        if frame
+            .intersecting_borrowed_view(range, assumptions)
+            .is_some()
+        {
+            return Ok(true);
         }
         let Some(owner) = frame.sole_folded_owner_in_block(&range.base().base)? else {
             continue;

@@ -6645,7 +6645,7 @@ impl ResourceContext {
         Some((entry, self.borrowed_memory_member(entry)?))
     }
 
-    fn borrowed_memory_member(&self, entry: u64) -> Option<&MemoryRange> {
+    pub(super) fn borrowed_memory_member(&self, entry: ResourceEntryId) -> Option<&MemoryRange> {
         let fact = self.fact(entry);
         let range = fact.memory_view_range()?;
         let binding = self.borrow_dependency(self.occurrence(entry))?;

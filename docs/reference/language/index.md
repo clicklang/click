@@ -2701,10 +2701,11 @@ use the element width of the declared pointer type.
 
 A folded share grants no direct read access. Each opening forgets the
 previous contents of every range the invariant may now expose. If the
-caller already owns a byte required by a payload, the invariant must
-hold zero units of that payload. A range of length zero contributes no
-such evidence. Click checks returned storage against the caller's
-retained ownership.
+caller owns or holds a [stable view](https://github.com/clicklang/click/blob/master/mdtests/shared_view_exclusion.md)
+of a byte required by every unit of a payload, the invariant must hold
+zero units of that payload. An empty range or a view of the next byte
+gives no such evidence. Click also checks the storage returned by a
+helper against the caller's retained permissions.
 
 The [linked stack](https://github.com/clicklang/click/blob/master/mdtests/shared_stack.md)
 changes which nodes belong to the invariant on every push or successful
