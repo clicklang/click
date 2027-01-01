@@ -4075,6 +4075,30 @@ impl PureFactContext {
             && self.provenance_equal(left.provenance(), right.provenance())
     }
 
+    /// `p == q or address(p) != address(q)` for two pointers of one origin. A
+    /// pointer value is its address and its provenance, so where the
+    /// provenances agree, equal addresses make one pointer. This holds for a
+    /// null or freed pointer too. The origins are compared through their
+    /// maintained classes; no fact is searched for.
+    pub(in crate::kernel) fn is_one_pointer_or_apart(&self, proposition: &Proposition) -> bool {
+        let Proposition::Or(same, apart) = proposition else {
+            return false;
+        };
+        let Proposition::ConditionIs(same, true) = same.as_ref() else {
+            return false;
+        };
+        let Some([left, right]) = same.producer_view().written_pointer_values() else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        **apart
+            == Proposition::condition_is(
+                StoredConditionTerm::numeric_pointer_address_equal(left.address(), right.address()),
+                false,
+            )
+            && self.pointer_provenance_match(&left, &right)
+    }
+
     /// The two pointers a proposition states equal.
     pub(in crate::kernel) fn stated_pointer_equality(
         proposition: &Proposition,
@@ -7750,6 +7774,7 @@ impl PureFactContext {
                         self,
                     ) && self.pointers_known_equal(left.address(), right.address()))
             }
+            Proposition::Or(..) => self.is_one_pointer_or_apart(proposition),
             Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
                 use crate::kernel::equality_graph::AlgebraicOperand;
                 self.equality_graph

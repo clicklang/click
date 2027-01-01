@@ -720,7 +720,8 @@ these that the proof can show:
 
 A `void *`, a function pointer and a record pointer are shown live by one byte,
 `viewable((a as (uint8*))[0..1])`. A comparison with a null constant, of two
-pointers formed from one object, or of a pointer with itself owes nothing. No
+pointers that the C computes from one pointer, or of a pointer with itself owes
+nothing. No
 other fact makes the requirement disappear: a known fact only makes it quick to
 prove.
 
@@ -763,11 +764,19 @@ evaluated. The comparison's own answer does not count
 (`mdtests/a_branch_does_not_prove_its_comparisons_requirement.md`,
 `mdtests/a_loop_does_not_prove_its_comparisons_requirement.md`). So write one of the
 alternatives above as it stands, in a `have` before the `branch` or in an
-`invariant` for a loop condition. A cursor that walks to `end` inside one array
-needs `invariant same_allocation(p, end)`, which a caller shows from `a != 0`
-(`mdtests/a_cursor_is_compared_with_the_end_of_its_array.md`). One that ends at a live
+`invariant` for a loop condition. A cursor that walks an
+array needs only the invariant that places it, such as `invariant p == b + c` for
+`end = b + n`: two steps from one pointer are one pointer or have different addresses,
+whether `b` is live, null or freed
+(`mdtests/a_cursor_is_compared_with_an_end_stepped_from_one_pointer.md`). Where the two
+are separate parameters, state `same_allocation(p, end)`, which a caller shows from
+`a != 0` (`mdtests/a_cursor_is_compared_with_the_end_of_its_array.md`). One that ends at a live
 sentinel needs `invariant viewable(p[0..1])` and `views end[0..1]` in the contract
 (`mdtests/a_cursor_is_compared_with_a_sentinel.md`).
+A longer form counts only when it is nested as the
+error message prints it, `A or (B or (C or D))`. A contract that says
+`a == 0 or viewable(a[0..1])` needs a proof `if a == 0 { ... } else { ... }` around an `if`
+that compares `a`. The ends of two different blocks cannot be compared.
 `click expand` writes nothing for a condition, because nothing
 was searched for.
 
@@ -775,7 +784,8 @@ State a fact about a pointer that a loop or a branch changes in an `invariant`,
 or in `branch ensuring { ... }`
 (`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`,
 `mdtests/a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md`).
-For a pointer read from memory, prove which pointer it is and rewrite with that
+For an element of a table of live pointers, `instantiate` the `forall` that says so. For
+another pointer read from memory, prove which pointer it is and rewrite with that
 (`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`). For one held in a
 folded resource, `unfold` the resource first
 (`mdtests/a_new_node_is_compared_with_an_unfolded_list_head.md`). Comparing before the

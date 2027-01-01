@@ -1814,8 +1814,9 @@ pub(in crate::kernel) fn required_obligation_is_exactly_discharged(
             // A held disjunction can shortcut the walk. Otherwise check its
             // leaves, without running builtin solving or alpha key creation
             // over every subtree of a long goal.
-            return assumptions.has_disjunction_facts()
-                && assumptions.contains_proposition_fact(side);
+            return assumptions.is_one_pointer_or_apart(side)
+                || assumptions.has_disjunction_facts()
+                    && assumptions.contains_proposition_fact(side);
         }
         directly_available(side)
     })

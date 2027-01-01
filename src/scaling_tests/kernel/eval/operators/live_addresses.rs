@@ -261,3 +261,77 @@ fn a_comparisons_requirement_ignores_the_rest_of_the_state() {
         }
     }
 }
+
+/// Two pointers stated to be steps from one base may be compared, whatever the
+/// base points to. That is a lookup of their origins' classes, however many
+/// other pointers were stepped from it. Equal addresses alone do not count.
+#[test]
+fn pointers_stepped_from_one_base_are_found_by_class() {
+    let pointer = |id: u64| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr());
+    for stated in [true, false] {
+        let samples = [8u64, 32, 128].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = pointer(995_000);
+            let mut facts = PureFactContext::new();
+            for index in 1..=size {
+                let step = Pointer::new(
+                    Address::new(
+                        base.address().base.clone(),
+                        AddressOffset::constant(4 * index as i64),
+                    ),
+                    ProgramType::Int32.ptr(),
+                );
+                let other = pointer(995_000 + index);
+                facts = facts.assume_proposition(if stated {
+                    Proposition::Equal(
+                        Term::ProgramValue(ProgramValue::Pointer(other).into()),
+                        Term::ProgramValue(ProgramValue::Pointer(step).into()),
+                    )
+                } else {
+                    Proposition::condition_is(
+                        StoredConditionTerm::address_equal(other.address(), step.address()),
+                        true,
+                    )
+                });
+            }
+            let owed = pointer_comparison_requirement(
+                &ExecutionState::new(),
+                &pointer(995_001),
+                &pointer(995_000 + size),
+            )
+            .expect("two pointers whose terms show no common origin");
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                owed.comparison_is_stated(&facts)
+            });
+            // The addresses are known to differ, so only equal provenance or
+            // that can show it; both are decided without a scan.
+            assert!(found || !stated, "size={size}");
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 64),
+            "stated: {stated}: {samples:?}"
+        );
+    }
+}
+
+/// The rule reads the origins, not the addresses: pointers known only to have
+/// equal addresses are not shown to be one pointer or apart.
+#[test]
+fn equal_addresses_alone_do_not_allow_a_comparison() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = |id: u64| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr());
+    let (left, right) = (pointer(994_000), pointer(994_001));
+    let owed = pointer_comparison_requirement(&ExecutionState::new(), &left, &right)
+        .expect("two pointers of unrelated origin");
+    let addresses = PureFactContext::new().assume_proposition(Proposition::condition_is(
+        StoredConditionTerm::address_equal(left.address(), right.address()),
+        true,
+    ));
+    assert!(!owed.comparison_is_stated(&addresses));
+    let pointers = PureFactContext::new().assume_proposition(Proposition::Equal(
+        Term::ProgramValue(ProgramValue::Pointer(left).into()),
+        Term::ProgramValue(ProgramValue::Pointer(right).into()),
+    ));
+    assert!(owed.comparison_is_stated(&pointers));
+}
