@@ -5404,7 +5404,7 @@ impl Elaborator<'_> {
     /// loads, under any `at`, `old` or `exact`, from the parameter's
     /// recorded layout; `None` for any other operand, or one lowering
     /// refuses.
-    fn copied_parameter_read_type(&self, operand: &SyntaxTerm) -> Option<ProgramType> {
+    pub(super) fn copied_parameter_read_type(&self, operand: &SyntaxTerm) -> Option<ProgramType> {
         let mut operand = operand;
         while let SyntaxTerm::At {
             expression: inner, ..

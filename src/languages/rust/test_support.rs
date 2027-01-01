@@ -39,6 +39,32 @@ pub fn return_call_fixture(parameter: &str) -> RustExport {
 }
 
 #[cfg(test)]
+pub(super) fn owned_drop_fixture() -> RustExport {
+    let config: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../design/charon-trial/owned-drop/click.project.json"
+    )))
+    .unwrap();
+    let config = serde_json::from_value(config["units"]["owned_drop"]["crate"].clone()).unwrap();
+    let source = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../design/charon-trial/owned-drop/records.rs"
+    ));
+    let sources = std::collections::BTreeMap::from([("records.rs".into(), source.to_vec())]);
+    super::charon::decode_crate(
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../design/charon-trial/owned-drop/.click/captures/owned_drop/records.rs.ullbc"
+        )),
+        "records.rs",
+        source,
+        Some(&config),
+        Some(&sources),
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
 pub(super) fn mir_function(
     name: &str,
     parameters: Vec<Place>,

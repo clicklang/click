@@ -239,6 +239,7 @@ fn charon_generic_code_refuses_unaccounted_destructor_effects() {
     for body in [
         "pub fn caller(slot: &mut i32) { *slot = 5; discard(Guard { slot }); }",
         "pub fn caller(slot: &mut i32) { *slot = 5; discard(Box::new(Guard { slot })); }",
+        "pub fn caller(values: Vec<Option<Guard<'_>>>) { discard(values); }",
         "pub fn caller(x: u32) { discard(Held { cell: Box::new(x) }); }",
     ] {
         let p = project(body);
@@ -256,13 +257,15 @@ fn charon_generic_code_refuses_unaccounted_destructor_effects() {
             error.report()
         );
     }
+    // Instantiating Wrap no longer rejects an argument merely because
+    // it has Drop. Building a nested aggregate still needs a move event.
     let error = project(
         "pub fn caller(slot: &mut i32) { *slot = 5; let w = Wrap { value: Guard { slot } }; }",
     )
     .refresh()
     .unwrap_err();
     assert!(
-        error.contains("type parameter instantiated at `Guard`"),
+        error.contains("aggregate operand without a move event"),
         "{error}"
     );
 
@@ -390,6 +393,36 @@ fn charon_generic_drop_tracks_each_type_slot() {
             }
         }
     "#;
+    // Moving the record supplies its own storage. Neither declaring the
+    // borrowed slot as an extra input nor omitting it can authorize a
+    // consuming call through a type parameter.
+    let p = project("pub fn caller(slot: &mut i32) { discard(Guard { slot }); }");
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    for (extra, expected) in [
+        (
+            "owns *self.slot;",
+            "extra memory needs an explicit contract",
+        ),
+        ("", "missing resource fact `owns self.slot[0..1]`"),
+    ] {
+        let sidecar = format!(
+            r#"{GUARD_DROP}
+            impl Destruct for guarded::Guard {{
+                fn drop_glue(self) {{ {extra} }}
+            }}
+            fn guarded::discard<T>(x: T) {{
+                consumes T(x);
+                requires Destruct::ready<T>(x);
+            }}
+            fn guarded::caller(slot: &mut i32) {{ ensures *slot == old(*slot); }}
+        "#
+        );
+        let error = ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+            .err()
+            .expect("ownership of a pointer cannot authorize a write through it");
+        assert!(error.report().contains(expected), "{}", error.report());
+    }
     // The assignment can drop the old B, but only A runs user code.
     // Returning it must not require access to the guard's borrowed slot.
     let p = project(

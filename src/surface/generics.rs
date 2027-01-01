@@ -743,15 +743,22 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
 
 pub(super) fn type_identity(ty: &ClickType) -> String {
     match ty {
-        // A theorem's abstract pointer element has a program carrier.
-        // Keep it distinct from a datatype of the same name on replay.
-        ClickType::Program(InterfaceType::Parameter(element)) if element.is_type_parameter() => {
-            format!("[element {}]", element.name())
-        }
-        ClickType::Program(InterfaceType::Pointer(
-            interned!(InterfaceType::Parameter(element)),
-        )) if element.is_type_parameter() => {
-            format!("[element {}]*", element.name())
+        // Keep an abstract program element distinct from a datatype of
+        // the same name at every pointer depth, including on replay.
+        ClickType::Program(program) => {
+            let mut leaf = *program;
+            let mut depth = 0;
+            while let InterfaceType::Pointer(child) = leaf {
+                depth += 1;
+                leaf = child.get();
+            }
+            if let InterfaceType::Parameter(element) = leaf
+                && element.is_type_parameter()
+            {
+                format!("[element {}]{}", element.name(), "*".repeat(depth))
+            } else {
+                validation::describe_click_type(ty)
+            }
         }
         ClickType::Algebraic(application) if application.rigid => {
             format!("[rigid {}]", application.name)
@@ -2076,6 +2083,8 @@ mod explicit_call_tests {
             ClickType::Program(InterfaceType::UInt8.ptr()),
             ClickType::Program(element),
             ClickType::Program(element.ptr()),
+            ClickType::Program(element.ptr().ptr()),
+            ClickType::Program(element.ptr().ptr().ptr()),
             ClickType::type_value(),
             rigid,
             nested.clone(),

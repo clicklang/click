@@ -342,8 +342,9 @@ fn loan_template(mut block: Block<'_>) -> Block<'_> {
 }
 
 /// An instantiated extern retains the claims of a verified function.
-/// Proofs attached to individual claims, like a proof attached to the
-/// whole function, run only at the definition.
+/// Termination measures and proofs (per claim or for the whole function)
+/// belong to the checked definition. Remove them once, before binding
+/// parameters or writing out any instances.
 pub(super) fn instance_contract(source: &[Spanned]) -> Cow<'_, [Spanned]> {
     // A single tactic can have its own proof, as in `by step() by { ... }`.
     fn proof_end(source: &[Spanned], mut by: usize) -> Option<usize> {
@@ -366,8 +367,29 @@ pub(super) fn instance_contract(source: &[Spanned]) -> Cow<'_, [Spanned]> {
     let mut output = Vec::new();
     let mut start = 0;
     let mut at = 0;
+    let mut depth = 0;
+    let mut clause = 0;
     while at < source.len() {
         crate::instrumentation::record_deterministic_work(1);
+        // Only a whole clause can be a measure. A parameter, field or
+        // nested expression can use the same spelling.
+        match source[at].0 {
+            Token::LBrace | Token::LParen | Token::LBracket => {
+                if depth == 0 && source[at].0 == Token::LBrace {
+                    clause = at + 1;
+                }
+                depth += 1;
+            }
+            Token::RBrace | Token::RParen | Token::RBracket => depth -= 1,
+            Token::Semicolon if depth == 1 => {
+                if is_ident(source.get(clause), "decreases") {
+                    output.extend_from_slice(&source[start..clause]);
+                    start = at + 1;
+                }
+                clause = at + 1;
+            }
+            _ => {}
+        }
         let Some(end) = proof_end(source, at) else {
             at += 1;
             continue;
@@ -383,6 +405,7 @@ pub(super) fn instance_contract(source: &[Spanned]) -> Cow<'_, [Spanned]> {
             at += 1;
         }
         start = at;
+        clause = at;
     }
     if start == 0 {
         return Cow::Borrowed(source);
@@ -1317,6 +1340,28 @@ mod tests {
                  `==` a `;` `}` `}`"
             ),
             "{words}"
+        );
+    }
+
+    #[test]
+    fn termination_measures_stay_on_the_generic_definition() {
+        let written = expand(
+            "fn m::read<T>(decreases: u32, x: T) -> u32 {
+                requires decreases > 0;
+                ensures true by { close(); }
+                decreases (decreases, 0);
+                ensures result == decreases;
+            }",
+            &[(&["m", "read"], &["u32"], &["n", "x"])],
+        );
+        let (generic, instance) = written.split_once("extern fn").unwrap();
+        assert!(generic.contains("decreases `(` decreases"), "{generic}");
+        assert!(!instance.contains("decreases"), "{instance}");
+        assert!(
+            instance.ends_with(
+                "`{` requires n `>` number `0` `;` ensures true `;` ensures result `==` n `;` `}`"
+            ),
+            "{instance}"
         );
     }
 

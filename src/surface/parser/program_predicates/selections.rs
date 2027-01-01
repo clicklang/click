@@ -2,9 +2,7 @@
 //! adapter until the ordinary parser has produced all its contracts. Form
 //! these unary predicates in dependency order, once per selected receiver.
 use super::*;
-use crate::surface::bounds::preconditions::{
-    Projection, Projections, Signatures, conditions, conjunction,
-};
+use crate::surface::bounds::preconditions::{Projection, Projections, Signatures, conjunction};
 use crate::surface::validation::AnalysisInput;
 
 #[derive(Clone, Debug, Default)]
@@ -13,6 +11,19 @@ pub(in crate::surface::parser) struct Selections {
     /// keys, never a source of names or type information.
     pub member: String,
     pub nodes: BTreeMap<String, Selection>,
+    pub products: BTreeMap<String, ProductReceiver>,
+    /// Initial permissions constructed by the adapter for the receiver.
+    /// These are checked by the program like any other precondition.
+    pub receiver_inputs: BTreeMap<String, usize>,
+}
+
+/// An inline receiver uses its constructor type even when the same
+/// source name also identifies an addressable record. A place can need
+/// an explicit memory contract unavailable to this predicate.
+#[derive(Clone, Debug)]
+pub(in crate::surface::parser) struct ProductReceiver {
+    pub carrier: crate::kernel::TypeParameterName,
+    pub place: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -34,11 +45,24 @@ pub(in crate::surface::parser) enum Selection {
         record: String,
         fields: Vec<(String, String)>,
     },
+    /// Bind the named fields of a place contract to the components of
+    /// the same value inside a constructor.
+    Product {
+        contract: String,
+        datatype: String,
+        variant: String,
+        fields: Vec<String>,
+    },
     Cases {
         datatype: String,
         variants: Vec<Variant>,
     },
-    Cell(String),
+    /// A record's receiver is the place itself. A scalar or algebraic
+    /// receiver is the value read from that place.
+    Cell {
+        contents: String,
+        by_address: bool,
+    },
 }
 
 impl Selection {
@@ -49,7 +73,12 @@ impl Selection {
                 .iter()
                 .flat_map(|v| v.fields.iter().flatten().map(String::as_str))
                 .collect(),
-            Self::Cell(cell) => vec![cell.as_str()],
+            Self::Cell { contents, .. }
+            | Self::Product {
+                contract: contents, ..
+            } => {
+                vec![contents.as_str()]
+            }
             _ => Vec::new(),
         }
     }
@@ -78,12 +107,19 @@ impl Selections {
             } = node
             {
                 let block = signatures.get(operation, &self.member)?;
-                check_receiver(block, receiver, resource)
-                    .map_err(|error| error.at_declaration(operation))?;
-                operations.insert(id.as_str(), block);
-                let mut pending = conditions(block)
+                let conditions = value_conditions(
+                    block,
+                    receiver,
+                    resource,
+                    self.receiver_inputs.get(operation).copied(),
+                )
+                .map_err(|error| error.at_declaration(operation))?;
+                let mut pending = conditions
+                    .iter()
+                    .copied()
                     .map(AnalysisInput::Proposition)
                     .collect::<Vec<_>>();
+                operations.insert(id.as_str(), (operation.as_str(), conditions));
                 while let Some(item) = pending.pop() {
                     work(1);
                     if let AnalysisInput::Term(SyntaxTerm::Call { name, .. })
@@ -109,11 +145,18 @@ impl Selections {
         let mut compiled = Projections::new();
         while let Some(id) = ready.pop() {
             work(1);
-            let block = operations.get(id).copied();
+            let operation = operations.get(id);
             let projection = self.nodes[id]
-                .compile(parser, &self.member, block, &compiled)
-                .map_err(|error| match block {
-                    Some(block) => error.at_declaration(block.signature().name()),
+                .compile(
+                    parser,
+                    self,
+                    operation
+                        .map(|(_, guards)| guards.as_slice())
+                        .unwrap_or_default(),
+                    &compiled,
+                )
+                .map_err(|error| match operation {
+                    Some((name, _)) => error.at_declaration(name),
                     None => error,
                 })?;
             compiled.insert(id.into(), projection);
@@ -128,8 +171,8 @@ impl Selections {
         }
         if !waiting.is_empty() {
             let mut error = ClickError::new(format!("recursive {} precondition", self.member));
-            if let Some(block) = waiting.keys().find_map(|id| operations.get(id)) {
-                error = error.at_declaration(block.signature().name());
+            if let Some((name, _)) = waiting.keys().find_map(|id| operations.get(id)) {
+                error = error.at_declaration(name);
             }
             return Err(error);
         }
@@ -139,7 +182,12 @@ impl Selections {
 
 // A consuming method may use the type resource transferred with its
 // receiver. A projection cannot provide memory or a second permission.
-fn check_receiver(block: &FunctionBlock, receiver: &str, resource: &str) -> Result<(), ClickError> {
+fn value_conditions<'a>(
+    block: &'a FunctionBlock,
+    receiver: &str,
+    resource: &str,
+    supplied: Option<usize>,
+) -> Result<Vec<&'a SyntaxProposition>, ClickError> {
     let invalid = || {
         ClickError::new(format!(
             "consuming cleanup in `{}` requires a by-value receiver with only value preconditions and its own type resource; extra memory needs an explicit contract",
@@ -151,11 +199,21 @@ fn check_receiver(block: &FunctionBlock, receiver: &str, resource: &str) -> Resu
     {
         return Err(invalid());
     }
-    let mut transferred = false;
-    for requirement in block.requires() {
+    let mut transferred = supplied.is_some();
+    // Only project the stated premises. A place supplies both its own
+    // permissions and facts (e.g. alignment) derived from those permissions.
+    // The latter have no source clause and are checked at the actual call.
+    let requirements = if let Some(count) = supplied {
+        let clauses = &block.requirement_source_clauses;
+        &block.requires()[clauses.partition_point(|&i| i < count)..clauses.len()]
+    } else {
+        block.requires()
+    };
+    let mut conditions = Vec::new();
+    for requirement in requirements {
         work(1);
         match requirement {
-            Requirement::Proposition(_) => {}
+            Requirement::Proposition(condition) => conditions.push(condition),
             Requirement::Resource(clause)
                 if !transferred
                     && let ResourceClause::Declared {
@@ -173,7 +231,7 @@ fn check_receiver(block: &FunctionBlock, receiver: &str, resource: &str) -> Resu
             _ => return Err(invalid()),
         }
     }
-    Ok(())
+    Ok(conditions)
 }
 
 /// An empty child contributes no guard, even under a collection's range
@@ -199,10 +257,11 @@ impl Selection {
     fn compile(
         &self,
         parser: &Parser,
-        member: &str,
-        block: Option<&FunctionBlock>,
+        selections: &Selections,
+        conditions: &[&SyntaxProposition],
         compiled: &Projections,
     ) -> Result<Projection, ClickError> {
+        let member = selections.member.as_str();
         let mut receiver = String::from("#receiver");
         let mut parts = Vec::new();
         let variable =
@@ -211,12 +270,23 @@ impl Selection {
         match self {
             Self::Trivial => {}
             Self::Contract {
+                operation,
                 receiver: parameter,
                 ..
             } => {
                 receiver.clone_from(parameter);
-                let bindings = lowering::ContractSubstitutions::for_projections(compiled);
-                for condition in conditions(block.expect("indexed contract")) {
+                let record = selections
+                    .receiver_inputs
+                    .contains_key(operation)
+                    .then_some(lowering::RecordReceiver {
+                        name: parameter,
+                        fields: None,
+                    });
+                let bindings = lowering::ContractSubstitutions::for_projection(
+                    Some(compiled),
+                    record.as_ref(),
+                );
+                for &condition in conditions {
                     let body = lowering::substitute_click_proposition_in(condition, &bindings)
                         .map_err(ClickError::new)?;
                     if !empty_projection(condition, compiled) {
@@ -233,10 +303,16 @@ impl Selection {
                     arguments: CallArguments::typed(Box::new([argument]), vec![value]),
                 });
             }
-            Self::Cell(id) => {
-                let load =
-                    lowering::contract_c_unary(value, ProgramExpression::Load(Box::new(variable)));
-                parts.extend(compiled[id].at(&load).map_err(ClickError::new)?);
+            Self::Cell {
+                contents,
+                by_address,
+            } => {
+                let argument = if *by_address {
+                    value
+                } else {
+                    lowering::contract_c_unary(value, ProgramExpression::Load(Box::new(variable)))
+                };
+                parts.extend(compiled[contents].at(&argument).map_err(ClickError::new)?);
             }
             Self::Fields { record, fields } => {
                 for (name, id) in fields {
@@ -254,6 +330,43 @@ impl Selection {
                         offset_bytes: field.offset,
                     };
                     parts.extend(compiled[id].at(&argument).map_err(ClickError::new)?);
+                }
+            }
+            Self::Product {
+                contract,
+                datatype,
+                variant,
+                fields,
+            } => {
+                let contract = &compiled[contract];
+                if let Some(body) = &contract.body {
+                    work(fields.len());
+                    let bindings = fields
+                        .iter()
+                        .map(|_| SurfaceBinder::fresh())
+                        .collect::<Vec<_>>();
+                    let by_name = fields
+                        .iter()
+                        .map(String::as_str)
+                        .zip(bindings.iter().cloned())
+                        .collect();
+                    let record = lowering::RecordReceiver {
+                        name: &contract.receiver,
+                        fields: Some(&by_name),
+                    };
+                    let substitutions =
+                        lowering::ContractSubstitutions::for_projection(None, Some(&record));
+                    let body = lowering::substitute_click_proposition_in(body, &substitutions)
+                        .map_err(ClickError::new)?;
+                    let mut variables = Vec::new();
+                    let guard = lift_universals(body, &mut variables)?;
+                    let arm = AlgebraicMatchArm {
+                        type_name: datatype.clone(),
+                        variant: variant.clone(),
+                        bindings,
+                        body: proposition_bool_value(guard).map_err(ClickError::new)?,
+                    };
+                    parts.push(guarded_match(value, vec![arm], variables));
                 }
             }
             Self::Cases { datatype, variants } => {
@@ -284,14 +397,7 @@ impl Selection {
                     });
                 }
                 if guarded {
-                    let mut body = bool_truth(SyntaxTerm::AlgebraicMatch {
-                        scrutinee: Box::new(value),
-                        arms,
-                    });
-                    for (ty, name, written) in variables.into_iter().rev() {
-                        body = typed_quantifier(true, ty, name, written, body);
-                    }
-                    parts.push(body);
+                    parts.push(guarded_match(value, arms, variables));
                 }
             }
         }
@@ -301,6 +407,21 @@ impl Selection {
             body: (!parts.is_empty()).then(|| conjunction(parts.into_iter())),
         })
     }
+}
+
+fn guarded_match(
+    value: SyntaxTerm,
+    arms: Vec<AlgebraicMatchArm>,
+    variables: Vec<(ClickType, SurfaceBinder, Option<String>)>,
+) -> SyntaxProposition {
+    let mut body = bool_truth(SyntaxTerm::AlgebraicMatch {
+        scrutinee: Box::new(value),
+        arms,
+    });
+    for (ty, name, written) in variables.into_iter().rev() {
+        body = typed_quantifier(true, ty, name, written, body);
+    }
+    body
 }
 
 /// Match arms are Boolean values. Quantify the entire match with fresh
