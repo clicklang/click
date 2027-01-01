@@ -12955,6 +12955,12 @@ impl Hash for ExecutionState {
 #[derive(Clone, Debug, Default)]
 pub struct OpenedResourceViews(imbl::HashSet<ResourceOccurrenceId>);
 
+impl OpenedResourceViews {
+    pub(super) fn contains(&self, view: ResourceOccurrenceId) -> bool {
+        self.0.contains(&view)
+    }
+}
+
 impl PartialEq for OpenedResourceViews {
     fn eq(&self, _: &Self) -> bool {
         true

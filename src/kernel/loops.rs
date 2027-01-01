@@ -6067,10 +6067,12 @@ pub(crate) fn restore_loop_exit_state(
     if state.resources() == body {
         return state.with_resource_context(frame.into_owned());
     }
-    let Some(resources) = state
-        .resources()
-        .restore_frame_after_exchange(body, &frame, assumptions)
-    else {
+    let Some(resources) = state.resources().restore_frame_after_exchange(
+        body,
+        &frame,
+        &state.opened_resource_views,
+        assumptions,
+    ) else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
         return state;
