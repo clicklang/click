@@ -282,7 +282,26 @@ fn a_comparisons_requirement_ignores_the_rest_of_the_state() {
                     owed.comparison_is_stated(&known)
                 });
                 assert!(stated, "{grow}, size={size}");
-                stating + missing + finding
+                // `k > 0 && p == q`, with the fact stated under `k > 0`.
+                let under = |goal: Proposition| {
+                    let guard = StoredConditionTerm::variable(Variable(994_000));
+                    Proposition::Implies(
+                        Box::new(Proposition::condition_is(guard, true)),
+                        Box::new(goal),
+                    )
+                };
+                let Proposition::Or(side, _) = owed.proposition() else {
+                    panic!("a requirement is a disjunction")
+                };
+                let known = facts.assume_proposition(under((**side).clone()));
+                let guarded = owed.clone().map_proposition(under);
+                let (stated, under_guard) =
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        guarded.comparison_is_stated(&known)
+                    });
+                assert!(stated, "{grow}, size={size}");
+                assert!(!owed.comparison_is_stated(&known), "{grow}, size={size}");
+                stating + missing + finding + under_guard
             });
             assert!(
                 samples.iter().all(|work| *work <= samples[0] + 64),

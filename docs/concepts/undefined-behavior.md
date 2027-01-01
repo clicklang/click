@@ -768,7 +768,11 @@ condition is evaluated. The comparison's own answer does not count
 (`mdtests/a_branch_does_not_prove_its_comparisons_requirement.md`,
 `mdtests/a_loop_does_not_prove_its_comparisons_requirement.md`). Where ownership does
 not show it, write one of the alternatives above as it stands, in a `have` before the `branch` or in an
-`invariant` for a loop condition. A cursor that walks an
+`invariant` for a loop condition. In `k > 0 && p == q` the comparison runs only when
+`k > 0`, so the fact may be stated under that condition, as in
+`invariant k > 0 implies (p == q or address(p) != address(q))`
+(`mdtests/a_loop_invariant_states_a_comparison_under_the_condition_before_it.md`,
+`mdtests/rb_ascent_parent_link_guard.md`). A cursor that walks an
 array needs only the invariant that places it, such as `invariant p == b + c` for
 `end = b + n`: two steps from one pointer are one pointer or have different addresses,
 whether `b` is live, null or freed

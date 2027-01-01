@@ -11688,16 +11688,31 @@ impl ProofObligation {
                 _ => false,
             }
         };
+        let mut guards: Vec<&Proposition> = Vec::new();
         let mut goal = self.proposition();
         loop {
+            // In `p != 0 && q == p->next` the requirement is owed under
+            // `p != 0`, so a fact may state a side of it under that guard too:
+            // one exact lookup for each operand before the comparison.
+            let known = |side: &Proposition| {
+                readable(side)
+                    || guards.iter().any(|guard| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        before.contains_proposition_fact(&Proposition::Implies(
+                            Box::new((*guard).clone()),
+                            Box::new(side.clone()),
+                        ))
+                    })
+            };
             if crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged_or(
-                before, goal, &readable,
+                before, goal, &known,
             ) {
                 return true;
             }
-            let Proposition::Implies(_, conclusion) = goal else {
+            let Proposition::Implies(guard, conclusion) = goal else {
                 return false;
             };
+            guards.push(guard);
             goal = conclusion;
         }
     }
