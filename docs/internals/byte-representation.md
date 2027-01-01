@@ -174,7 +174,7 @@ into the cell it is read from. `compile_stated_copies` in
 current snapshot with an entry one, for any function. Where the arguments place
 both at constant offsets, the search for the values a pointer may hold goes on
 at the source
-([regression](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_copied_by_any_function_is_not_compared_after_the_free.md)).
+([regression](https://github.com/clicklang/click/blob/master/mdtests/an_integer_copied_by_any_function_is_not_compared_with_a_stale_one.md)).
 It can only refuse a comparison. It gives no value, and shows nothing written.
 
 ### Handwritten byte loops
@@ -395,7 +395,7 @@ A copied pointer keeps its allocation identity, and nothing else:
   allocation. `mdtests/byte_representation_use_after_free_rejected.md` frees
   the pointee and refuses `*dst->target` as an invalid access.
   `dst->target == pointee` keeps its answer after the free
-  (`mdtests/byte_representation_freed_pointer_compare_rejected.md`).
+  (`mdtests/byte_representation_freed_pointer_compare.md`).
 - **Heap authority.** Resource normalization never merges `allocation` tokens
   for blocks it proves distinct, so the several live heap authorities of a
   round trip stay unique through copies and frees

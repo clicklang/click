@@ -112,7 +112,7 @@ integer, stored, passed and returned. When the function allocated the block itse
 bounds end with it, so a new `p + 1` after the `free` is refused as arithmetic that left
 the object; compute it before.
 
-<!-- verified-example: mdtests/freed_pointer_equality_rejected.md -->
+<!-- verified-example: mdtests/freed_pointer_equality.md -->
 ```c
 int *q = p;
 free(p);
