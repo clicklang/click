@@ -911,11 +911,23 @@ pub(super) fn conditional_equations(
     let equation = |arm: &KernelTerm| {
         let sides = [choice.clone(), arm.clone()];
         let equality = match choice.ty() {
-            KernelType::Program(ty) => KernelTerm::boolean_comparison(
-                MachineIntegerType::from_program_type(*ty)?,
-                CompareRelation::Equal,
-                sides,
-            ),
+            KernelType::Program(ty) => {
+                let format = MachineIntegerType::from_program_type(*ty)?;
+                // Wide word comparisons elaborate to Integer observations.
+                // A native equality would not rewrite the observed choice.
+                if matches!(
+                    format,
+                    MachineIntegerType::Int128 | MachineIntegerType::UInt128
+                ) {
+                    let observe =
+                        |value| crate::kernel::MachineOperandView::Shared(value).observe(format);
+                    return Some(Proposition::condition_is(
+                        Op::Equal.written(observe(choice)?.into(), observe(arm)?.into()),
+                        true,
+                    ));
+                }
+                KernelTerm::boolean_comparison(format, CompareRelation::Equal, sides)
+            }
             KernelType::Integer => KernelTerm::integer_comparison(Op::Equal, sides).ok()?,
             KernelType::Bool => KernelTerm::boolean_equal_raw(sides),
             KernelType::Algebraic(_) => {
