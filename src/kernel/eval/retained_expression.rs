@@ -845,7 +845,7 @@ fn finish_binary_paths(
         && !retains_written_statement_domains(assumptions);
     let single_left = left_result.paths.len() == 1;
     for mut left_path in left_result.paths {
-        refuse_freed_pointer(state, &mut left_path, assumptions);
+        refuse_ended_local_pointer(state, &mut left_path, assumptions);
         let ExpressionOutcome::Value(left_value) = left_path.outcome else {
             paths.push(left_path);
             continue;
@@ -906,7 +906,7 @@ fn apply_to_right_paths(
     for mut right_path in right_paths {
         // Match the native binary evaluator: pointer validity uses the
         // incoming context, while the right expression sees left debts.
-        refuse_freed_pointer(state, &mut right_path, assumptions);
+        refuse_ended_local_pointer(state, &mut right_path, assumptions);
         let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
             left_facts,
             left_obligations,
@@ -2817,14 +2817,14 @@ fn conditional_paths(
     Ok(paths)
 }
 
-pub(super) fn freed_expression_value_pointer_use(
+pub(super) fn ended_local_expression_value_use(
     state: &ExecutionState,
     value: &ExecutionValue,
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
     value
         .shared_pointer()
-        .and_then(|pointer| freed_shared_pointer_use(state, pointer, assumptions))
+        .and_then(|pointer| ended_local_shared_pointer_use(state, pointer, assumptions))
 }
 
 fn slice_from_raw_parts(
@@ -2862,13 +2862,13 @@ fn slice_from_raw_parts(
     .map_value(ExecutionValue::retain_formed_pointer)
 }
 
-pub(super) fn refuse_freed_pointer(
+pub(super) fn refuse_ended_local_pointer(
     state: &ExecutionState,
     path: &mut ExecutionValuePath,
     assumptions: &PureFactContext,
 ) {
     if let ExpressionOutcome::Value(value) = &path.outcome
-        && let Some(undefined) = freed_expression_value_pointer_use(state, value, assumptions)
+        && let Some(undefined) = ended_local_expression_value_use(state, value, assumptions)
     {
         path.outcome = ExpressionOutcome::UndefinedBehavior(undefined);
     }
@@ -4081,45 +4081,6 @@ mod tests {
                 assert_eq!(actual.into_native(), expected, "{expression:?}");
             }
         }
-    }
-
-    #[test]
-    fn retained_pointer_reads_preserve_freed_value_refusal() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let cell = Address::symbolic(Variable(1021001));
-        let assumptions = PureFactContext::new();
-        let memory = SymbolicMemory::new();
-        let native = memory.symbolic_pointer_load_here(&cell, ProgramType::Int32.ptr());
-        let ProgramValue::Pointer(pointer) = &native else {
-            unreachable!()
-        };
-        // Allocation contracts can name a retained read as their exact base.
-        // Value-use refusal consults that base's own freed-block record.
-        let base = pointer.address().clone();
-        let retained = ExecutionValue::retain_native(native.clone());
-        assert!(matches!(
-            retained.shared().map(KernelTerm::node),
-            Some(KernelTermNode::PointerRead { .. })
-        ));
-        let memory = memory
-            .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
-            .unwrap();
-        let freed = memory.free_heap_block(&base, &assumptions).unwrap();
-        let state = ExecutionState::new().with_memory(freed);
-        assert_eq!(
-            freed_pointer_use(&state, &native, &assumptions),
-            Some(UndefinedBehavior::FreedPointerUse)
-        );
-        let mut path = ExecutionValuePath {
-            outcome: ExpressionOutcome::Value(retained),
-            facts: Default::default(),
-            obligations: vec![],
-        };
-        refuse_freed_pointer(&state, &mut path, &assumptions);
-        assert!(matches!(
-            path.outcome,
-            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::FreedPointerUse)
-        ));
     }
 
     fn evaluate(expression: &ProgramExpression) -> Vec<ExecutionValuePath> {

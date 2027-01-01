@@ -5130,9 +5130,10 @@ fn a_range_over_a_function_pointer_is_a_type_error() {
 }
 
 #[test]
-fn a_held_resource_that_cannot_be_read_at_the_exit_is_a_classified_refusal() {
-    // The resource owns a range spelled from a pointer that the call frees, so
-    // its facts cannot be read where the function returns.
+fn a_held_resource_through_a_pointer_a_call_freed_is_read_at_the_exit() {
+    // The resource owns an empty range spelled from a pointer that the call
+    // frees. Its facts are read where the function returns: the pointer's
+    // value stays ordinary.
     let c = "struct box { int *p; };\n\
         void op(int *x);\n\
         int f(struct box *b, int *x) { op(x); return 0; }\n";
@@ -5153,14 +5154,9 @@ fn a_held_resource_that_cannot_be_read_at_the_exit_is_a_classified_refusal() {
             close();
         }
     "#;
-    let error = verify_c_sources(source, &[("t.c", c)]).unwrap_err();
-    let report = error.report();
-    assert!(
-        report.contains("use of a pointer into a freed allocation"),
-        "{report}"
-    );
-    assert!(!report.contains("internal error"), "{report}");
-    assert!(!report.contains("did not classify"), "{report}");
+    if let Err(error) = verify_c_sources(source, &[("t.c", c)]) {
+        panic!("{}", error.report());
+    }
 }
 
 #[test]

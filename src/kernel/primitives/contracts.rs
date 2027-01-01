@@ -2937,49 +2937,6 @@ impl CompositeResourceDefinition {
             && direct(&segment.end, &parameter)
     }
 
-    /// The same family with only the clauses the arguments place, for a
-    /// question about one cell. What the other clauses own is left out. A body
-    /// that holds only when a pointer is not null keeps the clauses about that
-    /// pointer: no cell can be read through it otherwise.
-    pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
-        if self.matched.is_some()
-            || self.payloads.is_some()
-            || self.sealed
-            || self.owns_population_authority()
-        {
-            return None;
-        }
-        let not_null =
-            match &self.condition {
-                None => None,
-                Some(condition) => Some(self.parameters.iter().find(|parameter| {
-                    condition.compares_unequal_to_null(parameter.binding_name())
-                })?),
-            };
-        let clauses = self
-            .contains
-            .iter()
-            .filter(|child| {
-                self.is_argument_direct_clause(child)
-                    && not_null.is_none_or(|parameter| {
-                        matches!(child.term(), ResourceTerm::Memory(segment)
-                            if segment.base.root_variable() == Some(parameter.binding_name()))
-                    })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        (!clauses.is_empty()).then(|| {
-            Self::new(
-                self.name.clone(),
-                self.parameters.clone(),
-                None,
-                false,
-                clauses,
-                Vec::new(),
-            )
-        })
-    }
-
     /// Every resource ingredient is determined by the head's typed pointer
     /// and stays in its allocation. A load, witness or opaque child would
     /// require inspecting the body at the call's memory state.

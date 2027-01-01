@@ -28,5 +28,5 @@ int32 after(size_t n) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: invalid memory access
 ```

@@ -21,7 +21,7 @@ use crate::kernel::{
     RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory, Theorem, Variable,
     VerifiedLoopRule,
 };
-use crate::kernel::{BindingName, InstanceId, StoredConditionTerm};
+use crate::kernel::{BindingName, InstanceId};
 use crate::kernel::{ExecutionFactSource, ExecutionFacts};
 use crate::persistent::PersistentSet;
 use std::collections::{BTreeMap, HashMap};
@@ -4376,17 +4376,7 @@ impl CheckedProofCaseJoin {
         for arm in arm_cores {
             resources.join_unwritten_holdings(arm.reached_state().resources());
         }
-        let mut constructed_state = constructed_state.with_resource_context(resources);
-        if let Some(partition) = &partition {
-            let case = |arm| {
-                let more = partition.additions_for_case(arm).iter();
-                condition_facts(partition.case_fact(arm).into_iter().chain(more))
-            };
-            constructed_state
-                .note_joined_when(arm_cores.map(|arm| arm.reached_state()), [case(0), case(1)]);
-        }
-        let known = known_freed_in_arms(&start_state, arm_cores, arm_facts, root_facts);
-        constructed_state.note_joined_arms(&start_state, known);
+        let constructed_state = constructed_state.with_resource_context(resources);
         let joined_state = &constructed_state;
         let conditional_heap_frees = conditional_heap_frees(
             &start_state,
@@ -5236,7 +5226,7 @@ impl CheckedExecutionBranch {
         }
 
         let CheckedInterfaceAbstraction {
-            state: mut constructed_state,
+            state: constructed_state,
             next_kernel_variable,
             arm_interface_resources,
             arm_dropped_resources,
@@ -5254,10 +5244,6 @@ impl CheckedExecutionBranch {
             successor_facts,
             old_reference,
         )?;
-        constructed_state
-            .note_joined_when(arms.map(|arm| arm.reached_state()), split.arm_conditions());
-        let known = known_freed_in_arms(&split.state, arms, arm_facts, root_facts);
-        constructed_state.note_joined_arms(&split.state, known);
         let joined_state = &constructed_state;
         let (checked_arms, position) =
             parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
@@ -5392,26 +5378,6 @@ fn arm_effect_deltas_are_exact(
         arm.effect_facts
             .suffix_since(&parent.effect_facts)
             .is_some_and(|expected| expected.iter().eq(supplied.fact_iter()))
-    })
-}
-
-/// The state each arm reached, with the pointers that only its facts show freed.
-#[allow(clippy::type_complexity)]
-fn known_freed_in_arms<'a>(
-    start: &ExecutionState,
-    arms: [&'a ExecutionProofCore; 2],
-    facts: [&PureFactStore; 2],
-    root: &PureFactStore,
-) -> [(
-    &'a ExecutionState,
-    Vec<(Address, Option<crate::kernel::AllocationSize>)>,
-); 2] {
-    [0, 1].map(|index| {
-        let arm = arms[index].reached_state();
-        let facts = facts[index];
-        let pointers =
-            crate::kernel::loops::pointers_only_an_arm_knows_freed(start, arm, facts, root);
-        (arm, pointers)
     })
 }
 
@@ -5923,18 +5889,6 @@ impl CheckedBranchPath {
     }
 }
 
-/// The conditions among `facts`, each with the value it has.
-fn condition_facts<'a>(
-    facts: impl Iterator<Item = &'a Proposition>,
-) -> Vec<(StoredConditionTerm, bool)> {
-    facts
-        .filter_map(|fact| match fact {
-            Proposition::ConditionIs(condition, value) => Some((condition.clone(), *value)),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Kernel-issued complete evaluation of one C branch condition at one exact
 /// checked proof-fact root.
 ///
@@ -6154,22 +6108,6 @@ impl CheckedBranchSplit {
 
     pub fn paths(&self) -> &[CheckedBranchPath] {
         &self.paths
-    }
-
-    /// What the branch condition says on the then arm and on the else arm. An
-    /// arm that several paths of the condition reach says nothing.
-    fn arm_conditions(&self) -> [Vec<(StoredConditionTerm, bool)>; 2] {
-        [true, false].map(|taken| {
-            let mut paths = self.paths.iter().filter(
-                |path| matches!(path.outcome, ConditionOutcome::Value(value) if value == taken),
-            );
-            match (paths.next(), paths.next()) {
-                (Some(path), None) => {
-                    condition_facts(path.facts.iter().map(|fact| fact.proposition()))
-                }
-                _ => Vec::new(),
-            }
-        })
     }
 
     fn has_exact_root(&self, root_facts: &PureFactStore) -> bool {

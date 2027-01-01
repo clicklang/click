@@ -224,13 +224,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
 
         let goal_spelling = input.goal_spelling();
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+        let Some(SyntaxProposition::Comparison {
+            left: written_left,
+            right: written_right,
+            ..
+        }) = goal_spelling
             .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
         };
-        let mut source = if upper { left } else { right };
+        let mut source = if upper { written_left } else { written_right };
         while let SyntaxTerm::IntegerContext(inner) = source {
             source = *inner;
         }
@@ -243,60 +247,96 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let a_source = spelling(&a, *a_source);
         let b_source = spelling(&b, *b_source);
-        let orient = |value, bound| {
-            if upper {
-                (value, bound)
-            } else {
-                (bound, value)
-            }
-        };
-        let (a_left, a_right) = orient(a_source, number(a_bound));
-        let (b_left, b_right) = orient(b_source, number(b_bound));
-        let operands = [
-            le(a_left.clone(), a_right.clone()),
-            le(b_left.clone(), b_right.clone()),
-        ];
+        let numeric_sum = if upper { &left } else { &right };
+        let endpoint: SharedIntegerTerm = crate::kernel::IntegerTerm::Add(
+            crate::kernel::IntegerTerm::constant(a_bound.clone()).into(),
+            crate::kernel::IntegerTerm::constant(b_bound.clone()).into(),
+        )
+        .into();
         let mut proof = input.clone();
-        for operand in &operands {
-            proof = proof
+        let mut operands = Vec::with_capacity(2);
+        let mut arguments = Vec::with_capacity(4);
+        for (value, source, bound) in [(&a, a_source, a_bound), (&b, b_source, b_bound)] {
+            let end = number(bound.clone());
+            let (l, r) = if upper { (source, end) } else { (end, source) };
+            arguments.extend([l.clone(), r.clone()]);
+            let (next, cited) = proof
                 .driver()
-                .apply_step(have(operand.clone(), vec![ProofStep::CloseByFact]))?;
+                .open_have_kernel(CitedPremise::bound_kernel(value, bound, upper), le(l, r))?
+                .driver()
+                .apply_step(ProofStep::CloseByFact)?
+                .join_cited()?;
+            proof = next;
+            operands.push(cited);
         }
-
-        let left = add(a_left.clone(), b_left.clone());
-        let right = add(a_right.clone(), b_right.clone());
-        let composition = integer_application(
-            "add_le",
-            vec![a_left, a_right, b_left, b_right],
-            operands.to_vec(),
-        );
+        let compose = |input: &Proof<'a>| {
+            input
+                .driver()
+                .apply_cited_planned_theorem(
+                    TheoremApplication {
+                        name: "click::integer::add_le".into(),
+                        arguments: arguments.clone().into(),
+                    },
+                    &operands,
+                )?
+                .driver()
+                .apply_step(ProofStep::CloseByFact)
+        };
         if &sum == target {
-            let closed = proof.driver().apply_step_then_close(composition)?;
+            let closed = compose(&proof)?;
             return Ok(closed.focused_discharged().then_some(closed));
         }
-        let combined = le(left.clone(), right.clone());
-        proof = proof.driver().apply_step(have(
-            combined.clone(),
-            vec![composition, ProofStep::CloseByFact],
-        ))?;
-
-        let target = number(target.clone());
-        let (a, b, c, premises) = if upper {
-            let weakening = le(right.clone(), target.clone());
-            (left, right, target, [combined, weakening])
+        // Preserve the addition in the conclusion of add_le so le_trans
+        // can cite the same endpoint without folding the two limits.
+        let left = add(arguments[0].clone(), arguments[2].clone());
+        let right = add(arguments[1].clone(), arguments[3].clone());
+        let scope = proof.driver().open_have_kernel(
+            if upper {
+                CitedPremise::integer_relation(Op::LessEqual, numeric_sum.clone(), endpoint.clone())
+            } else {
+                CitedPremise::integer_relation(Op::LessEqual, endpoint.clone(), numeric_sum.clone())
+            },
+            le(left.clone(), right.clone()),
+        )?;
+        let body = compose(scope.body())?;
+        let (proof, combined) = scope.driver().with_checked_body(body).join_cited()?;
+        let target_source = number(target.clone());
+        let (args, weakening) = if upper {
+            (
+                vec![left, right.clone(), target_source.clone()],
+                le(right, target_source),
+            )
         } else {
-            let weakening = le(target.clone(), left.clone());
-            (target, left, right, [weakening, combined])
+            (
+                vec![target_source.clone(), left.clone(), right],
+                le(target_source, left),
+            )
         };
-        let weakening = &premises[usize::from(upper)];
-        proof = proof
+        let (proof, weaker) = proof
             .driver()
-            .apply_step(have(weakening.clone(), vec![ProofStep::CloseByFact]))?;
-        let proof = proof.driver().apply_step_then_close(integer_application(
-            "le_trans",
-            vec![a, b, c],
-            premises.to_vec(),
-        ))?;
+            .open_have_kernel(
+                CitedPremise::bound_kernel(&endpoint, target.clone(), upper),
+                weakening,
+            )?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)?
+            .join_cited()?;
+        let premises = if upper {
+            [combined, weaker]
+        } else {
+            [weaker, combined]
+        };
+        let proof = proof
+            .driver()
+            .apply_cited_planned_theorem(
+                TheoremApplication {
+                    name: "click::integer::le_trans".into(),
+                    arguments: args.into(),
+                },
+                &premises,
+            )?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)?;
         Ok(proof.focused_discharged().then_some(proof))
     }
 

@@ -3203,16 +3203,7 @@ fn execute_step_from_frontier_position_selecting_path(
                     &step_statement,
                     &known,
                     &kind,
-                )
-                    + &crate::surface::diagnostics::describe_block_a_loop_may_have_replaced(
-                        &current_state,
-                        &step_statement,
-                        &known,
-                        &kind,
-                        &execution.presentation.recorded_states,
-                        function,
-                        parameter_binding,
-                    );
+                );
                 let required = kind.required_goal().cloned();
                 let refusal_kind =
                     crate::surface::diagnostics::undefined_behavior_refusal_kind(&kind);
@@ -4249,14 +4240,6 @@ fn apply_certified_statement_successor(
                 &step_statement,
                 &known,
                 &kind,
-            ) + &crate::surface::diagnostics::describe_block_a_loop_may_have_replaced(
-                &current_state,
-                &step_statement,
-                &known,
-                &kind,
-                &execution.presentation.recorded_states,
-                function,
-                parameter_binding,
             );
             let required = kind.required_goal().cloned();
             let refusal_kind = crate::surface::diagnostics::undefined_behavior_refusal_kind(&kind);
