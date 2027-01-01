@@ -357,8 +357,8 @@ fn same_shape(left: &SyntaxProposition, right: &SyntaxProposition) -> bool {
 
 struct DefinitionRefutation {
     application: ClickFunctionApplication,
-    differs: SyntaxProposition,
-    fact: SyntaxProposition,
+
+    fact: crate::surface::proof::smart_closures::CitedPremise,
 }
 
 /// An integer constant, or a `bool` one as `1` or `0`: a definition's end
