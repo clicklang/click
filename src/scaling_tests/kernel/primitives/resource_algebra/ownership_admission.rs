@@ -177,7 +177,7 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
             let sources = [owner(0, 2), owner(2, 4)]
                 .map(|fact| exit.unique_owned_occurrence_for_fact(&fact).unwrap().0);
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
-                exit.restore_frame_after_exchange(&body, &frame, &assumptions)
+                exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &assumptions)
                     .unwrap()
             });
             for (fact, source) in [owner(0, 2), owner(2, 4)].into_iter().zip(sources) {
@@ -472,7 +472,7 @@ fn selected_unfold_frame_restoration_does_not_visit_unrelated_owners() {
             let _fast = crate::kernel::search::FastOperationScope::enter(
                 "selected unfold loop-frame restoration",
             );
-            exit.restore_frame_after_exchange(&body, &frame, &facts)
+            exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
                 .unwrap()
         });
         assert_eq!(restored.owned_fact_for_occurrence(occurrence), Some(&child));
@@ -482,6 +482,58 @@ fn selected_unfold_frame_restoration_does_not_visit_unrelated_owners() {
         samples.iter().all(|work| *work <= samples[0] + 48),
         "selected unfold frame: {samples:?}"
     );
+}
+
+#[test]
+fn a_lent_view_leaves_no_loop_and_is_told_without_a_scan() {
+    use crate::kernel::test_terms::int32_literal_range;
+    let base = |id| Address::symbolic(Variable(id));
+    let view = ResourceFact::view_memory(int32_literal_range(base(8_798_970), 0, 1));
+    for marked in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4_u64, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let facts = PureFactContext::new();
+            let views = |from| {
+                (0..count).map(move |i| {
+                    ResourceFact::view_memory(int32_literal_range(base(from + i), 0, 4))
+                })
+            };
+            let body = ResourceContext::new().unchecked_with_facts(views(8_799_000));
+            let frame = ResourceContext::new()
+                .unchecked_with_facts((0..count).map(|i| {
+                    ResourceFact::own_memory(int32_literal_range(base(8_799_000 + i), 0, 4))
+                }));
+            let exit = body.clone().unchecked_with_fact(view.clone());
+            // The body marked others of its views as some owned resource's.
+            let mut state = crate::kernel::ExecutionState::new();
+            state.record_opened_resource_views(
+                views(8_799_000).flat_map(|view| exit.occurrences_for_fact(&view)),
+            );
+            if marked {
+                state.record_opened_resource_views(exit.occurrences_for_fact(&view));
+            }
+            let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let _fast =
+                    crate::kernel::search::FastOperationScope::enter("lent view loop exit");
+                exit.restore_frame_after_exchange(
+                    &body,
+                    &frame,
+                    &state.opened_resource_views,
+                    &facts,
+                )
+                .unwrap()
+            });
+            assert_eq!(restored.contains_exact_representation(&view), marked);
+            assert_eq!(restored.fact_count() as u64, count + u64::from(marked));
+            samples.push(work);
+        }
+        eprintln!("lent view, marked={marked}: {samples:?}");
+        assert!(
+            samples.windows(2).all(|pair| pair[1] <= pair[0] + 32),
+            "lent view, marked={marked}: {samples:?}"
+        );
+    }
 }
 
 #[test]
@@ -521,7 +573,7 @@ fn divided_range_frame_restoration_does_not_visit_unrelated_owners() {
                 let _fast = crate::kernel::search::FastOperationScope::enter(
                     "divided range loop-frame restoration",
                 );
-                exit.restore_frame_after_exchange(&body, &frame, &facts)
+                exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
                     .unwrap()
             });
             for held in [part(0, 1), part(1, 3), part(3, 4), part(4, 6)] {
@@ -581,7 +633,7 @@ fn divided_range_frame_restoration_grows_with_the_pieces_alone() {
                 let _fast = crate::kernel::search::FastOperationScope::enter(
                     "many-piece loop-frame restoration",
                 );
-                exit.restore_frame_after_exchange(&body, &frame, &facts)
+                exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
                     .unwrap()
             });
             for held in &left {
