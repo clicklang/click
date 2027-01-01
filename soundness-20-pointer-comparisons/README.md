@@ -147,5 +147,28 @@ literals. It does follow from `separate`, which holds when one object is owned.
 
 `tree_contains.patch` changes `examples/modeled-binary-tree` without ruling out
 a target that is in the tree. It requires that every node of the model is the
-target or has another address. It verifies on both commits. No caller's proof
-of that requirement is written yet.
+target or has another address. It verifies on both commits.
+
+`tree_contains_callers/` proves that requirement for four callers, on both
+commits. The proofs need no new Click feature: a tactic that applies itself is
+the induction over the owned tree.
+
+| Caller | Target | Proof in the caller | Shared helper lines |
+|---|---|---|---|
+| `find_out` | outside the tree, readable | one tactic line | 47 |
+| `find_root` | the root | three lines | 214, plus `root_id` |
+| `find_held` | any node the model holds | one tactic line | 214 |
+| `find_leftmost` | found by walking, tree rebuilt | about 15 lines | 316, plus `root_id` |
+
+The helper counts include the lines above them. Without a proof, or with the tactic but no
+knowledge of the target, the call is refused.
+
+## Two ways to write the contract
+
+- `requires p == q or address(p) != address(q);` when a pointer may not be
+  usable, or when the function owns memory one of them may point into. Works
+  in recursive searches. Callers that can only read both must repeat it.
+- `views *p; views *q;` when the function only compares or reads both objects
+  and owns neither. Callers that can read both owe nothing more, even when
+  both point to one object. It refuses null, freed and end pointers, and does
+  not fit beside `owns` of memory that holds `*p` or `*q`.
