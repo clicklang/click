@@ -3118,6 +3118,11 @@ an assignment, a `return`, or a call argument) is undefined behavior. Reading,
 storing, or reassigning the pointer variable is not a use; `free(p); p = 0;`
 is fine. See [Undefined behavior](../../concepts/undefined-behavior.md).
 
+Any `==` or `!=` between two pointers requires both to be live, one to be null, or
+the two to be related some other way, since an old pointer can have a newer
+block's address. State `views p[0..1]` for a pointer parameter that the function compares
+([Comparing two pointers](../../concepts/undefined-behavior.md#comparing-two-pointers)).
+
 GCC, from `-O2` and at `-Os`, may return null for the address of the function's
 own local. Build C that returns one with
 `-fno-isolate-erroneous-paths-dereference`

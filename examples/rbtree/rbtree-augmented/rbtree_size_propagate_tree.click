@@ -46,11 +46,27 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
         rewrite(walk.model, old(walk.model));
         close();
     }
+    have rb == stop or address(rb) != address(stop) by {
+        cases {
+            address(rb) != address(stop) => { close(); }
+            sized_walk_pending(walk.model) == 0 => {
+                have not (sized_walk_pending(walk.model) == 1) by {
+                    rewrite(sized_walk_pending(walk.model), 0);
+                    close();
+                }
+                cases {
+                    sized_walk_pending(walk.model) == 1 => { close(); }
+                    rb == stop => { close(); }
+                }
+            }
+        }
+    }
     loop {
         owns walk: sized_walk_at(rb, stop);
         decreases sized_walk_rank(walk.model);
         invariant sized_walk_pending(walk.model) == 1 or rb == stop;
         invariant address(rb) != address(stop) or sized_walk_pending(walk.model) == 0;
+        invariant rb == stop or address(rb) != address(stop);
         invariant sized_walk_root(walk.model) == sized_walk_root(old(walk.model));
         invariant sized_shape(sized_walk_tree(walk.model)) == sized_shape(sized_walk_tree(old(walk.model)));
         invariant rb_subtree_size(sized_shape(sized_walk_tree(walk.model))) <= 2147483647;
@@ -152,6 +168,21 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                                     intro() {
                                         intro() {
                                             close();
+                                        }
+                                    }
+                                }
+                                have rb == stop or address(rb) != address(stop) by {
+                                    cases {
+                                        address(rb) != address(stop) => { close(); }
+                                        sized_walk_pending(walk.model) == 0 => {
+                                            have not (sized_walk_pending(walk.model) == 1) by {
+                                                rewrite(sized_walk_pending(walk.model), 0);
+                                                close();
+                                            }
+                                            cases {
+                                                sized_walk_pending(walk.model) == 1 => { close(); }
+                                                rb == stop => { close(); }
+                                            }
                                         }
                                     }
                                 }

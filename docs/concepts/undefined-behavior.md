@@ -87,11 +87,9 @@ int32 b[2];
 return (a + 2) != b;
 ```
 
-The refusal covers only a comparison where Click sees both objects. In a
-function that compares two pointer parameters it is accepted, and the proof
-takes `p == q` to agree with comparing the two addresses as integers. GCC at
-`-O2` can answer the two differently, so do not rely on such a result for a
-one-past-the-end argument.
+In a function that compares two pointer parameters, Click does not see the
+objects. There the pointers must be shown live, which the end of an array is not
+([Comparing two pointers](#comparing-two-pointers)).
 
 Comparing the starts of two objects, two pointers into one object, or a
 pointer with null is unaffected
@@ -623,176 +621,8 @@ This does not yet cover:
 Such a use is not refused, which is a known unsound gap. A cell read there is a
 new value that nothing ties to the freed block.
 
-The exception is `==` or `!=` with an allocation the function made or a call
-returned to it. An older pointer that equals it may have been kept from a freed
-block, perhaps by a caller, and a compiler may assume the two differ. The
-comparison is refused with `comparison of a new allocation with a pointer that
-is not shown to point to a live object`, whether or not the function frees
-anything
-(`mdtests/a_new_block_is_not_compared_with_a_pointer_kept_from_a_free.md`,
-`mdtests/a_new_block_is_not_compared_with_a_field_that_may_be_stale.md`). It is
-allowed when the facts show that the addresses differ or that the two are one
-pointer, and when the older pointer is:
-
-- at a stated displacement in the same live block, such as the end of a buffer
-  under `ensures result == a + n`
-  (`mdtests/a_new_block_is_compared_with_an_end_a_contract_states.md`). If the
-  contract only says `exists (k: int32) { ... and result == a + k }`, name the
-  place with `let k = obtain(...)` before the comparison
-  (`mdtests/a_new_block_is_compared_with_a_place_a_contract_does_not_name.md`);
-- to an object the function owns or views
-  (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
-- known to be null
-  (`mdtests/a_new_block_is_compared_with_a_known_null_pointer.md`);
-- null or held, after a split on the two and an `unfold`
-  (`mdtests/a_new_node_is_compared_with_an_unfolded_list_head.md`).
-
-Otherwise compare before the free
-(`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
-
-A new block may have no name yet: a call returned it inside a folded or
-abstract resource, or a loop whose body calls or allocates replaced one. After
-either, a pointer that a call returned or that is read from memory counts as
-possibly new, whether or not the resource is unfolded
-(`mdtests/a_block_still_folded_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_pointer_a_call_reads_from_a_folded_resource_may_be_new.md`,
-`mdtests/a_block_in_an_abstract_owner_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_block_a_loop_renewed_is_not_compared_with_a_stale_pointer.md`).
-Lending such a resource to a call has the same effect, since the call may
-replace a block in it: after lending a list, `h->next == q` needs `q` to be
-owned or viewed at its first byte, as by `views q->next`. Memory unchanged
-since entry, or that the function kept across the call, still holds older
-pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
-So does a cell of a resource kept folded across the call, when a clause of the
-body names the cell by the resource's arguments, as `owns b->p` does
-(`mdtests/a_box_kept_folded_across_calls_still_holds_older_pointers.md`). After
-an `if`, every arm must have kept it
-(`mdtests/a_box_both_arms_leave_folded_still_holds_older_pointers.md`). After a
-loop, the loop must not have listed the resource
-(`mdtests/a_box_a_loop_does_not_list_still_holds_older_pointers.md`). Click looks
-back over at most 16 calls, joins and loops; past that, the comparison is refused
-as for a new block. Leaving the resource unfolded across the calls keeps the cell's
-value, so nothing is looked back for. A loop counts as making a block when it
-allocates, or calls a function that returns an allocation or a resource that may
-hold one, such as an abstract one
-(`mdtests/a_loop_whose_calls_return_no_block_hides_none.md`).
-Storing a new block's pointer has the same effect on reads that may be of that
-cell, such as `a[k]` after `a[0] = n`
-(`mdtests/a_stored_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointer.md`).
-Facts such as `0 < k` that place the read elsewhere allow the comparison, as
-does overwriting the cell first. Click looks back through at most 16 memory
-steps for this, those in the arms of an `if` included, and not past a call
-(`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
-It looks past a loop only if no loop so far may have stored any pointer but null,
-whole or by bytes, or called a function
-(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`,
-`mdtests/a_new_block_a_loop_copied_by_bytes_is_not_compared_with_a_stale_pointer.md`).
-Past a loop or an `if`, a pointer stored in the cell has to be null, passed in, or
-read as it was at entry
-(`mdtests/a_pointer_an_if_may_have_made_new_is_not_compared_after_a_loop.md`).
-A loop may move a new block's pointer when a statement of its body reads one from
-where it was at entry, or may: it names a local that holds one, reads memory that
-may hide one, copies an object, casts an integer to a pointer, or calls a function
-that is given one or could find one in memory. Such a loop counts as storing it if
-it stores any pointer but null or calls a function. So does a call given one
-(`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_a_loop_put_in_a_global_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
-A pointer returned by a call that was given a new block may be to that block, and
-so may one in a record it returns, unless the contract says which older pointer it
-is, as `ensures result == q` does
-(`mdtests/a_new_block_a_call_may_return_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_returned_in_a_record_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_stored_as_a_calls_result_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_pointer_a_call_returns_in_place_of_a_new_block_is_compared.md`).
-Every pointer local such a loop assigns may be to a new block after it, so state
-which older pointer it is, as `invariant z == q` does.
-One that held a new block before the loop may still hold it, whatever the body does
-(`mdtests/a_new_block_a_loop_may_have_left_in_place_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_a_loop_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_a_loop_passed_on_as_an_expression_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_a_loop_passed_on_as_an_integer_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`).
-A local that branches join with different values may be to a new block when an arm
-holds one in it, and so may one that the ways out of a loop do
-(`mdtests/a_new_block_an_arm_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_new_block_a_break_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
-`mdtests/a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md`).
-After a loop, an invariant that a local equals a pointer passed in, `z == p`,
-says the same
-(`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
-
-This also refuses some correct code: a new node compared with a pointer the
-function does not own, although nothing was freed. So is a block a pool hands
-out, compared with a pointer given to it before, unless the contracts say the
-two are one pointer (`mdtests/a_pool_may_return_the_block_it_was_given.md`),
-because the pool may have freed it
-(`mdtests/two_returned_blocks_are_not_compared_after_one_is_given_away.md`). A
-`viewable` pointer, or one only known not to be null, is not shown to point to
-a live object. The addresses differ when `(q as uint64) != (n as uint64)` is
-known; `q != n` does not say that. Knowing that the two addresses are equal
-does not allow the comparison either
-(`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
-
-Integers made from two such pointers are checked where they are used together:
-`(uintptr_t)q == (uintptr_t)n`, `(uintptr_t)n - (uintptr_t)q`, and a call given
-both are refused with `use together of integers made from a new allocation and
-from a pointer that is not shown to point to a live object`
-(`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_compared.md`,
-`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_subtracted.md`,
-`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_passed_together.md`).
-A 64-bit integer read from memory counts as made from every pointer whose integer
-the last 16 memory steps may have stored there, as `u[k]` does after
-`u[0] = (uintptr_t)n`. Facts that place the read elsewhere, or overwriting the cell
-first, exclude that store
-(`mdtests/an_integer_of_a_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointers.md`,
-`mdtests/integers_apart_from_a_stored_one_of_a_new_block_are_compared.md`).
-Converting a pointer to a block a call returned, when nothing shows the block
-still live, is refused by itself
-(`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
-
-For these integers and for the pointers, a folded resource held or viewed shows its
-argument live when its body owns some byte of the object it points to or its
-allocation, always or unless the pointer is null, or passes it to a resource that
-does. Every arm of a `match` must do so or state that it is null. A resource held
-`k` times shows it only when `k` is known to be positive
-(`mdtests/a_resource_held_zero_times_does_not_show_its_pointer_live.md`). Owning
-`allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
-that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
-the first 8 viewed
-(`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
-`mdtests/a_new_block_is_compared_with_a_pointer_any_held_resource_shows_live.md`,
-`mdtests/a_folded_resource_shows_a_pointer_every_arm_owns_or_makes_null_live.md`,
-`mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
-
-Known unsound gaps remain, where the verifier does not see that one side is a
-new allocation or does not check the comparison:
-
-- in a function given both pointers, or that reads them from memory;
-- with a pointer known to have only the same address as the new one, by
-  `(uintptr_t)k == (uintptr_t)n`;
-- of integers made from the two, when the verifier no longer sees which pointer
-  an integer came from: it was converted in a called function or returned by
-  one, converted in a loop or in an arm of an `if` and used after it, kept in
-  memory across a call, a loop or a join of branches, or stored in memory in
-  fewer than 64 bits, or the
-  pointer is past the first 256 terms of the integer's value;
-- of a pointer converted back from such an integer, as in
-  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`, or by a called function that
-  was given the integer and returns the pointer;
-- of a pointer read after a loop, a call or a join of branches from a cell that
-  such an integer was written to, as through a union with a pointer and an
-  integer member, or was copied to in an arm of an `if`;
-- of integers whose bytes were copied from the pointers one part at a time by
-  the program, or by a called function, unless its contract states the copy as
-  `memcpy`'s does, with
-  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Such copies
-  are checked, back through the last 16 writes;
-- of the two integers after each is converted to floating point, as in
-  `(double)(uintptr_t)q == (double)(uintptr_t)n`;
-- of each integer with a third one, as in
-  `x == (uintptr_t)q && x == (uintptr_t)n`;
-- of a new local's address with a pointer to a local that has ended.
+`==` and `!=` between two pointers have a requirement of their own, described
+[below](#comparing-two-pointers).
 
 After branches that join under one interface, a block freed in either branch
 counts as freed.
@@ -875,6 +705,130 @@ if (p != 0) {
 Compare pointers before the free, as
 `mdtests/byte_representation_compare_before_free.md` does, when a program needs
 the answer.
+
+## Comparing two pointers
+
+Every `==` and `!=` between two pointers in the program owes one requirement,
+whether or not anything was allocated or freed. For `a == b` it is the first of
+these that the proof can show:
+
+- `a == 0` or `b == 0`;
+- both are live: `viewable(a[0..1])` and `viewable(b[0..1])`;
+- `same_allocation(a, b)`;
+- `a == b`, the same pointer and not just the same address;
+- `address(a) != address(b)`.
+
+A `void *`, a function pointer and a record pointer are shown live by one byte,
+`viewable((a as (uint8*))[0..1])`. A comparison with a null constant, of two
+pointers formed from one object, or of a pointer with itself owes nothing. No
+other fact makes the requirement disappear: a known fact only makes it quick to
+prove.
+
+An old pointer kept from a freed block can have the address of a newer block. GCC
+and Clang may then decide the comparison from the blocks and not the addresses, so
+its answer is not reliable
+([what the compilers do](c-model-differences.md#reused-addresses),
+`mdtests/a_pointer_parameter_not_shown_live_is_not_compared.md`). Nothing about a
+pointer parameter says that it is live, so state it:
+
+<!-- verified-example: mdtests/two_viewed_pointers_are_compared.md -->
+```click
+int32 same(int32* a, int32* b) {
+    views a[0..1];
+    views b[0..1];
+    ensures result == 0 or result == 1;
+}
+```
+
+Prefer `views a[0..1]` to `requires viewable(a[0..1])`. Click keeps a view through
+loops, calls and frees, while a `viewable` fact is about the memory where it was
+proved. Other contracts that work are `requires a == 0 or viewable(a[0..1])`,
+`requires same_allocation(a, b)`, and, for a pointer that is only compared,
+`requires a == b or address(a) != address(b)`, which the caller proves while both
+blocks are live.
+
+Memory that is owned but not initialized counts as live. `allocation(p, n)` alone
+does not, since `n` may be 0 and two empty blocks may share an address. A
+function that returns a block should produce its memory too, as
+`produces uninitialized(result[0..n])` does
+(`mdtests/two_live_returned_blocks_have_different_addresses.md`,
+`mdtests/blocks_that_may_be_empty_may_share_an_address.md`). The end of an array is
+not live, even if the array is
+(`mdtests/a_pointer_past_a_held_array_is_not_compared_with_another_block.md`).
+
+The implicit closer proves the requirement of a statement such as
+`r = a == b;`. The condition of an `if` or a loop is different: no search runs
+there, and the requirement must follow from facts held before the condition is
+evaluated. The comparison's own answer does not count
+(`mdtests/a_branch_does_not_prove_its_comparisons_requirement.md`,
+`mdtests/a_loop_does_not_prove_its_comparisons_requirement.md`). So write one of the
+alternatives above as it stands, in a `have` before the `branch` or in an
+`invariant` for a loop condition. A cursor that walks to `end` inside one array
+needs `invariant same_allocation(p, end)`, which a caller shows from `a != 0`
+(`mdtests/a_cursor_is_compared_with_the_end_of_its_array.md`). One that ends at a live
+sentinel needs `invariant viewable(p[0..1])` and `views end[0..1]` in the contract
+(`mdtests/a_cursor_is_compared_with_a_sentinel.md`).
+`click expand` writes nothing for a condition, because nothing
+was searched for.
+
+State a fact about a pointer that a loop or a branch changes in an `invariant`,
+or in `branch ensuring { ... }`
+(`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`,
+`mdtests/a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md`).
+For a pointer read from memory, prove which pointer it is and rewrite with that
+(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`). For one held in a
+folded resource, `unfold` the resource first
+(`mdtests/a_new_node_is_compared_with_an_unfolded_list_head.md`). Comparing before the
+free also works
+(`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
+
+Two pointers with equal addresses need not be equal pointers, so
+`address(a) == address(b)` neither proves the requirement nor gives `a == b`
+(`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
+
+### Integers made from pointers
+
+Comparing the addresses as integers does not avoid the problem, since a compiler can
+see which pointer each integer came from. These owe a requirement too:
+
+- a comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) where one side contains a pointer
+  converted to an integer and the other is not a constant. Each such pointer must
+  be null or live
+  (`mdtests/an_integer_of_a_freed_block_is_not_compared_with_a_new_block.md`,
+  `mdtests/integers_of_a_freed_and_a_new_block_are_not_ordered.md`,
+  `mdtests/shifted_integers_of_a_freed_and_a_new_block_are_not_compared.md`,
+  `mdtests/pointer_address_unrelated_integer_undecided.md`);
+- arithmetic on two such integers from different objects, as in
+  `(uintptr_t)a - (uintptr_t)b`
+  (`mdtests/a_difference_of_a_freed_and_a_new_blocks_integers_is_refused.md`,
+  `mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_subtracted.md`);
+- a call given such an integer together with another one or with a pointer
+  (`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_passed_together.md`).
+
+Comparing two plain conversions, `(uintptr_t)a == (uintptr_t)b`, owes the
+requirement of `a == b`, stated for one byte. Tagging a pointer owes nothing by itself,
+as in `(uintptr_t)p + color`; comparing the tagged word does
+(`mdtests/an_integer_made_from_a_pointer_is_tagged_freely.md`,
+`mdtests/rb_parent_family.md`). Converting a pointer to an integer and back gives the same
+pointer, and comparing it with the original owes nothing.
+
+For an `int32* q` held by `views q[0..1]`, the byte form is a smaller range of the
+same memory. If `close()` does not prove it, apply
+`click::separation::viewable_restrict`
+(`mdtests/a_resource_held_at_least_once_shows_its_pointer_live.md`), or write
+`views (q as (uint8*))[0..1]` in the contract.
+
+Click follows a pointer's origin only through the value being used. It does not follow
+an integer through memory, a loop, a join of branches, a call or a byte copy. These are
+known unsound gaps:
+
+- an integer a called function returned, or one read from memory, compared with
+  another such integer. If one side still shows its pointer, only that pointer's
+  requirement is owed;
+- two integers each compared with a third, as in
+  `x == (uintptr_t)a && x == (uintptr_t)b`, when `a` was live at the first and
+  freed before the second;
+- integers converted to floating point before they are compared.
 
 ## A `_Bool` read owes a byte of 0 or 1
 

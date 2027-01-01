@@ -160,6 +160,97 @@ Mode 0 returned 2 at `-O0` and 1 at `-O2` and `-O3`, with 2 in memory each
 time. The optimized result illustrates why a verifier must reject the store
 even when the addresses match.
 
+## Reused addresses
+
+`malloc` may return the address that an earlier `free` gave up. The old pointer and the
+new one then have equal bytes, but both compilers know they come from different
+blocks, and may use that to answer a comparison or to reorder the accesses it
+guards. C11 makes the old pointer's value indeterminate (§6.2.4p2), and gives no rule
+for an integer that was made from it before the `free`.
+
+In the program below `t` is `q` whenever the comparison is true, so the store
+through `t` should be visible through `q` and the result should be 7. The program never
+loads or stores through the old pointer. It checks at run time that the two
+addresses are equal. Results are from x86-64 Linux, `-std=gnu11 -fno-strict-aliasing`.
+
+| Case | Test | GCC 13.3 at `-O2`, `-O3` | Clang 18.1 at `-O2`, `-O3` | Click |
+| --- | --- | --- | --- | --- |
+| 0 | `s == q`, with `s` a copy of the old pointer | **1** | **1** | Refused unless `s` is live, null or the same pointer. |
+| 1 | `u == v`, the addresses as integers | **1** | **1** | Refused |
+| 2 | `v - u == 0` | **1** | **1** | Refused |
+| 3 | `u <= v && v <= u` | **1** | 7 | Refused |
+| 4 | `u + 1 == v + 1` | **1** | **1** | Refused |
+| 5 | The same with the low two bits masked off | 7 | 7 | Refused, by the same rule as cases 1–4. |
+
+Both returned 7 for every case at `-O0` and `-O1`.
+
+Click therefore requires every `==` and `!=` between two pointers to be shown
+independent of a reused address, and the same of integers made from pointers
+([Comparing two pointers](undefined-behavior.md#comparing-two-pointers)). Fixtures:
+[a pointer parameter](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_parameter_not_shown_live_is_not_compared.md),
+[integers](https://github.com/clicklang/click/blob/master/mdtests/an_integer_of_a_freed_block_is_not_compared_with_a_new_block.md),
+[a difference](https://github.com/clicklang/click/blob/master/mdtests/a_difference_of_a_freed_and_a_new_blocks_integers_is_refused.md),
+[an ordering](https://github.com/clicklang/click/blob/master/mdtests/integers_of_a_freed_and_a_new_block_are_not_ordered.md)
+and [displaced integers](https://github.com/clicklang/click/blob/master/mdtests/shifted_integers_of_a_freed_and_a_new_block_are_not_compared.md).
+
+The end of a live array is not accepted as live either. The [adjacent
+arrays](#adjacent-arrays) above show GCC answering such a comparison against the
+addresses. No wrong store was observed for that case.
+
+### Reproduce the reuse
+
+Run in an empty directory. A result of -2 means that the allocator did not reuse the
+address, so the case was not tested.
+
+```console
+cat > reuse.c <<'END'
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define OLD p
+#if CASE == 0
+#undef OLD
+#define OLD s
+#define SAME (s == q)
+#elif CASE == 1
+#define SAME (u == v)
+#elif CASE == 2
+#define SAME (v - u == 0)
+#elif CASE == 3
+#define SAME (u <= v && v <= u)
+#elif CASE == 4
+#define SAME (u + 1 == v + 1)
+#elif CASE == 5
+#define SAME ((u & ~(uintptr_t)3) == (v & ~(uintptr_t)3))
+#endif
+__attribute__((noinline)) int f(int *p, int *s) {
+    uintptr_t u = (uintptr_t)p;
+    free(p);
+    int *q = malloc(4);
+    if (!q) return -1;
+    uintptr_t v = (uintptr_t)q;
+    volatile uintptr_t x = u, y = v;
+    if (x != y) return -2;
+    int *t = OLD;
+    if (SAME) t = q;
+    *q = 1;
+    if (SAME) *t = 7; else *q = 7;
+    int r = *q;
+    free(q);
+    return r;
+}
+int main(void) { int *p = malloc(4); printf("%d ", f(p, p)); }
+END
+for cc in gcc clang; do
+    for o in 0 1 2 3; do
+        for c in 0 1 2 3 4 5; do
+            "$cc" -w -std=gnu11 -O"$o" -fno-strict-aliasing -DCASE="$c" reuse.c -o reuse
+            echo "$cc -O$o case $c: $(./reuse)"
+        done
+    done
+done
+```
+
 ## Recording another difference
 
 Record the smallest operation that distinguishes the models, the C edition
