@@ -31,7 +31,7 @@ pub(super) fn propagate_footprint_reads(
         definition.shown_arguments = shown;
     }
     for definition in definitions.iter_mut() {
-        definition.footprint_reads_memory = footprint_reads_memory(definition);
+        definition.footprint_reads_memory = immediate_footprint_reads_memory(definition);
     }
     let mut reaching: VecDeque<usize> = (0..definitions.len())
         .filter(|&index| definitions[index].footprint_reads_memory)
@@ -416,7 +416,9 @@ fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a, '_>) -
     }
 }
 
-fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
+/// Check one layer only. A folded child can hide a changing footprint
+/// even when all its arguments here are stable.
+pub(super) fn immediate_footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
     definition.is_recursive()
         || definition.matched.is_some()
         || !definition.witnesses.is_empty()

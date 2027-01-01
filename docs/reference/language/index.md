@@ -2706,12 +2706,49 @@ hold zero units of that payload. A range of length zero contributes no
 such evidence. Click checks returned storage against the caller's
 retained ownership.
 
-Keep each atomic cell at a fixed address. The invariant's facts can use
-the sampled fields and parameters. Its storage must be initialized and
-its extent must be computable without reading mutable memory. Folded
-payloads can nest ordinary resources with known footprints. Click can
-refuse an opening if it cannot determine a nested quantity, identify
-the required bytes, or establish separation.
+The [linked stack](https://github.com/clicklang/click/blob/master/mdtests/shared_stack.md)
+changes which nodes belong to the invariant on every push or successful
+pop. The lock transfers one ordinary folded owner.
+
+<!-- verified-example: mdtests/shared_stack.md -->
+```click
+resource chain(n: struct node*) {
+    if n != 0 {
+        owns n->next;
+        owns chain(n->next);
+    }
+}
+```
+
+<!-- verified-example: mdtests/shared_stack.md -->
+```click
+resource contents(s: struct stack*) {
+    owns s->top;
+    owns chain(s->top);
+}
+
+resource spin(p: void*, s: struct stack*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+    owns (c.value) of contents(s);
+}
+```
+
+A unit of `contents(s)` always owns `s->top`, even for an empty stack.
+This cell suffices to rule out another unit when releasing the lock.
+A unit of `chain(n)` alone gives no such guarantee because its body
+can be empty. Click never follows old pointers to predict which links
+will belong to the next acquisition. The same rule applies to a
+[buffer with a stored length](https://github.com/clicklang/click/blob/master/mdtests/shared_buffer.md).
+
+Keep each atomic cell at a fixed address. The shared resource's own
+clauses must be evaluable from its parameters and fresh model. A folded
+payload can use earlier owned cells to locate more initialized storage.
+An unknown extent invalidates old reads outside the retained frame.
+At a call the verified helper's frame rule covers the folded remainder.
+A [bare external declaration](https://github.com/clicklang/click/blob/master/mdtests/shared_stack_external.md)
+does not establish that separation. Click can also refuse a transfer
+when it cannot separate the visible cells from those the caller keeps.
 
 An ordinary memory payload can also own a population authority. The
 [two-worker counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)

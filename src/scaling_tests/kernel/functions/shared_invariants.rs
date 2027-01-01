@@ -402,3 +402,75 @@ fn opening_refreshes_selected_ranges_without_walking_the_retained_frame() {
     assert!(frame[0] > 0 && frame[2] <= 2 * frame[0] + 32, "{frame:?}");
     assert!(body[2] <= 24 * body[0] + 32, "{body:?}");
 }
+
+#[test]
+fn a_variable_payload_keeps_the_frame_without_enumerating_it() {
+    use crate::kernel::{MemorySegment, program_expression as c, test_terms as t};
+    let samples = [4, 16, 64, 256].map(|size| {
+        let _session = VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        let cell = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
+        let segment = |name, end| {
+            ResourceSpec::owned_memory(MemorySegment::new(
+                c::variable(name),
+                c::int32_literal(0),
+                end,
+            ))
+        };
+        let mut definitions = [CompositeResourceDefinition::new(
+            "buffer",
+            vec![
+                program_parameter("length", ProgramType::Int32.ptr()),
+                program_parameter("data", ProgramType::Int32.ptr()),
+            ],
+            None,
+            false,
+            vec![
+                segment("length", c::int32_literal(1)),
+                segment("data", c::load(c::variable("length"))),
+            ],
+            vec![],
+        )];
+        crate::kernel::propagate_body_reach(&mut definitions);
+        let buffer = ResourceFact::own_composite(
+            "buffer".into(),
+            vec![t::int32_pointer(cell(1)), t::int32_pointer(cell(2))],
+        );
+        let frame = (0..size).fold(ResourceContext::new(), |frame, index| {
+            frame.unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(
+                cell(1000 + index),
+                0,
+                1,
+            )))
+        });
+        let state = ExecutionState::new().with_resource_context(frame);
+        let unit = OwnedFootprintDerivation::new(&definitions, &state, &assumptions)
+            .unit_footprint(&buffer)
+            .unwrap();
+        assert!(!unit.complete);
+        assert_eq!(unit.required.len(), 1);
+        assert_eq!(unit.required[0].base(), &cell(1));
+
+        let body = ResourceContext::new().unchecked_with_fact(buffer);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            refresh_memory(
+                &state,
+                &body,
+                &definitions,
+                Variable(999_992),
+                &mut assumptions,
+                &mut Vec::new(),
+            )
+        });
+        let after = result.unwrap();
+        let kept = CallKeptRanges::recorded_on(after.memory()).unwrap();
+        assert!(kept.holds_access(&cell(1000 + size / 2), 4, &assumptions));
+        assert!(!kept.holds_access(&cell(1), 4, &assumptions));
+        assert!(!kept.holds_access(&cell(2), 4, &assumptions));
+        work
+    });
+    assert!(
+        samples[0] > 0 && samples[3] <= 2 * samples[0] + 32,
+        "{samples:?}"
+    );
+}

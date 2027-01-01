@@ -11647,7 +11647,7 @@ struct OwnedFootprintDerivation<'a> {
     keeps_held_memory: bool,
     /// Excluding an owner by overlap needs a footprint it must own.
     /// The normal write summary can conservatively include optional bytes.
-    exact_unit: bool,
+    project_unit: bool,
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
@@ -11662,6 +11662,23 @@ struct OwnedFootprintDerivation<'a> {
     /// What remains to visit. The descent is a worklist rather than a
     /// recursion, so a long chain of families costs heap, not stack.
     pending: Vec<OwnedFootprintTask<'a>>,
+}
+
+/// Bytes that every positive unit must own. An incomplete projection
+/// can still establish a conflict through those bytes. The unknown
+/// remainder can invalidate reads, but never proves a conflict.
+struct UnitFootprint {
+    required: Vec<MemoryRange>,
+    complete: bool,
+}
+
+impl UnitFootprint {
+    fn possible_writes(mut self) -> Vec<MemoryRange> {
+        if !self.complete {
+            self.required.push(MemoryRange::unnamed_footprint());
+        }
+        self.required
+    }
 }
 
 /// One pending visit of [`OwnedFootprintDerivation`].
@@ -11688,7 +11705,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             state,
             assumptions,
             keeps_held_memory: false,
-            exact_unit: false,
+            project_unit: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
             evaluation_assumptions: assumptions
@@ -11715,10 +11732,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
 
     /// Project one unit without assuming its quantity is positive. Every
     /// included byte must belong to that unit in every admissible state.
-    fn unit_ranges(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
-        self.exact_unit = true;
-        self.derive(fact)
-            .filter(|ranges| !ranges.iter().any(MemoryRange::is_unnamed_footprint))
+    fn unit_footprint(mut self, fact: &ResourceFact) -> Option<UnitFootprint> {
+        self.project_unit = true;
+        let mut required = self.derive(fact)?;
+        let total = required.len();
+        required.retain(|range| !range.is_unnamed_footprint());
+        Some(UnitFootprint {
+            complete: required.len() == total,
+            required,
+        })
     }
 
     /// The footprint of an instance of `name`, given the fields that `known`
@@ -11821,7 +11843,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// every definition on a cycle of families; in a set assembled otherwise,
     /// a cycle through several families is cut by the work bound.
     fn enters(&mut self, definition: &CompositeResourceDefinition) -> bool {
-        if self.exact_unit
+        if self.project_unit
             && (definition.footprint_reads_memory
                 || !definition.footprint_reads_only_owned_cells
                 || definition.has_conditional_body()
@@ -11906,7 +11928,24 @@ impl<'a> OwnedFootprintDerivation<'a> {
             }
             Resource::MutexUse(_) | Resource::Publication(_) | Resource::MutexLive(_) => {}
             Resource::Composite { name, arguments } => {
-                self.composite(name, &(arguments).native_values())
+                let Some(definition) = self.definition(name) else {
+                    self.undefined_family = true;
+                    return;
+                };
+                if self.enters(definition) {
+                    self.composite(definition, &arguments.native_values());
+                } else if self.project_unit
+                    && !definition.has_conditional_body()
+                    && let Some(direct) = definition.argument_direct_part()
+                {
+                    // A head pointer can be mandatory even when the rest of
+                    // the owner depends on its contents. Never follow a
+                    // stored link or drop a possibly empty owner's guard.
+                    self.ranges.extend(argument_direct_composite_ranges(
+                        &ResourceFact::own(resource.clone()),
+                        std::slice::from_ref(&direct),
+                    ));
+                }
             }
             Resource::Instance(instance) => {
                 let Some(definition) = self.definition(instance.name()) else {
@@ -11953,14 +11992,11 @@ impl<'a> OwnedFootprintDerivation<'a> {
         true
     }
 
-    fn composite(&mut self, name: &str, arguments: &[AlgebraicValue]) {
-        let Some(definition) = self.definition(name) else {
-            self.undefined_family = true;
-            return;
-        };
-        if !self.enters(definition) {
-            return;
-        }
+    fn composite(
+        &mut self,
+        definition: &'a CompositeResourceDefinition,
+        arguments: &[AlgebraicValue],
+    ) {
         if definition.has_model_fields() || definition.matched.is_some() {
             self.reaches_unnamed = true;
             return;
@@ -12177,7 +12213,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 &fact,
                 &self.evaluation_assumptions,
             );
-            if self.exact_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
+            if self.project_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
                 if fact.has_proven_zero_quantity(self.assumptions) {
                     continue;
                 }
@@ -18321,6 +18357,7 @@ fn evaluate_contract_return_resources(
                             caller_resources_after_requirements,
                             kept,
                             body,
+                            composition,
                             interface,
                             post_state,
                             assumptions,

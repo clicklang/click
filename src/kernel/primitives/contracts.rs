@@ -2589,9 +2589,8 @@ impl CompositeResourceDefinition {
                 return Err("`shares` requires opaque children at fixed addresses");
             }
         }
-        if self.footprint_reads_memory
+        if super::super::owned_footprint_reach::immediate_footprint_reads_memory(self)
             || !self.footprint_reads_only_owned_cells
-            || self.owned_footprint_reaches_unnamed_memory()
             || self.may_hold_unwritten
             || self.may_own_allocation
             || self.has_conditional_body()
@@ -2603,7 +2602,7 @@ impl CompositeResourceDefinition {
                 .all(super::super::owned_footprint_reach::is_model_fact)
         {
             return Err(
-                "`shares` requires a stable owned footprint and a pure invariant over its fields and the resource arguments",
+                "`shares` requires stable arguments, initialized storage and a pure invariant over its fields and the resource arguments",
             );
         }
         Ok(())

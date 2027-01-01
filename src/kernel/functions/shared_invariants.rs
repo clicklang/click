@@ -226,9 +226,10 @@ pub(super) fn refresh_memory(
             let count = member
                 .owned_quantity_stored()
                 .ok_or("a shared member must be owned")?;
-            let ranges = OwnedFootprintDerivation::new(definitions, state, assumptions)
-                .unit_ranges(member)
-                .ok_or("a shared member requires a known footprint")?;
+            let footprint = OwnedFootprintDerivation::new(definitions, state, assumptions)
+                .unit_footprint(member)
+                .ok_or("unknown shared member")?;
+            let ranges = &footprint.required;
             // One exact held unit with a nonempty footprint suffices.
             // A zero-length array by itself excludes nothing.
             let held = state
@@ -248,7 +249,7 @@ pub(super) fn refresh_memory(
                 let excluded =
                     excludes_unit(&state.resources, &frontier, definitions, state, assumptions);
                 if excluded != Ok(true) {
-                    exposed.push((member, ranges, excluded.err()));
+                    exposed.push((member, footprint.possible_writes(), excluded.err()));
                     continue;
                 }
             }
@@ -281,10 +282,24 @@ pub(super) fn refresh_memory(
     if ranges.is_empty() {
         return Ok(state.clone());
     }
-    let memory = state
-        .memory()
-        .clone()
-        .with_call_memory_havoc(marker, &ranges, assumptions, None);
+    // The caller retains its own cells across interference, just as
+    // across a call. Keep only the flat permissions here. Opening the
+    // folded loan itself as a retained owner would preserve stale data.
+    let kept = CallKeptOwnership::new(
+        state.resources().clone(),
+        CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
+        assumptions,
+    );
+    let kept = if ranges.iter().any(MemoryRange::is_unnamed_footprint) {
+        kept.keeping_cells()
+    } else {
+        kept
+    };
+    let memory =
+        state
+            .memory()
+            .clone()
+            .with_call_memory_havoc(marker, &ranges, assumptions, Some(&kept));
     Ok(state.clone().with_memory(memory))
 }
 
@@ -325,10 +340,10 @@ pub(super) fn excludes_unit(
         if definition.has_empty_body() {
             continue;
         }
-        for held in OwnedFootprintDerivation::new(definitions, state, assumptions)
-            .unit_ranges(owner)
-            .ok_or(UNKNOWN)?
-        {
+        let footprint = OwnedFootprintDerivation::new(definitions, state, assumptions)
+            .unit_footprint(owner)
+            .ok_or(UNKNOWN)?;
+        for held in footprint.required {
             if crate::kernel::primitives::contract_entry_memory_overlap(&held, range, assumptions) {
                 return owner
                     .has_proven_positive_quantity(assumptions)
@@ -341,6 +356,9 @@ pub(super) fn excludes_unit(
                 return Err(UNKNOWN);
             }
         }
+        if !footprint.complete {
+            return Err(UNKNOWN);
+        }
     }
     Ok(false)
 }
@@ -351,6 +369,7 @@ pub(super) fn check_returned_memory(
     frame: &ResourceContext,
     kept: &CallKeptOwnership,
     body: &mixed_return_resources::ConstructedReturnBody,
+    composition: ReturnResourceComposition<'_>,
     interface: &FunctionContractInterface,
     state: &ExecutionState,
     assumptions: &PureFactContext,
@@ -363,14 +382,20 @@ pub(super) fn check_returned_memory(
             && !piece.has_proven_zero_quantity(assumptions)
             && has_storage(name, interface.composite_resource_definitions())
         {
-            // A symbolic quantity can stay folded. Reserve the footprint of
-            // one possible unit without granting access to any of its bytes.
-            let ranges = checked_owned_memory_ranges(
-                &piece,
+            // A frame rule supplies separation for the folded remainder.
+            // Check the visible boundary, including the required bytes of
+            // a possible unit whose quantity is symbolic. A description
+            // alone still needs a bound on every byte it might return.
+            let projection = OwnedFootprintDerivation::new(
                 interface.composite_resource_definitions(),
                 state,
                 assumptions,
-            )
+            );
+            let ranges = if composition.frames_outputs() {
+                projection.unit_footprint(&piece).map(|unit| unit.required)
+            } else {
+                projection.derive(&piece)
+            }
             .ok_or_else(|| {
                 RuntimeError::FunctionContract("unknown shared return footprint".into())
             })?;
