@@ -584,8 +584,8 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
 }
 
 impl ResourceFact {
-    /// A containment fact names one unit and loses its coefficient. Only
-    /// project it when the selected body clause supplies at least one unit.
+    /// A containment fact names one unit. Keep the positivity premise
+    /// until the selected body clause is known to supply that unit.
     pub fn containment_in(
         &self,
         parent: &Resource,
@@ -594,15 +594,32 @@ impl ResourceFact {
         assumptions: &PureFactContext,
     ) -> Option<Proposition> {
         let child = self.owned_resource()?;
-        if !self.has_proven_positive_quantity(assumptions)
-            || !containment_can_be_stated(parent, child, definitions)
-        {
+        if !containment_can_be_stated(parent, child, definitions) {
             return None;
         }
-        Some(Proposition::ResourceContains {
+        let contains = Proposition::ResourceContains {
             parent: Box::new(parent.described_in(definitions, state)),
             child: Box::new(child.described_in(definitions, state)),
-        })
+        };
+        if self.has_proven_positive_quantity(assumptions) {
+            return Some(contains);
+        }
+        let count = self.owned_quantity_stored()?;
+        if count.as_const().is_some() || self.has_proven_zero_quantity(assumptions) {
+            return None;
+        }
+        let positive = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    count.operand_view(),
+                ],
+            ),
+            true,
+        );
+        Some(Proposition::Implies(Box::new(positive), Box::new(contains)))
     }
 }
 
