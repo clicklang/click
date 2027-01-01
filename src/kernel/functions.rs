@@ -3339,13 +3339,14 @@ pub(super) fn suspend_verified_worker(
             "exceptional workers are outside the scoped thread profile".into(),
         )));
     }
-    let application = match ResourceCallApplication::worker_inputs(interface, caller_state) {
+    let mut lending = caller_state.clone();
+    let application = match ResourceCallApplication::worker_inputs(interface, &mut lending) {
         Ok(application) => application,
         Err(reason) => return Ok(Err(RuntimeError::FunctionContract(reason.into()))),
     };
     let mut completions = Vec::new();
     let paths = execute_verified_function_applications_with_suspension(
-        caller_state,
+        &lending,
         &[FunctionContractApplication {
             reference_binding: None,
             pointer_result: rule.pointer_result.as_deref(),
@@ -5242,6 +5243,26 @@ fn execute_verified_function_applications_with_suspension(
         let entry_resource_state =
             with_bound_contract_interface_argument_views(&entry_state, interface, &argument_values);
 
+        let output_resource_state = match shared_invariants::prepare_controls(
+            &entry_resource_state,
+            &output_resource_state,
+            Some((caller_state, &transfer)),
+            interface,
+            &mut prepared_outputs,
+            &effective_assumptions,
+            budget,
+        )? {
+            Ok(state) => state,
+            Err(error) => {
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(error),
+                    facts,
+                    obligations,
+                ));
+                continue 'arguments;
+            }
+        };
+        post_state.population_effects = output_resource_state.population_effects.clone();
         // Coordinate ensures are certified by the callee independently of
         // return admission. Carry them to the ownership producer before it
         // selects finite input pieces. Ledger observations remain later.
@@ -6222,8 +6243,12 @@ fn execute_verified_function_applications_with_suspension(
                 .find_map(|fact| {
                     // A worker receives an exact authority through the
                     // creation ledger below, as at a sequential call boundary.
+                    // A shared instance names the loan split below. Its
+                    // thread-confined payload stays inside the invariant.
                     if worker_mutex_uses.contains(fact)
-                        || (matches!(fact, ResourceFact::Own(Resource::PopulationAuthority(_), _)))
+                        || matches!(fact, ResourceFact::Own(Resource::Instance(instance), _)
+                            if caller_state.check_shared_input(instance).is_ok())
+                        || matches!(fact, ResourceFact::Own(Resource::PopulationAuthority(_), _))
                     {
                         None
                     } else {
@@ -9268,12 +9293,11 @@ impl FunctionContractInterface {
 }
 
 impl ResourceCallApplication {
-    /// A deferred invocation has no explicit call map. An existing shared
-    /// loan may be split, while a folded owner with a close right must first
-    /// lend the invariant to an ordinary scoped call.
+    /// A deferred invocation has no explicit call map. Split a shared
+    /// input or lend its unique owned backing for the worker scope.
     fn worker_inputs(
         interface: &FunctionContractInterface,
-        caller: &ExecutionState,
+        caller: &mut ExecutionState,
     ) -> Result<Option<Self>, &'static str> {
         let parameters = interface
             .resource_requires()
@@ -9286,15 +9310,11 @@ impl ResourceCallApplication {
         }
         let inferred = inferred_input_instances(&parameters, None, caller);
         for parameter in &parameters {
-            if !parameter
+            let actual = parameter
                 .instance_identity()
                 .and_then(|id| inferred.instance(id))
-                .is_some_and(|actual| caller.is_shared_input(actual))
-            {
-                return Err(
-                    "a shared worker requires a unique matching `shares` input in its caller",
-                );
-            }
+                .ok_or("a shared worker requires a unique matching `shares` input in its caller")?;
+            caller.lend_worker_input(actual)?;
         }
         Self::bind(parameters, Arc::new(inferred), caller).map(Some)
     }
@@ -27896,6 +27916,19 @@ fn function_outcome_from_body_with_resource_transfer(
             }
         }
     }
+    let output_resource_state = match shared_invariants::prepare_controls(
+        &entry_resource_state,
+        &output_resource_state,
+        None,
+        function.contract_interface(),
+        &mut prepared_outputs,
+        assumptions,
+        budget,
+    )? {
+        Ok(state) => state,
+        Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
+    };
+    state.population_effects = output_resource_state.population_effects.clone();
     let mut transfer = transfer.clone();
     let ContractReturnResources {
         produced_authorities: _,
@@ -28015,6 +28048,26 @@ fn function_outcome_from_body_with_resource_transfer(
     );
     return_state = return_state.with_resource_context(claimed);
     return_state.population_access = state.population_access.clone();
+    // A body may have acquired a control that its entry did not own.
+    // Return its actual ledger custody before restoring the caller actor.
+    let controls = &function
+        .contract_interface()
+        .resource_transfer_rule
+        .acquired_members
+        .shared_controls;
+    if !controls.is_empty() {
+        *state = match transfer_population_call_facts(
+            (*state).clone(), &state, caller_state, &state,
+            output_resources.facts().iter().filter(|fact| {
+                matches!(fact.resource(), Resource::Composite {name,..} if controls.contains(name))
+            }),
+            function.composite_resource_definitions(),
+            assumptions,
+        ) {
+            Ok(transferred) => transferred,
+            Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, borrow_evidence)),
+        };
+    }
     return_state.observed_population_families = state.observed_population_families;
     return_state.restore_population_creation_after_call(
         caller_state.population_effects.creation.as_ref(),

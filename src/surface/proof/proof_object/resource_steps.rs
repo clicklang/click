@@ -1279,11 +1279,17 @@ impl<'a> Proof<'a> {
             Vec::new()
         };
         let mut after = rewrite.state;
-        if !unfold {
-            // A fold that builds the instance from an earlier instance's field
-            // value is where that value is introduced into this one: the path
-            // records it here, so it raises as this binder's field once the
-            // instance it came from is consumed. One lookup per field.
+        // In either direction the new holder, not the old mint site,
+        // names a field moved between a parent and an exposed child.
+        let mut exposed = execution
+            .presentation
+            .recorded_states
+            .scope_names()
+            .exposed_fields
+            .clone();
+        let mut record_fields = |after: &mut ExecutionState,
+                                 instance: &crate::kernel::ResourceInstance,
+                                 owner: &str| {
             for (field_index, ((field, _), value)) in instance
                 .schema()
                 .fields()
@@ -1294,18 +1300,25 @@ impl<'a> Proof<'a> {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(variable) = crate::kernel::model_fields::algebraic_value_variable(value)
                 {
-                    after.record_moved_model_field(
-                        variable,
-                        crate::kernel::model_fields::ModelFieldHolder {
-                            identity: instance.identity(),
-                            field: std::sync::Arc::from(field.as_str()),
-                            field_index,
-                            owner: Some(std::sync::Arc::from(binding.name.as_str())),
-                        },
-                    );
+                    let holder = crate::kernel::model_fields::ModelFieldHolder {
+                        identity: instance.identity(),
+                        field: std::sync::Arc::from(field.as_str()),
+                        field_index,
+                        owner: Some(std::sync::Arc::from(owner)),
+                    };
+                    if !unfold {
+                        after.record_moved_model_field(variable, holder);
+                    } else if let Some(origin) = after.model_field_origin(variable)
+                        && let Some(mint) = origin.mint_id
+                    {
+                        exposed.insert((mint, origin.field_index), holder);
+                    }
                 }
                 after.record_held_algebraic_field(instance, field_index, field);
             }
+        };
+        if !unfold {
+            record_fields(&mut after, instance, &binding.name);
         }
         let added = rewrite.semantic_facts;
         // The kernel producer pairs these checked clauses with the facts it
@@ -1336,27 +1349,19 @@ impl<'a> Proof<'a> {
                 if let Some(child) = after.resource_instance_at_path(*identity, &[]).cloned() {
                     scope.bind_scope_name(name, *identity, child.name());
                     after = after.with_instance_source_name(*identity, name);
-                    for (field_index, (field, ty)) in child.schema().fields().iter().enumerate() {
-                        crate::instrumentation::record_deterministic_work(1);
-                        if matches!(ty, crate::kernel::ResourceFieldType::Algebraic(_))
-                            && child.fields().get(field_index).is_some_and(|value| {
-                                crate::kernel::model_fields::algebraic_value_variable(value)
-                                    .is_some()
-                            })
-                        {
-                            after.record_held_algebraic_field(&child, field_index, field);
-                        }
-                    }
+                    record_fields(&mut after, &child, name);
                 }
             }
         }
         for (path, identity) in opened_child_paths {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(child) = after.resource_instance_at_path(identity, &[]) {
+            if let Some(child) = after.resource_instance_at_path(identity, &[]).cloned() {
+                record_fields(&mut after, &child, &path);
                 scope.bind_scope_name(&path, identity, child.name());
                 after = after.with_instance_source_name(identity, &path);
             }
         }
+        scope.scope_names.exposed_fields = exposed;
         let updated_branch = if let Some(goal) = outcome {
             execution.core.state = after.clone().into();
             let mut updated = goal.clone();

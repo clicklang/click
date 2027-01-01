@@ -12122,6 +12122,22 @@ impl ResourceContext {
         (self, other)
     }
 
+    /// A control may be held at a symbolic quantity. Require a proved
+    /// unit with the exact argument identities used by the ledger.
+    pub fn owns_exact_unit(&self, resource: &Resource, assumptions: &PureFactContext) -> bool {
+        let one = KernelTerm::int32_literal(1);
+        self.exact_resource_facts(resource).iter().any(|fact| {
+            fact.owned_quantity_stored().is_some_and(|quantity| {
+                quantity_comparison_holds_views(
+                    assumptions,
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [quantity.operand_view(), MachineOperandView::Shared(&one)],
+                )
+            })
+        })
+    }
+
     /// The units held of exactly `resource`, counted over the entries that
     /// hold it. `None` when one of the counts is not known.
     pub fn owned_units_of(&self, resource: &Resource) -> Option<u32> {

@@ -5,53 +5,46 @@ with `atomic_exchange`. Run `click verify examples/shared-counter` from the
 repository root. The proof assumes Click's modeled pthread runtime and C
 atomic exchange on x86-64 Linux. The caller supplies an initialized atomic
 flag, an ordinary writable unsigned integer and authority over an empty
-population of proof-only tickets for this flag.
+population of proof-only tickets for the flag. It also supplies authority
+over an empty population of increment credits for the integer.
 
-`increment_twice` zeros the integer, initializes the lock and lends the
-folded `spin` resource to `run_pair`. That call gives the loan a scope.
-Both successful launches split the same loan. Neither gives the worker
-permission to touch the integer directly. The parent starts both workers
-before joining either. It returns zero if creation fails and joins any
-worker already started. A return of one means both joins succeeded.
+`increment_twice` zeros the integer and initializes the flag. `run_pair`
+creates two tickets and two credits, folds the lock and lends it to two
+workers. Both launches precede either join. A failed launch leaves its
+ticket and credit in the parent. If only the second launch fails the
+parent joins the first worker before returning zero.
 
-The caller creates two tickets and keeps the authority to change their
-number. Each worker borrows one ticket. The invariant owns complementary
-quantities of two ordinary resources.
+## Why the flag returns to one
+
+The parent retains authority over the tickets. Each worker borrows one
+ticket, trades it for the payload when its exchange reads one, and
+retrieves it on release. An exchange that reads zero leaves the worker
+its ticket for the next attempt.
 
 | Flag | State | What the invariant owns besides its atomic cell |
 | --- | --- | --- |
-| 1 | Free | The payload containing the integer |
+| 1 | Free | The payload containing the integer and credit authority |
 | 0 | Locked | One ticket |
 
-An exchange that reads zero and writes zero leaves the worker's ticket
-available for the next attempt. An exchange that reads one and writes zero
-trades the worker's ticket for the payload. Unfolding the payload provides
-exclusive access to the integer. Each worker proves the unsigned addition
-against the value at the start of its store. Unlock puts the payload back
-and retrieves the ticket.
+After all successful launches have been joined, the parent holds both
+tickets. It destroys them. A zero flag would now yield a ticket from an
+empty population, so the flag is one and the payload is available.
 
-Once `run_pair` returns, the caller holds both tickets, including any it
-never lent. It retires both and proves the population is empty. If the
-recovered flag were zero, unfolding the lock would give the caller a
-ticket. Observing that unit would prove the population is at least one.
-This contradiction establishes `s.c.value == 1` and places the integer
-back in the lock on every return.
+## Why the value is two on success
 
-The proof checks ownership, each protected increment and cleanup on both
-creation failures. The retry loop and a join on that worker can wait
-forever, so those functions declare `diverges`.
+The payload relates the stored value to the number of unspent credits.
+The only possible pairs are `(0, 2)`, `(1, 1)` and `(2, 0)`. A worker
+arrives with one credit. After acquiring the lock it can observe that at
+least one credit remains, so the integer is either zero or one. It spends
+the credit, increments the integer and proves the relation again before
+unlocking. Neither worker assumes it goes first.
 
-The payload allows any unsigned value. The tickets account for lock
-ownership and carry no record of completed increments. Proving a final
-value of two on success still requires connecting each worker's increment
-to the returned value.
-
-The [mutex counter](../../design/concurrency-probes/mutex_counter.click)
-proves the final value by relating it to a count of completed contributions.
-Its protected resource also owns the authority to change that count.
-A shared spinlock can transfer the memory payload used here. Transferring
-a population authority with it would require tracking which participant
-can change the count and when a previous observation expires.
+Each join accounts for the worker's one checked spend. On success no
+credits remain, so unfolding the payload establishes `counter->value ==
+2u32`. After a failed launch the value is zero or one, and the parent
+retires the unused credits. It returns the atomic cell, the integer and
+both empty populations on all paths. The retry loop and a join on a
+worker can wait forever, so those functions declare `diverges`.
 
 ## Native check
 

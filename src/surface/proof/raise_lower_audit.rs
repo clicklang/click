@@ -51,8 +51,13 @@ thread_local! {
 /// raises a fact ([`collecting_reasons`]); `reason` is not built otherwise.
 pub(crate) fn note_reason(reason: impl FnOnce() -> String) {
     REASONS.with(|reasons| {
-        if let Some(reasons) = reasons.borrow_mut().as_mut() {
-            reasons.insert(reason());
+        // Rendering a reason can itself try another spelling. Do not
+        // hold a borrow across that recursive observation.
+        if reasons.borrow().is_some() {
+            let message = reason();
+            if let Some(active) = reasons.borrow_mut().as_mut() {
+                active.insert(message);
+            }
         }
     });
 }
@@ -79,10 +84,12 @@ pub(crate) fn note_decline(reason: impl FnOnce() -> String) {
         return;
     }
     REASONS.with(|reasons| {
-        if let Some(reasons) = reasons.borrow_mut().as_mut()
-            && reasons.is_empty()
+        if reasons
+            .borrow()
+            .as_ref()
+            .is_some_and(|active| active.is_empty())
         {
-            reasons.insert(reason());
+            note_reason(reason);
         }
     });
 }
@@ -343,6 +350,17 @@ mod tests {
         let other = compare(CompareRelation::LessEqual, true);
         assert_eq!(classify(&below, &other), RoundTrip::Differs);
         assert!(!super::super::condition_polarity_equivalent(&other, &below));
+    }
+
+    #[test]
+    fn reporting_a_decline_can_itself_raise_a_term() {
+        let ((), reasons) = collecting_reasons(|| {
+            note_decline(|| {
+                note_reason(|| "inner".to_owned());
+                "outer".to_owned()
+            });
+        });
+        assert_eq!(reasons, "inner; outer");
     }
 
     /// A declining route's reason is the record's reason only when nothing

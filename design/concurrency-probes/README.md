@@ -21,6 +21,24 @@ lock, so the control's facts tie the counter to the contribution count.
 `mdtests/mutex_counter_*_rejected.md` refuse a wrong increment, a fabricated
 credit, a doubled contribution, and a total read before the second join.
 
+The [single-population proof](mutex_counter_credits.click) verifies the same
+C with one credit for each increment still to run. The protected control
+relates the integer and the current credit count. The three possible pairs
+are (0, 2), (1, 1) and (2, 0). A worker owns one credit, so the last pair
+is impossible when it acquires the control. It spends the credit and writes
+the next value. The parent joins every started worker and retires any
+unused credits on failure. It proves that the value is two on success and
+zero or one on failure. The credit population ends empty on all paths.
+
+The [sequential proof](../../mdtests/counter_two_credits.md) checks this
+argument with an ordinary field-free payload. In the
+[spinlock example](../../examples/shared-counter/counter.click), the
+parent retains the ticket authority while the workers trade existing tickets.
+The workers acquire the credit authority together with the integer and
+spend one credit per increment. The payload relates the value to the
+remaining credits. Each join records the worker's checked spend, so the
+parent recovers an empty credit population and the value two on success.
+
 The unchanged [mutex parity source](mutex_held_parity.c) and its
 [sidecar](mutex_held_parity.click) now verify under the modeled pthread
 runtime for every `int32 n`, including negative values, zero, both final

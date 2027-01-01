@@ -23,8 +23,8 @@ whose return is delayed until a checked join.
    and restore its body with `unfold` and `fold` without changing the count.
 3. **Authority crosses a thread boundary only as a task resource.** A worker
    obtains authority in exactly two ways: its contract transfers it with
-   `owns authority(R(p))`, or it acquires a mutex-held control that contains
-   it. No other route gives a worker authority. A worker
+   `owns authority(R(p))`, or it acquires a control that contains it through a
+   mutex or a shared invariant. No other route gives a worker authority. A worker
    contract borrows authority with `owns` and returns it at its exit. A worker
    contract that consumes authority (worker retirement) or produces it (worker
    establishment) is outside this protocol and stays refused.
@@ -34,13 +34,15 @@ whose return is delayed until a checked join.
    change in the total. In the
    [shared counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
    the worker trades the unit for the protected payload through a shared
-   invariant and retrieves a unit on release. The authority stays with the
-   parent throughout.
-5. **No relinquishment and no deferred spend.** A worker that lacks authority
+   invariant and retrieves a unit on release. The ticket authority stays with the
+   parent throughout. A separate credit authority moves with the
+   payload. The worker spends one credit while it holds that authority
+   and returns the payload. Its contract declares the spend.
+5. **Every spend needs authority.** A worker that lacks authority
    cannot end holding a member that it does not return. Sequential authority
    mode already refuses such a helper: its contract needs conserved `owns`
-   resources or a checked `consumes`/`produces` effect. Join never creates
-   or spends a member on a worker's behalf.
+   resources or a checked `consumes`/`produces` effect. Join applies the checked change of a
+   worker that acquired authority. It cannot justify a missing spend.
 6. **Creation suspends the parent's use of transferred resources.** A
    successful create moves the task resources, including any authority and
    members, to the child. Until the matching join, the parent cannot observe

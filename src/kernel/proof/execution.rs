@@ -2007,6 +2007,14 @@ impl CheckedResourceRewrite {
         definition: &CompositeResourceDefinition,
     ) -> Result<(), String> {
         if definition.population_reach == crate::kernel::primitives::PopulationReach::Managed {
+            // An admissible shared body moves its payload as an opaque head.
+            // The sealed atomic child has no user-visible body to inspect.
+            if crate::kernel::owned_footprint_reach::supports_shared_input(
+                definition.name(),
+                function.composite_resource_definitions(),
+            ) {
+                return Ok(());
+            }
             let memory_only = |spec: &crate::kernel::ResourceSpec| {
                 matches!(
                     spec.term(),

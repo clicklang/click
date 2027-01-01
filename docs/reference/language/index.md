@@ -2671,31 +2671,39 @@ forms the atomic field selects the quantity or length. Besides this storage
 the invariant can hold tokens and empty-bodied units at checked quantities.
 A folded share grants no direct read access.
 
-A [worker](c.md#conditional-modeled-pthread-binding) can borrow the
-same invariant as its parent. The
+An ordinary memory payload can also own a population authority. The
 [two-worker counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
-lends a folded lock to a helper with a `shares` input. The helper starts
-two workers whose contracts name that same invariant. A worker has no
-explicit call map. Click selects a unique held instance by resource name
-and number of arguments, checks that it is a `shares` input, then checks
-its arguments at the call. A folded owner must lend through that enclosing
-call first.
+uses a fact about the integer and the current population of increment
+credits. Acquiring one whole payload lets a worker unfold it and observe
+the population. The acquisition starts with an unknown total. A member
+the worker already holds supplies a lower bound. The worker spends its
+credit and proves the fact again before releasing the payload. A proof
+cannot acquire the same population twice.
 
-Each successful create splits the loan. The parent can still open the
-invariant or lend it to another worker. A failed create leaves the
-loan unchanged. [Joining a worker](../../concepts/resources.md#thread-completions)
-returns its part of the loan. The enclosing call must join every child
-before returning. A join supplies no observation of the invariant's
-current contents.
+A [worker](c.md#conditional-modeled-pthread-binding) can borrow an existing
+`shares` input or a folded owner. Click selects a unique held instance by
+resource name and number of arguments, then checks its arguments at the
+call. The first successful launch from a folded owner starts a local loan.
+Each subsequent launch splits the loan. A failed launch leaves ownership
+unchanged.
+
+[Joining a worker](../../concepts/resources.md#thread-completions)
+returns its part of the loan and accounts for its declared member changes.
+When all parts of a local loan have returned, the parent recovers the
+folded invariant with an unknown current model. Joining workers on a
+`shares` input leaves the parent with the original loan. The enclosing
+call must join every child before returning.
 
 The counter also uses an empty-bodied `authorized resource` as a
 ticket. The invariant owns `1 - c.value` tickets and `c.value` units of
 the memory payload. Each worker exchanges a ticket for the payload on
 acquisition and reverses the exchange on release. Only the caller holds
-the [population authority](../../concepts/resources.md#populations-and-authority).
+the ticket [population authority](../../concepts/resources.md#populations-and-authority).
 After retiring both returned tickets it rules out a zero flag, since
 the opened invariant would then yield a ticket from an empty population.
-The proof works on each launch failure as well as after two joins.
+The parent can then unfold the payload. Each successful launch consumed
+one credit, so after two joins the population is empty and the value is two.
+Each launch failure leaves exactly as many unused credits as unstarted workers.
 
 ### Uninitialized memory
 

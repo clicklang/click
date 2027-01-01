@@ -74,6 +74,7 @@ fn preserved_mutex_uses(interface: &FunctionContractInterface) -> Vec<(usize, &R
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) struct AcquiredMemberTransfers {
     pub(super) families: BTreeSet<String>,
+    pub(super) shared_controls: BTreeSet<String>,
     pub(super) consumed: BTreeSet<usize>,
     pub(super) produced: BTreeSet<usize>,
 }
@@ -101,6 +102,30 @@ impl AcquiredMemberTransfers {
             result
                 .families
                 .extend(control_member_families(definition).map(str::to_owned));
+        }
+        for input in interface.resource_requires() {
+            if input.instance_access() != crate::kernel::InstanceAccess::Shared {
+                continue;
+            }
+            let Some(parent) = input
+                .contained_definition_name()
+                .and_then(|name| interface.composite_resource_definition(name))
+            else {
+                continue;
+            };
+            for child in parent.contains() {
+                if let Some(control) = child
+                    .contained_definition_name()
+                    .and_then(|name| interface.composite_resource_definition(name))
+                    && control.contains_direct_authority()
+                    && control.has_fixed_payload_body()
+                {
+                    result.shared_controls.insert(control.name().to_owned());
+                    result
+                        .families
+                        .extend(control_member_families(control).map(str::to_owned));
+                }
+            }
         }
         if result.families.is_empty() {
             return result;

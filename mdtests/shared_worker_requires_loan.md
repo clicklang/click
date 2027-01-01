@@ -1,4 +1,4 @@
-# A folded owner cannot supply a concurrent loan directly
+# A local shared loan prevents exclusive access until join
 
 ```c filename=pulse.c
 #include <stdatomic.h>
@@ -28,6 +28,9 @@ resource bit(p: void*) {
 void* use(void* p) {
     shares bit(p) as b;
     ensures result == p;
+} by {
+    step();
+    close();
 }
 
 int32 run(atomic_int* p) {
@@ -35,9 +38,14 @@ int32 run(atomic_int* p) {
 } by {
     step();
     step();
+    branch {
+        true => { step(); close(); }
+        false => {}
+    }
+    let { c: cell } = unfold(b);
 }
 ```
 
 ```expect
-fail: a shared worker requires a unique matching `shares` input
+fail: use `with` around one atomic call for a shared input
 ```

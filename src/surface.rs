@@ -4506,6 +4506,12 @@ struct MintNameRank {
 /// recording a point's scope is one clone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProofScopeNames {
+    /// Unfolding names a child in the proof scope. A checked outcome may
+    /// retain the original mint log without these proof-local moves.
+    exposed_fields: crate::persistent::PersistentMap<
+        (crate::kernel::model_fields::MintId, usize),
+        crate::kernel::model_fields::ModelFieldHolder,
+    >,
     names: crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>,
     /// The name each instance in scope is bound under: the latest binding
     /// that named it, while that name still names it.

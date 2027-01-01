@@ -407,9 +407,9 @@ pub(super) fn supports_shared_input(
                     Some(super::ProgramExpression::Variable(name))
                     if definition.parameters().iter().any(|p| p.binding_name() == name)))
                 && !body.is_sealed()
-                && body.has_argument_direct_body()
+                && body.has_fixed_payload_body()
                 && body.contains().iter().all(|member| {
-                    member.memory_segment().is_some_and(|segment| {
+                    matches!(member.term(), super::ResourceTerm::PopulationAuthority { .. }) || member.memory_segment().is_some_and(|segment| {
                         !segment.uninitialized && matches!(
                             (constant(&segment.start), constant(&segment.end)),
                             (Some(start), Some(end)) if start < end)
@@ -439,7 +439,6 @@ pub(super) fn supports_shared_input(
         || definition.matched.is_some()
         || definition.payloads.is_some()
         || definition.condition.is_some()
-        || definition.population_reach == super::primitives::PopulationReach::Managed
         || definition.facts_read_counts
         || definition.facts_claim_liveness
         || definition.footprint_reads_memory
