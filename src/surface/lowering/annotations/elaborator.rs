@@ -2172,6 +2172,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
 ) -> ElaboratedProofClause {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
+    declarations.local_type_state = current_state;
     // A proof clause reads a statement's locals from the state its proof
     // recorded there; it builds no source layout of its own.
     declarations.statement_declarations = None;
