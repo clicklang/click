@@ -1597,6 +1597,40 @@ fn lower_simple_spec_implication_chain_in(
     }]))
 }
 
+/// Keep the operands of the requested equality before the ordinary
+/// comparison constructor combines exact observations into a native test.
+/// Nested comparisons, e.g. the guard of an operand, lower normally.
+pub(in crate::kernel) fn lower_rewrite_equality(
+    state: &ExecutionState,
+    proposition: &SpecProposition,
+    entry_state: Option<&ExecutionState>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    let SpecProposition::IntegerComparison {
+        left,
+        operator: IntegerComparisonOperator::Equal,
+        right,
+    } = proposition
+    else {
+        return lower_spec_proposition_at_state_with_loop_entry(
+            state,
+            proposition,
+            entry_state,
+            assumptions,
+            budget,
+        );
+    };
+    lower_integer_comparison_in(
+        SpecScope::unbound(state, entry_state),
+        left,
+        right,
+        assumptions,
+        &mut SpecEvaluation::logical(budget),
+        |a, b| (IntegerComparisonOperator::Equal.written(a, b), true),
+    )
+}
+
 fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
     scope: SpecScope<'_>,
     proposition: &SpecProposition,
@@ -1608,47 +1642,9 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             left,
             operator,
             right,
-        } => {
-            let left_paths =
-                evaluate_spec_integer_comparison_operand_in(scope, left, assumptions, budget)?;
-            let mut result = Vec::new();
-            for left_path in left_paths {
-                let path_assumptions = assumptions_with_path_context(
-                    assumptions,
-                    &left_path.facts,
-                    &left_path.obligations,
-                );
-                for right_path in evaluate_spec_integer_comparison_operand_in(
-                    scope,
-                    right,
-                    &path_assumptions,
-                    budget,
-                )? {
-                    let Some((facts, obligations)) =
-                        merge_execution_pure_facts_and_obligations_under(
-                            &left_path.facts,
-                            &left_path.obligations,
-                            &right_path.facts,
-                            &right_path.obligations,
-                            assumptions,
-                            &path_assumptions,
-                        )
-                    else {
-                        continue;
-                    };
-                    let (condition, truth) =
-                        retained_integer_comparison(&left_path.value, *operator, &right_path.value);
-                    result.push(SpecPropositionPath {
-                        conjuncts: None,
-                        introductions: Vec::new(),
-                        proposition: Proposition::condition_is(condition, truth),
-                        facts,
-                        obligations,
-                    });
-                }
-            }
-            Ok(result)
-        }
+        } => lower_integer_comparison_in(scope, left, right, assumptions, budget, |a, b| {
+            crate::kernel::machine_integer::comparison::retained_integer_comparison(*operator, a, b)
+        }),
         SpecProposition::AlgebraicComparison { left, equal, right } => {
             let previous = std::mem::replace(&mut budget.retain_known_matches, true);
             let paths = lower_spec_algebraic_comparison_at_state_in(
@@ -6171,19 +6167,48 @@ fn lower_last_disjunct_in(
     Ok(())
 }
 
-/// Keep Integer operands in the output. Only two atomic observation/literal
-/// roots can use the existing machine-comparison spelling rule; that selected
-/// reader never needs an arithmetic, call, fold or match prefix.
-fn retained_integer_comparison(
-    left: &IntegerResult,
-    operator: IntegerComparisonOperator,
-    right: &IntegerResult,
-) -> (StoredConditionTerm, bool) {
-    crate::kernel::machine_integer::comparison::retained_integer_comparison(
-        operator,
-        crate::kernel::SharedIntegerTerm::from_root(left.clone().into_kernel()),
-        crate::kernel::SharedIntegerTerm::from_root(right.clone().into_kernel()),
-    )
+/// Evaluate each pair once, preserving path guards and evaluation obligations
+/// independently of the comparison's final representation.
+fn lower_integer_comparison_in(
+    scope: SpecScope<'_>,
+    left: &SpecIntegerExpression,
+    right: &SpecIntegerExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    comparison: impl Fn(SharedIntegerTerm, SharedIntegerTerm) -> (StoredConditionTerm, bool),
+) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    let left_paths = evaluate_spec_integer_comparison_operand_in(scope, left, assumptions, budget)?;
+    let mut result = Vec::new();
+    for left_path in left_paths {
+        let path_assumptions =
+            assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
+        for right_path in
+            evaluate_spec_integer_comparison_operand_in(scope, right, &path_assumptions, budget)?
+        {
+            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+                &left_path.facts,
+                &left_path.obligations,
+                &right_path.facts,
+                &right_path.obligations,
+                assumptions,
+                &path_assumptions,
+            ) else {
+                continue;
+            };
+            let (condition, truth) = comparison(
+                SharedIntegerTerm::from_root(left_path.value.clone().into_kernel()),
+                SharedIntegerTerm::from_root(right_path.value.into_kernel()),
+            );
+            result.push(SpecPropositionPath {
+                conjuncts: None,
+                introductions: Vec::new(),
+                proposition: Proposition::condition_is(condition, truth),
+                facts,
+                obligations,
+            });
+        }
+    }
+    Ok(result)
 }
 
 fn evaluate_spec_comparison_operand_in(

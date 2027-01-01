@@ -1091,6 +1091,21 @@ lower the result to rediscover the proposition. Written inputs, including
 a replay of the expansion, still go through ordinary lowering. A change of
 scope, such as loop export, can require a separate check of meaning.
 
+A written `rewrite` lowers its equality once. For a mathematical Integer
+equality it keeps the two typed operands before the ordinary comparison
+constructor can turn them into a machine equality. For example, in
+`rewrite(22208, to_integer(n))` the observation of a `uint64` must stay
+unsigned even though a 64-bit word equality erases that distinction.
+
+Search supplies the selected kernel equality directly. A cited machine
+equality such as `refs == 1 + amount` can raise as a rewrite of the two
+Integer observations. Replacing a word inside a comparison can leave a
+different goal from replacing its observation. Build the observations
+from the typed operands at the format used to spell the comparison.
+If the Integer equality does not rewrite the goal, its native form can
+be built from those same operands. The kernel checks each equality it
+tries against the available facts. The printed step must pass on replay.
+
 A proof `if` lowers the condition once. Its opposite flips the polarity of a
 condition or wraps another proposition in one kernel negation. A `cases`
 step passes the disjunction it established to the splitter. The kernel still

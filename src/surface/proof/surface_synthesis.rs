@@ -5517,17 +5517,7 @@ fn synthesize_surface_atomic_proposition(
         if unsigned_word_equality && needs_uint32_context(term, &expression) {
             synthesize_uint32_operand(expression)
         } else if !signed_conditional_equality
-            && (matches!(
-            term.binary(),
-            Some((
-                operand_format,
-                MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide,
-                _,
-            )) if operand_format == format
-        ) || matches!(term.cast(), Some((_, _, to, _)) if to == format))
+            && observes_computation_at(term, format)
             // A machine comparison over C arithmetic, or over a conversion,
             // at its own format lowers as an Integer comparison of
             // observations, so it raises as one: both sides become
@@ -5834,6 +5824,50 @@ fn raise_widened_low_word(
             crate::kernel::IntegerCastMode::CConversion,
         )),
     })
+}
+
+fn observes_computation_at(term: MachineOperandView<'_>, format: MachineIntegerType) -> bool {
+    matches!(
+        term.binary(),
+        Some((
+            operand_format,
+            MachineBinaryOp::Add
+                | MachineBinaryOp::Subtract
+                | MachineBinaryOp::Multiply
+                | MachineBinaryOp::Divide,
+            _,
+        )) if operand_format == format
+    ) || matches!(term.cast(), Some((_, _, to, _)) if to == format)
+}
+
+/// A cited machine equality over a computation can be written as an
+/// equality of Integer observations. Use the same typed operands and
+/// observation format for the rewrite as for that spelling. In particular,
+/// rewriting inside Integer arithmetic can differ from replacing a word.
+pub(super) fn observed_rewrite_equality(equality: &Proposition) -> Option<Proposition> {
+    let Proposition::ConditionIs(condition, true) = equality else {
+        return None;
+    };
+    let (format, CompareRelation::Equal, operands) = condition.producer_view().comparison()? else {
+        return None;
+    };
+    let observed = comparison_observation_format(format, CompareRelation::Equal, operands)
+        .map(|(ty, _)| ty)
+        .or_else(|| {
+            (matches!(format.bits(), 32 | 64)
+                && operands
+                    .into_iter()
+                    .any(|term| observes_computation_at(term, format)))
+            .then_some(format)
+        })?;
+    let [left, right] = operands;
+    Some(Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
+            left.observe(observed)?.into(),
+            right.observe(observed)?.into(),
+        ),
+        true,
+    ))
 }
 
 /// When an equality is printed as a directed rewrite, a bare sum can

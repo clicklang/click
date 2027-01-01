@@ -41,11 +41,12 @@ fn comparison_output_producers_keep_growing_logical_and_integer_roots() {
             };
             assert_eq!(literal_condition.root(), Some(&logical));
             assert!(literal_truth);
-            let integer_output = retained_integer_comparison(
-                &IntegerResult::from_kernel(integer.clone()),
-                IntegerComparisonOperator::LessThan,
-                &IntegerResult::from_kernel(other_integer.clone()),
-            );
+            let integer_output =
+                crate::kernel::machine_integer::comparison::retained_integer_comparison(
+                    IntegerComparisonOperator::LessThan,
+                    SharedIntegerTerm::from_root(integer.clone()),
+                    SharedIntegerTerm::from_root(other_integer.clone()),
+                );
             for _ in 0..32 {
                 let Proposition::ConditionIs(value, truth) = logical_output.clone() else {
                     unreachable!();

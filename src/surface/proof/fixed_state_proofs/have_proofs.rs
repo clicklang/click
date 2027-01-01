@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::surface::proof::surface_lowering::PropositionLoweringMode;
 
 struct IterativeSpecPropositionDrop(Option<SpecProposition>);
 
@@ -95,7 +96,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         fixed_state,
         spec_definitions,
         FixedStateLoweringOptions {
-            assumed_interface: true,
+            mode: PropositionLoweringMode::AssumedInterface,
             integer_values: Some(integer_values),
             algebraic_values: Some(algebraic_values),
             ..Default::default()
@@ -154,7 +155,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     spec_definitions: SpecDefinitions<'_>,
-    is_conjunct_label: bool,
+    mode: PropositionLoweringMode,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<Proposition, String> {
     lower_fixed_state_proposition_with_proof_locals_recording_introductions(
@@ -166,7 +167,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
         integer_values,
         local_values,
         spec_definitions,
-        is_conjunct_label,
+        mode,
         elaborated,
     )
     .map(|(proposition, _)| proposition)
@@ -184,7 +185,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     spec_definitions: SpecDefinitions<'_>,
-    is_conjunct_label: bool,
+    mode: PropositionLoweringMode,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let names = proposition_referenced_names(proposition);
@@ -198,7 +199,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
         fixed_state,
         spec_definitions,
         FixedStateLoweringOptions {
-            is_conjunct_label,
+            mode,
             elaborated,
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
@@ -328,12 +329,7 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// The facts the lowering's obligations are checked against, when they
     /// differ from the facts it lowers under.
     pub(in crate::surface) obligation_assumptions: Option<&'a PureFactContext>,
-    /// A `branch ensuring` fact at its join, which every arm already lowered
-    /// with ordinary lowering: its typed calls' argument domains are assumed.
-    pub(in crate::surface) assumed_interface: bool,
-    /// A label only names a proposition the kernel has already selected.
-    /// Its exact comparison with that goal publishes no evaluation evidence.
-    pub(in crate::surface) is_conjunct_label: bool,
+    pub(in crate::surface) mode: PropositionLoweringMode,
     /// The proposition as the proof driver elaborated it at its position,
     /// which lowering lowers instead of elaborating it.
     pub(in crate::surface) elaborated: Option<&'a crate::surface::lowering::ElaboratedProofClause>,
@@ -447,7 +443,7 @@ pub(in crate::surface) fn lower_stated_proposition(
 > {
     let no_integer_values = PersistentBinderMap::default();
     let integer_values = options.integer_values.unwrap_or(&no_integer_values);
-    let is_conjunct_label = options.is_conjunct_label;
+    let is_conjunct_label = options.mode == PropositionLoweringMode::ConjunctLabel;
     let obligation_assumptions = options.obligation_assumptions.unwrap_or(assumptions);
     let (lowered, introductions, facts, obligations) =
         lower_stated_proposition_retaining_requirements(
@@ -529,8 +525,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         read_point,
         opaque_click_functions,
         obligation_assumptions,
-        assumed_interface,
-        is_conjunct_label: _,
+        mode,
         elaborated,
     } = options;
     let integer_values = integer_values.unwrap_or(&no_integer_values);
@@ -573,17 +568,21 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;
     let spec = IterativeSpecPropositionDrop::new(spec);
-    let lower = if assumed_interface {
-        crate::kernel::program_lower_assumed_interface_proposition_with_checked_obligations
-    } else {
-        crate::kernel::program_lower_spec_proposition_with_checked_obligations
+    use crate::kernel::{ProofPropositionUse, lower_checked_proof_proposition};
+    let usage = match mode {
+        PropositionLoweringMode::Ordinary | PropositionLoweringMode::ConjunctLabel => {
+            ProofPropositionUse::Stated
+        }
+        PropositionLoweringMode::AssumedInterface => ProofPropositionUse::AssumedInterface,
+        PropositionLoweringMode::Rewrite => ProofPropositionUse::Rewrite,
     };
-    let (lowered, facts, obligations, introductions) = lower(
+    let (lowered, facts, obligations, introductions) = lower_checked_proof_proposition(
         &states.lowering_state,
         spec.as_ref(),
         Some(&states.entry_state),
         assumptions,
         obligation_assumptions,
+        usage,
     )
     .map_err(|refusal| match refusal.dropped_fold_body {
         _ if let Some(stop) = refusal.limit => {

@@ -1,3 +1,4 @@
+use super::surface_lowering::PropositionLoweringMode;
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
@@ -3151,7 +3152,7 @@ pub(super) fn lower_pure_theorem_proposition_recording_introductions(
         local_values,
         at,
         spec_definitions,
-        false,
+        PropositionLoweringMode::Ordinary,
     )
 }
 
@@ -3166,7 +3167,7 @@ pub(super) fn lower_pure_theorem_proposition_for_proof(
     local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
-    is_conjunct_label: bool,
+    mode: PropositionLoweringMode,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let state = ExecutionState::at_point(at);
     lower_fixed_state_proposition_through_kernel_with_introductions(
@@ -3176,7 +3177,7 @@ pub(super) fn lower_pure_theorem_proposition_for_proof(
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
         spec_definitions,
         FixedStateLoweringOptions {
-            is_conjunct_label,
+            mode,
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
             local_values: Some(local_values),
