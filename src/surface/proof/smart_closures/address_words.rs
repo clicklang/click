@@ -34,16 +34,17 @@ impl Word {
     }
 
     fn binary(op: MachineBinaryOp, a: Self, b: Self) -> Self {
-        // Specification arithmetic folds literal pairs only. In particular,
-        // retain (x + k) - k until the proof applies the cancellation law.
-        let mut value =
-            KernelTerm::machine_binary_shared(WORD, op, [a.value.clone(), b.value.clone()]);
-        if a.operand().written_literal_bits().is_some()
-            && b.operand().written_literal_bits().is_some()
-            && let Some(bits) = MachineOperandView::Shared(&value).uint64_constant()
+        // The specification reduces masks as it reads them, but only folds
+        // arithmetic on literals. Keep (x + k) - k for the cancellation law.
+        let operands = [a.value.clone(), b.value.clone()];
+        let value = if matches!(op, MachineBinaryOp::BitwiseAnd | MachineBinaryOp::BitwiseOr)
+            || (a.operand().written_literal_bits().is_some()
+                && b.operand().written_literal_bits().is_some())
         {
-            value = KernelTerm::written_machine_literal(WORD, bits.into());
-        }
+            KernelTerm::uint64_total_binary(op, operands).expect("total word operation")
+        } else {
+            KernelTerm::machine_binary_shared(WORD, op, operands)
+        };
         Self {
             value,
             form: Rc::new(Form::Binary(op, a, b)),
@@ -94,11 +95,11 @@ impl Word {
             ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
             ComparisonOperator::In => return None,
         };
-        // A written comparison retains its operands even for 5 == 5.
-        // The arithmetic checker, not the constructor, proves the guard.
+        // Use the specification's comparison, including the shared signed
+        // observation of 64-bit equality. Keep literal guards such as 5 == 5.
         Some(Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                relation.fact_format(WORD),
+            crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
+                WORD,
                 relation,
                 [self.operand(), right.operand()],
             ),
@@ -438,7 +439,7 @@ impl<'p, 'a> Words<'p, 'a> {
     fn aligned(&mut self, base: &Word, mask: u64) -> Result<Option<CitedPremise>, ClickError> {
         for (source, large, fact) in self.alignments.clone() {
             self.charge(0)?;
-            if large & mask != mask || base != &source {
+            if large & mask != mask || base.value != source.value {
                 continue;
             }
             let result = eq(and(base.clone(), number(mask)), number(0));
@@ -640,14 +641,14 @@ impl<'p, 'a> Words<'p, 'a> {
     // Retain the address as the base and put only modular arithmetic in its tag.
     fn split(&self, value: &Word) -> Option<(Word, Word)> {
         for (base, _, _) in &self.alignments {
-            if value == base {
+            if value.value == base.value {
                 return Some((base.clone(), number(0)));
             }
             if let Form::Binary(MachineBinaryOp::Add, a, b) = &*value.form {
-                if a == base {
+                if a.value == base.value {
                     return Some((base.clone(), b.clone()));
                 }
-                if b == base {
+                if b.value == base.value {
                     return Some((base.clone(), a.clone()));
                 }
             }
