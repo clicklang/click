@@ -142,3 +142,10 @@ literals. It does follow from `separate`, which holds when one object is owned.
 | refuse-array-end-and-another-array | refused | must be refused |
 | refuse-member-and-whole-struct | refused | must be refused |
 | refuse-two-string-literals | refused | must be refused |
+
+## tree_contains
+
+`tree_contains.patch` changes `examples/modeled-binary-tree` without ruling out
+a target that is in the tree. It requires that every node of the model is the
+target or has another address. It verifies on both commits. No caller's proof
+of that requirement is written yet.
