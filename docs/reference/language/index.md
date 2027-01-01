@@ -3041,6 +3041,12 @@ can [establish this in a branch after the call](https://github.com/clicklang/cli
 Symbolic coefficients are unavailable on memory, allocation, and recursive
 composite resources.
 
+The same positivity rule applies to containment. If `bag(p, n)` owns
+`n of cell(p)`, that clause establishes `contains(bag(p, n), cell(p))`
+only when Click can prove `0 < n`. If a branch establishes the bound,
+[observe the bag in that branch](https://github.com/clicklang/click/blob/master/mdtests/counted_containment_positive.md)
+to obtain the containment fact.
+
 ### Populations
 
 A family whose units are counted is declared `authorized`. Its members carry

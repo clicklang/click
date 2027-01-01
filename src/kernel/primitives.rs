@@ -13245,8 +13245,6 @@ pub enum OperatorKind {
     Ternary,
 }
 
-impl SpecProposition {}
-
 impl ProgramExpression {
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
