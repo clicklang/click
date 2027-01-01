@@ -33,6 +33,8 @@ tactic keep(p: int32*, anchor: int32*) {
 void choose(int32* p, int32* q, int32* anchor, int32 flag) {
     consumes c: cursor(address(p), anchor);
     produces *anchor;
+    views p[0..1];
+    views q[0..1];
 } by {
     step_until(loop(0).entry);
     loop {

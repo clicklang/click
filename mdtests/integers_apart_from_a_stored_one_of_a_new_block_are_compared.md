@@ -49,11 +49,13 @@ verifying "t.c";
 int32 apart(uint64* u, int32* q, int32 k) {
     owns u[0..4];
     requires 0 < k and k < 4;
+    views (q as (uint8*))[0..1];
     ensures result == 0 or result == 1;
 }
 
 int32 over(uint64* u, int32* q, int32 k) {
     owns u[0..4];
+    views (q as (uint8*))[0..1];
     requires 0 <= k and k < 4;
     ensures result == 0 or result == 1;
 }

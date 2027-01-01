@@ -8,7 +8,7 @@ assumes it.
 #include <stdlib.h>
 static int gs[4];
 int f(int *p) {
-    int *e = gs + 4;
+    int *e = gs + 3;
     if (gs == p) {
         free(p);
         return gs == 0;

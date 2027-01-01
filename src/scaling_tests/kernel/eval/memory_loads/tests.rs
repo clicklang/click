@@ -2557,28 +2557,12 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         if !in_an_arm {
             assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
         }
-        let (older, work) = crate::instrumentation::measure_deterministic_work(|| {
-            read_predates_unnamed_blocks(read.address(), &facts)
-        });
-        (older, work + naming)
+        naming
     };
-    let boxes = [2, 32, 128].map(|boxes| {
-        let (older, work) = sample(2, boxes, false);
-        assert!(older, "boxes={boxes}");
-        work
-    });
+    let boxes = [2, 32, 128].map(|boxes| sample(2, boxes, false));
     assert!(boxes[2] <= boxes[0] + 32, "{boxes:?}");
-    // A call in an arm of an `if` takes two of the steps: the join, the call.
-    for (in_an_arm, steps) in [(false, 1), (true, 2)] {
-        let calls = [2, 32, 128].map(|calls| {
-            let (older, work) = sample(calls, 2, in_an_arm);
-            assert_eq!(
-                older,
-                calls as usize * steps <= KEPT_CALLS_CHECKED,
-                "calls={calls} in_an_arm={in_an_arm}"
-            );
-            work
-        });
+    for in_an_arm in [false, true] {
+        let calls = [2, 32, 128].map(|calls| sample(calls, 2, in_an_arm));
         assert!(calls[2] <= calls[1] + 32, "{calls:?}");
     }
 }
@@ -2611,127 +2595,6 @@ fn names_before_stores_beside_a_cell_are_found_in_bounded_work() {
         work
     });
     assert!(samples[2] <= samples[1] + 48, "{samples:?}");
-}
-
-/// A read after a new block's pointer was stored looks back through a fixed
-/// number of stores, however many the path made, whether they show the block
-/// is elsewhere or not.
-#[test]
-fn looking_back_for_a_stored_new_block_is_bounded() {
-    use crate::kernel::primitives::{AddressBase, Pointer};
-    for (new_block_index, kept_out) in [(1u64, true), (0, false)] {
-        let samples = [2u64, 32, 128].map(|stores| {
-            let _session = crate::kernel::VerificationSession::enter();
-            let cell = |index: u64| {
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    crate::kernel::AddressOffset::constant((index * 8) as i64),
-                )
-            };
-            let value = |pointer: Address| {
-                ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr()))
-            };
-            let block = Address::new(
-                AddressBase::Heap(996_000),
-                crate::kernel::AddressOffset::constant(0),
-            );
-            let memory = SymbolicMemory::new()
-                .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
-                .expect("a new allocation");
-            let mut state = ExecutionState::new().with_memory(memory);
-            let mut write = |index: u64, pointer: Address| {
-                let next = state.memory().clone().store(cell(index), value(pointer));
-                state = state.clone().with_memory(next);
-            };
-            write(new_block_index, block);
-            for index in 0..stores {
-                write(index + 2, Address::null());
-            }
-            assert!(state.memory().may_have_an_unnamed_new_block());
-            let facts = PureFactContext::new();
-            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-                recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
-            });
-            let in_reach = (stores as usize) < STEPS_CHECKED_FOR_A_NEW_BLOCK;
-            assert_eq!(found, kept_out && in_reach, "stores={stores}");
-            work
-        });
-        assert!(
-            samples[2] <= samples[1] + 8,
-            "kept out: {kept_out}: {samples:?}"
-        );
-    }
-}
-
-/// The same where loops and branch joins, not stores, lie between the read and
-/// the store: a loop that stored no new block takes one step, and a join takes
-/// the steps of both arms.
-#[test]
-fn looking_back_over_loops_and_joins_is_bounded() {
-    use crate::kernel::primitives::{AddressBase, Pointer};
-    let sample = |count: u64, joins: bool| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let cell = |index: u64| {
-            Address::new(
-                AddressBase::ExternalArgument,
-                crate::kernel::AddressOffset::constant((index * 8) as i64),
-            )
-        };
-        let block = Address::new(
-            AddressBase::Heap(996_100),
-            crate::kernel::AddressOffset::constant(0),
-        );
-        let store = |state: &ExecutionState, index: u64, pointer: Address| {
-            let value = ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr()));
-            let next = state.memory().clone().store(cell(index), value);
-            state.clone().with_memory(next)
-        };
-        let memory = SymbolicMemory::new()
-            .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
-            .expect("a new allocation");
-        let state = store(
-            &ExecutionState::new().with_memory(memory),
-            0,
-            Address::null(),
-        );
-        let mut state = store(&state, 1, block);
-        for index in 0..count {
-            if joins {
-                let before = state.clone();
-                let arm = store(&before, index + 2, Address::null());
-                state = arm.clone();
-                state.join_program_points(&arm, &before, before.path_link());
-            } else {
-                let next = state
-                    .memory()
-                    .clone()
-                    .with_loop_memory_havoc_preserving_frame(
-                        Variable(996_200 + index),
-                        &std::collections::BTreeSet::new(),
-                        None,
-                        None,
-                        None,
-                    );
-                state = state.with_memory(next);
-            }
-        }
-        let facts = PureFactContext::new();
-        crate::instrumentation::measure_deterministic_work(|| {
-            recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
-        })
-    };
-    let loops = [2, 32, 128].map(|count| {
-        let (found, work) = sample(count, false);
-        assert_eq!(found, count < 16, "loops={count}");
-        work
-    });
-    assert!(loops[2] <= loops[1] + 8, "{loops:?}");
-    let joins = [32, 128].map(|count| {
-        let (found, work) = sample(count, true);
-        assert!(!found, "joins={count}");
-        work
-    });
-    assert!(joins[1] <= joins[0] + 8, "{joins:?}");
 }
 
 /// An integer read looks back through a fixed number of stores for the values

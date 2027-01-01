@@ -38,11 +38,13 @@ int32 f(struct box* b, int32* r, union word* x, union word* y) {
     owns *b;
     owns *x;
     owns *y;
+    views r[0..1];
     ensures 0 == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 2;
+        invariant y->p == r;
         decreases 2 - i;
     }
     step_until(function.exit);

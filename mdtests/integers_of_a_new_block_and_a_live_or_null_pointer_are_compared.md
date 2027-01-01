@@ -61,7 +61,7 @@ resource maybe(q: int32*) { if q != 0 { owns q[0..1]; } }
 resource outer(q: int32*) { owns maybe(q); }
 
 int32 viewed(int32* q) {
-    views *q;
+    views (q as (uint8*))[0..1];
     ensures result == 0 or result == 1;
 }
 
@@ -73,14 +73,55 @@ int32 null(int32* q) {
 int32 folded(int32* q) {
     owns maybe(q);
     ensures result == 0 or result == 1;
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => { }
+    }
+    if q == 0 {
+        step_until(function.exit);
+        close();
+    } else {
+        unfold(maybe(q));
+        have viewable(q[0..1]) by { observe(q[0..1]); }
+        have contains(memory(q[0..1]), memory((q as (uint8*))[0..1])) by { close(); }
+        have viewable((q as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(q[0..1]), memory((q as (uint8*))[0..1]))); close(); }
+        step_until(function.exit);
+        fold(maybe(q));
+        close();
+    }
 }
 
 int32 nested(int32* q) {
     owns outer(q);
     ensures result == 0 or result == 1;
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => { }
+    }
+    unfold(outer(q));
+    if q == 0 {
+        step_until(function.exit);
+        fold(outer(q));
+        close();
+    } else {
+        unfold(maybe(q));
+        have viewable(q[0..1]) by { observe(q[0..1]); }
+        have contains(memory(q[0..1]), memory((q as (uint8*))[0..1])) by { close(); }
+        have viewable((q as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(q[0..1]), memory((q as (uint8*))[0..1]))); close(); }
+        step_until(function.exit);
+        fold(maybe(q));
+        fold(outer(q));
+        close();
+    }
 }
 
 int32 older(int32* p, int32* q) {
+    views (p as (uint8*))[0..1];
+    views (q as (uint8*))[0..1];
     ensures result == 0 or result == 1;
 }
 ```

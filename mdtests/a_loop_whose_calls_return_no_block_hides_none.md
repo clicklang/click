@@ -44,14 +44,12 @@ int32 f(struct box* b) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     step_until(loop(0).entry);
     loop {
-        owns bx(b);
+        invariant q == b->p;
         invariant 0 <= i and i <= 2;
         decreases 2 - i;
     }
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

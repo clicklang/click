@@ -50,12 +50,10 @@ int32 f(struct box* b, struct box* c, int32 n) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     branch {
         true => { step(); }
         false => { step(); }
     }
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

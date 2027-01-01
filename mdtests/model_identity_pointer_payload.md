@@ -70,6 +70,7 @@ function cell_member(cell: CellModel, target: struct cell*) -> int32 {
 
 int cell_same(struct cell* p, struct cell* q) {
     owns c: cell_at(p);
+    requires viewable((q as (uint8*))[0..1]);
     requires c.model != CellModel::Missing;
     ensures c.model == old(c.model);
     ensures result == cell_member(old(c.model), q);
@@ -80,6 +81,7 @@ int cell_same(struct cell* p, struct cell* q) {
             unfold(c);
             have p == identity;
             have p->value == value;
+            have viewable((p as (uint8*))[0..1]) by { close(); }
             branch {
                 true => {
                     step();

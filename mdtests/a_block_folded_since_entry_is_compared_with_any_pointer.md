@@ -30,7 +30,14 @@ extern void other(int32* x) {
 
 int32 f(struct box* b, int32* q) {
     owns box_block(b);
+    views q[0..1];
     ensures result == 0 or result == 1;
+} by {
+    step_until(statement(2).entry);
+    let { q: held } = unfold(box_block(b));
+    step_until(function.exit);
+    fold(box_block(b));
+    close();
 }
 ```
 

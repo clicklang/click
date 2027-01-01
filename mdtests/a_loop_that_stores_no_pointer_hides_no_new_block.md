@@ -27,6 +27,8 @@ verifying "t.c";
 int32 f(int32** a, int32* b, int32* q) {
     owns a[0..2];
     owns b[0..2];
+    views q[0..1];
+    requires a[0] == q;
     ensures 0 == 0;
 } by {
     step();
@@ -38,6 +40,7 @@ int32 f(int32** a, int32* b, int32* q) {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 2;
+        invariant a[0] == q;
         decreases 2 - i;
     }
     step_until(function.exit);

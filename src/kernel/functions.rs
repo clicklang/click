@@ -7416,19 +7416,11 @@ fn coerce_native_arguments(
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
     // A callee can compare them, and does not see where they came from.
-    for (index, left) in native_arguments.iter().enumerate() {
-        for right in &native_arguments[index + 1..] {
-            if super::eval::operators::combines_possibly_stale_integers(
-                caller_state,
-                [left, right],
-                assumptions,
-            ) {
-                return Err(FunctionOutcome::UndefinedBehavior(
-                    UndefinedBehavior::PossiblyStaleIntegers,
-                ));
-            }
-        }
-    }
+    let used_together = super::eval::operators::integers_used_together_requirement(
+        caller_state,
+        super::eval::operators::IntegerUse::Arguments,
+        &native_arguments,
+    );
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
         name,
@@ -7448,6 +7440,10 @@ fn coerce_native_arguments(
         FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
             contract_argument_binding_error(interface, name, &native_arguments),
         ))
+    })
+    .map(|(values, mut obligations)| {
+        obligations.extend(used_together);
+        (values, obligations)
     })
 }
 

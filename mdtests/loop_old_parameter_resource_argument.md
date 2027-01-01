@@ -32,12 +32,14 @@ function remaining(rb: int32*, stop: int32*) -> int32 {
     if address(rb) == address(stop) { 0 } else { 1 }
 }
 void advance(int32* rb, int32* stop) {
+    requires rb == stop or address(rb) != address(stop);
     owns cell: Cell(rb);
     ensures cell.value == old(cell.value);
 } by {
     loop {
         decreases remaining(rb, stop);
         owns cell: Cell(old(rb));
+        invariant rb == stop or address(rb) != address(stop);
         invariant cell.value == old(cell.value);
         initialize by close();
         maintain by {

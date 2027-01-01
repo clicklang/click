@@ -42,10 +42,8 @@ int32 f(struct box* b) {
     step();
     unfold(bx(b));
     step();
-    fold(bx(b));
     step();
     step();
-    unfold(bx(b));
     step_until(function.exit);
     fold(bx(b));
     close();

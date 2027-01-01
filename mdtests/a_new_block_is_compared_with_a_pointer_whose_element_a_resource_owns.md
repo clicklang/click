@@ -27,6 +27,7 @@ resource maybe(q: int32*) {
 
 int32 f(int32* q) {
     owns maybe(q);
+    views q[0..1];
     ensures result == 0 or result == 1;
 }
 ```

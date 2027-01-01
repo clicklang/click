@@ -39,12 +39,15 @@ extern int32* make() {
 
 int32 f(struct box* b, int32* r) {
     owns *b;
+    views r[0..1];
     ensures 0 == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         owns *b;
         invariant 0 <= i and i <= 1;
+        invariant i == 0 or x == r;
+        invariant i == 0 or b->p == r;
         decreases 1 - i;
     }
     step_until(function.exit);

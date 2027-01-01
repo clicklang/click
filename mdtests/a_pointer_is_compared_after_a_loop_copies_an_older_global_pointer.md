@@ -35,11 +35,14 @@ extern int32* make() {
 int32 f(int32* r, int32** a) {
     owns a[0..4];
     owns last;
+    views r[0..1];
+    requires a[2] == r;
     ensures 0 == 0;
 } by {
     step_until(loop(0).entry);
     loop {
         invariant 0 <= i and i <= 2;
+        invariant a[2] == r;
         decreases 2 - i;
     }
     step_until(function.exit);

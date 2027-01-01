@@ -8648,17 +8648,10 @@ pub enum UndefinedBehavior {
     /// An operation on a pointer read from a cell that held one into a freed
     /// allocation before a loop. If no pass has run, the cell still does.
     PossiblyFreedPointerUse,
-    /// An allocation this function made or was handed by a call, compared with
-    /// a pointer to no object shown live. Were they equal, the pointer would be
-    /// one kept from a block since freed.
-    PossiblyStaleComparison,
     /// A pointer to a block a call returned, not shown to be still live, is
     /// converted to an integer.
     PossiblyStaleConversion,
-    /// An operation on integers made from a new allocation and from a pointer
-    /// to no object shown live.
-    PossiblyStaleIntegers,
-    /// The same for a pointer to a local whose lifetime has ended.
+    /// An operation on a pointer to a local whose lifetime has ended.
     EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
     /// result has not been compared with null, so the block may be gone.
@@ -8735,16 +8728,6 @@ impl UndefinedBehavior {
             Self::PossiblyStaleConversion => "conversion to an integer of a pointer to a block \
                  that is not shown to be still live: its value is indeterminate once the block is \
                  freed; convert it before, or own or view the block"
-                .to_string(),
-            Self::PossiblyStaleIntegers => "use together of integers made from a new allocation \
-                 and from a pointer that is not shown to point to a live object: if the pointers \
-                 are equal, it may have been kept from a freed block, and its value is then \
-                 indeterminate; own or view its object, or show it null"
-                .to_string(),
-            Self::PossiblyStaleComparison => "comparison of a new allocation with a pointer that \
-                 is not shown to point to a live object: if they are equal, it may have been kept \
-                 from a freed block, and its value is then indeterminate; own or view its object, show \
-                 it null, or compare before the `free`"
                 .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
                  its value is indeterminate"

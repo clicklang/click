@@ -50,11 +50,14 @@ int32* pick(int32* p, int32 c) {
 }
 
 int32 f(int32* q) {
+    views q[0..1];
     ensures result == 0 or result == 1;
 }
 
 int32 g(int32** a, int32* q, int32 c) {
     owns a[0..1];
+    owns a[0][0..1];
+    views q[0..1];
     ensures result == 0 or result == 1;
 }
 ```
