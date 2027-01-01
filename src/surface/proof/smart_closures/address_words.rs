@@ -12,7 +12,7 @@ const WORD: MachineIntegerType = MachineIntegerType::UInt64;
 /// Keep the evaluated word and the tree a certificate must write together.
 /// In particular, evaluation can erase a mask or distribute it over an OR.
 /// The corresponding word law still needs the original operands.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 struct Word {
     value: KernelTerm,
     form: Rc<Form>,
@@ -25,7 +25,22 @@ enum Form {
     Cast(Word),
 }
 
+impl PartialEq for Word {
+    fn eq(&self, other: &Self) -> bool {
+        self.form == other.form && self.same_value(other)
+    }
+}
+
+impl Eq for Word {}
+
 impl Word {
+    // A pointer recovered from a word can have a distinct producer on each
+    // read. Match its numeric observation and retain the original producer
+    // for the proof. The same spelling at a different state need not match.
+    fn same_value(&self, other: &Self) -> bool {
+        self.value == other.value || self.operand().retain(WORD) == other.operand().retain(WORD)
+    }
+
     fn atom(value: KernelTerm, spelling: E) -> Self {
         Self {
             value,
@@ -439,7 +454,7 @@ impl<'p, 'a> Words<'p, 'a> {
     fn aligned(&mut self, base: &Word, mask: u64) -> Result<Option<CitedPremise>, ClickError> {
         for (source, large, fact) in self.alignments.clone() {
             self.charge(0)?;
-            if large & mask != mask || base.value != source.value {
+            if large & mask != mask || !base.same_value(&source) {
                 continue;
             }
             let result = eq(and(base.clone(), number(mask)), number(0));
@@ -641,14 +656,14 @@ impl<'p, 'a> Words<'p, 'a> {
     // Retain the address as the base and put only modular arithmetic in its tag.
     fn split(&self, value: &Word) -> Option<(Word, Word)> {
         for (base, _, _) in &self.alignments {
-            if value.value == base.value {
+            if value.same_value(base) {
                 return Some((base.clone(), number(0)));
             }
             if let Form::Binary(MachineBinaryOp::Add, a, b) = &*value.form {
-                if a.value == base.value {
+                if a.same_value(base) {
                     return Some((base.clone(), b.clone()));
                 }
-                if b.value == base.value {
+                if b.same_value(base) {
                     return Some((base.clone(), a.clone()));
                 }
             }
