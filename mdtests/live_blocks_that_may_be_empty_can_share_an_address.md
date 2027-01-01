@@ -1,7 +1,8 @@
 # Live blocks that may be empty can share an address
 
 With `n == 0` both blocks are empty, and an allocator may return one address for
-both. `live_blocks_the_caller_knows_are_nonempty_differ.md` is the control.
+both, so the blocks' addresses are not shown to differ and neither has a byte to
+view. `live_blocks_the_caller_knows_are_nonempty_differ.md` is the control.
 
 ```c filename=sized_blocks.c
 int *mk(int n);
@@ -34,5 +35,5 @@ int32 f(int32 n) {
 ```
 
 ```expect
-fail: result == 0
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```
