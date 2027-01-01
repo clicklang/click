@@ -4021,41 +4021,6 @@ fn is_deferred_conditional_resource_effect_outcome(outcome: &FunctionOutcome) ->
     )
 }
 
-/// Whether a call that writes memory is given a pointer to a new block that is
-/// still there afterwards, because the caller keeps the allocation or lends it.
-/// The callee may leave the pointer in what it writes.
-fn call_may_store_a_new_argument(
-    interface: &FunctionContractInterface,
-    arguments: &VerifiedCallArguments,
-    entry_state: &ExecutionState,
-    caller_frame: &ResourceContext,
-    assumptions: &PureFactContext,
-) -> bool {
-    let lends_an_allocation = || {
-        interface.resource_ensures.iter().any(|clause| {
-            clause.access() == ResourceAccessMode::Own
-                && clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
-                && interface
-                    .resource_requires()
-                    .iter()
-                    .any(|required| required.term() == clause.term())
-        })
-    };
-    arguments
-        .native_values()
-        .into_iter()
-        .flatten()
-        .any(|argument| {
-            matches!(argument, ProgramValue::Pointer(pointer)
-                if entry_state.memory().may_be_a_named_new_block(pointer.address())
-                    && (!entry_state.memory().is_new_heap_object(pointer.address())
-                        || caller_frame
-                        .owned_allocation_at(&pointer.address().object_base(), assumptions)
-                        .is_some()
-                        || lends_an_allocation()))
-        })
-}
-
 /// The common, obligation-free prefix of the two return checks. Only facts
 /// appended by the returned bodies and additional interfaces can follow it.
 struct ReturnFactPrefix {
@@ -4116,7 +4081,11 @@ fn execute_verified_function_applications_with_suspension(
                 "a shared opening requires one direct atomic call",
             )]);
         }
-        match opening.perform(application.interface, &selected.bindings) {
+        match opening.perform(
+            caller_state.resources(),
+            application.interface,
+            &selected.bindings,
+        ) {
             Ok(spent) => Some(spent),
             Err(reason) => return Ok(vec![resource_call_failure(reason)]),
         }
@@ -4578,22 +4547,7 @@ fn execute_verified_function_applications_with_suspension(
                 &interface.composite_resource_definitions,
                 &effective_assumptions,
             )
-            .with_caller_before_transfer(caller_state.resources())
-            .with_unnamed_block_if(
-                interface.resource_ensures.iter().any(|clause| {
-                    clause.may_hide_a_block(|name| {
-                        interface
-                            .composite_resource_definition(name)
-                            .is_some_and(CompositeResourceDefinition::may_hide_a_block)
-                    })
-                }) || call_may_store_a_new_argument(
-                    interface,
-                    &argument_values,
-                    &entry_state,
-                    &caller_frame,
-                    &effective_assumptions,
-                ),
-            );
+            .with_caller_before_transfer(caller_state.resources());
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -4938,7 +4892,6 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|block| matches!(block, AddressBase::Temporary(_)))
                 .collect::<Vec<_>>();
             post_state.complete_staged_memory_as_call_effect(created, &received);
-            post_state.note_kept_since(caller_state, &kept_by_caller(&transfer));
         }
         // The callee may hand back a resource it closed with other witnesses,
         // unless it was given and returns only resources that have no body.
@@ -5711,7 +5664,6 @@ fn execute_verified_function_applications_with_suspension(
             retired_allocations,
             retired_apart_from_views,
             continued_tokens,
-            undecided_allocations,
         } = match allocation_delta {
             Ok(result) => result,
             Err(VerifiedAllocationDeltaError::Runtime(error)) => {
@@ -5738,76 +5690,6 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         facts.extend(allocation_effects);
-        // The expansion above stops at an undecided condition, such as whether
-        // `result` is null in `list(result)`. The pointer such a resource is
-        // about may then be to a block the call made.
-        let returned = output_resources
-            .owned_folded_of_families(owns_blocks)
-            .filter_map(|fact| fact.resource().first_pointer_argument())
-            .filter(|pointer| {
-                matches!(
-                    pointer.base,
-                    AddressBase::Symbolic(_) | AddressBase::Load(_)
-                ) && !argument_values
-                    .native_values()
-                    .into_iter()
-                    .flatten()
-                    .any(|value| {
-                        matches!(value, ProgramValue::Pointer(value) if value.address() == *pointer)
-                    })
-            })
-            .map(|pointer| pointer.object_base())
-            .collect();
-        // The callee may return a pointer it was given or read, itself or in a
-        // record, whatever its contract says of the result.
-        let entry_memory = entry_state.memory();
-        let given_a_new_block = !application.statement_free
-            && (entry_memory.may_have_an_unnamed_new_block()
-                || argument_values
-                    .native_values()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|argument| argument.pointer())
-                    .any(|argument| entry_memory.may_be_a_named_new_block(argument.address())));
-        let argument = result
-            .pointer()
-            .map(|pointer| pointer.address())
-            .filter(|pointer| {
-                given_a_new_block
-                    && (**pointer == Address::symbolic(result_identity)
-                        || interface
-                            .return_aggregate_layout()
-                            .is_some_and(AggregateLayout::may_hold_a_pointer))
-            })
-            .cloned();
-        memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
-        // Given nothing that may own a block, the call made those it hands back.
-        let given = &transfer.callee_resources;
-        if !opens_sealed
-            && !given.has_owned_allocation_tokens()
-            && !given.has_folded_composites()
-            && given.owned_folded_of_families(owns_blocks).next().is_none()
-        {
-            memory = memory.with_blocks_made_by_a_call(blocks_held(
-                output_resources.facts(),
-                interface.composite_resource_definitions(),
-                &post_state,
-                &effective_assumptions,
-            ));
-        }
-        // What a folded or abstract resource owns may be a block nothing here
-        // names. A call that writes memory recorded this on its own step. One
-        // that takes resources without a write set derived from them, a proof
-        // procedure, runs no C code and makes no block.
-        if (interface.resource_derived_mutable_frame() || interface.resource_requires().is_empty())
-            && output_resources.may_hide_a_block(|name| {
-                interface
-                    .composite_resource_definition(name)
-                    .is_some_and(CompositeResourceDefinition::may_hide_a_block)
-            })
-        {
-            memory = memory.with_unnamed_new_block();
-        }
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.
@@ -5857,7 +5739,6 @@ fn execute_verified_function_applications_with_suspension(
             post_state.complete_staged_memory();
         } else {
             post_state.complete_staged_memory_at_new_point();
-            post_state.note_kept_since(caller_state, &kept_by_caller(&transfer));
         }
         produced_word_equations(&post_state, &produced_words, &mut facts, budget);
         // A consumed allocation named through a pointer proven equal to it,
@@ -5930,7 +5811,6 @@ fn execute_verified_function_applications_with_suspension(
         .with_resource_context(held);
         let post_contract_state =
             with_bound_contract_interface_argument_views(&post_state, interface, &argument_values);
-        let before_bodies = facts.clone();
         let returned_body_state = post_contract_state.clone();
         let post_contract_state = match checked_contract_control_read_state(
             &post_contract_state,
@@ -6008,143 +5888,6 @@ fn execute_verified_function_applications_with_suspension(
                 .map(ExecutionPureFact::certified),
             );
         }
-        if let Some(returned) = result.pointer()
-            && let Some(added) = facts.appended_since(&before_bodies)
-        {
-            for (result, other) in equal_to_result(returned.address(), &added) {
-                post_state.note_returned_pointer(&result, &other);
-            }
-        }
-        // A fold the call takes and gives nothing back for may have been freed
-        // with it, whichever arm it was in. The ensures may show that a fold it
-        // gives back is empty.
-        let definitions = interface.composite_resource_definitions();
-        let held_when_called = || {
-            let given = transfer
-                .consumed_inputs
-                .iter()
-                .chain(&transfer.borrowed_inputs);
-            stated_by_given(
-                given.map(|input| &input.fact),
-                definitions,
-                &entry_state,
-                &effective_assumptions,
-            )
-        };
-        let consumed = || {
-            let inputs = transfer.consumed_inputs.iter();
-            inputs
-                .filter(|input| !input.moves_intact(interface))
-                .map(|input| &input.fact)
-        };
-        let given_up = blocks_by_case(
-            consumed().filter(|fact| !owns_only_definite_blocks(fact, definitions)),
-            definitions,
-            &entry_state,
-            &effective_assumptions,
-        );
-        if !given_up.is_empty() {
-            let unowned = blocks_left_unowned(
-                given_up.iter().map(FoldBlock::to_owned_block).collect(),
-                allocations_given_up(
-                    consumed(),
-                    interface.composite_resource_definitions(),
-                    &entry_state,
-                    &effective_assumptions,
-                ),
-                output_resources.facts(),
-                argument_values.native_values().unwrap_or_default(),
-                caller_state.resources(),
-                definitions,
-                &post_state,
-                &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
-            );
-            post_state.note_possibly_freed(with_other_names(
-                with_names_in_case(unowned, &given_up, &effective_assumptions),
-                held_when_called,
-                Some(&transfer.caller_resources_after_requirements),
-                &effective_assumptions,
-            ));
-        }
-        // A fold the call was lent may own another block when it comes back, and
-        // a block it consumed may not be the one it returns.
-        crate::instrumentation::measure_operation(
-            name,
-            "verified function rule application",
-            "verified call replaced blocks",
-            || {
-                let mut lent = folds_given_back(
-                    transfer.borrowed_inputs.iter().map(|input| &input.fact),
-                    transfer.consumed_inputs.iter().map(|input| &input.fact),
-                    output_resources.facts(),
-                );
-                // So may the resource in a mutex that the callee may lock.
-                let deposits = |state: &'_ ExecutionState| -> Vec<ResourceFact> {
-                    let uses = transfer
-                        .stable_view_plan
-                        .iter()
-                        .flat_map(|plan| &plan.mutex_uses);
-                    uses.filter_map(|usage| match usage.required_resource().resource() {
-                        Resource::MutexUse(usage) => {
-                            state.mutex_ledger.as_ref()?.deposit(&usage.mutex).cloned()
-                        }
-                        _ => None,
-                    })
-                    .collect()
-                };
-                let (deposited, handed_back) = (deposits(caller_state), deposits(&post_state));
-                lent.extend(&deposited);
-                let mut blocks = blocks_by_case(
-                    lent.iter().copied(),
-                    definitions,
-                    &entry_state,
-                    &effective_assumptions,
-                );
-                if !undecided_allocations.is_empty() {
-                    // Their names may be stated by any fold the call consumed.
-                    let inputs = transfer.borrowed_inputs.iter();
-                    lent = inputs
-                        .chain(&transfer.consumed_inputs)
-                        .map(|input| &input.fact)
-                        .chain(&deposited)
-                        .collect();
-                } else if blocks.is_empty() {
-                    return;
-                }
-                let returned = || output_resources.facts().iter().chain(&handed_back);
-                let known =
-                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
-                let known = with_fold_facts(known, lent.iter().copied(), definitions, &entry_state);
-                let known = with_fold_facts(known, returned(), definitions, &post_state);
-                blocks.extend(blocks_no_owner_may_hide(
-                    undecided_allocations,
-                    returned(),
-                    definitions,
-                    &post_state,
-                    &known,
-                ));
-                let unshown = blocks_not_shown_held(
-                    blocks,
-                    returned(),
-                    definitions,
-                    &post_state,
-                    None,
-                    &known,
-                );
-                post_state.note_possibly_freed(with_other_names(
-                    at_equal_fields(unshown, lent, &known),
-                    held_when_called,
-                    Some(&transfer.caller_resources_after_requirements),
-                    &known,
-                ));
-            },
-        );
-        describe_after_marks(
-            &mut facts,
-            &before_bodies,
-            &returned_body_state,
-            &post_state,
-        );
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
         let mut population_ensure_lowerings = Vec::new();
@@ -7411,7 +7154,7 @@ fn coerce_native_arguments(
         .map(|value| value.native().into_owned())
         .collect::<Vec<_>>();
     if let Some(undefined_behavior) =
-        freed_pointer_argument_conversion(caller_state, interface, &native_arguments, assumptions)
+        ended_local_argument_conversion(caller_state, interface, &native_arguments, assumptions)
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
@@ -11639,7 +11382,7 @@ struct OwnedFootprintDerivation<'a> {
     keeps_held_memory: bool,
     /// Excluding an owner by overlap needs a footprint it must own.
     /// The normal write summary can conservatively include optional bytes.
-    exact_unit: bool,
+    project_unit: bool,
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
@@ -11654,6 +11397,23 @@ struct OwnedFootprintDerivation<'a> {
     /// What remains to visit. The descent is a worklist rather than a
     /// recursion, so a long chain of families costs heap, not stack.
     pending: Vec<OwnedFootprintTask<'a>>,
+}
+
+/// Bytes that every positive unit must own. An incomplete projection
+/// can still establish a conflict through those bytes. The unknown
+/// remainder can invalidate reads, but never proves a conflict.
+struct UnitFootprint {
+    required: Vec<MemoryRange>,
+    complete: bool,
+}
+
+impl UnitFootprint {
+    fn possible_writes(mut self) -> Vec<MemoryRange> {
+        if !self.complete {
+            self.required.push(MemoryRange::unnamed_footprint());
+        }
+        self.required
+    }
 }
 
 /// One pending visit of [`OwnedFootprintDerivation`].
@@ -11680,7 +11440,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             state,
             assumptions,
             keeps_held_memory: false,
-            exact_unit: false,
+            project_unit: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
             evaluation_assumptions: assumptions
@@ -11707,10 +11467,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
 
     /// Project one unit without assuming its quantity is positive. Every
     /// included byte must belong to that unit in every admissible state.
-    fn unit_ranges(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
-        self.exact_unit = true;
-        self.derive(fact)
-            .filter(|ranges| !ranges.iter().any(MemoryRange::is_unnamed_footprint))
+    fn unit_footprint(mut self, fact: &ResourceFact) -> Option<UnitFootprint> {
+        self.project_unit = true;
+        let mut required = self.derive(fact)?;
+        let total = required.len();
+        required.retain(|range| !range.is_unnamed_footprint());
+        Some(UnitFootprint {
+            complete: required.len() == total,
+            required,
+        })
     }
 
     /// The footprint of an instance of `name`, given the fields that `known`
@@ -11813,8 +11578,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// every definition on a cycle of families; in a set assembled otherwise,
     /// a cycle through several families is cut by the work bound.
     fn enters(&mut self, definition: &CompositeResourceDefinition) -> bool {
-        if self.exact_unit
-            && (definition.footprint_reads_memory
+        if self.project_unit
+            && (definition.matched.is_some()
                 || !definition.footprint_reads_only_owned_cells
                 || definition.has_conditional_body()
                 || definition.may_hold_unwritten
@@ -11831,7 +11596,14 @@ impl<'a> OwnedFootprintDerivation<'a> {
             self.abstract_owner(definition.name());
             return false;
         }
-        if definition.owned_footprint_reaches_unnamed_memory() || definition.is_recursive() {
+        // A wrapper can still name mandatory storage even if a descendant
+        // is recursive. Stop at the cycle itself, never unroll it.
+        let unnamed = match definition.owned_footprint_reach {
+            super::primitives::FootprintReach::Named => false,
+            super::primitives::FootprintReach::UnnamedBelow => !self.project_unit,
+            super::primitives::FootprintReach::UnnamedHere => true,
+        };
+        if unnamed || definition.is_recursive() {
             self.reaches_unnamed = true;
             return false;
         }
@@ -12137,6 +11909,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
             return;
         }
         for spec in contains {
+            if self.project_unit && !super::owned_footprint_reach::state_free_clause(spec) {
+                // A stored length or pointer could change before acquisition.
+                // Keep projecting the other clauses of this same unit.
+                self.reaches_unnamed = true;
+                continue;
+            }
             // Footprint discovery need not prove a token's quantity
             // nonnegative; the actual resource exchange still checks it. A
             // population authority is exclusive custody without bytes.
@@ -12169,7 +11947,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 &fact,
                 &self.evaluation_assumptions,
             );
-            if self.exact_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
+            if self.project_unit && fact.is_own() && spec.quantity() != &ResourceQuantity::One {
                 if fact.has_proven_zero_quantity(self.assumptions) {
                     continue;
                 }
@@ -12203,6 +11981,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
             }
         }
         for child in children {
+            if self.project_unit
+                && !child
+                    .arguments
+                    .iter()
+                    .all(super::owned_footprint_reach::state_free_argument)
+            {
+                self.reaches_unnamed = true;
+                continue;
+            }
             let Some(child_definition) = self.definition(&child.resource) else {
                 self.undefined_family = true;
                 continue;
@@ -13292,17 +13079,9 @@ fn allocations_known_apart(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
-mod block_names_in_bodies;
-use block_names_in_bodies::BlockNamesInBodies;
-mod given_up_folds;
-pub(in crate::kernel) use given_up_folds::{
-    AllocationsByAddress, FoldBlock, KeptByLoop, allocations_given_up, at_equal_fields,
-    blocks_by_case, blocks_held, blocks_left_unowned, blocks_no_owner_may_hide,
-    blocks_not_shown_held, blocks_of_folds, blocks_others_may_free, describe_after_marks,
-    equal_to_result, folds_given_back, owns_only_definite_blocks, stated_by_given, with_fold_facts,
-    with_names_in_case, with_other_names,
-};
+mod blocks_of_folds;
 mod heap_retirement;
+use blocks_of_folds::{AllocationsByAddress, blocks_of_folds};
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
 };
@@ -13463,7 +13242,6 @@ fn apply_verified_heap_allocation_delta(
     let mut retired_allocations = Vec::new();
     let mut retired_apart_from_views = BTreeSet::new();
     let mut continued_tokens = Vec::new();
-    let mut undecided_allocations = Vec::new();
     // What the callee consumed is read where it was consumed: at the call's
     // entry. The post-call memory may have rewritten a pointer field the lent
     // resources owned, so an allocation named through it at the post state
@@ -13723,18 +13501,6 @@ fn apply_verified_heap_allocation_delta(
             (lent_under(&given, &stated), stated)
         })
     };
-    // Read once per call, only when the call frees a block.
-    let named_by_bodies = std::cell::OnceCell::new();
-    let named_by_bodies = || -> &BlockNamesInBodies {
-        named_by_bodies.get_or_init(|| {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "verified call",
-                "names of freed blocks",
-                || BlockNamesInBodies::stated_by(&stated_by_input, &allocation_assumptions),
-            )
-        })
-    };
     // A call may retire a consumed allocation, so inspect the frame for
     // resources it would leave stale or tokens that continue it. Returned
     // projections affect continuity, but cannot be stale caller resources.
@@ -13956,8 +13722,7 @@ fn apply_verified_heap_allocation_delta(
                 continue;
             }
         }
-        let may_be_folded = may_be_folded(&base, bytes);
-        continuity_is_undecided = continuity_is_undecided || may_be_folded;
+        continuity_is_undecided = continuity_is_undecided || may_be_folded(&base, bytes);
         // Both retirement outcomes give up the input allocation's identity.
         // A retained caller resource must be separate from its entire extent.
         let stale = |lent: &ResourceContext, assumptions: &PureFactContext| {
@@ -14050,9 +13815,6 @@ fn apply_verified_heap_allocation_delta(
                     &allocation_assumptions,
                     &preserved,
                 );
-            // The caller asks again once it has the ensures and the facts of
-            // what the call returns.
-            undecided_allocations.push((pointer.clone(), bytes.clone()));
             continue;
         }
         if memory.live_heap_block_size(&base).is_none() {
@@ -14062,16 +13824,10 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
-        let other_names = crate::instrumentation::measure_operation(
-            "kernel",
-            "verified call",
-            "other names of a freed block",
-            || named_by_bodies().of(&base, assumptions),
-        );
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
-            .free_heap_block_and_owned_pointer_frames(&base, assumptions, &preserved, other_names)
+            .free_heap_block_and_owned_pointer_frames(&base, assumptions, &preserved)
             .map_err(|error| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::InvalidFree(error))
             })?
@@ -14124,7 +13880,7 @@ fn apply_verified_heap_allocation_delta(
             continue;
         }
         memory = memory
-            .with_returned_heap_allocation_claim(base.clone(), bytes)
+            .with_heap_allocation_claim(base.clone(), bytes)
             .ok_or_else(|| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                     "returned allocation conflicts with an existing or deallocated identity"
@@ -14138,7 +13894,6 @@ fn apply_verified_heap_allocation_delta(
         retired_allocations,
         retired_apart_from_views,
         continued_tokens,
-        undecided_allocations,
     })
 }
 
@@ -14172,9 +13927,6 @@ struct VerifiedAllocationDelta {
     /// Those of them the caller's partition separates from every live view.
     retired_apart_from_views: BTreeSet<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
-    /// The consumed blocks that a returned one may be or not, or that something
-    /// else the call returns may hold.
-    undecided_allocations: Vec<(Pointer, AllocationSize)>,
 }
 
 impl VerifiedAllocationDelta {
@@ -14185,7 +13937,6 @@ impl VerifiedAllocationDelta {
             retired_allocations: Vec::new(),
             retired_apart_from_views: BTreeSet::new(),
             continued_tokens: Vec::new(),
-            undecided_allocations: Vec::new(),
         }
     }
 }
@@ -18075,15 +17826,6 @@ fn escrowed_owners(transfer: &FunctionResourceTransfer) -> &[ResourceFact] {
         .unwrap_or_default()
 }
 
-/// What the call leaves unchanged for its caller: the resources it is not
-/// given, and those it is only lent to read.
-fn kept_by_caller(transfer: &FunctionResourceTransfer) -> ResourceContext {
-    transfer
-        .caller_resources_after_requirements
-        .clone()
-        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned())
-}
-
 /// What the caller keeps owning while the call runs, which nothing the call
 /// may write lies in: its residual, and the backing of the views it lent.
 fn caller_frame_during_call(
@@ -18313,6 +18055,7 @@ fn evaluate_contract_return_resources(
                             caller_resources_after_requirements,
                             kept,
                             body,
+                            composition,
                             interface,
                             post_state,
                             assumptions,
@@ -20394,18 +20137,30 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             child: child.name.clone(),
         });
     }
-    if let Some(extra) = explicit_children.keys().find(|name| {
-        !body_children
+    // Every declared slot is present and the declaration has unique names.
+    // Only a surplus selection needs a lookup for the diagnostic.
+    if explicit_children.len() > body_children.len() {
+        let slots = body_children
             .iter()
-            .any(|child| child.name.as_str() == **name)
-    }) {
-        return Err(ResourceRewriteRefusal::OwnedMessage(format!(
-            "`{extra}` is not a named child of `{}` here",
-            definition.name()
-        )));
+            .map(|child| child.name.as_str())
+            .collect::<BTreeSet<_>>();
+        if let Some(extra) = explicit_children
+            .keys()
+            .find(|name| !slots.contains(**name))
+        {
+            return Err(ResourceRewriteRefusal::OwnedMessage(format!(
+                "`{extra}` is not a named child of `{}` here",
+                definition.name()
+            )));
+        }
     }
-    let identities = explicit_children.values().copied().collect::<BTreeSet<_>>();
-    if identities.len() != explicit_children.len() || identities.contains(&instance.identity) {
+    let child_slots = body_children
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (explicit_children[slot.name.as_str()], index))
+        .collect::<BTreeMap<_, _>>();
+    if child_slots.len() != explicit_children.len() || child_slots.contains_key(&instance.identity)
+    {
         return Err("child selection must name every selected arm child exactly once".into());
     }
     let body_specs: &[ResourceSpec] = if active {
@@ -20803,9 +20558,6 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
-        if let InstanceBodyOperation::OpenShared(fresh, _) = operation {
-            child_instance = child_instance.introduced(fresh.introduction.clone());
-        }
         resource_bindings.insert_instance(child.binding, identity);
         introduced_children.push(child_instance.clone());
         body = body
@@ -21079,6 +20831,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         let consumption = InstanceConsumption::Opened {
             iterated: opened_iterated,
             instance: std::sync::Arc::new(instance.clone()),
+            child_slots: Arc::new(child_slots),
             children: std::sync::Arc::new(
                 explicit_children
                     .iter()
@@ -24780,80 +24533,6 @@ fn decided_instance_arm<'a>(
         .find(|arm| arm.variant == selection.variant())
 }
 
-/// What the folded `instance` states about its own cells, for a check that asks
-/// about one of them. A frontier publishes none of this for a body without a
-/// `match`, and it stays out of the proof's facts here too.
-///
-/// Cost is the clauses of this one body, or of its decided arm.
-pub(in crate::kernel) fn folded_instance_facts(
-    instance: &ResourceInstance,
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> Vec<Proposition> {
-    let definitions = state.resource_definitions.as_deref().unwrap_or_default();
-    let Some(definition) = resource_definition(definitions, instance.name()) else {
-        return Vec::new();
-    };
-    let (contains, facts) = if definition.matched.is_some() {
-        let Some(arm) = decided_instance_arm(instance, definition, assumptions) else {
-            return Vec::new();
-        };
-        let bound = arm.bindings.iter().cloned().collect::<BTreeSet<_>>();
-        let facts = arm
-            .facts
-            .iter()
-            .filter(|fact| !cell_comparison_mentions_any_name(fact, &bound))
-            .collect::<Vec<_>>();
-        (&arm.contains, facts)
-    } else {
-        if !definition.witnesses.is_empty()
-            || definition.condition.is_some()
-                && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
-        {
-            return Vec::new();
-        }
-        (&definition.contains, definition.facts.iter().collect())
-    };
-    let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
-        return Vec::new();
-    };
-    let assumptions = assumptions
-        .clone()
-        .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads();
-    lowered_body_facts_with_reads(&evaluation, contains, facts, &assumptions)
-        .flat_map(|(reads, fact)| reads.into_iter().chain([fact]))
-        .collect()
-}
-
-/// [`spec_proposition_mentions_any_name`], following a read or an address to
-/// its base instead of answering `true` for it.
-fn cell_comparison_mentions_any_name(fact: &SpecProposition, names: &BTreeSet<String>) -> bool {
-    fn mentions(expression: &SpecExpression, names: &BTreeSet<String>) -> bool {
-        match expression {
-            SpecExpression::Value(_) => false,
-            SpecExpression::ProgramExpression(expression) => names
-                .iter()
-                .any(|name| program_expression_mentions_variable(expression, &name.into())),
-            SpecExpression::ResourceField { projection, .. } => {
-                projection.field_index == ResourceFieldProjection::WITNESS
-                    || !projection.children.is_empty()
-            }
-            SpecExpression::MemoryLoad { pointer, .. }
-            | SpecExpression::Subobject { pointer, .. }
-            | SpecExpression::PointerCoercion(pointer, _) => mentions(pointer, names),
-            SpecExpression::PointerOffset {
-                pointer, elements, ..
-            } => mentions(pointer, names) || mentions(elements, names),
-            _ => true,
-        }
-    }
-    let SpecProposition::Comparison { left, right, .. } = fact else {
-        return true;
-    };
-    mentions(left, names) || mentions(right, names)
-}
-
 /// Whether a resource body fact is a comparison of C expressions in which one
 /// of `names` occurs. A fact of any other shape answers `true`, so the
 /// refutation rule leaves it alone.
@@ -27582,7 +27261,7 @@ fn function_outcome_from_body_changing_quantities(
         ));
     };
     if let Some(undefined_behavior) =
-        freed_pointer_return_conversion(&state, function, &value, assumptions)
+        ended_local_return_conversion(&state, function, &value, assumptions)
     {
         return Ok((
             FunctionOutcome::UndefinedBehavior(undefined_behavior),
@@ -27680,7 +27359,7 @@ fn function_outcome_from_body_with_resource_transfer(
         value
     } else {
         if let Some(undefined_behavior) =
-            freed_pointer_return_conversion(&state, function, &value, assumptions)
+            ended_local_return_conversion(&state, function, &value, assumptions)
         {
             return Ok((
                 FunctionOutcome::UndefinedBehavior(undefined_behavior),
@@ -29074,7 +28753,7 @@ pub(super) fn function_outcome_from_body(
                 return (FunctionOutcome::RuntimeError(error), obligations);
             }
             if let Some(undefined_behavior) =
-                freed_pointer_return_conversion(&state, function, &value, assumptions)
+                ended_local_return_conversion(&state, function, &value, assumptions)
             {
                 return (
                     FunctionOutcome::UndefinedBehavior(undefined_behavior),

@@ -2567,33 +2567,28 @@ impl CompositeResourceDefinition {
         self
     }
 
-    /// One atomic operation supplies the entire fresh model. Its binding
-    /// and the invariant's dependencies must be stable while folded. The
-    /// actual storage is projected from the evaluated clauses at opening.
-    pub(in crate::kernel) fn atomic_binding(
+    /// Check the dependencies of the invariant. The atomic operation and
+    /// its receiver are selected later, at the actual call.
+    pub(in crate::kernel) fn check_shared_model(
         &self,
         definitions: &[Self],
-    ) -> Result<&super::ResourceChildSpec, &'static str> {
-        let [cell] = self.children.as_slice() else {
-            return Err("`shares` requires one opaque cell at a fixed address");
-        };
-        if !self
-            .instance_field_schema()
-            .is_some_and(|schema| schema.fields().len() == 1)
-            || cell.field_bindings.as_slice() != [super::ResourceChildField::Parent(0)]
-            || !cell
-                .arguments
-                .iter()
-                .all(super::super::owned_footprint_reach::state_free_argument)
-            || !definitions
-                .binary_search_by(|d| d.name().cmp(&cell.resource))
-                .is_ok_and(|index| definitions[index].is_sealed())
-        {
-            return Err("`shares` requires one opaque cell at a fixed address");
+    ) -> Result<(), &'static str> {
+        if self.children.is_empty() {
+            return Err("`shares` needs a child for the atomic operation");
         }
-        if self.footprint_reads_memory
+        let fixed = super::super::owned_footprint_reach::fixed_child_argument(&self.parameters);
+        for child in &self.children {
+            crate::instrumentation::record_deterministic_work(1);
+            if !child.arguments.iter().all(&fixed)
+                || !definitions
+                    .binary_search_by(|d| d.name().cmp(&child.resource))
+                    .is_ok_and(|index| definitions[index].is_sealed())
+            {
+                return Err("`shares` requires opaque children at fixed addresses");
+            }
+        }
+        if super::super::owned_footprint_reach::immediate_footprint_reads_memory(self)
             || !self.footprint_reads_only_owned_cells
-            || self.owned_footprint_reaches_unnamed_memory()
             || self.may_hold_unwritten
             || self.may_own_allocation
             || self.has_conditional_body()
@@ -2605,10 +2600,10 @@ impl CompositeResourceDefinition {
                 .all(super::super::owned_footprint_reach::is_model_fact)
         {
             return Err(
-                "`shares` requires a stable owned footprint and a pure invariant over its value and the resource arguments",
+                "`shares` requires stable arguments, initialized storage and a pure invariant over its fields and the resource arguments",
             );
         }
-        Ok(cell)
+        Ok(())
     }
 
     pub fn has_conditional_body(&self) -> bool {
@@ -2712,7 +2707,7 @@ impl CompositeResourceDefinition {
             may_leave_padding: false,
             hides_pointer: false,
             beside_unwritten: false,
-            owned_footprint_unnamed: false,
+            owned_footprint_reach: FootprintReach::Named,
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
@@ -2942,49 +2937,6 @@ impl CompositeResourceDefinition {
             && direct(&segment.end, &parameter)
     }
 
-    /// The same family with only the clauses the arguments place, for a
-    /// question about one cell. What the other clauses own is left out. A body
-    /// that holds only when a pointer is not null keeps the clauses about that
-    /// pointer: no cell can be read through it otherwise.
-    pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
-        if self.matched.is_some()
-            || self.payloads.is_some()
-            || self.sealed
-            || self.owns_population_authority()
-        {
-            return None;
-        }
-        let not_null =
-            match &self.condition {
-                None => None,
-                Some(condition) => Some(self.parameters.iter().find(|parameter| {
-                    condition.compares_unequal_to_null(parameter.binding_name())
-                })?),
-            };
-        let clauses = self
-            .contains
-            .iter()
-            .filter(|child| {
-                self.is_argument_direct_clause(child)
-                    && not_null.is_none_or(|parameter| {
-                        matches!(child.term(), ResourceTerm::Memory(segment)
-                            if segment.base.root_variable() == Some(parameter.binding_name()))
-                    })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        (!clauses.is_empty()).then(|| {
-            Self::new(
-                self.name.clone(),
-                self.parameters.clone(),
-                None,
-                false,
-                clauses,
-                Vec::new(),
-            )
-        })
-    }
-
     /// Every resource ingredient is determined by the head's typed pointer
     /// and stays in its allocation. A load, witness or opaque child would
     /// require inspecting the body at the call's memory state.
@@ -3212,7 +3164,7 @@ impl CompositeResourceDefinition {
     /// Whether this definition's owned footprint reaches memory no clause
     /// instance names (`owned_footprint_reach`).
     pub(crate) fn owned_footprint_reaches_unnamed_memory(&self) -> bool {
-        self.owned_footprint_unnamed
+        self.owned_footprint_reach != FootprintReach::Named
     }
 
     /// Whether an instance owns an abstract resource at any depth

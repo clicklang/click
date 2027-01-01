@@ -4743,7 +4743,6 @@ impl PureFactContext {
         let address = self.equality_graph.register_address(pointer);
         self.equality_graph.address_class(address)
     }
-
     /// The class of the number `pointer` has as an address. Pointers that only a
     /// comparison in the program found equal share it.
     pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
@@ -4773,23 +4772,6 @@ impl PureFactContext {
         crate::instrumentation::record_deterministic_work(1);
         self.exact_pointer_aliases(pointer)
             .filter(move |alias| self.states_same_pointer(pointer, alias))
-    }
-
-    /// The reads that [`Self::stated_same_pointers`] gives for `pointer`, or
-    /// `None` when equalities join it to more than `limit` pointers.
-    pub(in crate::kernel) fn few_stated_same_reads<'a>(
-        &'a self,
-        pointer: &'a Address,
-        limit: usize,
-    ) -> Option<impl Iterator<Item = &'a Address>> {
-        crate::instrumentation::record_deterministic_work(1);
-        self.exact_pointer_aliases(pointer)
-            .nth(limit)
-            .is_none()
-            .then(|| {
-                self.stated_same_pointers(pointer)
-                    .filter(|alias| matches!(alias.base, AddressBase::Load(_)))
-            })
     }
 
     /// Whether a fact states `left` and `right` to be one pointer, not only
@@ -11677,16 +11659,19 @@ impl ProofObligation {
     /// about whether the pointers could be compared. The conclusion also
     /// states a guarded form.
     pub fn comparison_is_stated(&self, before: &PureFactContext) -> bool {
-        // What is owned or viewed where the comparison runs can be read there.
-        // One keyed lookup, the one a load through the pointer asks.
-        let readable = |side: &Proposition| {
-            let Proposition::MemoryLoadable { base, bytes, .. } = side else {
-                return false;
-            };
-            match (&self.held_when_compared, bytes.as_const()) {
-                (Some(held), Some(bytes)) => held.permits_memory_read(base, bytes, before),
-                _ => false,
-            }
+        // What is owned or viewed where the comparison runs can be read there,
+        // as can a byte of a block known to be live, and what a fact states of
+        // this very memory. An older `viewable` fact does not count: a block
+        // ended since then may be the pointer's, whether or not that is known.
+        // Each is one keyed lookup.
+        let readable = |memory: &SymbolicMemory, base: &Address, bytes: &StoredMachineTerm| {
+            bytes.as_const().is_some_and(|bytes| {
+                self.held_when_compared
+                    .as_ref()
+                    .is_some_and(|held| held.permits_memory_read(base, bytes, before))
+                    || memory.access_in_bounds(base, bytes)
+                    || before.proves_access_from_memory_block(memory, base, bytes)
+            })
         };
         let mut guards: Vec<&Proposition> = Vec::new();
         let mut goal = self.proposition();
@@ -11694,18 +11679,38 @@ impl ProofObligation {
             // In `p != 0 && q == p->next` the requirement is owed under
             // `p != 0`, so a fact may state a side of it under that guard too:
             // one exact lookup for each operand before the comparison.
-            let known = |side: &Proposition| {
-                readable(side)
-                    || guards.iter().any(|guard| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        before.contains_proposition_fact(&Proposition::Implies(
-                            Box::new((*guard).clone()),
-                            Box::new(side.clone()),
-                        ))
-                    })
+            let decided = |side: &Proposition| {
+                let guarded = guards.iter().any(|guard| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    before.contains_proposition_fact(&Proposition::Implies(
+                        Box::new((*guard).clone()),
+                        Box::new(side.clone()),
+                    ))
+                });
+                match side {
+                    Proposition::MemoryLoadable {
+                        memory,
+                        base,
+                        bytes,
+                        ..
+                    } => Some(
+                        // A `realloc` whose result is not yet known may have
+                        // freed the block, though it still counts as held.
+                        !memory.is_in_reallocating_block(base)
+                            && (guarded
+                                || before.contains_assumed_exact(side)
+                                || readable(memory, base, bytes)),
+                    ),
+                    // Only what is stated of it whole. Its sides are asked one
+                    // by one, so none is taken as readable some other way.
+                    Proposition::And(..) | Proposition::Or(..) => {
+                        Some(guarded || before.states_required_goal(side))
+                    }
+                    _ => guarded.then_some(true),
+                }
             };
             if crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged_or(
-                before, goal, &known,
+                before, goal, &decided,
             ) {
                 return true;
             }

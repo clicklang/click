@@ -1427,29 +1427,6 @@ fn reject_address_escaped_ranking_component(
 /// The form a measure collection does not read, named for the refusal.
 type UncollectedForm = &'static str;
 
-/// Collects the C locals one lowered specification subtree reads, or names
-/// the first form it contains that this collection does not cover.
-///
-/// Every machine, Integer and algebraic form is listed, so a new form is
-/// refused until it is reviewed here. A kernel `IntegerTerm` or a C value
-/// names no source local: a local a measure reads reaches the Integer carrier
-/// through `FromMachine`, or as a pure application's machine argument, and
-/// both are walked. A resource field reads the binder's instance, not a C
-/// local; in the algebraic carrier it is a binder's model, which is what marks
-/// the component a model measure. An algebraic variable or a match binding is
-/// a pure value, not a C local.
-///
-/// Work is linear in the expression, which is the declared component; nothing
-/// ambient is scanned.
-pub(super) fn collect_spec_program_reads(root: SpecNode<'_>, reads: &mut BTreeSet<BindingName>) {
-    let _ = walk_spec::<()>(root, WalkBudget::Unmetered, |node| {
-        if let SpecNode::Expression(SpecExpression::ProgramExpression(expression)) = node {
-            collect_program_expression_variables(expression, reads);
-        }
-        Visit::Descend
-    });
-}
-
 fn collect_spec_program_variables(
     root: SpecNode<'_>,
     reads: &mut MeasureReads,

@@ -4754,8 +4754,7 @@ fn holds_mint(
     identity: crate::kernel::InstanceId,
     mint: crate::kernel::model_fields::MintId,
 ) -> bool {
-    state
-        .resource_instance_at_path(identity, &[])
+    recorded_model(state, identity.into())
         .and_then(crate::kernel::ResourceInstance::introduction)
         .is_some_and(|held| held.mint_id == Some(mint))
 }
@@ -4807,6 +4806,21 @@ pub(in crate::surface) enum PointInstanceGap<'s> {
     NotYet(&'s crate::kernel::ResourceInstance),
 }
 
+/// At the atomic entry the sampled parent has been unfolded. Its captured
+/// fields are readable there, just as in `projected_resource_field`. This
+/// lookup supplies a proof spelling, never ownership of the parent.
+fn recorded_model(
+    state: &ExecutionState,
+    identity: crate::kernel::InstanceRef,
+) -> Option<&crate::kernel::ResourceInstance> {
+    state.resource_instance_at_path(identity, &[]).or_else(|| {
+        let (parent, _) = state.shared_opening_sample()?;
+        state
+            .opened_resource_at_path(identity, &[])
+            .filter(|instance| instance.identity() == parent)
+    })
+}
+
 /// The instance `identity` that `at(P, X)` reads in `P`'s recorded state
 /// `at_point`, with `current` the state the term is read in: the instance
 /// `at_point` holds, else [`unheld_point_instance`]. Lowering and raising
@@ -4817,7 +4831,7 @@ pub(in crate::surface) fn point_instance<'s>(
     current: Option<&'s ExecutionState>,
     identity: crate::kernel::InstanceRef,
 ) -> Result<&'s crate::kernel::ResourceInstance, PointInstanceGap<'s>> {
-    match at_point.resource_instance_at_path(identity, &[]) {
+    match recorded_model(at_point, identity) {
         Some(instance) => Ok(instance),
         None => unheld_point_instance(at_point, current, identity),
     }
@@ -5739,19 +5753,13 @@ impl RecordedStates {
         }
         for (selector, scope) in &points.scopes {
             self.scope_at.insert(selector.clone(), scope.clone());
-            // A loop pass records the call's input, but replaying its points
-            // does not run the call binder map again. Restore the name for
-            // the sample that determined the quantity transferred at exit.
+            // A loop pass replays its points without re-running the call.
             if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 kind: ProgramPointKind::Entry,
                 ..
             }) = selector
-                && let Some((child, mint)) = self
-                    .get(selector)
-                    .and_then(ExecutionState::shared_opening_sample)
-                && scope.name_of(child).is_some()
             {
-                self.proof_mint_points.insert(mint, selector.clone());
+                self.name_shared_sample(selector);
             }
         }
         for (index, value) in &points.call_results {
@@ -6572,6 +6580,18 @@ impl RecordedStates {
             .then_some((selector, self.scope_binder_at(selector, identity)?))
     }
 
+    /// A shared model is named at the call entry even though the call
+    /// receives only a child. Loop replay uses the same recorded entry.
+    fn name_shared_sample(&mut self, selector: &ProgramPointSelector) {
+        if let Some((parent, mint)) = self
+            .get(selector)
+            .and_then(ExecutionState::shared_opening_sample)
+            && self.scope_binder_at(selector, parent).is_some()
+        {
+            self.proof_mint_points.insert(mint, selector.clone());
+        }
+    }
+
     /// A selected call entry names its supplied instances, including an
     /// unfolded child that kept its existing identity instead of a new mint.
     fn name_call_input_resources(
@@ -6580,6 +6600,7 @@ impl RecordedStates {
         bindings: &crate::kernel::ResourceBindings,
     ) {
         let selector = self.recorded_spelling(entry.into());
+        self.name_shared_sample(&selector);
         for (_, actual) in bindings.iter() {
             crate::instrumentation::record_deterministic_work(1);
             let crate::kernel::ResourceBinder::Instance(identity) = actual else {
@@ -6594,21 +6615,9 @@ impl RecordedStates {
             else {
                 continue;
             };
-            match instance.introduction() {
-                // This opening supplied the call's pre-state. Its result
-                // and the invariant both refer to this very sample.
-                Some(crate::kernel::IntroducedAt {
-                    minted_by: crate::kernel::model_fields::ModelMint::SharedOpening,
-                    mint_id: Some(mint),
-                    ..
-                }) => {
-                    self.proof_mint_points.insert(*mint, selector.clone());
-                }
-                None => {
-                    self.proof_resource_points
-                        .insert(instance.clone(), selector.clone());
-                }
-                Some(_) => {}
+            if instance.introduction().is_none() {
+                self.proof_resource_points
+                    .insert(instance.clone(), selector.clone());
             }
         }
     }

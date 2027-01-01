@@ -3133,18 +3133,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 Some(read) => read.ty().bounds(),
                 None => machine.ty().bounds(),
             };
-            let (lower, upper) = (
-                SyntaxProposition::Comparison {
-                    left: surface_signed_integer_literal(&min),
-                    operator: ComparisonOperator::LessEqual,
-                    right: spelled_value.clone(),
-                },
-                SyntaxProposition::Comparison {
-                    left: spelled_value.clone(),
-                    operator: ComparisonOperator::LessEqual,
-                    right: surface_signed_integer_literal(&max),
-                },
-            );
+            let lower =
+                CitedPremise::integer_bound(value, spelled_value.clone(), min.clone(), false);
+            let upper =
+                CitedPremise::integer_bound(value, spelled_value.clone(), max.clone(), true);
             // For a narrowing of a previously proved machine sum, cite
             // that exact identity before composing the operand ranges.
             let sum_identity = if matches!(node, IntegerNode::Machine(_)) {
@@ -3157,7 +3149,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                     IntegerNode::Binary(KernelIntegerOperator::Add, ..)
                                 ) =>
                         {
-                            Some(surface.clone())
+                            Some(CitedPremise {
+                                kernel: kernel.clone(),
+                                spelling: surface.clone(),
+                            })
                         }
                         _ => None,
                     }
@@ -3165,13 +3160,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             } else {
                 None
             };
-            for bound in [&lower, &upper] {
-                let scope = proof.driver().open_have(bound.clone())?;
+            for (endpoint, target, is_lower) in [(&lower, &min, true), (&upper, &max, false)] {
+                let bound = &endpoint.spelling;
+                let scope = proof
+                    .driver()
+                    .open_have_kernel(endpoint.kernel.clone(), bound.clone())?;
                 let intrinsic = if let Some(identity) = &sum_identity {
                     attempt::candidate_outcome((|| {
-                        let rewritten = scope
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(identity.clone()))?;
+                        let rewritten = scope.driver().apply_cited_rewrite(identity)?;
                         if rewritten.is_complete() {
                             return Ok(Some(rewritten));
                         }
@@ -3210,17 +3206,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         else {
                             unreachable!("a product is spelled as one")
                         };
-                        let (target, lower) = if std::ptr::eq(bound, &lower) {
-                            (&min, true)
-                        } else {
-                            (&max, false)
-                        };
                         crate::surface::proof::ProofSearch::prove_product_bound_from_ranges(
                             &proof,
                             [(left, spelled_left), (right, spelled_right)],
                             bound,
                             target,
-                            lower,
+                            is_lower,
                         )?
                     }
                     None => None,
@@ -3258,7 +3249,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 proof = scope.driver().apply_step(ProofStep::CloseByFact)?.join()?;
             }
             let identity_surface = identity.clone();
-            let scope = proof.driver().open_have(identity.clone())?;
+            let scope = proof.driver().open_have_kernel(
+                CitedPremise::integer_relation(Op::Equal, observed.clone(), value.clone()),
+                identity.clone(),
+            )?;
             // Prove the operation observation from the established range.
             // A retained read of the stored result can then use the checked
             // fact through its read-over-write comparison form.
@@ -3273,7 +3267,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             name: "click::integer::uint64_add_to_integer".into(),
                             arguments: arguments.into(),
                         },
-                        premises: vec![upper.clone()],
+                        premises: vec![upper.spelling.clone()],
                     }
                 } else if let Some(operation) = signed_operation
                     && scope
@@ -7429,63 +7423,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_goal_conditional_closure");
-        // Select guards by exact indexed lookup from the written expression.
-        // After ordinary arm rewrites, ambient solve can select the arithmetic
-        // bounds of the newly exposed operands. `deduce` keeps
-        // its original explicit source list throughout the same rewrite prefix.
-        let goal_spelling = search_input.goal_spelling();
-        if let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
-            .as_ref()
-            .and_then(integer_composition::canonical_surface)
-        {
-            let mathematical = search_input
-                .goal()
-                .is_some_and(|goal| integer_affine_claim(goal).is_some());
-            let mut remaining = 4096;
-            let candidates = machine_bridges::conditional_candidates(
-                &left,
-                &right,
-                mathematical,
-                &mut remaining,
-            )
-            .ok()?;
+        let goal = search_input.goal()?;
+        let choices = machine_bridges::visible_choices(goal).ok()?;
+        if !choices.is_empty() {
             let mut selected = Vec::new();
-            let mut first_condition = None;
-            let mut guards = machine_bridges::ConditionalGuards::default();
-            for (expression, _) in candidates {
-                let SyntaxTerm::If { condition, .. } = expression else {
-                    unreachable!("conditional candidate");
-                };
-                first_condition.get_or_insert(condition.as_ref());
-                let positive = guards
-                    .read(search_input, condition, "conditional goal guard")
-                    .ok()?;
+            for choice in &choices {
+                let positive = machine_bridges::choice_guard(choice)?;
                 let negative =
                     crate::surface::proof::surface_lowering::lowered_negation(positive.clone());
-                for (guard, kernel) in [
-                    (condition.as_ref().clone(), positive),
-                    (SyntaxProposition::Not(condition.clone()), negative),
-                ] {
-                    if search_input.facts().pure_known_available(&kernel)
-                        || crate::surface::planning::solve::computes_with_known(&kernel)
+                for kernel in [positive, negative] {
+                    if (search_input.facts().pure_known_available(&kernel)
+                        || crate::surface::planning::solve::computes_with_known(&kernel))
+                        && let Some(spelling) =
+                            search_input.structural_proposition_candidate(&kernel)
                     {
-                        selected.push(CitedPremise {
-                            kernel,
-                            spelling: guard,
-                        });
+                        selected.push(CitedPremise { kernel, spelling });
                     }
                 }
             }
             let established;
-            let guard_input = if selected.is_empty()
-                && mathematical
+            let input = if selected.is_empty()
+                && integer_affine_claim(goal).is_some()
                 && search_input.focused_outcome_data().is_some()
-                && let Some(condition) = first_condition
+                && let Some(first) = machine_bridges::choice_guard(&choices[0])
                 && let Some((proof, guard)) =
-                    Self::try_prove_outcome_conditional_guard(search_input, condition)
+                    Self::try_prove_outcome_conditional_guard(search_input, &first)
             {
-                guards = machine_bridges::ConditionalGuards::default();
-                selected.push(proof.cite_premise(guard, "conditional goal guard").ok()?);
+                selected.push(guard);
                 established = proof;
                 &established
             } else {
@@ -7493,7 +7457,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             if !selected.is_empty()
                 && let Ok(Some((rewritten, _))) =
-                    Self::rewrite_conditional_arms_using(guard_input, &selected, guards)
+                    Self::rewrite_conditional_arms_using(input, &selected)
             {
                 if rewritten.focused_discharged() {
                     return Some(rewritten);
@@ -7523,33 +7487,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 None => &search_input.execution()?.surface_propositions,
             },
         };
-        // The written goal retains nominal field places that the imported
-        // scalar execution expression can spell only as a lowered index.
-        // Cite its own conditional guards before reconstructing a premise
-        // from execution syntax, so printing preserves that field's type.
-        let goal_spelling = search_input.goal_spelling();
-        let written_guards = match goal_spelling.as_ref() {
-            Some(SyntaxProposition::Comparison { left, right, .. }) => [left, right]
-                .into_iter()
-                .filter_map(|expression| match expression {
-                    SyntaxTerm::If { condition, .. } => Some(condition.as_ref().clone()),
-                    _ => None,
-                })
-                .flat_map(|condition| {
-                    [
-                        condition.clone(),
-                        SyntaxProposition::Not(Box::new(condition)),
-                    ]
-                })
-                .filter_map(|surface| {
-                    let lowered = search_input
-                        .lower_surface_proposition(&surface, "conditional goal guard")
-                        .ok()?;
-                    Some((lowered, surface))
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
         let mut premises = Vec::new();
         let mut selected = BTreeSet::new();
         for condition in guards {
@@ -7562,39 +7499,28 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 {
                     continue;
                 }
-                let cited = written_guards
-                    .iter()
-                    .find(|(lowered, _)| {
-                        *lowered == fact || condition_polarity_equivalent(lowered, &fact)
-                    })
-                    .map(|(lowered, surface)| CitedPremise {
-                        kernel: lowered.clone(),
-                        spelling: surface.clone(),
-                    })
-                    .or_else(|| {
+                let cited = crate::surface::proof::ProofSearch::available_surface_fact(
+                    search_input,
+                    surfaces,
+                    &fact,
+                )
+                .map(|spelling| CitedPremise {
+                    kernel: fact.clone(),
+                    spelling,
+                })
+                .or_else(|| {
+                    condition_polarity_forms(&fact).iter().find_map(|form| {
                         crate::surface::proof::ProofSearch::available_surface_fact(
                             search_input,
                             surfaces,
-                            &fact,
+                            form,
                         )
                         .map(|spelling| CitedPremise {
-                            kernel: fact.clone(),
+                            kernel: form.clone(),
                             spelling,
                         })
                     })
-                    .or_else(|| {
-                        condition_polarity_forms(&fact).iter().find_map(|form| {
-                            crate::surface::proof::ProofSearch::available_surface_fact(
-                                search_input,
-                                surfaces,
-                                form,
-                            )
-                            .map(|spelling| CitedPremise {
-                                kernel: form.clone(),
-                                spelling,
-                            })
-                        })
-                    });
+                });
                 if let Some(cited) = cited
                     && selected.insert(fact)
                 {
@@ -7604,55 +7530,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         if premises.is_empty() {
             return None;
-        }
-        // Selecting an arm and proving arithmetic in it are separate simple
-        // steps. Check the arm equation from its stated guard, then
-        // rewrite the goal before ordinary arithmetic composes its proof.
-        let goal_spelling = search_input.goal_spelling();
-        let SyntaxProposition::Comparison { left, right, .. } = goal_spelling.as_ref()? else {
-            return None;
-        };
-        for expression in [left, right] {
-            let SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } = expression
-            else {
-                continue;
-            };
-            for (guard, branch) in [
-                (condition.as_ref().clone(), then_branch),
-                (SyntaxProposition::Not(condition.clone()), else_branch),
-            ] {
-                let kernel = search_input
-                    .lower_cited_surface_proposition(&guard, "conditional arm")
-                    .ok()?;
-                if !search_input.facts().contains(&kernel) {
-                    continue;
-                }
-                let equality = SyntaxProposition::Comparison {
-                    left: expression.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: branch.as_ref().clone(),
-                };
-                let Ok(equation) = search_input
-                    .driver()
-                    .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))
-                else {
-                    continue;
-                };
-                let rewritten = equation
-                    .driver()
-                    .apply_step(ProofStep::Rewrite(equality))
-                    .ok()?;
-                if rewritten.goal() == search_input.goal() {
-                    continue;
-                }
-                if let Some(closed) = Self::try_solve_closure(&rewritten).ok().flatten() {
-                    return Some(closed);
-                }
-            }
         }
         Self::try_local_checked_closure(search_input, Some(premises))
             .ok()
@@ -7709,29 +7586,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// budget. A conditional guard is left to the existing rewrite routes.
     fn try_prove_outcome_conditional_guard(
         input: &Proof<'a>,
-        condition: &SyntaxProposition,
-    ) -> Option<(Proof<'a>, SyntaxProposition)> {
+        condition: &Proposition,
+    ) -> Option<(Proof<'a>, CitedPremise)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_prove_outcome_conditional_guard");
-        let SyntaxProposition::Comparison { left, right, .. } = condition else {
-            return None;
-        };
-        let mut remaining = 4096;
-        if !machine_bridges::conditional_candidates(left, right, true, &mut remaining)
-            .ok()?
-            .is_empty()
-        {
+        if !machine_bridges::visible_choices(condition).ok()?.is_empty() {
             return None;
         }
-        for guard in [
+        for kernel in [
             condition.clone(),
-            SyntaxProposition::Not(Box::new(condition.clone())),
+            crate::surface::proof::surface_lowering::lowered_negation(condition.clone()),
         ] {
-            let Ok(scope) = input.driver().open_have(guard.clone()) else {
+            let spelling = input.structural_proposition_candidate(&kernel)?;
+            let Ok(scope) = input.driver().open_have_kernel(kernel, spelling) else {
                 continue;
             };
             if let Some(closed) = scope.driver().try_solve_closure().ok().flatten() {
-                return Some((closed.join().ok()?, guard));
+                return closed.join_cited().ok();
             }
         }
         None

@@ -1793,23 +1793,24 @@ pub(in crate::kernel) fn required_obligation_is_exactly_discharged(
     assumptions: &PureFactContext,
     proposition: &Proposition,
 ) -> bool {
-    required_obligation_is_exactly_discharged_or(assumptions, proposition, &|_| false)
+    required_obligation_is_exactly_discharged_or(assumptions, proposition, &|_| None)
 }
 
-/// The same check, where `also_known` answers a side the facts do not state,
-/// such as a byte that held ownership shows to be readable.
+/// The same check, where `decided` answers some sides itself, such as whether a
+/// byte can be read. The facts are asked about a side only where it does not.
 pub(in crate::kernel) fn required_obligation_is_exactly_discharged_or(
     assumptions: &PureFactContext,
     proposition: &Proposition,
-    also_known: &impl Fn(&Proposition) -> bool,
+    decided: &impl Fn(&Proposition) -> Option<bool>,
 ) -> bool {
     let directly_available = |side: &Proposition| {
-        also_known(side)
-            || assumptions.states_required_goal(side)
-            || assumptions.proves_exact(side)
-            || bare_condition_is_decided(assumptions, side)
-            || assumptions.proves_atomic_memory_or_resource(side)
-            || assumptions.contains_known(side)
+        decided(side).unwrap_or_else(|| {
+            assumptions.states_required_goal(side)
+                || assumptions.proves_exact(side)
+                || bare_condition_is_decided(assumptions, side)
+                || assumptions.proves_atomic_memory_or_resource(side)
+                || assumptions.contains_known(side)
+        })
     };
     // Preserve the existing direct route, including alpha-equivalent held
     // propositions and its shared lazy index. Walk connective structure only
@@ -1825,7 +1826,7 @@ pub(in crate::kernel) fn required_obligation_is_exactly_discharged_or(
             // A held disjunction can shortcut the walk. Otherwise check its
             // leaves, without running builtin solving or alpha key creation
             // over every subtree of a long goal.
-            return also_known(side)
+            return decided(side) == Some(true)
                 || assumptions.is_one_pointer_or_apart(side)
                 || assumptions.has_disjunction_facts()
                     && assumptions.contains_proposition_fact(side);

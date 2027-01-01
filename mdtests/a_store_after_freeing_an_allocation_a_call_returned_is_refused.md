@@ -44,5 +44,5 @@ int32 caller(int32 n) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: invalid memory access
 ```

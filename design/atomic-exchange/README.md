@@ -8,8 +8,9 @@
 * **Indexes.** A contract marks the resolved binder. The actual
   instance ID selects an invariant loan. Its borrow, scope and share IDs
   select the corresponding ledger entries. The active path carries the
-  open parent and child IDs, and the selected call map names the cell.
-  Each opening touches the chosen definition and its one exposed child.
+  open parent ID. The ordinary opening records its children by name
+  and by ID. The call map selects one child. The closing fold checks
+  the entire model, including the other children.
 * **Search.** No new search. The proof spells out both scopes and call
   maps. Expansion retains them, and can make the reasoning about the
   returned value explicit.
@@ -76,13 +77,15 @@ starting each opening with a fresh model satisfying the invariant.
 
 [The contract](shared.click) uses `shares bit(p) as b;`. The share
 keeps the folded footprint reserved. It carries no readable projections.
-The `with(b)` scope opens at one operation with a fresh value, applies
-the contract on the selected child and folds the parent at the child's
-new value. A sampled result can outlive the opening. A mutable child
-cannot. A synchronous call borrows the exact instance through the
-ordinary call partition. The lender recovers the same invariant with
-fresh fields. This covers both an owner lending to a helper and a
-helper lending the same permission again.
+The `with(b)` scope opens at one operation with a fresh model, applies
+the contract on the selected child and updates the fields determined
+by that child before folding the parent. A sampled result can outlive
+the opening. A mutable child cannot.
+
+A synchronous call borrows the exact instance through the ordinary call
+partition. The lender recovers the same invariant with fresh fields.
+This covers both an owner lending to a helper and a helper lending the
+same permission again.
 
 In `interrupted`, the owner uses `with(b) {}` after the last call to
 prove that the recovered value is still a bit. The owner may inspect
@@ -100,7 +103,7 @@ load one before either stored zero. Only a bundled interface may
 mark its input as atomic, and the selected declaration must come from
 the projected header.
 
-## What remains separate
+## Further examples
 
 [slot.click](slot.click) is an exclusive control. A full slot has an
 item, an empty slot has none, and replacing an item hands the old one
@@ -108,7 +111,11 @@ back. The clauses `consumes v of item(p);` and
 `produces result of item(p);` already account for those transfers.
 The [nonblocking lock](../spinlock/README.md) shares a related
 resource using the cell value directly as the quantity of an ordinary
-abstract token. The slot here has an additional model field and an
-authorized population, both outside that subset. Splitting the loan across workers and
-imposing a thread
-policy on a mutex guard are separate extensions.
+abstract token.
+
+The [ordered pair](../../mdtests/shared_ordered_model.md) gives a
+shared resource its own logical field and relates it to two atomic
+cells. A [worker and its parent](../../mdtests/shared_ordered_worker.md)
+can update different children of the same loan. The
+[two-worker counter](../../examples/shared-counter/README.md) transfers
+an ordinary payload containing a population authority.

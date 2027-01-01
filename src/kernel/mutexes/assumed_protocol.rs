@@ -440,24 +440,6 @@ impl AssumedMutexProtocol {
                 .ok_or("missing creation ledger for returned control")?;
             *events = events.deposit_shared_control(description);
         }
-        if let (Some(released), Some(protected)) = (&restored, &usage.protected)
-            && let Ok(index) = definitions.binary_search_by(|d| d.name().cmp(protected.family()))
-            && definitions[index].may_own_allocation()
-        {
-            let again = ResourceFact::own(Resource::Instance(mint_protected_instance(
-                protected,
-                Some(&definitions[index]),
-                None,
-                state.program_point().id(),
-                budget,
-            )?));
-            state.note_possibly_freed(crate::kernel::functions::blocks_others_may_free(
-                (released, before),
-                (&again, &state),
-                definitions,
-                assumptions,
-            ));
-        }
         Ok(AssumedMutexTransition { state, evidence })
     }
 

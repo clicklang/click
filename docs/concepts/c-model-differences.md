@@ -160,6 +160,73 @@ Mode 0 returned 2 at `-O0` and 1 at `-O2` and `-O3`, with 2 in memory each
 time. The optimized result illustrates why a verifier must reject the store
 even when the addresses match.
 
+## Pointers to a freed block
+
+C11 makes the value of every pointer to a block indeterminate once the block is
+freed (§6.2.4p2), and lists each use of such a value as undefined (Annex J.2).
+GCC and Clang keep the number the pointer had. Click follows the compilers: the
+value stays an ordinary one, and only what the compilers do not define is refused.
+Results are from x86-64 Linux at `-O0` to `-O3` with `-std=gnu11
+-fno-strict-aliasing`, all four levels alike. `p` points to a freed block of four
+`int`s.
+
+| Case | C11 | GCC 13.3 | Clang 18.1 | Click |
+| --- | --- | --- | --- | --- |
+| Test `p` for null (mode 1) | Undefined | Not null | Not null | Allowed. `p` is null or not as before the `free`. |
+| Compare `p` with a copy of it (mode 2) | Undefined | Equal | Equal | Allowed, equal. |
+| Order `p` and `p + 4` (mode 3) | Undefined | As before the `free` | As before the `free` | Allowed, as before the `free`. |
+| Subtract, or add to `p` (mode 4) | Undefined | As before the `free` | As before the `free` | As before the `free`, where Click still knows the bounds. |
+| Convert `p` to an integer (mode 5) | Undefined | The same integer | The same integer | Allowed, the same integer. |
+
+Only a comparison with a pointer to another block is different, because that block may
+have the freed one's address: see [Reused addresses](#reused-addresses).
+
+A pointer to a local whose lifetime has ended does not keep its value: GCC returns null
+for `return &x;`. Its uses stay refused
+([Pointers to an ended local](undefined-behavior.md#pointers-to-an-ended-local)).
+
+### Reproduce the freed-pointer results
+
+```console
+cat > freed.c <<'END'
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    int *p = malloc(16);
+    if (p == 0) return 0;
+    int *copy = p;
+    uintptr_t before = (uintptr_t)p;
+#if MODE == 1      /* null */
+    free(p);
+    printf("%d %d\n", p == 0, !p);
+#elif MODE == 2    /* copy */
+    free(p);
+    printf("%d\n", copy == p);
+#elif MODE == 3    /* order */
+    int *end = p + 4;
+    free(p);
+    printf("%d %d\n", p < end, p <= copy);
+#elif MODE == 4    /* arithmetic */
+    int *end = p + 4;
+    free(p);
+    printf("%td %d\n", end - p, p + 4 == end);
+#elif MODE == 5    /* integer */
+    free(p);
+    printf("%d\n", (uintptr_t)p == before);
+#endif
+}
+END
+for cc in gcc clang; do
+    for o in 0 1 2 3; do
+        for m in 1 2 3 4 5; do
+            echo "$cc -O$o mode $m"
+            "$cc" -std=gnu11 -O"$o" -fno-strict-aliasing -w -DMODE="$m" freed.c -o freed && ./freed
+        done
+    done
+done
+```
+
 ## Reused addresses
 
 `malloc` may return the address that an earlier `free` gave up. The old pointer and the

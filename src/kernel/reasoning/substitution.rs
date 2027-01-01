@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::RetainedInt64;
-use crate::kernel::primitives::{JoinedPointer, JoinedWhere};
 use crate::kernel::proof::term_rewrite::RewriteRefusal;
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
 
@@ -1015,7 +1014,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             may_leave_padding: definition.may_leave_padding,
             hides_pointer: definition.hides_pointer,
             beside_unwritten: definition.beside_unwritten,
-            owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            owned_footprint_reach: definition.owned_footprint_reach,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
             footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
@@ -1339,24 +1338,6 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     }
 }
 
-fn walk_joined<S: VariableSubstitution + ?Sized>(value: &JoinedPointer, s: &S) -> JoinedPointer {
-    let held = match &value.held {
-        JoinedWhere::When(when) => {
-            let mut renamed = Vec::with_capacity(when.len());
-            for (condition, had) in when.iter() {
-                renamed.push((s.condition(condition), *had));
-            }
-            JoinedWhere::When(renamed.into())
-        }
-        held => held.clone(),
-    };
-    JoinedPointer {
-        pointer: s.pointer(&value.pointer),
-        held,
-        paths: value.paths.clone(),
-    }
-}
-
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
     state: &ExecutionState,
     s: &S,
@@ -1489,29 +1470,6 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         shared_opening: state.shared_opening,
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
-        kept_since: Default::default(),
-        maybe_freed: state.maybe_freed.iter().fold(
-            Default::default(),
-            |mut freed, (block, mark)| {
-                let mut renamed = |block: &AddressBase| {
-                    s.pointer(&Address::new(block.clone(), AddressOffset::constant(0)))
-                        .base
-                        .clone()
-                };
-                freed.insert(renamed(block), mark.renamed(&mut renamed));
-                freed
-            },
-        ),
-        joined_from: state.joined_from.iter().fold(
-            Default::default(),
-            |mut joined, (block, held)| {
-                let whole = Address::new(block.clone(), AddressOffset::constant(0));
-                let renamed: Vec<_> = held.iter().map(|value| walk_joined(value, s)).collect();
-                joined.insert(s.pointer(&whole).base.clone(), renamed.into());
-                joined
-            },
-        ),
-        joined_paths: Default::default(),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -7791,24 +7749,6 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|base| substitution.pointer(base))
                 .collect(),
-            returned_allocations: memory
-                .heap
-                .returned_allocations
-                .iter()
-                .map(|base| substitution.pointer(base))
-                .collect(),
-            made_by_calls: memory
-                .heap
-                .made_by_calls
-                .iter()
-                .map(|base| substitution.pointer(base))
-                .collect(),
-            possibly_returned_arguments: memory
-                .heap
-                .possibly_returned_arguments
-                .iter()
-                .map(|pointer| substitution.pointer(pointer))
-                .collect(),
             reallocating_blocks: memory
                 .heap
                 .reallocating_blocks
@@ -8294,24 +8234,6 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .zeroed_pending_allocations
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
-                .collect(),
-            returned_allocations: memory
-                .heap
-                .returned_allocations
-                .iter()
-                .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
-                .collect(),
-            made_by_calls: memory
-                .heap
-                .made_by_calls
-                .iter()
-                .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
-                .collect(),
-            possibly_returned_arguments: memory
-                .heap
-                .possibly_returned_arguments
-                .iter()
-                .map(|pointer| substitute_pointer_variable_in_pointer(pointer, from, to))
                 .collect(),
             reallocating_blocks: memory
                 .heap

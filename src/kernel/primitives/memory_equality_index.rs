@@ -3013,6 +3013,29 @@ impl ResourceContext {
         Some(entry)
     }
 
+    /// An interval only nominates a candidate. Its occurrence must carry
+    /// a borrow, since an owner's own observation gives no exclusion.
+    /// A miss says nothing about separation. Check the bytes without
+    /// separation facts from the partition under construction.
+    pub(in crate::kernel) fn intersecting_borrowed_view(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<&MemoryRange> {
+        let (_, bytes) = range.known_constant_span(assumptions)?;
+        let pointer = range.start_pointer();
+        let index = self.memory_query(assumptions, &pointer);
+        let point = index.interval_point(&pointer)?;
+        let bucket = index.addresses.classes.get(&point.representative)?;
+        let start = point.offset.checked_add(&bucket.origin)?;
+        let end = start.checked_add(&AffineOffset::constant(i128::from(bytes)))?;
+        let entry = bucket
+            .read_intervals
+            .first_overlap(&AddressCoordinate(start), &AddressCoordinate(end))?;
+        let view = self.borrowed_memory_member(entry)?;
+        contract_entry_memory_overlap(range, view, assumptions).then_some(view)
+    }
+
     /// One indexed read supplier, or a sole retained supplier in the selected
     /// affine class. Unsupported or ambiguous inputs fail closed; queries never
     /// publish input, retry address spellings, or search a resource frame.
