@@ -14,7 +14,6 @@ What changes for proofs:
 - What the body says of the pointer is known again after `unfold`. A proof that needs it between two calls may need `unfold(c(x)); fold(c(x));` there.
 - An equation between the hidden pointer and another one no longer survives a call that could have changed it. An equation with owned memory, such as `b->p == q`, still carries it.
 - `fold` now takes the pointer that the body equates the witness with (`b->p == q`), so `b->p = z; fold(bx(b));` passes. The fold still has to prove the body of that pointer. Its message for a pointer it can't determine lists this form.
-
 - A proof can no longer state or learn that a resource contains its hidden child, or is separate from other memory, while it is folded. Unfold it and name what it held. Two existing proofs did so and pass with those steps deleted.
 - A call or a loop that takes one resource renews the hidden pointers of the others too.
 
@@ -27,11 +26,11 @@ None of 1,769 everyday test programs is lost, and one of 375 files in design/ an
 - Scaling: `calls_that_renew_witnesses_are_linear_in_the_calls`, `a_call_that_renews_witnesses_is_linear_in_the_live_views`, `reopening_a_witness_resource_across_calls_is_linear_in_the_calls`, `opening_a_witness_resource_does_not_walk_the_path_since_it_closed`, `equal_instances_that_hide_pointers_are_linear_in_the_instances`
 - The mark 'hides a pointer' is computed once when definitions are installed, following each containment edge once
 - Slow: not used
-- Fact-stable: 0 failures of 562,684
+- Fact-stable: 0 failures of 500,141
 - Failure: the fold names the `let` pointer it can't determine; otherwise the unproved equality is named
 
 ## Tests
-12,003 unit and scaling tests, all mdtests outside the nightly set, Clippy, the fact-stability audit. New mdtests cover calls, loops, branches, locks, joins and tags, with their true controls. Two tests that expected a refusal of a correct program now expect it to pass, and three that checked the containment fact check other facts of the same body. The full nightly suite was not run.
+12,036 unit and scaling tests, all mdtests outside the nightly set, Clippy, the fact-stability audit. New mdtests cover calls, loops, branches, locks, joins and tags, with their true controls. Two tests that expected a refusal of a correct program now expect it to pass, and three that checked the containment fact check other facts of the same body. The full nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
