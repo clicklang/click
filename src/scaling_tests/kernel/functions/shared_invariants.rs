@@ -3,11 +3,11 @@ use crate::kernel::{
     ResourceChildField, ResourceChildSpec, ResourceFieldType, VerificationSession,
 };
 
-/// Isolate the invariant operations from C parsing, selection and proof
-/// search. Vary the ledger and the length of the selected path separately.
-#[test]
-fn shared_opening_uses_current_loan() {
-    let _session = VerificationSession::enter();
+fn shared_definitions() -> (
+    ResourceFieldSchema,
+    CompositeResourceDefinition,
+    CompositeResourceDefinition,
+) {
     let schema = ResourceFieldSchema::new(vec![(
         "value".into(),
         ResourceFieldType::Program(ProgramType::Int32),
@@ -33,19 +33,30 @@ fn shared_opening_uses_current_loan() {
         arguments: vec![SpecExpression::ProgramExpression(argument())],
         field_bindings: vec![ResourceChildField::Parent(0)],
     }]);
-    let prepared = crate::kernel::PreparedCompositeResourceDefinitions::new(vec![
-        invariant.clone(),
-        definition("leaf").with_sealed(true),
-    ]);
-    let receiver = ResourceSpec::instance(
+    // Compute the same fixed-footprint information as Surface before it
+    // admits a `shares` clause. Raw definitions have conservative defaults.
+    let mut definitions = [invariant, definition("leaf").with_sealed(true)];
+    crate::kernel::propagate_body_reach(&mut definitions);
+    let [invariant, leaf] = definitions;
+    (schema, invariant, leaf)
+}
+
+fn input(
+    name: &str,
+    binder: InstanceId,
+    schema: &ResourceFieldSchema,
+    access: InstanceAccess,
+    prepared: &crate::kernel::PreparedCompositeResourceDefinitions,
+) -> ResourceSpec {
+    ResourceSpec::instance(
         binder,
-        "cell".into(),
+        name.into(),
         schema.clone(),
         ResourceSpec::declared(
             ResourceFamily::Composite,
             ResourceAccessMode::Own,
-            "leaf".into(),
-            vec![argument()],
+            name.into(),
+            vec![crate::kernel::program_expression::variable("p")],
             vec![ProgramType::Int32],
             ResourceTransferRole::Borrow,
             ResourceStateSource::Current,
@@ -55,16 +66,27 @@ fn shared_opening_uses_current_loan() {
         ResourceStateSource::Current,
     )
     .unwrap()
-    .with_instance_access(InstanceAccess::Atomic, &prepared)
-    .unwrap();
+    .with_instance_access(access, prepared)
+    .unwrap()
+}
+
+/// Isolate the invariant operations from C parsing, selection and proof
+/// search. Vary the ledger and the length of the selected path separately.
+#[test]
+fn shared_opening_uses_current_loan() {
+    let _session = VerificationSession::enter();
+    let (schema, invariant, leaf) = shared_definitions();
+    let prepared = crate::kernel::PreparedCompositeResourceDefinitions::new(vec![
+        invariant.clone(),
+        leaf.clone(),
+    ]);
+    let binder = invariant.children[0].binding;
+    let receiver = input("leaf", binder, &schema, InstanceAccess::Atomic, &prepared);
     let library = ProgramFunction::new(ProgramType::Int32, "op", vec![], ProgramStatement::Skip)
         .with_resource_summary(vec![receiver.clone()], vec![receiver]);
     let function =
         ProgramFunction::new(ProgramType::Int32, "client", vec![], ProgramStatement::Skip)
-            .with_composite_resource_definitions(vec![
-                invariant.clone(),
-                definition("leaf").with_sealed(true),
-            ]);
+            .with_composite_resource_definitions(vec![invariant.clone(), leaf]);
     let definitions = function.composite_resource_definitions();
     let make_instance = |i: u32| {
         ResourceInstance::new(
@@ -147,5 +169,134 @@ fn shared_opening_uses_current_loan() {
                 "repeated openings: {samples:?}"
             );
         }
+    }
+}
+
+/// Outstanding siblings share the same invariant. Joining the oldest
+/// cannot take back the youngest's share. Returning the whole family
+/// rejoins each fork once, including when the parent joins in FIFO order.
+#[test]
+fn shared_worker_scales_with_the_selected_loan() {
+    use crate::kernel::threads::{JoinRuntimeAssumption, ThreadContext};
+    let _session = VerificationSession::enter();
+    let (schema, invariant, leaf) = shared_definitions();
+    let prepared = crate::kernel::PreparedCompositeResourceDefinitions::new(vec![
+        invariant.clone(),
+        leaf.clone(),
+    ]);
+    let shared = input(
+        "invariant",
+        InstanceId::from_variable(Variable(91)),
+        &schema,
+        InstanceAccess::Shared,
+        &prepared,
+    );
+    let worker = program_function(
+        ProgramType::Int32,
+        "worker",
+        vec![program_parameter("p", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
+    )
+    .with_composite_resource_definitions(vec![invariant, leaf])
+    .with_resource_summary(vec![shared.clone()], vec![shared])
+    .with_contract(
+        vec![],
+        vec![],
+        vec![],
+        vec![
+            FunctionContractClaim::body_safety(),
+            FunctionContractClaim::ensure_resource(0, 0),
+        ],
+        true,
+    )
+    .with_resource_derived_mutable_frame()
+    .with_divergence(true);
+    let environment = ExecutionEnvironment::new().with_function_instance_binders(&worker);
+    let worker = crate::kernel::program_recursive_function_contract_hypothesis(worker).unwrap();
+    let target = InstanceId::from_variable(Variable(1000));
+    let facts = PureFactContext::new();
+    let run = |n: usize| {
+        let mut resources = ResourceContext::new_with_equalities(&facts);
+        let mut ledger = BorrowLedger::new();
+        let holder = ledger.fresh_participant().unwrap();
+        for i in 0..=n {
+            let instance = ResourceInstance::new(
+                InstanceId::from_variable(Variable(1000 + i as u64)),
+                if i == 0 {
+                    "invariant".into()
+                } else {
+                    "other".into()
+                },
+                vec![int32(i as u32).into()].into(),
+                schema.clone(),
+                vec![int32(0).into()].into(),
+            )
+            .unwrap();
+            let fact = ResourceFact::own(Resource::Instance(instance.clone()));
+            resources = resources.unchecked_with_fact(fact.clone());
+            let (support, _) = resources.unique_owned_occurrence_for_fact(&fact).unwrap();
+            ledger = ledger
+                .borrow_shared_input(holder, support, &instance)
+                .unwrap();
+        }
+        let state = ExecutionState::new()
+            .with_population_creation_tracking()
+            .with_resource_context(resources)
+            .with_borrow_ledger(Some(ledger))
+            .with_borrow_participant(Some(holder));
+        let mut context = ThreadContext::new(state).unwrap();
+        let mut budget = ExecutionBudget::for_new_execution();
+        let check = |context: &ThreadContext| {
+            let state = context.parent();
+            state
+                .check_shared_input(state.owned_resource_instance(target).unwrap())
+                .unwrap();
+            assert!(state.resource_instance_fields(target).is_none());
+        };
+        let mut handles = Vec::new();
+        let spawn = |context: &ThreadContext, budget: &mut ExecutionBudget| {
+            context
+                .spawn(&worker, None, int32(0), &facts, &environment, budget)
+                .unwrap()
+                .unwrap()
+        };
+        let join = |context: &ThreadContext, handle| {
+            context
+                .join(handle, JoinRuntimeAssumption::ValidJoinSucceeds, &facts)
+                .unwrap()
+                .0
+        };
+        for _ in 0..n {
+            let (next, handle) = spawn(&context, &mut budget);
+            context = next;
+            handles.push(handle);
+        }
+        let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                let (next, handle) = spawn(&context, &mut budget);
+                handles.push(handle);
+                context = join(&next, handles[0]);
+                check(&context);
+            })
+        });
+        let ((), recovery) = crate::instrumentation::measure_deterministic_work(|| {
+            for handle in handles.into_iter().skip(1) {
+                context = join(&context, handle);
+                check(&context);
+            }
+        });
+        (work, persistent, recovery)
+    };
+    let sizes = [2, 8, 32];
+    let samples = sizes.map(run);
+    for (n, (work, persistent, recovery)) in sizes.into_iter().zip(samples) {
+        assert!(
+            work > 0 && work <= samples[0].0 * 2 && persistent <= samples[0].1 * 3,
+            "launch and first join walked unrelated loans or workers: {samples:?}"
+        );
+        assert!(
+            recovery <= samples[0].2 * n,
+            "recovering all shares grew faster than the number of forks: {samples:?}"
+        );
     }
 }

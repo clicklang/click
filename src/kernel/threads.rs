@@ -1,14 +1,14 @@
 //! Internal, checked fork/join ownership transitions.
 //!
 //! The modeled pthread binding connects these transitions to checked C calls.
-//! A successful creation reserves a verified, terminating worker's task once,
+//! A successful creation reserves a verified worker's task once,
 //! havocs only its checked mutable footprint, and withholds its outputs until
 //! join. Its exclusive completion lives in the parent's resource context.
 //! The worker record by itself grants no right to collect it.
 //!
 //! The initial profile supports explicit external-memory ownership and stable views with
 //! no escaping borrows, allocation, exceptions, cancellation, or detachment.
-//! Join assumes success only for this context's live, unique, terminating child.
+//! A blocking worker requires a caller that also allows divergence.
 
 use crate::kernel::BindingName;
 use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm, StoredMachineTerm};
@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use crate::persistent::{PersistentMap, PersistentSet};
+use crate::persistent::PersistentMap;
 
 #[cfg(test)]
 use super::Proposition;
@@ -32,10 +32,31 @@ use super::{
 pub(super) use super::ThreadHandleId as ThreadHandle;
 
 /// An explicit runtime assumption, scoped by `join` to a live child of this
-/// parent with matching termination evidence. It grants no right by itself.
+/// parent. It guarantees success on return, never progress for a blocking child.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum JoinRuntimeAssumption {
     ValidJoinSucceeds,
+}
+
+impl super::FunctionContractInterface {
+    pub(super) fn consumed_completions(&self) -> impl Iterator<Item = &super::ResourceSpec> {
+        self.resource_requires().iter().filter(|input| {
+            input.family() == super::ResourceFamily::Completion
+                && input.role() == super::ResourceTransferRole::Consume
+        })
+    }
+}
+
+/// A concrete job carries its worker's progress promise. In a collector's
+/// independent proof it carries the weakest promise the caller may supply.
+fn check_collection_progress(
+    may_block: bool,
+    collector: Option<&super::FunctionContractInterface>,
+) -> Result<(), &'static str> {
+    if may_block && collector.is_some_and(|helper| !helper.diverges()) {
+        return Err("a terminating collector cannot join a worker declared `diverges`");
+    }
+    Ok(())
 }
 
 /// Constructed only by the shared verified-call engine, before synchronous
@@ -63,6 +84,7 @@ pub(super) struct WorkerCompletion {
 /// private until this invocation's unique right is collected.
 #[derive(Clone, Debug)]
 pub(super) struct WorkerReturn {
+    pub(super) may_block: bool,
     pub(super) facts: crate::kernel::ExecutionFacts,
     pub(super) result: super::RetainedProgramValue,
 }
@@ -571,8 +593,9 @@ struct ThreadLedgerStorage {
     /// owned completion resource authorizes its collection.
     workers: PersistentMap<ThreadHandle, Arc<WorkerCompletion>>,
     /// Obligations in an independent body proof. Recording an obligation
-    /// never supplies the resource needed to discharge it.
-    to_collect: PersistentSet<StoredMachineTerm>,
+    /// never supplies the resource needed to discharge it. Each handle
+    /// records whether its worker may block, including across delegation.
+    to_collect: PersistentMap<StoredMachineTerm, bool>,
     launch: Option<Arc<Launch>>,
     borrow_trace: Option<ThreadBorrowTrace>,
     local_views: PersistentMap<ResourceFact, BorrowBinding>,
@@ -603,7 +626,7 @@ impl ThreadLedger {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
                 workers: PersistentMap::default(),
-                to_collect: PersistentSet::default(),
+                to_collect: PersistentMap::default(),
                 launch: None,
                 borrow_trace: None,
                 local_views: PersistentMap::default(),
@@ -622,13 +645,17 @@ impl ThreadLedger {
     pub(super) fn require_collection(
         &mut self,
         handle: &StoredMachineTerm,
+        may_block: bool,
     ) -> Result<(), RuntimeError> {
-        if self.storage.to_collect.contains(handle) {
+        if self.storage.to_collect.contains_key(handle) {
             return Err(RuntimeError::FunctionContract(
                 "a completion may only be consumed once".into(),
             ));
         }
-        self.update().to_collect = self.storage.to_collect.with_value(handle.clone());
+        self.update().to_collect = self
+            .storage
+            .to_collect
+            .with_inserted(handle.clone(), may_block);
         Ok(())
     }
 
@@ -960,14 +987,7 @@ impl ExecutionState {
             .dependent_transfers()
             .iter()
             .any(|t| t.source.is_invocation());
-        let consumed = contract
-            .resource_requires()
-            .iter()
-            .filter(|s| {
-                s.family() == super::ResourceFamily::Completion
-                    && s.role() == super::ResourceTransferRole::Consume
-            })
-            .count();
+        let consumed = contract.consumed_completions().count();
         if !launch && consumed == 0 {
             return Ok(());
         }
@@ -1060,7 +1080,7 @@ impl ExecutionState {
             .clone()
             .without_exact_representation(&fact)
             .ok_or_else(|| refusal("no live completion right for this handle"))?;
-        let (mut next, result) = self.collect_transferred(actual, resources, assumptions)?;
+        let (mut next, result) = self.collect_transferred(actual, None, resources, assumptions)?;
         if let Some(name) = selected.or_else(|| self.name_of_authority(&fact)) {
             next.retire_authority_name(name);
         }
@@ -1073,27 +1093,28 @@ impl ExecutionState {
     pub(super) fn collect_transferred(
         &self,
         word: &StoredMachineTerm,
+        collector: Option<&super::FunctionContractInterface>,
         resources: ResourceContext,
         assumptions: &PureFactContext,
     ) -> Result<(Self, Option<WorkerReturn>), RuntimeError> {
         if let Some(handle) = word.operand_view().thread_handle() {
             let context = ThreadContext::new(self.clone())?;
             let (next, result) = context
-                .collect_worker(handle, resources, assumptions)
+                .collect_worker(handle, collector, resources, assumptions)
                 .map_err(|message| RuntimeError::FunctionContract(message.into()))?;
             return Ok((next.parent, Some(result)));
         }
         let mut next = self.clone().with_resource_context(resources);
-        let ledger = next
-            .thread_ledger
-            .as_mut()
-            .filter(|ledger| ledger.storage.to_collect.contains(word))
-            .ok_or_else(|| {
-                RuntimeError::FunctionContract(
-                    "modeled-pthread join handle does not name a live child".into(),
-                )
-            })?;
-        ledger.update().to_collect = ledger.storage.to_collect.without_value(word);
+        let missing = || {
+            RuntimeError::FunctionContract(
+                "modeled-pthread join handle does not name a live child".into(),
+            )
+        };
+        let ledger = next.thread_ledger.as_mut().ok_or_else(missing)?;
+        let may_block = ledger.storage.to_collect.get(word).ok_or_else(missing)?;
+        check_collection_progress(*may_block, collector)
+            .map_err(|reason| RuntimeError::FunctionContract(reason.into()))?;
+        ledger.update().to_collect = ledger.storage.to_collect.without_key(word);
         Ok((next, None))
     }
 }
@@ -1355,8 +1376,8 @@ impl Ord for ThreadLedger {
 }
 
 /// A checked task application before the runtime chooses whether creation
-/// succeeded. Both outcomes are available only after the worker contract and
-/// exact termination evidence have been validated against this parent.
+/// succeeded. Both outcomes require the worker contract and the parent's
+/// progress promise to agree.
 pub(super) struct PreparedThreadCreate<'a> {
     parent: &'a ThreadContext,
     completion: WorkerCompletion,
@@ -1550,7 +1571,24 @@ impl ThreadContext {
         {
             return Ok(Err(RuntimeError::UnsupportedConcurrentMutex));
         }
-        if termination.is_none_or(|termination| termination.function != worker.function) {
+        // A blocking join supplies a postcondition only on return. The
+        // enclosing proof must allow that join to wait forever. An absent
+        // proof for a worker promising termination is still an error.
+        if worker.function.contract_interface().diverges()
+            && !environment
+                .proved_function
+                .as_ref()
+                .is_some_and(|f| f.diverges)
+        {
+            return Ok(Err(RuntimeError::FunctionContract(
+                "a worker declared `diverges` requires a spawning function declared `diverges`"
+                    .into(),
+            )));
+        }
+        if termination.map_or(
+            !worker.function.contract_interface().diverges(),
+            |evidence| evidence.function != worker.function,
+        ) {
             return Ok(Err(super::RuntimeError::FunctionContract(
                 "spawn requires termination evidence for the exact worker".into(),
             )));
@@ -1681,6 +1719,7 @@ impl ThreadContext {
     fn collect_worker(
         &self,
         handle: ThreadHandle,
+        collector: Option<&super::FunctionContractInterface>,
         resources: ResourceContext,
         assumptions: &PureFactContext,
     ) -> Result<(Self, WorkerReturn), &'static str> {
@@ -1690,6 +1729,9 @@ impl ThreadContext {
             .as_ref()
             .and_then(|ledger| ledger.worker(handle))
             .ok_or("no live completion right for this handle")?;
+        // A direct join runs under the spawning body's promise. A modular
+        // collector has its own promise, checked against the supplied job.
+        check_collection_progress(completion.returned.may_block, collector)?;
         let ledger = self.parent.borrow_ledger().expect("parent ledger");
         if self.parent.borrow_participant() != Some(completion.plan.caller_participant()) {
             return Err("completion right belongs to a different parent");

@@ -3330,16 +3330,16 @@ pub(super) fn suspend_verified_worker(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<(super::threads::WorkerCompletion, Vec<ProofObligation>), RuntimeError>>
 {
-    if !rule
-        .function
-        .contract_interface()
-        .exceptional_signature()
-        .is_empty()
-    {
+    let interface = rule.function.contract_interface();
+    if !interface.exceptional_signature().is_empty() {
         return Ok(Err(RuntimeError::FunctionContract(
             "exceptional workers are outside the scoped thread profile".into(),
         )));
     }
+    let application = match ResourceCallApplication::worker_inputs(interface, caller_state) {
+        Ok(application) => application,
+        Err(reason) => return Ok(Err(RuntimeError::FunctionContract(reason.into()))),
+    };
     let mut completions = Vec::new();
     let paths = execute_verified_function_applications_with_suspension(
         caller_state,
@@ -3348,7 +3348,7 @@ pub(super) fn suspend_verified_worker(
             pointer_result: rule.pointer_result.as_deref(),
             name: rule.function.name(),
             interface_name: rule.function.name(),
-            interface: rule.function.contract_interface(),
+            interface,
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
@@ -3357,7 +3357,7 @@ pub(super) fn suspend_verified_worker(
             aggregate_result: None,
         }],
         None,
-        None,
+        application.as_ref().map(|bound| (0, bound)),
         &[ProgramExpression::value(argument)],
         assumptions,
         environment,
@@ -3390,6 +3390,38 @@ pub(super) fn unique_worker_completion(
     Ok(completions.pop().expect("one completion"))
 }
 
+/// Infer only a one-to-one match. Count the declared shapes once, then
+/// look up the one held instance by family and arity. Argument equality
+/// is a premise of the ordinary contract application.
+fn inferred_input_instances(
+    parameters: &[ResourceSpec],
+    written: Option<&ResourceBindings>,
+    caller: &ExecutionState,
+) -> ResourceBindings {
+    let mut unique = BTreeMap::new();
+    for parameter in parameters {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(shape) = instance_binder_shape(parameter) {
+            unique
+                .entry(shape)
+                .and_modify(|identity| *identity = None)
+                .or_insert(parameter.instance_identity());
+        }
+    }
+    let mut inferred = ResourceBindings::new();
+    for ((name, arity), identity) in unique {
+        if let Some(identity) = identity
+            && written.is_none_or(|bindings| bindings.instance(identity).is_none())
+            && let Some(only) = caller
+                .resources()
+                .unique_owned_instance_of_shape(name, arity)
+        {
+            inferred.insert_instance(identity, only.identity());
+        }
+    }
+    inferred
+}
+
 /// The binding of a callee's instance binders to the caller's instances for
 /// a call to `function`.
 ///
@@ -3403,7 +3435,7 @@ pub(super) fn unique_worker_completion(
 /// callee's requirement, arguments included, when the contract is applied.
 ///
 /// The transported instances are exactly the function's own `owns`,
-/// `consumes`, and `produces` binders. Cost is one indexed bucket lookup
+/// `shares`, `consumes`, and `produces` binders. Cost is one indexed bucket lookup
 /// per declared binder.
 fn selected_call_binder_application(
     function_name: &str,
@@ -3435,37 +3467,7 @@ fn selected_call_binder_application(
         .filter(|resource| resource.binding_identity().is_some())
         .cloned()
         .collect::<Vec<_>>();
-    let mut inferred = ResourceBindings::new();
-    for parameter in &parameters {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(identity) = parameter.instance_identity() else {
-            continue;
-        };
-        if written
-            .as_ref()
-            .is_some_and(|bindings| bindings.instance(identity).is_some())
-        {
-            continue;
-        }
-        let Some(shape) = instance_binder_shape(parameter) else {
-            continue;
-        };
-        if parameters
-            .iter()
-            .filter(|other| instance_binder_shape(other) == Some(shape))
-            .count()
-            != 1
-        {
-            continue;
-        }
-        let Some(only) = caller_state
-            .resources()
-            .unique_owned_instance_of_shape(shape.0, shape.1)
-        else {
-            continue;
-        };
-        inferred.insert_instance(identity, only.identity());
-    }
+    let mut inferred = inferred_input_instances(&parameters, written.as_deref(), caller_state);
     // An instance the call only produces, which the proof does not name,
     // takes the name the written map `let { after: name } = step(f, {
     // before: name })` would give it (see `continuing_instance_identity`);
@@ -6251,11 +6253,22 @@ fn execute_verified_function_applications_with_suspension(
                 ));
                 continue;
             }
-            let Some(plan) = transfer.stable_view_plan else {
+            let Some(mut plan) = transfer.stable_view_plan else {
                 paths.push(resource_call_failure(
                     "suspended worker requires a checked resource partition",
                 ));
                 continue;
+            };
+            let output_resources = match plan.split_suspended_shared_inputs(
+                caller_state.resources(),
+                output_resources,
+                &effective_assumptions,
+            ) {
+                Ok(outputs) => outputs,
+                Err(reason) => {
+                    paths.push(resource_call_failure(reason));
+                    continue;
+                }
             };
             let creation = {
                 let (Some(after), Some(parent), Some(worker)) = (
@@ -6296,6 +6309,7 @@ fn execute_verified_function_applications_with_suspension(
                     &post_state,
                     worker_effects,
                     super::threads::WorkerReturn {
+                        may_block: interface.diverges(),
                         facts,
                         result: returned_value().into(),
                     },
@@ -6607,6 +6621,7 @@ fn execute_verified_function_applications_with_suspension(
             }
             match return_state.collect_transferred(
                 handle,
+                Some(interface),
                 return_state.resources.clone(),
                 &effective_assumptions,
             ) {
@@ -9191,6 +9206,37 @@ impl FunctionContractInterface {
 }
 
 impl ResourceCallApplication {
+    /// A deferred invocation has no explicit call map. An existing shared
+    /// loan may be split, while a folded owner with a close right must first
+    /// lend the invariant to an ordinary scoped call.
+    fn worker_inputs(
+        interface: &FunctionContractInterface,
+        caller: &ExecutionState,
+    ) -> Result<Option<Self>, &'static str> {
+        let parameters = interface
+            .resource_requires()
+            .iter()
+            .filter(|input| input.instance_access() == super::InstanceAccess::Shared)
+            .cloned()
+            .collect::<Vec<_>>();
+        if parameters.is_empty() {
+            return Ok(None);
+        }
+        let inferred = inferred_input_instances(&parameters, None, caller);
+        for parameter in &parameters {
+            if !parameter
+                .instance_identity()
+                .and_then(|id| inferred.instance(id))
+                .is_some_and(|actual| caller.is_shared_input(actual))
+            {
+                return Err(
+                    "a shared worker requires a unique matching `shares` input in its caller",
+                );
+            }
+        }
+        Self::bind(parameters, Arc::new(inferred), caller).map(Some)
+    }
+
     /// The one checked binding of a callee's instance binders to the caller's
     /// instances, whether the proof wrote a direct call map
     /// (`step(callee, { binder: instance })`) or a named contract's
