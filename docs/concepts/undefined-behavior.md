@@ -814,8 +814,9 @@ different from another pointer, including a copy of the same address stored
 elsewhere: GCC returns null for `return &x;` and Clang does not
 (`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
 returns a record by value returns its contents and is unaffected. A pointer that
-only may be such an address, after branches or a loop that the proof joined,
-keeps its value, so what Click proves about it holds for a GCC build only with
+only may be such an address keeps its value where the proof joined the arms of an
+`if`, `?:`, `switch` or `goto`, or after a loop, also when it is then read back
+from a cell or returned by a call, so what Click proves about it holds for a GCC build only with
 `-fno-isolate-erroneous-paths-dereference`
 ([optimizer promises](../reference/cli/capture.md#optimizer-promises)). A `return` of
 a pointer known to be such an address only through a fact, such as a callee's
