@@ -581,6 +581,15 @@ impl Elaborator<'_> {
                     },
                 ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
+            // A call's copied parameter has no declaration at the proof
+            // site. Its layout gives a field the same carrier as the
+            // corresponding read of the source record.
+            SyntaxTerm::Field { field_type: None, .. } => {
+                let ProgramType::Parameter(ty) = self.copied_parameter_read_type(expression)? else {
+                    return None;
+                };
+                crate::surface::holds_spec_value(ty).then_some(ty)
+            }
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)
             }
@@ -1658,10 +1667,7 @@ impl Elaborator<'_> {
                 if let Some(slice) = self.declarations.slice_expression_type(lowered, typing) {
                     return Ok(Some(ClickType::Program(InterfaceType::from(slice))));
                 }
-                if let Some((region, name, accesses)) = region_parameter_read(argument)
-                    && let Ok(ProgramExpression::TypedLoad { value_type, .. }) =
-                        resolve_region_parameter_read(self.retained_states, region, name, &accesses)
-                {
+                if let Some(value_type) = self.copied_parameter_read_type(argument) {
                     return Ok(Some(ClickType::Program(InterfaceType::from(value_type))));
                 }
                 Ok(None)
