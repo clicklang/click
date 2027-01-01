@@ -1933,11 +1933,12 @@ mod condition_output_tests {
                         .filter(|(field, _)| field.producer_view().constant().is_none())
                         .unwrap_or((written, true));
                     let exports = KernelTermExport::integer_export_count();
-                    let actual = retained_integer_comparison(
-                        &left.clone().into(),
-                        operator,
-                        &right.clone().into(),
-                    );
+                    let actual =
+                        crate::kernel::machine_integer::comparison::retained_integer_comparison(
+                            operator,
+                            left.clone().into(),
+                            right.clone().into(),
+                        );
                     assert_eq!(KernelTermExport::integer_export_count(), exports);
                     assert!(actual.0.root().is_some());
                     assert_eq!(actual, expected);
