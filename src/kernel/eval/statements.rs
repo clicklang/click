@@ -6433,8 +6433,14 @@ fn execute_execution_statement_leaf_paths(
                 let ExecutionValuePath {
                     outcome,
                     facts,
-                    obligations,
+                    mut obligations,
                 } = condition_path;
+                // A branch decides a comparison's requirement from what held
+                // before the test, here as where a proof reaches the branch.
+                obligations.retain(|obligation| {
+                    !(obligation.is_pointer_comparison()
+                        && obligation.comparison_is_stated(assumptions))
+                });
                 match outcome {
                     ExpressionOutcome::Value(value) => {
                         let truthiness_paths = retained_program_truthiness_paths(

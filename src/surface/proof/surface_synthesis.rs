@@ -2682,8 +2682,14 @@ fn synthesize_pointer_expression_viewable(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let count = bytes.word32_constant().filter(|_| !wide)?;
-    let pointer =
-        synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)?;
+    let pointer = match base.shared().integer_address_root() {
+        Some(word) => {
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?
+        }
+        None => {
+            synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)?
+        }
+    };
     let base = synthesize_observation_operand(pointer, ProgramType::UInt8.ptr())?;
     let literal = |value| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value)));
     Some(SyntaxProposition::ResourceViewable {
@@ -7804,6 +7810,13 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // A pointer cast from an integer is that cast, at the pointer's type.
+    if let Some(word) = pointer.address().shared().integer_address_root() {
+        return synthesize_observation_operand(
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?,
+            pointer.program_type(),
+        );
+    }
     if let Some(member) = raise_member_byte_view(
         pointer,
         pointer.program_type(),
