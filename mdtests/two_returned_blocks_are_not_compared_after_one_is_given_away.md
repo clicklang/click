@@ -27,5 +27,5 @@ int32 f(struct pool* a) { owns a->slot; ensures 0 == 0; }
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

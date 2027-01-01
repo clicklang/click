@@ -3133,18 +3133,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 Some(read) => read.ty().bounds(),
                 None => machine.ty().bounds(),
             };
-            let (lower, upper) = (
-                SyntaxProposition::Comparison {
-                    left: surface_signed_integer_literal(&min),
-                    operator: ComparisonOperator::LessEqual,
-                    right: spelled_value.clone(),
-                },
-                SyntaxProposition::Comparison {
-                    left: spelled_value.clone(),
-                    operator: ComparisonOperator::LessEqual,
-                    right: surface_signed_integer_literal(&max),
-                },
-            );
+            let lower =
+                CitedPremise::integer_bound(value, spelled_value.clone(), min.clone(), false);
+            let upper =
+                CitedPremise::integer_bound(value, spelled_value.clone(), max.clone(), true);
             // For a narrowing of a previously proved machine sum, cite
             // that exact identity before composing the operand ranges.
             let sum_identity = if matches!(node, IntegerNode::Machine(_)) {
@@ -3157,7 +3149,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                     IntegerNode::Binary(KernelIntegerOperator::Add, ..)
                                 ) =>
                         {
-                            Some(surface.clone())
+                            Some(CitedPremise {
+                                kernel: kernel.clone(),
+                                spelling: surface.clone(),
+                            })
                         }
                         _ => None,
                     }
@@ -3165,13 +3160,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             } else {
                 None
             };
-            for bound in [&lower, &upper] {
-                let scope = proof.driver().open_have(bound.clone())?;
+            for (endpoint, target, is_lower) in [(&lower, &min, true), (&upper, &max, false)] {
+                let bound = &endpoint.spelling;
+                let scope = proof
+                    .driver()
+                    .open_have_kernel(endpoint.kernel.clone(), bound.clone())?;
                 let intrinsic = if let Some(identity) = &sum_identity {
                     attempt::candidate_outcome((|| {
-                        let rewritten = scope
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(identity.clone()))?;
+                        let rewritten = scope.driver().apply_cited_rewrite(identity)?;
                         if rewritten.is_complete() {
                             return Ok(Some(rewritten));
                         }
@@ -3210,17 +3206,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         else {
                             unreachable!("a product is spelled as one")
                         };
-                        let (target, lower) = if std::ptr::eq(bound, &lower) {
-                            (&min, true)
-                        } else {
-                            (&max, false)
-                        };
                         crate::surface::proof::ProofSearch::prove_product_bound_from_ranges(
                             &proof,
                             [(left, spelled_left), (right, spelled_right)],
                             bound,
                             target,
-                            lower,
+                            is_lower,
                         )?
                     }
                     None => None,
@@ -3258,7 +3249,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 proof = scope.driver().apply_step(ProofStep::CloseByFact)?.join()?;
             }
             let identity_surface = identity.clone();
-            let scope = proof.driver().open_have(identity.clone())?;
+            let scope = proof.driver().open_have_kernel(
+                CitedPremise::integer_relation(Op::Equal, observed.clone(), value.clone()),
+                identity.clone(),
+            )?;
             // Prove the operation observation from the established range.
             // A retained read of the stored result can then use the checked
             // fact through its read-over-write comparison form.
@@ -3273,7 +3267,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             name: "click::integer::uint64_add_to_integer".into(),
                             arguments: arguments.into(),
                         },
-                        premises: vec![upper.clone()],
+                        premises: vec![upper.spelling.clone()],
                     }
                 } else if let Some(operation) = signed_operation
                     && scope

@@ -40,7 +40,7 @@ fn a_pointer_known_equal_to_a_local_is_placed_without_visiting_others() {
                 let pointer =
                     ProgramValue::typed_pointer(returned.clone(), ProgramType::Int32.ptr());
                 let (stale, use_work) = crate::instrumentation::measure_deterministic_work(|| {
-                    super::super::expression::freed_pointer_use(&state, &pointer, &facts)
+                    super::super::expression::ended_local_pointer_use(&state, &pointer, &facts)
                 });
                 assert_eq!(stale.is_some(), ended, "{grow}, size={size}");
                 let stepped = returned
@@ -128,7 +128,7 @@ fn a_pointer_somewhere_in_an_object_is_placed_without_visiting_others() {
                 let state = ExecutionState::new().with_memory(memory);
                 let pointer = ProgramValue::typed_pointer(returned, ProgramType::Int32.ptr());
                 let (stale, use_work) = crate::instrumentation::measure_deterministic_work(|| {
-                    super::super::expression::freed_pointer_use(&state, &pointer, &facts)
+                    super::super::expression::ended_local_pointer_use(&state, &pointer, &facts)
                 });
                 assert_eq!(stale.is_some(), ended, "{grow}, size={size}");
                 [assume_work, use_work]
@@ -142,40 +142,5 @@ fn a_pointer_somewhere_in_an_object_is_placed_without_visiting_others() {
                 );
             }
         }
-    }
-}
-
-/// A block that a fact places after another object, as `r + 1 == p` does, is
-/// freed under a name written from that object. Whether a pointer to the object
-/// lies in it is asked of that name, however many other blocks were freed so.
-#[test]
-fn a_pointer_beside_a_freed_block_is_placed_without_visiting_others() {
-    let object = |index: u64| Address::symbolic(Variable(996_000 + index));
-    for (at, bytes, stale) in [(4, 4, false), (-4, 4, true), (-4, 8, true), (-4, 2, false)] {
-        let samples = [8u64, 32, 128].map(|size| {
-            let _session = crate::kernel::VerificationSession::enter();
-            let facts = PureFactContext::new();
-            let mut memory = SymbolicMemory::new();
-            for index in 0..=size {
-                let block = object(index).with_offset(AddressOffset::constant(at));
-                memory = memory.with_possibly_freed_allocation((
-                    block,
-                    Some(AllocationSize::int32(int32_literal(bytes))),
-                ));
-            }
-            let state = ExecutionState::new().with_memory(memory);
-            let pointer = ProgramValue::typed_pointer(object(0), ProgramType::Int32.ptr());
-            // The blocks are filed once on a path.
-            state.memory().retain_freed_allocations(&facts);
-            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-                super::super::expression::freed_pointer_use(&state, &pointer, &facts)
-            });
-            assert_eq!(found.is_some(), stale, "{at}, {bytes}, size={size}");
-            work
-        });
-        assert!(
-            samples.iter().all(|work| *work <= samples[0] + 64),
-            "{at}, {bytes}: {samples:?}"
-        );
     }
 }

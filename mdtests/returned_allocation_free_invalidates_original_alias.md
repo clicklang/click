@@ -29,5 +29,5 @@ int32 caller() { ensures result == 0 or result == 1; }
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: invalid memory access
 ```
