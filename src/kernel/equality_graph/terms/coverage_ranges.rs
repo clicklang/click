@@ -3,10 +3,10 @@
 //! A pointer equality joins the bounds of its two sides, while the names of
 //! the bounds owners stay in separate address classes. So one bounds class can
 //! hold coverage stated under many names. This index files each fact under its
-//! bounds class, then its block, then its place (`freed_places`), and answers
+//! bounds class, then its block, then its place (`pointer_places`), and answers
 //! with a fixed number of candidates. A candidate is a hint only:
 //! `opaque_domain_covers` still decides whether it covers the access.
-use super::freed_places::{split_constant, split_pointer};
+use super::pointer_places::{split_constant, split_pointer};
 use super::*;
 use crate::kernel::equality_graph::CanonicalPointer;
 use crate::kernel::primitives::{AddressCoordinate, ReadIntervals};
@@ -250,7 +250,7 @@ impl TermClasses {
         let Some(part) = place.part else {
             return ((place.block.clone(), None), place.constant);
         };
-        let (root, at) = self.freed_places.place(self.root(part));
+        let (root, at) = self.pointer_places.place(self.root(part));
         let at = at.saturating_add(place.constant);
         ((place.block.clone(), Some(root)), at)
     }
@@ -268,7 +268,7 @@ impl TermClasses {
         // Registering the place can join the bounds class.
         let class = self.root(class);
         if let Some(place) = spot.1 {
-            self.freed_places.count_range(place);
+            self.pointer_places.count_range(place);
         }
         let mut ranges = Ranges::default();
         ranges.insert(at, filed.length, order);

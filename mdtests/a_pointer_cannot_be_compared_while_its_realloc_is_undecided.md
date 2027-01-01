@@ -1,7 +1,7 @@
-# A pointer cannot be compared while its realloc is undecided
+# A pointer is not compared with a new block while its realloc is undecided
 
 If `realloc` moved the block, `malloc` can reuse the old address for `m`, so `f`
-can return 1. `p` then points into an ended block, and comparing it is undefined.
+can return 1. GCC and Clang do not agree on the answer, so the comparison is refused.
 
 ```c filename=a_pointer_cannot_be_compared_while_its_realloc_is_undecided.c
 int32 f() {
@@ -36,5 +36,5 @@ int32 f() {
 ```
 
 ```expect
-fail: use of a pointer into a block that `realloc` may have freed
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

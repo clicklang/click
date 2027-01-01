@@ -35,5 +35,5 @@ int32 f(struct node* p, struct node* y) {
 }
 ```
 ```expect
-fail: use of a pointer into a freed allocation
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

@@ -1,6 +1,6 @@
 # Comparing a restored pointer before its pointee is freed verifies
 
-The passing control for `byte_representation_freed_pointer_compare_rejected.md`:
+Compare `byte_representation_freed_pointer_compare.md`:
 the same round trip, but `dst->target == pointee` is evaluated while
 `pointee` is still live, and `free(pointee)` follows it. The restored pointer
 keeps its allocation identity through both representation copies, so the

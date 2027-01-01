@@ -45,5 +45,5 @@ int32 f(struct holder* h, int32* r, int32* s) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: comparison of two pointers that are not both shown to point to live objects
 ```

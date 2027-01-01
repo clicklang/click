@@ -95,6 +95,5 @@ int32 f(struct holder* h, struct holder* g) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation: its value is indeterminate after the free
-  operation: `saved[0]`
+fail: invalid memory access
 ```

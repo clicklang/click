@@ -1,0 +1,48 @@
+# A pointer to a block given away converts to an integer
+
+`give` may have freed the block or kept it. `held` is a local that it cannot write.
+
+```c filename=t.c
+#include <stdint.h>
+struct pool { int *slot; };
+void give(struct pool *a, int *p);
+int *mk(void);
+int f(struct pool *a) {
+    int *held = mk();
+    give(a, held);
+    return ((uintptr_t)held & 3) == 0;
+}
+```
+
+```click
+verifying "t.c";
+
+resource full(a: struct pool*) {
+    owns a->slot;
+    owns allocation(a->slot, 4);
+    owns a->slot[0..1];
+}
+
+extern int32* mk() {
+    produces allocation(result, 4);
+    produces result[0..1];
+    ensures result != 0;
+}
+
+extern void give(struct pool* a, int32* p) {
+    consumes a->slot;
+    consumes allocation(p, 4);
+    consumes p[0..1];
+    produces full(a);
+}
+
+int32 f(struct pool* a) {
+    consumes a->slot;
+    produces full(a);
+    ensures result == 0 or result == 1;
+}
+```
+
+```expect
+pass
+```

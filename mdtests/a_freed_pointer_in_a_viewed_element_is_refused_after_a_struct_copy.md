@@ -38,5 +38,5 @@ int32 f(int32** a, int32 i, int32* p, struct pair* o, struct pair* s) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: comparison of two pointers that are not both shown to point to live objects
 ```
