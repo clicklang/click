@@ -287,24 +287,6 @@ pub(super) fn logical_binary(
     }
 }
 
-impl KernelTerm {
-    /// Build a total unsigned operation on already converted operands. Use
-    /// the same reductions as program evaluation so a generated identity
-    /// retains the exact word that its certificate will denote.
-    pub fn uint64_total_binary(op: MachineBinaryOp, [left, right]: [Self; 2]) -> Option<Self> {
-        use MachineBinaryOp as Op;
-        if !matches!(
-            op,
-            Op::Add | Op::Subtract | Op::Multiply | Op::BitwiseAnd | Op::BitwiseOr
-        ) || left.ty() != &KernelType::Program(ProgramType::UInt64)
-            || right.ty() != &KernelType::Program(ProgramType::UInt64)
-        {
-            return None;
-        }
-        Some(binary(op, left, right))
-    }
-}
-
 /// The written UInt64 reductions operate on typed producers. The caller
 /// supplies the existing execution guards for division and shifting.
 pub(super) fn binary(op: MachineBinaryOp, left: KernelTerm, right: KernelTerm) -> KernelTerm {

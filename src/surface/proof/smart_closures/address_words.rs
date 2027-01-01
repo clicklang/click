@@ -34,8 +34,16 @@ impl Word {
     }
 
     fn binary(op: MachineBinaryOp, a: Self, b: Self) -> Self {
-        let value = KernelTerm::uint64_total_binary(op, [a.value.clone(), b.value.clone()])
-            .expect("word laws use total uint64 operations");
+        // Specification arithmetic folds literal pairs only. In particular,
+        // retain (x + k) - k until the proof applies the cancellation law.
+        let mut value =
+            KernelTerm::machine_binary_shared(WORD, op, [a.value.clone(), b.value.clone()]);
+        if a.operand().written_literal_bits().is_some()
+            && b.operand().written_literal_bits().is_some()
+            && let Some(bits) = MachineOperandView::Shared(&value).uint64_constant()
+        {
+            value = KernelTerm::written_machine_literal(WORD, bits.into());
+        }
         Self {
             value,
             form: Rc::new(Form::Binary(op, a, b)),
@@ -1369,6 +1377,8 @@ mod tests {
                 let masked = and(or(word.clone(), one.clone()), complement(3));
                 let claims = [
                     eq(sub(sum, one), word),
+                    eq(add(number(2), number(3)), number(5)),
+                    eq(sub(number(0), number(1)), number(u64::MAX)),
                     eq(and(product, number(7)), number(0)),
                     eq(and(masked, number(3)), number(0)),
                     number(0).relation(ComparisonOperator::NotEqual, &number(u64::MAX)),
