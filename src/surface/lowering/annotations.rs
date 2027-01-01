@@ -6825,6 +6825,13 @@ impl AnnotationLowerer<'_> {
                         datatype.resolve_nested_type(field_type).ok_or_else(|| {
                             format!("unknown field type for variant `{}`", arm.variant)
                         })?;
+                    // As in Scope::bind_native_field, a nested enum is
+                    // also the program value an arm can forward. Its
+                    // binder stays in scope under old() and at(), where
+                    // looking up a local of this name would be wrong.
+                    if !algebraic_type.is_rigid() {
+                        scope.bind_by_name(binding, None);
+                    }
                     scope.algebraic_values.insert(
                         binding,
                         SpecAlgebraicExpression {

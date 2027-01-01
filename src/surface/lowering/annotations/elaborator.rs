@@ -1072,8 +1072,14 @@ impl Elaborator<'_> {
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
             SyntaxTerm::AlgebraicMatch { .. } => self.matched_pointee(expression, typing),
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
+            SyntaxTerm::Call { .. } => self
+                .contract_expression_click_type(expression, typing)?
+                .interface_type()?
+                .to_kernel_type()
+                .pointee_type(),
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
+                CUnaryOp::Load => self.pointee_element_type(operand, typing)?.pointee_type(),
                 CUnaryOp::PointerOffsetBytes(_) => self.pointee_element_type(operand, typing),
                 CUnaryOp::TypedLoad(shape) => shape.value_type.subscript_type(),
                 _ => contract_expression_as_program_expression(expression).and_then(|lowered| {

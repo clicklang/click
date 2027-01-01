@@ -67,6 +67,7 @@ and deliberately refresh affected locks.
 | --- | --- |
 | Calls and callable contracts | `function-pointers`, `extern-functions`, `closures`, `capturing-closures`, `impl-fn`, `parameterized-contracts` |
 | Construction, storage, copies | `constructors`, `plain-record-loop`, `copy-after-call`, `loop-array-copy`, `array-values` |
+| Destructor selection and generic cleanup | `record-drop`, `owned-drop`, `composable-drop`, `destructor-effects` |
 | Bounds and compact arrays | `array-lengths`, `scalar-constants`, `gate-fixtures` |
 | Slice/chunk values and loops | `split-slices`, `slice-iter`, `chunk-proof`, `chunk-view-loop`, `chunk-lane-results`, `iterator-proof`, `into-slices`, `loop-headers` |
 | Whole-program checksum composition | [adler2](../adler32/project/adler2/README.md) and the [C/Rust demonstration](../adler32/project/checksum-correspondence.md) |

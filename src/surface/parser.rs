@@ -1367,6 +1367,9 @@ pub(super) enum Token {
     RustLoanResult(std::sync::Arc<crate::languages::rust::LoanPath>),
     /// An intact move through a compiler-identified forwarding body.
     RustLoanMove,
+    /// End of the ordinary permissions supplied by a moved receiver.
+    /// No written token can introduce a receiver grant.
+    RustReceiverEnd,
     /// A private composite family selected by a shared Rust binding.
     RustSharedReferenceLoan(std::sync::Arc<crate::kernel::RustObjectConversion>),
     /// Frontend-only marker for a C++ method’s virtual interface.
@@ -1527,6 +1530,7 @@ impl Token {
             Self::RustLoanInput(_) => "returned loan argument",
             Self::RustLoanResult(_) => "returned loan projection",
             Self::RustLoanMove => "produces",
+            Self::RustReceiverEnd => "end of receiver permissions",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
             Self::OverrideContract => "implementation interface",
@@ -2604,6 +2608,15 @@ impl Parser {
             layout_names
                 .entry(ty.term_name())
                 .or_insert_with(|| name.clone());
+        }
+        // A record's product is a possible value of a logical expression
+        // even though its name in a signature denotes a place.
+        let products = layouts
+            .rust_enums
+            .iter()
+            .filter(|(name, _)| parser.struct_layouts.contains_key(*name))
+            .map(|(_, instance)| instance.value_type);
+        for ty in parser.rust_enum_types.values().copied().chain(products) {
             if let Some(application) =
                 AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
             {
@@ -6530,6 +6543,13 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
+            if self.peek() == Some(&Token::RustReceiverEnd) {
+                self.program_selections
+                    .receiver_inputs
+                    .insert(signature.name().to_owned(), requires.len());
+                self.position += 1;
+                continue;
+            }
             if self.parse_dependent_transfer(&signature, None)? {
                 continue;
             }
@@ -12014,6 +12034,20 @@ impl Parser {
         } else {
             self.parse_call_argument_list()?
         };
+        if let Some(product) = self.program_selections.products.get(&name)
+            && let [receiver] = arguments.as_slice()
+        {
+            let value = InterfaceType::Parameter(product.carrier);
+            if self.contract_place_type(receiver) == Some(value) {
+                types[0] = ClickType::Program(value);
+            } else if let Some(place) = &product.place {
+                name.clone_from(place);
+            } else {
+                return Err(self.error(rust_drop_contracts::missing_consuming_contract(
+                    product.carrier.term_name(),
+                )));
+            }
+        }
         if let Some(scope) = &self.bound_members
             && scope.operations.contains(&name)
         {

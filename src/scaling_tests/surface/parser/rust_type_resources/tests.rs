@@ -135,9 +135,12 @@ fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
             layout(),
         );
     }
-    let source = (0..uses)
-        .map(|index| format!("fn logs::f{index}(log: logs::Log) {{ consumes logs::Log(log); }}\n"))
-        .collect::<String>();
+    let mut source = String::from("impl Destruct for logs::Log { fn drop_glue(self) {} }\n");
+    for index in 0..uses {
+        source.push_str(&format!(
+            "fn logs::f{index}(log: logs::Log) {{ consumes logs::Log(log); }}\n"
+        ));
+    }
     let (tokens, positions) = tokenizer::tokenize(&source, None).unwrap();
     let ((tokens, _, _), work) = crate::instrumentation::measure_deterministic_work(|| {
         write_type_resources(
@@ -153,12 +156,20 @@ fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
         )
         .unwrap()
     });
-    // Each clause names the field's vector in place of the struct.
+    // Each move names the field's vector in place of the struct, as
+    // does the receiver of the one consuming operation.
     let entries = tokens
         .iter()
         .filter(|token| matches!(token, Token::Ident(name) if name == "entries"))
         .count();
-    assert_eq!(entries, uses);
+    assert_eq!(entries, uses + 1);
+    assert_eq!(
+        tokens
+            .iter()
+            .filter(|token| **token == Token::RustReceiverEnd)
+            .count(),
+        1
+    );
     work
 }
 

@@ -231,7 +231,7 @@ impl Parser {
                 }
                 if self.rust_impl_destruct && name != "drop_glue" {
                     return Err(
-                        self.error("an `impl Destruct` block declares `fn drop_glue(&mut self)` for a record or `fn drop_glue(self)` for an owned enum")
+                        self.error("an `impl Destruct` block declares `fn drop_glue(self)` for an owned value or `fn drop_glue(&mut self)` for a record with explicit memory")
                     );
                 }
                 match (&self.rust_impl_trait, &self.rust_impl_method_suffix) {
@@ -2409,15 +2409,21 @@ impl Parser {
             return;
         };
         for (binding, field) in bindings.zip(&variant.fields) {
-            use crate::kernel::AlgebraicValueType;
-            let (
-                Some(name),
-                AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _),
-            ) = (binding, field)
-            else {
+            let Some(name) = binding else {
                 continue;
             };
-            let interface_type = InterfaceType::from(*ty);
+            let interface_type = match generics::click_type_from_algebraic_value_type(field) {
+                ClickType::Program(ty) => ty,
+                // Like a logical accessor, a pattern can supply an inline
+                // record or another nested program value.
+                ClickType::Algebraic(application) => {
+                    let Some(&Some(carrier)) = self.rust_load_types.get(&application) else {
+                        continue;
+                    };
+                    InterfaceType::Parameter(carrier)
+                }
+                _ => continue,
+            };
             self.names.bind_arm_type(
                 name.to_string(),
                 AlgebraicFieldType::C {
