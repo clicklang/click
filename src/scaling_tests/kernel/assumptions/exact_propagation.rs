@@ -83,6 +83,53 @@ fn exact_propagation_blocked_clauses_consume_each_occurrence_once() {
 }
 
 #[test]
+fn negated_choices_publish_the_selected_truth_without_visiting_unrelated_rules() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
+    let _session = VerificationSession::enter();
+    let [guard, yes, no] = ["guard", "yes", "no"]
+        .map(|name| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]));
+    let negate = |term: &KernelTerm| {
+        KernelTerm::boolean_if([
+            term.clone(),
+            KernelTerm::boolean_literal(false),
+            KernelTerm::boolean_literal(true),
+        ])
+    };
+    let choice = KernelTerm::boolean_if([negate(&guard), negate(&yes), negate(&no)]);
+    let fact = |term: &KernelTerm, value| {
+        Proposition::condition_is(StoredConditionTerm::from_root(term.clone()).unwrap(), value)
+    };
+    let mut baseline = None;
+    for size in [4, 16, 64, 256] {
+        let mut index = Index::default();
+        for i in 0..size {
+            assert!(
+                index
+                    .admit(&implies(atom(&format!("u{i}")), atom(&format!("v{i}"))))
+                    .is_empty()
+            );
+        }
+        for value in [false, true] {
+            for selected in [false, true] {
+                let result = fact(&choice, value);
+                let test = fact(&guard, !selected);
+                let expected = fact(if selected { &yes } else { &no }, !value);
+                for (first, second) in [(&result, &test), (&test, &result)] {
+                    let mut branch = index.clone();
+                    let (derived, work) = measure_deterministic_work(|| {
+                        assert!(branch.admit(first).is_empty());
+                        branch.admit(second)
+                    });
+                    assert_eq!(derived.as_slice(), std::slice::from_ref(&expected));
+                    assert!(work <= baseline.get_or_insert(work).saturating_mul(2) + 16);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn exact_integer_opposites_ignore_unrelated_rules() {
     use crate::instrumentation::measure_deterministic_work;
     use crate::kernel::{IntegerTerm, Variable};
