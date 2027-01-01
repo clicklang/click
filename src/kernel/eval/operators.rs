@@ -8590,6 +8590,12 @@ fn converted_pointers(value: &ProgramValue) -> Option<ConvertedPointers> {
             break;
         }
         let view = MachineOperandView::Shared(term);
+        // A part without a conversion is not entered: the term records that.
+        if !term.contains_integer_address() && view.integer_address().is_none() {
+            found.other_parts |= view.written_literal_bits().is_none()
+                && term.machine_constant_reading().is_none();
+            continue;
+        }
         if let Some(address) = view.integer_address() {
             if let Ok(address) = address.written()
                 && let ProgramValue::Pointer(pointer) =

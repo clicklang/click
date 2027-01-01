@@ -3569,7 +3569,7 @@ fn an_exit_folds_a_missing_unit_without_working_over_unrelated_resources() {
 #[test]
 fn reads_of_a_cell_after_a_call_cost_about_what_they_cost_before_it() {
     let work = |rounds: usize, call_first: bool| {
-        let body = lines(rounds, |_| "    r = a[i] == q;".to_string());
+        let body = lines(rounds, |_| "    r = a[i] == 0;".to_string());
         let (first, last) = if call_first {
             ("look(q);", "")
         } else {
@@ -3605,7 +3605,7 @@ void f(int32* q, int32** a, int32 n, int32 i) {
 #[test]
 fn a_read_at_an_index_after_a_free_costs_about_what_it_costs_before_one() {
     let work = |step: &str, rounds: usize, freed_first: bool| {
-        let body = lines(rounds, |_| format!("    {step} r = a[i] == q;"));
+        let body = lines(rounds, |_| format!("    {step} r = a[i] == 0;"));
         let (first, last) = if freed_first {
             ("free(b);", "")
         } else {

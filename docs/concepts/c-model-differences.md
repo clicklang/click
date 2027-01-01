@@ -199,6 +199,7 @@ No `free` is needed. A pointer one past the end of one array may have the addres
 another, and is not accepted as live. Below, `a` and `b` are adjacent, `n` is 4 and
 `m` is 0, so `p` and `q` have one address and the result should be 7:
 
+<!-- verified-example: mdtests/the_end_of_an_array_is_not_compared_with_another_array.md -->
 ```c
 int f(int *a, int n, int *b, int m) {
     int *p = a + n;
@@ -219,9 +220,10 @@ GCC 13.3 returns 7 at every level. Click refuses all three:
 [pointers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_is_not_compared_with_another_array.md),
 [integers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_compared_with_another_array.md)
 and [an ordering](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_ordered_with_another_array.md).
-To reproduce it, put `f` in `t.c` and compile this in the same directory:
+To reproduce it, put `f` in `t.c` and run this in the same directory:
 
-```c
+```console
+cat > main.c <<'END'
 #include <stdio.h>
 #include <stdlib.h>
 #include "t.c"
@@ -231,9 +233,7 @@ int main(int argc, char **argv) {
     if (s + 4 == t) printf("%d\n", f(s, n, t, m));
     else printf("%d\n", f(t, n, s, m));
 }
-```
-
-```console
+END
 clang -std=gnu11 -O2 -fno-strict-aliasing main.c -o main && ./main 4 0
 ```
 

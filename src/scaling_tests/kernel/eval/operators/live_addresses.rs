@@ -1,3 +1,17 @@
+/// `facts` as a proof holds them by the time it reaches a comparison: an earlier
+/// question built the context's indexes, and a fact has been added since.
+fn already_asked(facts: PureFactContext) -> PureFactContext {
+    let [left, right] = [999_100, 999_101]
+        .map(|id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr()));
+    pointer_comparison_requirement(&ExecutionState::new(), &left, &right)
+        .expect("two pointers of unrelated origin")
+        .comparison_is_stated(&facts);
+    facts.assume_condition_field(
+        StoredConditionTerm::address_equal(left.address(), &Address::null()),
+        false,
+    )
+}
+
 /// Comparing two addresses asks whether each object is live. The answer comes
 /// from the operand's own block and the one supplier its equality class
 /// selects, whatever else the function holds or knows. The requirement of a
@@ -47,6 +61,7 @@ fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
                         }
                     }
                 }
+                let facts = already_asked(facts);
                 resources.admit_memory_input(&facts);
                 let state = ExecutionState::new().with_resource_context(resources);
                 let (live, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -231,6 +246,7 @@ fn a_comparisons_requirement_ignores_the_rest_of_the_state() {
                         }
                     }
                 }
+                let facts = already_asked(facts);
                 resources.admit_memory_input(&facts);
                 let state = ExecutionState::new()
                     .with_memory(memory)
@@ -308,6 +324,7 @@ fn pointers_stepped_from_one_base_are_found_by_class() {
                     )
                 });
             }
+            let facts = already_asked(facts);
             let owed = pointer_comparison_requirement(
                 &ExecutionState::new(),
                 &pointer(995_001),
