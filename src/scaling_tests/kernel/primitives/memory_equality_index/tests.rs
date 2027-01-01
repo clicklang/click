@@ -1181,3 +1181,73 @@ fn a_cell_at_indices_of_known_value_is_found_by_its_place() {
         );
     }
 }
+
+#[test]
+fn a_view_inside_one_unit_excludes_it_without_walking_the_other_views() {
+    use crate::kernel::{
+        borrows::{BorrowBinding, BorrowLedger},
+        test_terms as t,
+    };
+    let samples = [4_u32, 16, 64, 256].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let interval = |start, end| {
+            t::int32_literal_range(
+                Address::new(AddressBase::Heap(1), AddressOffset::constant(0)),
+                start,
+                end,
+            )
+        };
+        let views = (0..count).fold(
+            ResourceContext::new_with_equalities(&assumptions),
+            |held, i| {
+                held.unchecked_with_fact(ResourceFact::view_memory(interval(3 * i + 1, 3 * i + 2)))
+            },
+        );
+        views.admit_memory_input(&assumptions);
+        let index = 3 * (count / 2);
+        let exposed = interval(index, index + 3);
+        let beside = interval(index + 2, index + 4);
+        assert!(
+            views
+                .intersecting_borrowed_view(&exposed, &assumptions)
+                .is_none()
+        );
+        let view = ResourceFact::view_memory(interval(index + 1, index + 2));
+        let support = views.first_exact_occurrence(&view).unwrap();
+        let ledger = BorrowLedger::new();
+        let holder = ledger.fresh_participant().unwrap();
+        let opening = ledger
+            .borrowed_contract_input(holder, support, view.clone(), None)
+            .unwrap();
+        let views = views.with_borrow_dependency(
+            support,
+            BorrowBinding {
+                borrow: opening.borrow,
+                scope: opening.scope,
+                share: opening.root_share,
+                support,
+                viewed: view,
+                hold: None,
+            },
+        );
+        views.admit_memory_input(&assumptions);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(
+                views
+                    .intersecting_borrowed_view(&exposed, &assumptions)
+                    .is_some()
+            );
+            assert!(
+                views
+                    .intersecting_borrowed_view(&beside, &assumptions)
+                    .is_none()
+            );
+        });
+        work
+    });
+    assert!(
+        samples[0] > 0 && samples[3] <= 3 * samples[0] + 32,
+        "{samples:?}"
+    );
+}
