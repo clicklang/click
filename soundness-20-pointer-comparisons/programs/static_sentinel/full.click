@@ -1,0 +1,2 @@
+verifying "t.c";
+int32 f(struct node* x) { views *x; views (x->next)[0..1]; ensures result == 0 or result == 1; } by { have viewable((x->next)[0..1]) by { observe((x->next)[0..1]); } have contains(memory((x->next)[0..1]), memory((x->next as (uint8*))[0..1])) by { close(); } have viewable((x->next as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory((x->next)[0..1]), memory((x->next as (uint8*))[0..1]))); close(); } step_until(function.exit); close(); }
