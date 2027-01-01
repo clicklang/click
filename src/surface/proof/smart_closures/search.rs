@@ -8234,16 +8234,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // facts so ordinary closure does not clone and probe the ambient fact
         // set at every atomic leaf. Fall back to ambient facts only when no
         // introduced bound can concern this goal.
+        // Introductions are hints about which available bound to try
+        // first. A name alone cannot choose between two program points.
+        // If it is ambiguous or absent, use the indexed kernel bounds.
         let mut bound_sources = introduced_surfaces
             .iter()
             .filter_map(|surface| {
-                let bound = search_input
-                    .lower_surface_proposition(surface, "introduced upper bound")
-                    .ok()?;
-                let (variable, _) = kernel_upper_bound_split_candidate(&bound)?;
-                goal_variables
-                    .contains(&variable)
-                    .then(|| (bound, Some(surface.clone())))
+                let bound = surface_facts
+                    .available_kernel_matching(surface, |p| search_input.facts().contains(p))?;
+                let (variable, _) = kernel_upper_bound_split_candidate(bound)?;
+                goal_variables.contains(&variable).then(|| bound.clone())
             })
             .collect::<Vec<_>>();
         if bound_sources.is_empty() {
@@ -8283,7 +8283,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 .is_some_and(|(bounded, _)| goal_variables.contains(&bounded))
                             && seen.insert(bound.clone())
                         {
-                            bound_sources.push((bound, None));
+                            bound_sources.push(bound);
                         }
                     }
                 }
@@ -8291,7 +8291,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let candidates = bound_sources
             .into_iter()
-            .filter_map(|(bound, introduced_surface)| {
+            .filter_map(|bound| {
                 let (variable, pivot, successor) = kernel_upper_bound_split(&bound)?;
                 let pivot_probe = Proposition::Equal(
                     Term::Integer(crate::kernel::IntegerTerm::Machine(pivot.clone()).into()),
@@ -8300,45 +8300,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if crate::kernel::proposition_variables(&pivot_probe).contains(&variable) {
                     return None;
                 }
-                let bound_surface = introduced_surface.or_else(|| {
-                    crate::surface::proof::ProofSearch::available_surface_fact(
-                        search_input,
-                        surface_facts,
-                        &bound,
-                    )
-                })?;
+                // Structural raising preserves the selected operand and
+                // its read point. Both the split and arithmetic use that
+                // bound, including when a newer state reuses the same name.
+                let bound_surface =
+                    Self::available_surface_fact(search_input, surface_facts, &bound)?;
                 let split_kernel = upper_bound_split_fact(
                     variable,
                     &pivot,
                     crate::kernel::CompareRelation::LessThan,
                     true,
                 );
-                let direct = surface_upper_bound_direct_condition(&bound_surface)?;
-                let direct_surface = std::iter::once(direct.clone())
-                    .chain(
-                        search_input
-                            .premise_fixed_state_view()
-                            .into_iter()
-                            .flat_map(|view| {
-                                view.fixed_state
-                                    .recorded_states
-                                    .recent(MAX_TRANSPORT_SOURCE_POINTS)
-                                    .into_iter()
-                                    .filter_map(|(selector, _)| {
-                                        surface_at_program_point(&direct, selector).ok()
-                                    })
-                                    .collect::<Vec<_>>()
-                            }),
-                    )
-                    .find(|surface| {
-                        search_input
-                            .lower_surface_proposition(surface, "upper-bound premise")
-                            .is_ok_and(|lowered| {
-                                crate::kernel::proof::fact_reasoning::order_claim_equivalent(
-                                    &lowered, &bound,
-                                )
-                            })
-                    })?;
+                let direct_bound = CitedPremise {
+                    kernel: bound,
+                    spelling: surface_upper_bound_direct_condition(&bound_surface)?,
+                };
                 // The split is the kernel condition `variable < pivot`; its
                 // spelling is written from the bound's own spelling, which
                 // states the same pivot at the same point.
@@ -8388,7 +8364,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 {
                     return None;
                 }
-                Some((split_kernel, split_surface, direct_surface, variable, pivot))
+                Some((split_kernel, split_surface, direct_bound, variable, pivot))
             })
             .collect::<Vec<_>>();
         for (split_kernel, condition, direct_bound, variable, pivot) in candidates {
@@ -8470,10 +8446,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .find_map(|headroom| {
                             let premises = std::iter::once(direct_bound.clone())
                                 .chain(headroom)
-                                .collect();
+                                .collect::<Vec<_>>();
                             nonstrict_scope
                                 .driver()
-                                .apply_step(ProofStep::ArithmeticUsing(premises))
+                                .apply_cited_arithmetic(&premises)
                                 .ok()
                         })
                 });
@@ -11481,7 +11457,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         search_input: &Proof<'a>,
         pivot: MachineOperandView<'_>,
         surface_facts: &SurfacePropositionMap,
-    ) -> Vec<SyntaxProposition> {
+    ) -> Vec<CitedPremise> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("increment_headroom_premises");
         let mut premises = Vec::new();
@@ -11522,7 +11498,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 surface_facts,
                 &fact,
             ) {
-                premises.push(surface);
+                premises.push(CitedPremise {
+                    kernel: fact,
+                    spelling: surface,
+                });
             }
         }
         premises

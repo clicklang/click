@@ -586,6 +586,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_unsigned_orde
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_unsigned_order_step_from	try_unsigned_strict_fact	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_unsigned_order_step_using	try_unsigned_order_step_from	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_unsigned_strict_fact	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_upper_bound_split_closure	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_upper_bound_split_closure	available_surface_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_upper_bound_split_closure	driver	8
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_upper_bound_split_closure	increment_headroom_premises	1

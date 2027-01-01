@@ -103,7 +103,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stru
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_store_bridge	goal_lowers_from	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_structural_or_solve_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_upper_bound_split_closure	lower_surface_proposition	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_word_order_exclusion_case	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_written_field_equalities	open_have	1
 src/surface/proof/smart_closures/signed_intervals.rs	search-lowering	ProofSearch::apply_signed_interval_composition	open_have	4
