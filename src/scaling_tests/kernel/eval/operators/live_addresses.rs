@@ -1,6 +1,7 @@
 /// Comparing two addresses asks whether each object is live. The answer comes
 /// from the operand's own block and the one supplier its equality class
-/// selects, whatever else the function holds or knows.
+/// selects, whatever else the function holds or knows. The requirement of a
+/// pointer comparison asks the same.
 #[test]
 fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
     for grow in ["resources", "facts", "aliases", "siblings"] {
@@ -17,7 +18,9 @@ fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
                     ))
                 };
                 let mut facts = PureFactContext::new();
-                let mut resources = ResourceContext::new_with_equalities(&facts);
+                let second = Address::symbolic(Variable(994_001));
+                let mut resources = ResourceContext::new_with_equalities(&facts)
+                    .unchecked_with_fact(range(second.clone(), 0));
                 if held {
                     resources = resources.unchecked_with_fact(range(pointer.clone(), 0));
                 }
@@ -50,7 +53,18 @@ fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
                     object_is_live(&state, &pointer, &facts)
                 });
                 assert_eq!(live, held, "{grow}, size={size}");
-                work
+                // What is held also settles a comparison with another held block.
+                let typed =
+                    |address: &Address| Pointer::new(address.clone(), ProgramType::Int32.ptr());
+                let owed =
+                    pointer_comparison_requirement(&state, &typed(&pointer), &typed(&second))
+                        .expect("two pointers of unrelated origin");
+                let (stated, comparing) =
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        owed.comparison_is_stated(&facts)
+                    });
+                assert_eq!(stated, held, "{grow}, size={size}");
+                work + comparing
             });
             assert!(
                 samples.iter().all(|work| *work <= samples[0] + 64),

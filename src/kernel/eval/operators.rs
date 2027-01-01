@@ -8503,16 +8503,22 @@ fn pointer_comparison_requirement(
     .flatten()
     .reduce(|rest, first| either(first, rest))?;
     Some(comparison_requirement(
+        state,
         goal,
         "a pointer comparison requires both pointers to be live, or one to be null",
     ))
 }
 
-fn comparison_requirement(goal: Proposition, context: &'static str) -> ProofObligation {
+fn comparison_requirement(
+    state: &ExecutionState,
+    goal: Proposition,
+    context: &'static str,
+) -> ProofObligation {
     let mut requirement = ProofObligation::verification_condition(goal)
         .with_context(context)
         .with_statement_entry_required(true);
     requirement.pointer_comparison = true;
+    requirement.held_when_compared = Some(std::sync::Arc::new(state.resources().clone()));
     requirement
 }
 
@@ -8701,6 +8707,7 @@ pub(in crate::kernel) fn integers_used_together_requirement<'a>(
         })
         .reduce(|left, right| Proposition::And(Box::new(left), Box::new(right)))?;
     Some(comparison_requirement(
+        state,
         goal,
         "using an integer made from a pointer with another integer requires the pointer to be \
          live or null",

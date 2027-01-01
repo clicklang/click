@@ -721,9 +721,8 @@ these that the proof can show:
 A `void *`, a function pointer and a record pointer are shown live by one byte,
 `viewable((a as (uint8*))[0..1])`. A comparison with a null constant, of two
 pointers that the C computes from one pointer, or of a pointer with itself owes
-nothing. No
-other fact makes the requirement disappear: a known fact only makes it quick to
-prove.
+nothing. No other fact makes the requirement disappear: a known fact only makes it
+quick to prove.
 
 An old pointer kept from a freed block can have the address of a newer block. GCC
 and Clang may then decide the comparison from the blocks and not the addresses, so
@@ -748,22 +747,27 @@ proved. Other contracts that work are `requires a == 0 or viewable(a[0..1])`,
 `requires a == b or address(a) != address(b)`, which the caller proves while both
 blocks are live.
 
-Memory that is owned but not initialized counts as live. `allocation(p, n)` alone
-does not, since `n` may be 0 and two empty blocks may share an address. A
+Memory that is owned or viewed where the comparison runs is live, so a contract that
+says `owns *a` needs nothing more, before or after a store
+(`mdtests/owned_objects_are_compared_after_a_store.md`). It counts even if it is not
+initialized. `allocation(p, n)` alone does not, since `n` may be 0 and two empty blocks may share an address. A
 function that returns a block should produce its memory too, as
 `produces uninitialized(result[0..n])` does
 (`mdtests/two_live_returned_blocks_have_different_addresses.md`,
 `mdtests/blocks_that_may_be_empty_may_share_an_address.md`). The end of an array is
-not live, even if the array is
-(`mdtests/a_pointer_past_a_held_array_is_not_compared_with_another_block.md`).
+not live, even if the array is: it may be the start of another one, and Clang then
+returns a wrong result
+([the run](c-model-differences.md#the-end-of-an-array),
+`mdtests/the_end_of_an_array_is_not_compared_with_another_array.md`,
+`mdtests/a_pointer_past_a_held_array_is_not_compared_with_another_block.md`).
 
 The implicit closer proves the requirement of a statement such as
 `r = a == b;`. The condition of an `if` or a loop is different: no search runs
-there, and the requirement must follow from facts held before the condition is
-evaluated. The comparison's own answer does not count
+there, and the requirement must follow from what is owned, viewed or known before the
+condition is evaluated. The comparison's own answer does not count
 (`mdtests/a_branch_does_not_prove_its_comparisons_requirement.md`,
-`mdtests/a_loop_does_not_prove_its_comparisons_requirement.md`). So write one of the
-alternatives above as it stands, in a `have` before the `branch` or in an
+`mdtests/a_loop_does_not_prove_its_comparisons_requirement.md`). Where ownership does
+not show it, write one of the alternatives above as it stands, in a `have` before the `branch` or in an
 `invariant` for a loop condition. A cursor that walks an
 array needs only the invariant that places it, such as `invariant p == b + c` for
 `end = b + n`: two steps from one pointer are one pointer or have different addresses,

@@ -1793,8 +1793,19 @@ pub(in crate::kernel) fn required_obligation_is_exactly_discharged(
     assumptions: &PureFactContext,
     proposition: &Proposition,
 ) -> bool {
+    required_obligation_is_exactly_discharged_or(assumptions, proposition, &|_| false)
+}
+
+/// The same check, where `also_known` answers a side the facts do not state,
+/// such as a byte that held ownership shows to be readable.
+pub(in crate::kernel) fn required_obligation_is_exactly_discharged_or(
+    assumptions: &PureFactContext,
+    proposition: &Proposition,
+    also_known: &impl Fn(&Proposition) -> bool,
+) -> bool {
     let directly_available = |side: &Proposition| {
-        assumptions.states_required_goal(side)
+        also_known(side)
+            || assumptions.states_required_goal(side)
             || assumptions.proves_exact(side)
             || bare_condition_is_decided(assumptions, side)
             || assumptions.proves_atomic_memory_or_resource(side)

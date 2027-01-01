@@ -86,12 +86,15 @@ fn guard_conditional_arithmetic(prefix: &ExecutionFacts, obligations: &mut [Proo
         return;
     }
     for obligation in obligations.iter_mut().filter(|bound| is_arithmetic(bound)) {
+        let held = obligation.held_when_compared.clone();
         *obligation = obligation.clone().map_proposition(|goal| {
             guards.iter().rev().fold(goal, |body, guard| {
                 crate::instrumentation::record_deterministic_work(1);
                 Proposition::Implies(Box::new((*guard).clone()), Box::new(body))
             })
         });
+        // The guards are added around the goal, which is otherwise unchanged.
+        obligation.held_when_compared = held;
     }
 }
 

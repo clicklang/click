@@ -193,9 +193,49 @@ independent of a reused address, and the same of integers made from pointers
 [an ordering](https://github.com/clicklang/click/blob/master/mdtests/integers_of_a_freed_and_a_new_block_are_not_ordered.md)
 and [displaced integers](https://github.com/clicklang/click/blob/master/mdtests/shifted_integers_of_a_freed_and_a_new_block_are_not_compared.md).
 
-The end of a live array is not accepted as live either. The [adjacent
-arrays](#adjacent-arrays) above show GCC answering such a comparison against the
-addresses. No wrong store was observed for that case.
+### The end of an array
+
+No `free` is needed. A pointer one past the end of one array may have the address of
+another, and is not accepted as live. Below, `a` and `b` are adjacent, `n` is 4 and
+`m` is 0, so `p` and `q` have one address and the result should be 7:
+
+```c
+int f(int *a, int n, int *b, int m) {
+    int *p = a + n;
+    int *q = b + m;
+    b[0] = 5;
+    if (p == q) {
+        *q = 7;
+        return b[0];
+    }
+    return 7;
+}
+```
+
+Clang 18.1 at `-O2` and `-O3` returns **5** when `f` is inlined into a caller that
+passes two static arrays. So it does when the test is
+`(uintptr_t)p == (uintptr_t)q`, or `<=` both ways. It returns 7 at `-O0` and `-O1`, and
+GCC 13.3 returns 7 at every level. Click refuses all three:
+[pointers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_is_not_compared_with_another_array.md),
+[integers](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_compared_with_another_array.md)
+and [an ordering](https://github.com/clicklang/click/blob/master/mdtests/the_end_of_an_array_as_an_integer_is_not_ordered_with_another_array.md).
+To reproduce it, put `f` in `t.c` and compile this in the same directory:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include "t.c"
+int main(int argc, char **argv) {
+    static int s[4], t[4];
+    int n = atoi(argv[1]), m = atoi(argv[2]);
+    if (s + 4 == t) printf("%d\n", f(s, n, t, m));
+    else printf("%d\n", f(t, n, s, m));
+}
+```
+
+```console
+clang -std=gnu11 -O2 -fno-strict-aliasing main.c -o main && ./main 4 0
+```
 
 ### Reproduce the reuse
 

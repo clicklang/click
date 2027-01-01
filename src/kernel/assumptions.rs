@@ -11490,6 +11490,7 @@ impl ProofObligation {
             unsigned_divisor: false,
             float_to_integer_bound: false,
             pointer_comparison: false,
+            held_when_compared: None,
             signed_arithmetic_bound: false,
             statement_entry_required: false,
             live_view_write: false,
@@ -11513,6 +11514,7 @@ impl ProofObligation {
             unsigned_divisor: false,
             float_to_integer_bound: false,
             pointer_comparison: false,
+            held_when_compared: None,
             signed_arithmetic_bound: false,
             statement_entry_required: false,
             live_view_write: false,
@@ -11675,10 +11677,21 @@ impl ProofObligation {
     /// about whether the pointers could be compared. The conclusion also
     /// states a guarded form.
     pub fn comparison_is_stated(&self, before: &PureFactContext) -> bool {
+        // What is owned or viewed where the comparison runs can be read there.
+        // One keyed lookup, the one a load through the pointer asks.
+        let readable = |side: &Proposition| {
+            let Proposition::MemoryLoadable { base, bytes, .. } = side else {
+                return false;
+            };
+            match (&self.held_when_compared, bytes.as_const()) {
+                (Some(held), Some(bytes)) => held.permits_memory_read(base, bytes, before),
+                _ => false,
+            }
+        };
         let mut goal = self.proposition();
         loop {
-            if crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
-                before, goal,
+            if crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged_or(
+                before, goal, &readable,
             ) {
                 return true;
             }
@@ -11809,6 +11822,8 @@ impl ProofObligation {
             unsigned_divisor: self.unsigned_divisor,
             float_to_integer_bound: self.float_to_integer_bound,
             pointer_comparison: self.pointer_comparison,
+            // A rewrite can name memory the recorded ownership does not.
+            held_when_compared: None,
             signed_arithmetic_bound: self.signed_arithmetic_bound,
             statement_entry_required: self.statement_entry_required,
             live_view_write: self.live_view_write,

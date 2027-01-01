@@ -19198,6 +19198,9 @@ pub struct ProofObligation {
     pub(super) float_to_integer_bound: bool,
     /// What a program comparison of pointers, or of integers made from them, owes.
     pub(super) pointer_comparison: bool,
+    /// What was held where that comparison ran, which shows the bytes it can
+    /// read. Excluded from equality, hashing, and ordering.
+    pub(super) held_when_compared: Option<Arc<ResourceContext>>,
     /// A representability bound for an executed signed operation.
     pub(super) signed_arithmetic_bound: bool,
     /// This condition must be established before applying the statement.
