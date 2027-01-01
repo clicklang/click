@@ -5452,10 +5452,14 @@ mod native_observation_tests {
         }",
             |root, premises| {
                 let (result, count) = count_lowerings(|| {
-                    ProofSearch::rewrite_conditional_arms_using(root, &premises[..1])
+                    ProofSearch::rewrite_conditional_arms_using(
+                        root,
+                        &premises[..1],
+                        Default::default(),
+                    )
                 });
                 let (rewritten, sources) = result.unwrap().expect("the first arm is selected");
-                assert_eq!(count, 2, "only the guard and the original have");
+                assert_eq!(count, 1, "only the original have needs lowering");
                 assert_eq!(sources[1].kernel, premises[1].kernel);
                 assert_ne!(rewritten.goal(), root.goal());
                 assert!(matches!(
