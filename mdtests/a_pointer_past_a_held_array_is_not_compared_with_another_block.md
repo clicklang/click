@@ -1,8 +1,7 @@
-# A pointer past a held array stays usable beside a freed block
+# A pointer past a held array is not compared with another block
 
-`e` points one past the end of the caller's array, which `f` still holds. It may
-have the same address as `p`, but it does not point into the block at `p`, so
-`free(p)` leaves it usable.
+`e` points one past the end of the caller's array. It may have the same address
+as `p`, and gcc then decides `e == p` from the objects and not the addresses.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -28,5 +27,5 @@ int32 f(int32* p, int32* q) {
 ```
 
 ```expect
-pass
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

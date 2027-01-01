@@ -1,8 +1,8 @@
-# A new block at an equal integer address is read through its own pointer
+# A block is not looked up by an integer of a freed one
 
-The control for `a_reused_blocks_contents_are_not_a_freed_pointers.md`: the
-address is kept as an integer before the free, so the comparison is defined. `r`
-is what `put` stored if the addresses are equal, and 0 otherwise.
+`f` keeps the address of `old` as an integer, frees `old`, and tests whether a
+new block has that address. The test is refused, even though the program reads
+the new block only through its own pointer.
 
 ```c filename=reused_address.c
 #include <stdint.h>
@@ -42,5 +42,5 @@ int32 f(int32 *old) {
 ```
 
 ```expect
-pass
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

@@ -1,6 +1,8 @@
-# A new block at a freed address stays usable
+# An integer of a freed block is not compared with a new block
 
-`malloc` may return the address `free(p)` gave up. The integers compare equal then, which says nothing about the pointers, so `q` and its copy `s` keep their ordinary meaning while `p` stays unusable.
+`u` is the address `p` had before `free(p)`, and `malloc` may return that address
+again. gcc and clang both answer such a comparison from the blocks the integers
+came from and not from their values, so the answer can't be relied on.
 
 ```c filename=a_new_block_at_a_freed_address_stays_usable.c
 #include <stdlib.h>
@@ -42,5 +44,5 @@ int32 h(int32* p) {
 ```
 
 ```expect
-pass
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

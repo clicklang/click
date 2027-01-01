@@ -1,9 +1,10 @@
 # A reused block's integer address is not a new address
 
 An integer address outlives its block. `malloc` may give the second block the
-storage `free` returned, so the two saved words can be equal, and the
-comparison is defined because both are integers. Previously the distinct
-blocks decided the words unequal, and `reuse` proved `result == 0`.
+storage `free` returned, so the two saved words can be equal. gcc and clang
+both may still answer the comparison from the blocks the words came from, so it
+is refused. Previously the distinct blocks decided the words unequal, and
+`reuse` proved `result == 0`.
 
 ```c filename=a_reused_blocks_integer_address_is_not_a_new_address.c
 #include <stdint.h>
@@ -31,5 +32,5 @@ int32 reuse() {
 ```
 
 ```expect
-fail: `ensures result == 0` failed
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

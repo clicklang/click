@@ -25,6 +25,20 @@ int32 same(int32* q, int32 count) {
     requires 1 <= count;
     owns count of cell(q);
     ensures result == 0 or result == 1;
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => { }
+    }
+    unfold(cell(q));
+    step();
+    have viewable(*q) by { observe(*q); }
+    have contains(memory(*q), memory((q as (uint8*))[0..1])) by { close(); }
+    have viewable((q as (uint8*))[0..1]) by { apply(click::separation::viewable_restrict(memory(*q), memory((q as (uint8*))[0..1]))); close(); }
+    step_until(function.exit);
+    fold(cell(q));
+    close();
 }
 ```
 

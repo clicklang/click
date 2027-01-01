@@ -37,6 +37,8 @@ int g(int *q, int c) {
 verifying "t.c";
 
 int32 f(int32* p, int32* q, int32 c) {
+    views p[0..1];
+    views q[0..1];
     ensures 0 == 0;
 } by {
     step_until(statement(1).entry);
@@ -45,9 +47,9 @@ int32 f(int32* p, int32* q, int32 c) {
         false => { }
     }
     step_until(statement(3).entry);
-    branch {
-        true => { step(); }
-        false => { }
+    branch ensuring { fact z == 0 or viewable(z[0..1]); } {
+        true => { step(); have z == 0 or viewable(z[0..1]) by { close(); } }
+        false => { have viewable(z[0..1]) by { close(); } have z == 0 or viewable(z[0..1]) by { close(); } }
     }
     step_until(function.exit);
     close();
@@ -63,9 +65,9 @@ int32 g(int32* q, int32 c) {
         false => { }
     }
     step_until(statement(3).entry);
-    branch {
-        true => { step(); }
-        false => { }
+    branch ensuring { fact viewable(z[0..1]); } {
+        true => { step(); have viewable(z[0..1]) by { close(); } }
+        false => { have viewable(z[0..1]) by { close(); } }
     }
     step_until(function.exit);
     close();
