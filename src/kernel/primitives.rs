@@ -19196,7 +19196,7 @@ pub struct ProofObligation {
     pub(super) unsigned_divisor: bool,
     /// An ordered range bound for an executed float-to-integer conversion.
     pub(super) float_to_integer_bound: bool,
-    /// What a comparison of two pointers owes once a block may be reused.
+    /// What a program comparison of pointers, or of integers made from them, owes.
     pub(super) pointer_comparison: bool,
     /// A representability bound for an executed signed operation.
     pub(super) signed_arithmetic_bound: bool,

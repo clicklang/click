@@ -8452,12 +8452,11 @@ pub(super) fn addresses_written_where_read(
     found
 }
 
-/// What a comparison of two pointers owes once a block the function made,
-/// received or freed may have another's address: one side is null, both can be
-/// read now, both are formed from one allocation, or their addresses differ.
-/// GCC and Clang take a pointer kept from a freed block to differ from the
-/// block that replaced it, or to reach other storage, whatever its address is.
-/// Whether it is owed depends on the state alone, never on known facts.
+/// What a program `==` or `!=` of two pointers owes: one side is null, both can
+/// be read now, both are formed from one allocation, they are one pointer, or
+/// their addresses differ. GCC and Clang take a pointer kept from a freed block
+/// to differ from the block that replaced it, whatever its address is. The two
+/// operands alone decide whether it is owed, never known facts.
 fn pointer_comparison_requirement(
     state: &ExecutionState,
     left: &Pointer,
@@ -8518,7 +8517,7 @@ fn comparison_requirement(goal: Proposition, context: &'static str) -> ProofObli
 }
 
 /// Something to read at the pointer itself. The end of a live object does not
-/// do: GCC takes it to differ from a block that starts there.
+/// do: another object can start there, and GCC may still take the two to differ.
 fn readable_now(state: &ExecutionState, pointer: &Pointer) -> Proposition {
     let bytes = match pointer.program_type() {
         ProgramType::Pointer(pointee)
