@@ -173,7 +173,9 @@ pub(super) fn matched_resource_instance_case_read_projection(
         .collect::<Vec<_>>();
     let described = state.description();
     for fact in evaluation.resources.facts() {
-        if let Some(child) = fact.owned_resource() {
+        if let Some(child) = fact.owned_resource()
+            && containment_can_be_stated(&Resource::Instance(instance.clone()), child, definitions)
+        {
             read_projection.push(Proposition::ResourceContains {
                 parent: Box::new(
                     Resource::Instance(instance.clone()).described_in(definitions, &described),

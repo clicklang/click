@@ -1905,7 +1905,13 @@ impl CheckedResourceRewrite {
             .unchecked_with_facts(expanded.facts().iter().cloned());
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         for child in expanded.facts() {
-            if let Some(owned) = child.owned_resource() {
+            if let Some(owned) = child.owned_resource()
+                && crate::kernel::functions::containment_can_be_stated(
+                    selected.resource(),
+                    owned,
+                    definitions,
+                )
+            {
                 let state = before_state.description();
                 let described =
                     |resource: &Resource| Box::new(resource.described_in(definitions, &state));

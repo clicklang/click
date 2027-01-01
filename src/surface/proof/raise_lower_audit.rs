@@ -4772,6 +4772,24 @@ pass
     }
 
     #[test]
+    fn a_fold_states_no_containment_of_a_resource_that_hides_a_pointer() {
+        for (name, text) in [
+            (
+                "named_witness_only_resource_refolds.md",
+                include_str!("../../../mdtests/named_witness_only_resource_refolds.md"),
+            ),
+            (
+                "refold_reuses_the_opened_witness.md",
+                include_str!("../../../mdtests/refold_reuses_the_opened_witness.md"),
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            assert!(!records.is_empty(), "{name}");
+            assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+        }
+    }
+
+    #[test]
     fn a_bare_unfold_names_its_selected_witness() {
         let c = "struct node { unsigned long word; };\nvoid inspect(struct node *p) { return; }";
         let source = r#"verifying "inspect.c";

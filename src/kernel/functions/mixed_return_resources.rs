@@ -1436,7 +1436,7 @@ impl ConstructedReturnBodies {
                     quantity_bounds.extend(entry_partition::folded_quantity_bounds(
                         support,
                         &evaluated.resources,
-                        state,
+                        &state,
                         definitions,
                         assumptions,
                     ));

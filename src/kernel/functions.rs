@@ -18709,11 +18709,17 @@ pub fn containment_can_be_stated(
     definitions: &[CompositeResourceDefinition],
 ) -> bool {
     let hides = |name| CompositeResourceDefinition::named_hides_pointer(definitions, name);
-    [parent, child].iter().all(|resource| match resource {
-        Resource::Composite { name, .. } => !hides(name),
-        Resource::Instance(instance) => !hides(instance.name()),
-        _ => true,
-    })
+    let mut pending = vec![parent, child];
+    while let Some(resource) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match resource {
+            Resource::Composite { name, .. } if hides(name) => return false,
+            Resource::Instance(instance) if hides(instance.name()) => return false,
+            Resource::Star(parts) => pending.extend([&parts.0, &parts.1]),
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Pick the witnesses a `fold` of `composite` at `state` closes its body with,
