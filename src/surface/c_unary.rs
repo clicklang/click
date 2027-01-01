@@ -254,14 +254,16 @@ impl CUnaryOp {
         }
     }
 
-    /// Whether the parser builds this operation over an operand with no C
-    /// form, such as a recorded `region(N).result` or a pure function's
-    /// value: a cast, a typed load or `byte_offset`. Rewriting another
-    /// operation's operand to one with no C form leaves it as it was.
+    /// Operations the elaborator can apply directly to a specification
+    /// value, such as a recorded result or a pure function's pointer.
     pub fn accepts_operand_without_c_form(&self) -> bool {
         matches!(
             self,
-            Self::Cast(_) | Self::TypedLoad(_) | Self::PointerOffsetBytes(_)
+            Self::Cast(_)
+                | Self::Load
+                | Self::TypedLoad(_)
+                | Self::PointerOffsetBytes(_)
+                | Self::Subobject { .. }
         )
     }
 

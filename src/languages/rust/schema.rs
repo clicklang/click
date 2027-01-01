@@ -403,7 +403,7 @@ pub enum ValueDrop {
     /// A scalar or `Copy` value: no drop.
     #[default]
     Nothing,
-    /// A record's destructor, its `Drop::drop` or its drop glue, on `*b`.
+    /// A record's selected place operation, on a pointee or a moved product.
     Destructor { record: String },
     /// The abstract drop, `mem::drop<T>(*b)`: a type parameter's value or a
     /// generic struct.
@@ -459,6 +459,10 @@ pub enum RecordDrop {
 }
 
 impl RecordDrop {
+    pub fn has_method(self) -> bool {
+        matches!(self, Self::Method | Self::Glue { has_drop: true })
+    }
+
     pub(super) fn needs_place(self) -> bool {
         matches!(self, Self::Method | Self::Glue { .. })
     }
@@ -478,10 +482,10 @@ impl RecordDrop {
     /// A checked glue function may itself call the method. Keep both
     /// targets available for generic contract instantiation.
     pub(super) fn targets(self, name: &str) -> impl Iterator<Item = RustDestructor> {
-        self.entry(name).into_iter().chain(
-            matches!(self, Self::Glue { has_drop: true })
-                .then(|| RustDestructor::Drop(name.into())),
-        )
+        self.needs_place()
+            .then(|| RustDestructor::Glue(name.into()))
+            .into_iter()
+            .chain(self.has_method().then(|| RustDestructor::Drop(name.into())))
     }
 }
 

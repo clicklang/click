@@ -13486,10 +13486,11 @@ fn synthesize_spelled_point_read(
                 let ProgramType::Parameter(parameter) = ty else {
                     return None;
                 };
-                // An explicit exact read can share a point with the
-                // whole-object version. Keep it exact when a plain
-                // load could return a stored value instead.
-                if version.is_exact_read() && !version.is_cell_version() {
+                // Only a whole-object read can use this fallback. A call
+                // can preserve the bytes but end the typed store's index.
+                // A plain load then returns the stored value, not the read
+                // at the store. Name that read at its recorded point.
+                if !version.is_cell_version() {
                     return None;
                 }
                 point.point_for_read(pointer, crate::kernel::LoadKind::Algebraic(parameter))
