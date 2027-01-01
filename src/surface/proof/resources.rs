@@ -2297,8 +2297,27 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
             name: definition.name().to_owned(),
             arguments: resource_arguments.clone(),
         });
-        if !state.resources().contains_exact_representation(&owner) {
+        let assumptions = available_pure_facts.assumptions();
+        if !state
+            .resources()
+            .owns_exact_unit(owner.resource(), assumptions)
+        {
             return Err("Requires the owned authority control resource".into());
+        }
+        // A shared opening can supply a folded owner without a local
+        // count. Its return transfers the head. Only project its facts
+        // implicitly when the current ledger can authenticate its body.
+        if matches!(observation, CompositeObservation::Implicit) {
+            let body = compiled
+                .iter()
+                .find(|body| body.name() == definition.name())
+                .ok_or("missing authority control definition")?;
+            if state
+                .checked_authority_wrapper_body(&owner, body, assumptions)
+                .is_err()
+            {
+                return Ok((memory, ResourceContext::new(), false));
+            }
         }
         // Resource facts are read under the declared body. This temporary
         // state only lowers the fact; it does not publish body ownership.

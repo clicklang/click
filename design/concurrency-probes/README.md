@@ -34,10 +34,10 @@ The [sequential proof](../../mdtests/counter_two_credits.md) checks this
 argument with an ordinary field-free payload. In the
 [spinlock example](../../examples/shared-counter/counter.click), the
 parent retains the ticket authority while the workers trade existing tickets.
-Spending a credit requires the worker to acquire the credit
-authority together with the integer. A shared invariant currently rejects
-that payload. The design issue is how to transfer a single authority with
-the payload and account for each worker's spend after it releases the lock.
+The workers acquire the credit authority together with the integer and
+spend one credit per increment. The payload relates the value to the
+remaining credits. Each join records the worker's checked spend, so the
+parent recovers an empty credit population and the value two on success.
 
 The unchanged [mutex parity source](mutex_held_parity.c) and its
 [sidecar](mutex_held_parity.click) now verify under the modeled pthread

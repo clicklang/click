@@ -14231,7 +14231,10 @@ impl ExecutionState {
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
     ) -> Result<Vec<(ResourceDescription, Option<StoredMachineTerm>)>, String> {
-        if !self.resources.contains_exact_representation(selected) {
+        if !self
+            .resources
+            .owns_exact_unit(selected.resource(), assumptions)
+        {
             return Err("Requires the declared owned control resource".into());
         }
         let (children, descriptions) =
@@ -14342,6 +14345,50 @@ impl ExecutionState {
         assumptions: &PureFactContext,
         require_folded: bool,
     ) -> Result<(Vec<ResourceFact>, Vec<ResourceDescription>), String> {
+        if require_folded && !self.resources.satisfies_fact(selected, assumptions) {
+            return Err("Requires one folded authority control resource".into());
+        }
+        let (children, authorities) =
+            self.evaluate_authority_wrapper(selected, definition, assumptions)?;
+        if !require_folded
+            && let Some(missing) = children
+                .iter()
+                .find(|child| !self.resources.satisfies_fact(child, assumptions))
+        {
+            let allocation = missing.allocation_size();
+            let kind = if allocation.is_some() {
+                "allocation"
+            } else {
+                match missing.resource() {
+                    Resource::Memory(_) => "memory",
+                    Resource::PopulationAuthority(_) => "population authority",
+                    _ => "resource",
+                }
+            };
+            let detail = allocation.map(|(pointer, bytes)| {
+                let anchor = pointer.address();
+                let bytes = bytes.byte_operand();
+                let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
+                detail.chars().take(256).collect::<String>()
+            });
+            return Err(match detail {
+                Some(detail) => {
+                    format!("Requires the owned authority control body: missing {kind} ({detail})")
+                }
+                None => format!("Requires the owned authority control body: missing {kind}"),
+            });
+        }
+        Ok((children, authorities))
+    }
+
+    /// Instantiate a description only. The caller must separately establish
+    /// ownership of the head or all body pieces before using them.
+    pub(in crate::kernel) fn evaluate_authority_wrapper(
+        &self,
+        selected: &ResourceFact,
+        definition: &super::super::CompositeResourceDefinition,
+        assumptions: &PureFactContext,
+    ) -> Result<(Vec<ResourceFact>, Vec<ResourceDescription>), String> {
         // A control with model fields is held as an instance. Its fields never
         // decide which resources its body owns: only the owned clauses below
         // are evaluated, over its parameters, and a clause that needed a
@@ -14360,7 +14407,6 @@ impl ExecutionState {
         };
         if name != definition.name()
             || quantity.as_const() != Some(1)
-            || (require_folded && !self.resources.satisfies_fact(selected, assumptions))
             || definition.parameters().len() != arguments.len()
             || (!has_fields
                 && definition
@@ -14467,34 +14513,6 @@ impl ExecutionState {
                 authorities.push(description.clone());
             }
             children.push(child);
-        }
-        if !require_folded
-            && let Some(missing) = children
-                .iter()
-                .find(|child| !self.resources.satisfies_fact(child, assumptions))
-        {
-            let allocation = missing.allocation_size();
-            let kind = if allocation.is_some() {
-                "allocation"
-            } else {
-                match missing.resource() {
-                    Resource::Memory(_) => "memory",
-                    Resource::PopulationAuthority(_) => "population authority",
-                    _ => "resource",
-                }
-            };
-            let detail = allocation.map(|(pointer, bytes)| {
-                let anchor = pointer.address();
-                let bytes = bytes.byte_operand();
-                let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
-                detail.chars().take(256).collect::<String>()
-            });
-            return Err(match detail {
-                Some(detail) => {
-                    format!("Requires the owned authority control body: missing {kind} ({detail})")
-                }
-                None => format!("Requires the owned authority control body: missing {kind}"),
-            });
         }
         if authorities.is_empty() {
             return Err("control body requires population authority".into());

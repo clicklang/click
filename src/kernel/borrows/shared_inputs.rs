@@ -19,6 +19,16 @@ impl BorrowLedger {
         support: ResourceOccurrenceId,
         instance: &ResourceInstance,
     ) -> Result<Self, BorrowRefusal> {
+        self.install_shared_input(holder, support, instance, false)
+    }
+
+    fn install_shared_input(
+        &self,
+        holder: BorrowParticipantId,
+        support: ResourceOccurrenceId,
+        instance: &ResourceInstance,
+        local: bool,
+    ) -> Result<Self, BorrowRefusal> {
         self.require_participant(holder)?;
         if support == ResourceOccurrenceId::default()
             || self
@@ -31,7 +41,10 @@ impl BorrowLedger {
         }
         let (scope, borrow, share) = self.next_borrow_ids();
         let mut data = self.storage.data.clone();
-        let record = BorrowRecord::contract_input(scope, support);
+        let mut record = BorrowRecord::contract_input(scope, support);
+        if local {
+            record.origin = BorrowOrigin::LocalStorage(holder);
+        }
         Self::install_root(
             &mut data,
             borrow,
@@ -64,6 +77,45 @@ impl BorrowLedger {
 }
 
 impl ExecutionState {
+    /// A locally owned invariant stays opaque from the first successful
+    /// launch through the join that reunites the root. A failed launch
+    /// discards the tentative ledger along with its worker partition.
+    pub(in crate::kernel) fn lend_worker_input(
+        &mut self,
+        identity: InstanceId,
+    ) -> Result<(), &'static str> {
+        if self.is_shared_input(identity) {
+            return Ok(());
+        }
+        let instance = self
+            .owned_resource_instance(identity)
+            .ok_or("worker needs an owned invariant")?;
+        let fact = ResourceFact::own(Resource::Instance(instance.clone()));
+        let (support, _) = self
+            .resources()
+            .unique_owned_occurrence_for_fact(&fact)
+            .ok_or("worker needs one folded invariant")?;
+        let ledger = self
+            .borrow_ledger()
+            .ok_or("worker needs a borrow ledger")?
+            .install_shared_input(
+                self.borrow_participant().ok_or("missing worker lender")?,
+                support,
+                instance,
+                true,
+            )
+            .map_err(|_| "cannot lend the selected invariant to a worker")?;
+        let resources = self
+            .resources()
+            .clone()
+            .without_memory_views_supported_by_occurrence(support);
+        *self = self
+            .clone()
+            .with_resource_context(resources)
+            .with_borrow_ledger(Some(ledger));
+        Ok(())
+    }
+
     /// Identities here are actuals, after resolving any formal call map.
     pub fn is_shared_input(&self, identity: InstanceId) -> bool {
         self.borrow_ledger()
@@ -150,7 +202,21 @@ impl StableViewTransferPlan {
                 .map_err(|_| "cannot split the shared loan")?;
             self.entry_transitions.push(split);
             *share = worker;
-            let support = RecoveredEscrow::root(original.clone(), *source, None);
+            // A local owner will recover this instance after the last join.
+            // Reserve the fresh, opaque return model, never its pre-spawn fields.
+            let local = self
+                .ledger
+                .storage
+                .data
+                .shared_inputs
+                .get(&instance.identity())
+                .and_then(|input| self.ledger.storage.data.scopes.get(&input.authority.scope))
+                .is_some_and(|scope| scope.close_right == Some(self.caller));
+            let support = RecoveredEscrow::root(
+                if local { returned } else { original.clone() },
+                *source,
+                None,
+            );
             self.caller_resources_after_requirements = self
                 .caller_resources_after_requirements
                 .clone()

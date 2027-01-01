@@ -206,7 +206,7 @@ pub(super) fn excludes_unit(
         if definition.has_empty_body() {
             continue;
         }
-        if !definition.has_argument_direct_body() {
+        if !definition.has_fixed_payload_body() {
             return Err(UNKNOWN);
         }
         for held in
@@ -249,7 +249,7 @@ pub(super) fn check_returned_memory(
             && !piece.has_proven_zero_quantity(assumptions)
             && interface
                 .composite_resource_definition(name)
-                .is_some_and(CompositeResourceDefinition::has_argument_direct_body)
+                .is_some_and(CompositeResourceDefinition::has_fixed_payload_body)
         {
             // A symbolic quantity can stay folded. Reserve the footprint of
             // one possible unit without granting access to any of its bytes.
@@ -286,6 +286,172 @@ pub(super) fn check_returned_memory(
         ));
     }
     Ok(())
+}
+
+/// A transferred payload needs a count when the ordinary return checker
+/// projects its body. Prepare its exact clause once. The body still has to
+/// supply the folded head and no authority fact is added to the partition.
+pub(super) fn prepare_controls(
+    entry: &ExecutionState,
+    post: &ExecutionState,
+    application: Option<(&ExecutionState, &FunctionResourceTransfer)>,
+    interface: &FunctionContractInterface,
+    prepared: &mut Vec<Option<ResourceFact>>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
+    let controls = &interface
+        .resource_transfer_rule
+        .acquired_members
+        .shared_controls;
+    if controls.is_empty() {
+        return Ok(Ok(post.clone()));
+    }
+    let mut outputs = Vec::new();
+    for (index, spec) in interface.resource_ensures().iter().enumerate() {
+        if !matches!(spec.term(), ResourceTerm::Composite {name,..} if controls.contains(name)) {
+            continue;
+        }
+        let fact = match evaluate_function_resource_spec_with_entry(
+            entry,
+            post,
+            spec,
+            assumptions,
+            budget,
+        )? {
+            Ok(fact) => fact,
+            Err(error) => return Ok(Err(error)),
+        };
+        prepared.resize(interface.resource_ensures().len(), None);
+        prepared[index] = Some(fact.clone());
+        outputs.push(fact);
+    }
+    Ok(transfer_controls(
+        post,
+        application,
+        outputs,
+        interface,
+        assumptions,
+    ))
+}
+
+/// A deposit leaves the ledger with the caller but no exposed authority.
+/// An acquisition starts with an unknown total and only retained members.
+fn transfer_controls(
+    post: &ExecutionState,
+    application: Option<(&ExecutionState, &FunctionResourceTransfer)>,
+    outputs: Vec<ResourceFact>,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+) -> Result<ExecutionState, RuntimeError> {
+    let controls = &interface
+        .resource_transfer_rule
+        .acquired_members
+        .shared_controls;
+    let mut next = post.clone();
+    let failure = |reason| {
+        RuntimeError::FunctionContract(format!("shared control transfer refused: {reason}"))
+    };
+    let Some(mut events) = post.population_effects.creation.clone() else {
+        return Ok(next);
+    };
+    if let Some((caller, transfer)) = application {
+        let origin = caller
+            .population_effects
+            .creation
+            .as_ref()
+            .ok_or_else(|| RuntimeError::FunctionContract("missing caller ledger".into()))?;
+        for input in &transfer.consumed_inputs {
+            let Resource::Composite { name, .. } = input.fact.resource() else {
+                continue;
+            };
+            if !controls.contains(name) {
+                continue;
+            }
+            let definition = interface
+                .composite_resource_definition(name)
+                .expect("compiled control");
+            let (_, descriptions) = caller
+                .evaluate_authority_wrapper(&input.fact, definition, assumptions)
+                .map_err(RuntimeError::FunctionContract)?;
+            for description in descriptions {
+                events = events
+                    .transfer_call_fact(&events, origin, &description, true)
+                    .map_err(failure)?;
+            }
+        }
+    }
+    for fact in outputs {
+        let Resource::Composite { name, .. } = fact.resource() else {
+            continue;
+        };
+        let definition = interface
+            .composite_resource_definition(name)
+            .expect("compiled control");
+        let (_, descriptions) = post
+            .evaluate_authority_wrapper(&fact, definition, assumptions)
+            .map_err(RuntimeError::FunctionContract)?;
+        for description in descriptions {
+            if events.recognizes_population_authority(&description) {
+                // Reconstructing a checked body outcome can encounter the
+                // same imported ledger. It must still own that exact head.
+                if application.is_none()
+                    && events.owns_population_authority(&description)
+                    && post
+                        .resources()
+                        .owns_exact_unit(fact.resource(), assumptions)
+                {
+                    continue;
+                }
+                return Err(RuntimeError::FunctionContract(
+                    "cannot reuse a previously observed population on acquisition".into(),
+                ));
+            }
+            let member = Resource::Composite {
+                name: description.family().to_owned(),
+                arguments: description.arguments().clone(),
+            };
+            let retained = application.map_or(post.resources(), |(_, transfer)| {
+                &transfer.caller_resources_after_requirements
+            });
+            let owned = retained
+                .exact_resource_facts(&member)
+                .into_iter()
+                .filter_map(|fact| fact.owned_quantity())
+                .try_fold(0u32, u32::checked_add)
+                .ok_or_else(|| {
+                    RuntimeError::FunctionContract("shared member quantity overflow".into())
+                })?;
+            events = events
+                .import_acquired_control_population(
+                    &description,
+                    owned,
+                    application.and_then(|(caller, _)| caller.program_point().id()),
+                )
+                .map_err(failure)?;
+            if owned > 0
+                && let Some((caller, _)) = application
+            {
+                let origin = caller
+                    .population_effects
+                    .creation
+                    .as_ref()
+                    .expect("checked caller");
+                events = events
+                    .transfer_call_fact_quantity(
+                        &events,
+                        origin,
+                        &description,
+                        false,
+                        &KernelTerm::int32_literal(owned),
+                        assumptions,
+                    )
+                    .map_err(failure)?;
+            }
+        }
+    }
+    Arc::make_mut(&mut next.population_effects).creation = Some(events);
+    Ok(next)
 }
 
 #[cfg(test)]

@@ -1601,6 +1601,18 @@ pub(super) fn authority_supports_resource_contract(interface: &FunctionContractI
             Some(&interface.resource_transfer_rule.acquired_members),
         );
     }
+    let plan = &interface.resource_transfer_rule.acquired_members;
+    if !plan.shared_controls.is_empty() {
+        // Only an explicit unit of a payload carried by the loan may
+        // cross this boundary. Other managed resources stay out of it.
+        return interface.resource_requires().iter().chain(interface.resource_ensures()).all(|spec| {
+            spec.instance_access() == crate::kernel::InstanceAccess::Shared
+            || population_reach(interface,spec) != PopulationReach::Managed
+            || (matches!(spec.term(), ResourceTerm::Composite {name,..} if plan.shared_controls.contains(name))
+                && spec.guard().is_none() && spec.quantity()==&ResourceQuantity::One
+                && spec.access()==ResourceAccessMode::Own && spec.role()!=ResourceTransferRole::Borrow)
+        });
+    }
     // A verified helper can move existing members into returned owners.
     // Without authority it cannot spend the last member. The body checks
     // the actual quantities and the call ledger checks custody.

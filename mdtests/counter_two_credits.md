@@ -6,8 +6,8 @@ the control and spends one credit. The proof of `bump` covers both
 possible starting values. The caller needs only the returned control and
 the remaining credit count to determine the value.
 
-These calls are sequential. Transferring this control through a shared
-invariant is a separate obligation.
+These calls are sequential. The [shared counter](../examples/shared-counter/)
+transfers the same control through a spinlock invariant.
 
 ```c filename=pair.c
 void bump(unsigned *p) { *p = *p + 1u; }

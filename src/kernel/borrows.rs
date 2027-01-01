@@ -5646,9 +5646,32 @@ impl StableViewTransferPlan {
             let transfer = ledger.transfer(share, self.callee, self.caller)?;
             ledger = ledger.apply(&transfer)?;
             transitions.push(transfer);
-            let (next, _, joins) = ledger.join_available_share_ancestors(share, self.caller)?;
+            let (next, ancestor, joins) =
+                ledger.join_available_share_ancestors(share, self.caller)?;
             ledger = next;
             transitions.extend(joins);
+            let scope = ledger
+                .storage
+                .data
+                .shares
+                .get(&ancestor)
+                .ok_or(BorrowRefusal::MissingShare)?
+                .scope;
+            if ledger
+                .storage
+                .data
+                .scopes
+                .get(&scope)
+                .is_some_and(|record| {
+                    record.shared_input.is_some()
+                        && record.root == ancestor
+                        && record.close_right == Some(self.caller)
+                })
+            {
+                let end = ledger.end(scope, self.caller)?;
+                ledger = ledger.apply(&end)?;
+                transitions.push(end);
+            }
         }
         let terminal_ledger = ledger.clone();
         ledger = if keep_terminal { ledger } else { parent_ledger };
@@ -8424,6 +8447,9 @@ impl BorrowLedger {
                         ..scope_record
                     },
                 );
+                if let Some(identity) = scope_record.shared_input {
+                    data.shared_inputs = data.shared_inputs.without_key(&identity);
+                }
                 if let Some(record) = data.borrows.get(&scope_record.borrow).cloned() {
                     if !matches!(record.origin, BorrowOrigin::Reborrowed) {
                         data.active_footprint =

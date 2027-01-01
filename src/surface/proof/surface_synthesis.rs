@@ -13858,12 +13858,16 @@ fn synthesize_population_entry_count(
     }
     let population = state.population_with_entry_count(variable)?;
     let anchor = population.arguments().only_pointer()?;
-    let anchor = synthesize_surface_pointer_expression(
+    // An authority is indexed by the whole pointer. A byte offset loses
+    // the subobject bounds of a member such as &record->field.
+    let anchor = synthesize_bounded_member_pointer(
+        anchor.shared(),
         anchor.address(),
         parameter_binding,
         state,
         &BTreeMap::new(),
-    )?;
+    )
+    .or_else(|| raise_whole_pointer(anchor, parameter_binding, state, &BTreeMap::new()))?;
     let wildcards = population.population_arity().map_or(0, |arity| arity - 1);
     let arguments = std::iter::once(anchor)
         .chain(std::iter::repeat_n(SyntaxTerm::ResourceWildcard, wildcards))
@@ -19295,6 +19299,20 @@ fn spell_minted_model_field(
                 (_, field) => field,
             });
         }
+    }
+    // A child exposed by a proof step may outlive the parent's opening
+    // record at function exit. Require its current name and exact value.
+    if let Some(field) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        let names = points.as_ref()?.scope_names();
+        let mut child = names
+            .exposed_fields
+            .get(&(origin.mint_id?, origin.field_index))?
+            .clone();
+        child.owner = Some(std::sync::Arc::from(names.name_of(child.identity)?));
+        field_at(&child, current.resource_instance_fields(child.identity)?)
+    }) {
+        return Some(field);
     }
     // A value its binder named before a later binding replaced it is spelled
     // `shadowed(k, binder)`: one keyed lookup of its mint in the proof scope's

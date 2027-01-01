@@ -2779,18 +2779,33 @@ impl CompositeResourceDefinition {
     /// question about one address needs only the composites whose arguments
     /// spell its base (`memory_state::CallKeptRanges::range_holding`).
     pub(in crate::kernel) fn has_argument_direct_body(&self) -> bool {
+        !self.owns_population_authority() && self.has_fixed_payload_body()
+    }
+
+    /// A direct control has the same memory projection as its memory clauses.
+    /// Keep the authority folded until an exact unit is actually transferred.
+    pub(in crate::kernel) fn has_fixed_payload_body(&self) -> bool {
         self.witnesses.is_empty()
             && !self.has_conditional_body()
             && self.matched.is_none()
             && self.instance_schema.is_none()
             && !self.recursive
             && !self.matched_recursive
-            && !self.owns_population_authority()
-            && !self.contains.is_empty()
+            && self.children.is_empty()
+            && self.resource_parameters.is_empty()
             && self
                 .contains
                 .iter()
-                .all(|child| self.is_argument_direct_clause(child))
+                .any(|child| child.memory_segment().is_some())
+            && self.contains.iter().all(|child| {
+                self.is_argument_direct_clause(child)
+                    || (matches!(child.term(), ResourceTerm::PopulationAuthority { .. })
+                        && child.access() == ResourceAccessMode::Own
+                        && child.guard().is_none()
+                        && child.view_iteration.is_none()
+                        && child.quantity() == &ResourceQuantity::One
+                        && child.resource_arguments().is_empty())
+            })
     }
 
     /// Whether `child` owns memory whose place and size the arguments give.
