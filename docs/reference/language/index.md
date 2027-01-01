@@ -2737,6 +2737,8 @@ resource spin(p: void*, s: struct stack*) {
 
 A unit of `contents(s)` always owns `s->top`, even for an empty stack.
 This cell suffices to rule out another unit when releasing the lock.
+[Wrapping the contents](https://github.com/clicklang/click/blob/master/mdtests/shared_stack_overlap.md)
+in another ordinary resource preserves that requirement.
 A unit of `chain(n)` alone gives no such guarantee because its body
 can be empty. Click never follows old pointers to predict which links
 will belong to the next acquisition. The same rule applies to a

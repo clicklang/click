@@ -11844,7 +11844,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// a cycle through several families is cut by the work bound.
     fn enters(&mut self, definition: &CompositeResourceDefinition) -> bool {
         if self.project_unit
-            && (definition.footprint_reads_memory
+            && (definition.matched.is_some()
                 || !definition.footprint_reads_only_owned_cells
                 || definition.has_conditional_body()
                 || definition.may_hold_unwritten
@@ -11861,7 +11861,14 @@ impl<'a> OwnedFootprintDerivation<'a> {
             self.abstract_owner(definition.name());
             return false;
         }
-        if definition.owned_footprint_reaches_unnamed_memory() || definition.is_recursive() {
+        // A wrapper can still name mandatory storage even if a descendant
+        // is recursive. Stop at the cycle itself, never unroll it.
+        let unnamed = match definition.owned_footprint_reach {
+            super::primitives::FootprintReach::Named => false,
+            super::primitives::FootprintReach::UnnamedBelow => !self.project_unit,
+            super::primitives::FootprintReach::UnnamedHere => true,
+        };
+        if unnamed || definition.is_recursive() {
             self.reaches_unnamed = true;
             return false;
         }
@@ -11928,24 +11935,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             }
             Resource::MutexUse(_) | Resource::Publication(_) | Resource::MutexLive(_) => {}
             Resource::Composite { name, arguments } => {
-                let Some(definition) = self.definition(name) else {
-                    self.undefined_family = true;
-                    return;
-                };
-                if self.enters(definition) {
-                    self.composite(definition, &arguments.native_values());
-                } else if self.project_unit
-                    && !definition.has_conditional_body()
-                    && let Some(direct) = definition.argument_direct_part()
-                {
-                    // A head pointer can be mandatory even when the rest of
-                    // the owner depends on its contents. Never follow a
-                    // stored link or drop a possibly empty owner's guard.
-                    self.ranges.extend(argument_direct_composite_ranges(
-                        &ResourceFact::own(resource.clone()),
-                        std::slice::from_ref(&direct),
-                    ));
-                }
+                self.composite(name, &(arguments).native_values())
             }
             Resource::Instance(instance) => {
                 let Some(definition) = self.definition(instance.name()) else {
@@ -11992,11 +11982,14 @@ impl<'a> OwnedFootprintDerivation<'a> {
         true
     }
 
-    fn composite(
-        &mut self,
-        definition: &'a CompositeResourceDefinition,
-        arguments: &[AlgebraicValue],
-    ) {
+    fn composite(&mut self, name: &str, arguments: &[AlgebraicValue]) {
+        let Some(definition) = self.definition(name) else {
+            self.undefined_family = true;
+            return;
+        };
+        if !self.enters(definition) {
+            return;
+        }
         if definition.has_model_fields() || definition.matched.is_some() {
             self.reaches_unnamed = true;
             return;
@@ -12181,6 +12174,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
             return;
         }
         for spec in contains {
+            if self.project_unit && !super::owned_footprint_reach::state_free_clause(spec) {
+                // A stored length or pointer could change before acquisition.
+                // Keep projecting the other clauses of this same unit.
+                self.reaches_unnamed = true;
+                continue;
+            }
             // Footprint discovery need not prove a token's quantity
             // nonnegative; the actual resource exchange still checks it. A
             // population authority is exclusive custody without bytes.
@@ -12247,6 +12246,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
             }
         }
         for child in children {
+            if self.project_unit
+                && !child
+                    .arguments
+                    .iter()
+                    .all(super::owned_footprint_reach::state_free_argument)
+            {
+                self.reaches_unnamed = true;
+                continue;
+            }
             let Some(child_definition) = self.definition(&child.resource) else {
                 self.undefined_family = true;
                 continue;

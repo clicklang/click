@@ -7557,6 +7557,16 @@ pub(super) enum PopulationReach {
     Managed,
 }
 
+/// Where projection must stop. A caller bounding all possible writes
+/// can stop at the first wrapper. To find required bytes, follow the
+/// wrapper to the definition that actually hides the rest.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) enum FootprintReach {
+    Named,
+    UnnamedBelow,
+    UnnamedHere,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct CompositeResourceDefinition {
     /// Typed resource-reference parameters. These describe arguments, not
@@ -7619,12 +7629,9 @@ pub struct CompositeResourceDefinition {
     /// Whether some family of the same definition set may hold unwritten
     /// bytes. Computed when definitions are installed.
     pub(super) beside_unwritten: bool,
-    /// Whether the owned footprint reaches memory no clause instance names:
-    /// the definition is on a cycle of families, binds an existential witness
-    /// in an instance body, or contains or names a child of such a
-    /// definition. Computed when definitions are installed
-    /// (`owned_footprint_reach`).
-    pub(super) owned_footprint_unnamed: bool,
+    /// A cycle of families or an instance with a witness hides bytes.
+    /// Computed when definitions are installed (`owned_footprint_reach`).
+    pub(super) owned_footprint_reach: FootprintReach,
     /// Whether an instance owns an abstract resource, itself or through a
     /// family it contains, so that a call can change what it covers without
     /// writing any memory. Computed when definitions are installed

@@ -2709,7 +2709,7 @@ impl CompositeResourceDefinition {
             may_leave_padding: false,
             hides_pointer: false,
             beside_unwritten: false,
-            owned_footprint_unnamed: false,
+            owned_footprint_reach: FootprintReach::Named,
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
@@ -3209,7 +3209,7 @@ impl CompositeResourceDefinition {
     /// Whether this definition's owned footprint reaches memory no clause
     /// instance names (`owned_footprint_reach`).
     pub(crate) fn owned_footprint_reaches_unnamed_memory(&self) -> bool {
-        self.owned_footprint_unnamed
+        self.owned_footprint_reach != FootprintReach::Named
     }
 
     /// Whether an instance owns an abstract resource at any depth

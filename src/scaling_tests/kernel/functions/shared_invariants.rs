@@ -474,3 +474,66 @@ fn a_variable_payload_keeps_the_frame_without_enumerating_it() {
         "{samples:?}"
     );
 }
+
+/// Ordinary wrappers expose the fixed cell before a mutually recursive
+/// suffix. Projection visits each wrapper once and stops at the cycle.
+#[test]
+fn required_bytes_survive_wrapping_a_recursive_payload() {
+    use crate::kernel::{MemorySegment, program_expression as c, test_terms as t};
+    let samples = [2, 8, 32, 128].map(|depth| {
+        let _session = VerificationSession::enter();
+        let name = |i: usize| format!("wrapper_{i:03}");
+        let mut definitions = (0..depth + 2)
+            .map(|i| {
+                let next = if i == depth + 1 { depth } else { i + 1 };
+                let mut clauses = Vec::new();
+                if i == depth - 1 {
+                    clauses.push(ResourceSpec::owned_memory(MemorySegment::new(
+                        c::variable("p"),
+                        c::int32_literal(0),
+                        c::int32_literal(1),
+                    )));
+                }
+                clauses.push(ResourceSpec::composite(
+                    ResourceAccessMode::Own,
+                    name(next),
+                    vec![c::variable("p")],
+                    vec![ProgramType::Int32.ptr()],
+                ));
+                CompositeResourceDefinition::new(
+                    name(i),
+                    vec![program_parameter("p", ProgramType::Int32.ptr())],
+                    None,
+                    false,
+                    clauses,
+                    vec![],
+                )
+            })
+            .collect::<Vec<_>>();
+        crate::kernel::propagate_body_reach(&mut definitions);
+        let definitions =
+            crate::kernel::PreparedCompositeResourceDefinitions::new(definitions).definitions();
+        assert!(
+            definitions
+                .iter()
+                .all(CompositeResourceDefinition::owned_footprint_reaches_unnamed_memory)
+        );
+        let cell = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
+        let head = ResourceFact::own_composite(name(0), vec![t::int32_pointer(cell.clone())]);
+        let state = ExecutionState::new();
+        let assumptions = PureFactContext::new();
+        let (unit, work) = crate::instrumentation::measure_deterministic_work(|| {
+            OwnedFootprintDerivation::new(&definitions, &state, &assumptions)
+                .unit_footprint(&head)
+                .unwrap()
+        });
+        assert!(!unit.complete);
+        assert_eq!(unit.required.len(), 1);
+        assert_eq!(unit.required[0].base(), &cell);
+        work
+    });
+    assert!(
+        samples[3] > 8 * samples[0] && samples.windows(2).all(|pair| pair[1] <= 5 * pair[0] + 64),
+        "{samples:?}"
+    );
+}

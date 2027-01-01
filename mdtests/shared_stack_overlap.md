@@ -1,5 +1,8 @@
 # A symbolic result cannot duplicate the fixed part of a changing payload
 
+An ordinary wrapper around the list must preserve the conflict at
+`s->top`. The links can change, but every positive unit needs that cell.
+
 ```c filename=stack.c
 #include <stdatomic.h>
 
@@ -27,9 +30,13 @@ resource chain(n: struct node*) {
     }
 }
 
-resource contents(s: struct stack*) {
+resource linked(s: struct stack*) {
     owns s->top;
     owns chain(s->top);
+}
+
+resource contents(s: struct stack*) {
+    owns linked(s);
 }
 
 resource spin(p: void*, s: struct stack*) {

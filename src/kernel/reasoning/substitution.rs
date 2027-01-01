@@ -1015,7 +1015,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             may_leave_padding: definition.may_leave_padding,
             hides_pointer: definition.hides_pointer,
             beside_unwritten: definition.beside_unwritten,
-            owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            owned_footprint_reach: definition.owned_footprint_reach,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
             footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,

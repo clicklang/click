@@ -416,6 +416,12 @@ fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a, '_>) -
     }
 }
 
+/// A unit can require these bytes regardless of what another participant
+/// stored in its earlier cells. A nested clause is judged one layer at a time.
+pub(super) fn state_free_clause(spec: &super::ResourceSpec) -> bool {
+    fixed_clause(spec, &OwnedCells::default())
+}
+
 /// Check one layer only. A folded child can hide a changing footprint
 /// even when all its arguments here are stable.
 pub(super) fn immediate_footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
@@ -426,10 +432,7 @@ pub(super) fn immediate_footprint_reads_memory(definition: &CompositeResourceDef
             .condition
             .as_ref()
             .is_some_and(|condition| !state_free_condition(condition))
-        || !definition
-            .contains
-            .iter()
-            .all(|spec| fixed_clause(spec, &OwnedCells::default()))
+        || !definition.contains.iter().all(state_free_clause)
 }
 
 /// Whether every clause of the body is owned outright and reads only cells an
@@ -536,6 +539,7 @@ fn propagate_reads_of_owned_cells(
 }
 
 pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResourceDefinition]) {
+    use super::primitives::FootprintReach;
     let by_name: BTreeMap<&str, usize> = definitions
         .iter()
         .enumerate()
@@ -576,6 +580,11 @@ pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResour
     }
     let mut dependents = vec![Vec::new(); definitions.len()];
     for (parent, children) in references.iter().enumerate() {
+        definitions[parent].owned_footprint_reach = if unnamed[parent] {
+            FootprintReach::UnnamedHere
+        } else {
+            FootprintReach::Named
+        };
         for &child in children {
             dependents[child].push(parent);
         }
@@ -600,7 +609,9 @@ pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResour
         .iter_mut()
         .zip(unnamed.into_iter().zip(holds_abstract))
     {
-        definition.owned_footprint_unnamed = unnamed;
+        if unnamed && definition.owned_footprint_reach == FootprintReach::Named {
+            definition.owned_footprint_reach = FootprintReach::UnnamedBelow;
+        }
         definition.owns_an_abstract_resource = holds_abstract;
     }
 }
