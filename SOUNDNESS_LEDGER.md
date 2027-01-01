@@ -5375,3 +5375,4 @@ generated in resource bodies. Speed not measured.
 - 01-01 01:26 (real): 7's fix of row 598 = c3e0b90e7a (claude/soundness-7-condition-obligations), read, merged on master in p-co; text pr-condition-obligations; my checks after p-fw's.
 - 01-01 01:35 (real): my first run on 14's merge was INVALID: the merge did not compile (state is a Cow there, master's new caller wants &state) and the sweep used the old click-fw. Fixed in p-fw; rerun queued after p-co. Use chk2.sh (stops when the build fails).
 - 01-01 01:46 (real): row 598 fix opened as #8344 (c3e0b90e7a + master), Clippy 0, sweep no difference, my three programs refused; auto-merge on.
+- 01-01 01:57 (real): p-fw (36329622ba + master 5aef4cf241 + &state, 77a84c295e): Clippy 0, sweep no difference, all own mdtests as named, my 0 == 1 programs refused; raise-lower audit running. 23: 36329622ba alone clean. Opens after #8344 merges and 23's combined run.
