@@ -1846,8 +1846,13 @@ impl<'a> Proof<'a> {
                 &plan.source.scrutinee,
                 &plan.source.arms[index],
             )?;
-            entered = entered
-                .refine_structural_case_goal(&plan.source.scrutinee, &plan.source.arms[index])?;
+            entered = entered.refine_structural_case_goal(
+                &plan.source.scrutinee,
+                &plan.source.arms[index],
+                constructor_equation
+                    .as_ref()
+                    .expect("an implication introduces its antecedent"),
+            )?;
         }
         entered.node = ProofNode::marker(
             &proof.node,

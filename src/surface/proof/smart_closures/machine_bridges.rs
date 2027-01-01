@@ -911,7 +911,22 @@ fn conditional_in_order(
         } if !matches!(operator, Op::Equal | Op::NotEqual) => arguments,
         _ => return Ok(None),
     };
-    let mut stack = vec![operands.as_slice()];
+    let mut first = None;
+    visit_conditionals(operands, |choice| {
+        first = conditional_equations(choice);
+        false
+    })?;
+    Ok(first)
+}
+
+/// Walk the visible choices once, left to right. Stop on a false return.
+/// Nested arms become visible only after rewriting their enclosing choice.
+fn visit_conditionals(
+    operands: &[crate::kernel::KernelTerm],
+    mut visit: impl FnMut(&crate::kernel::KernelTerm) -> bool,
+) -> Result<(), &'static str> {
+    use crate::kernel::KernelTermNode as Node;
+    let mut stack = vec![operands];
     let mut remaining = 4096;
     while let Some(level) = stack.last_mut() {
         let Some((term, rest)) = level.split_first() else {
@@ -927,7 +942,7 @@ fn conditional_in_order(
             return Err("conditional expansion reached its term depth bound");
         }
         match term.node() {
-            Node::If { .. } => return Ok(conditional_equations(term)),
+            Node::If { .. } if !visit(term) => break,
             Node::IntegerOperation { .. }
             | Node::MachineObservation { .. }
             | Node::MachineBinary { .. }
@@ -940,7 +955,7 @@ fn conditional_in_order(
             _ => {}
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 /// Both the split and the selected equations use the conditional's own
@@ -992,12 +1007,76 @@ pub(super) fn non_numeric_conditional_goal(goal: &Proposition) -> bool {
     )
 }
 
+/// Guard readings live for exactly one goal. A rewritten goal or an
+/// outcome proof with new bindings starts a fresh set of readings.
+#[derive(Default)]
+pub(in crate::surface::proof) struct ConditionalGuards {
+    readings: Option<std::collections::HashMap<SyntaxProposition, Option<Proposition>>>,
+}
+
+impl ConditionalGuards {
+    fn collect(
+        input: &Proof<'_>,
+    ) -> Result<std::collections::HashMap<SyntaxProposition, Option<Proposition>>, ClickError> {
+        let mut readings = std::collections::HashMap::new();
+        let mut goal = input.goal();
+        while let Some(Proposition::Not(inner)) = goal {
+            goal = Some(inner);
+        }
+        if let Some(Proposition::ConditionIs(condition, _)) = goal {
+            visit_conditionals(condition.producer_view().root().children(), |choice| {
+                let crate::kernel::KernelTermNode::If {
+                    arguments: [guard, _, _],
+                } = choice.node()
+                else {
+                    unreachable!()
+                };
+                if let Some(stored) = StoredConditionTerm::from_root(guard.clone()) {
+                    let fact = Proposition::condition_is(stored, true);
+                    if let Some(surface) = input.structural_proposition_candidate(&fact) {
+                        // A spelling shared by different reads is ambiguous.
+                        let slot = readings
+                            .entry(surface)
+                            .or_insert_with(|| Some(fact.clone()));
+                        if slot.as_ref() != Some(&fact) {
+                            *slot = None;
+                        }
+                    }
+                }
+                true
+            })
+            .map_err(|message| input.step_error(message))?;
+        }
+        Ok(readings)
+    }
+
+    pub(super) fn read(
+        &mut self,
+        input: &Proof<'_>,
+        positive: &SyntaxProposition,
+        label: &'static str,
+    ) -> Result<Proposition, ClickError> {
+        if self.readings.is_none() {
+            self.readings = Some(Self::collect(input)?);
+        }
+        let readings = self.readings.as_mut().expect("collected guards");
+        if let Some(Some(fact)) = readings.get(positive) {
+            return Ok(fact.clone());
+        }
+        // An alternate written guard still needs one reading in this scope.
+        let fact = input.lower_cited_surface_proposition(positive, label)?;
+        readings.insert(positive.clone(), Some(fact.clone()));
+        Ok(fact)
+    }
+}
+
 // Branch selection emits local equations and rewrites. Arithmetic after
 // those rewrites remains in the existing ordinary proof emitters.
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn rewrite_conditional_arms_using(
         input: &Proof<'a>,
         premises: &[CitedPremise],
+        mut guards: ConditionalGuards,
     ) -> Result<Option<(Proof<'a>, Vec<CitedPremise>)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("rewrite_conditional_arms_using");
@@ -1068,12 +1147,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 else {
                     unreachable!("conditional candidate");
                 };
-                for (guard, arm) in [
-                    (condition.as_ref().clone(), then_branch),
-                    (SyntaxProposition::Not(condition.clone()), else_branch),
+                let positive = guards.read(&proof, condition, "conditional bridge guard")?;
+                let negative =
+                    crate::surface::proof::surface_lowering::lowered_negation(positive.clone());
+                for (guard, arm, lowered) in [
+                    (condition.as_ref().clone(), then_branch, positive),
+                    (
+                        SyntaxProposition::Not(condition.clone()),
+                        else_branch,
+                        negative,
+                    ),
                 ] {
-                    let lowered = proof
-                        .lower_cited_surface_proposition(&guard, "conditional bridge guard")?;
                     if !facts.pure_known_available(&lowered)
                         && !crate::surface::planning::solve::computes_with_known(&lowered)
                     {
@@ -1157,6 +1241,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 break;
             };
             proof = rewritten;
+            guards = ConditionalGuards::default();
             sources.push(equality);
             changed = true;
             if proof.focused_discharged() {
@@ -1175,7 +1260,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bridge_using");
-        let (proof, sources) = match Self::rewrite_conditional_arms_using(input, premises)? {
+        let (proof, sources) = match Self::rewrite_conditional_arms_using(
+            input,
+            premises,
+            ConditionalGuards::default(),
+        )? {
             Some(rewritten) => rewritten,
             None => {
                 if let Some(closed) =

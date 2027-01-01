@@ -478,12 +478,8 @@ impl<'a> Proof<'a> {
         Some(members)
     }
 
-    /// One bundle member's source form, synthesized at the current state
-    /// with the iteration entry, and failing that the loop entry, as the one
-    /// further state, and kept only when it lowers alpha-equivalently to
-    /// `goal`. A member at the loop entry has no source form in the whole
-    /// bundle's synthesis, which names only the iteration entry, so a
-    /// written `both` over a bundle reaches its members through this too.
+    /// Raise the checked member using the state its selector names now.
+    /// The body-entry recording may have advanced since loop preparation.
     pub(in crate::surface::proof) fn synthesized_bundle_member_surface(
         &self,
         goal: &Proposition,
@@ -491,10 +487,7 @@ impl<'a> Proof<'a> {
         self.bundle_member_surface(goal, true)
     }
 
-    /// [`Self::synthesized_bundle_member_surface`], or with `checked` false
-    /// the synthesized form whether or not it lowers back to `goal`. Only a
-    /// refusal reads the unchecked form, to name the states a member
-    /// compares; nothing proves or records it.
+    /// Only refusal diagnostics may display an unchecked ranking formula.
     fn bundle_member_surface(
         &self,
         goal: &Proposition,
@@ -503,7 +496,8 @@ impl<'a> Proof<'a> {
         let context = self.execution_context()?;
         let execution = self.execution()?;
         let bundle = context.constants.invariant_body_context.as_deref()?;
-        let synthesize_at = |state: &ExecutionState, selector: &ProgramPointSelector| {
+        let synthesize_at = |selector: &ProgramPointSelector| {
+            let state = execution.presentation.recorded_states.get(selector)?;
             let synthesize = || {
                 crate::surface::proof::surface_synthesis::synthesize_surface_proposition_at_entry_post_and_state(
                     goal,
@@ -513,40 +507,20 @@ impl<'a> Proof<'a> {
                     Some((state, selector)),
                 )
             };
-            let accepted = |surface: &SyntaxProposition| {
-                !checked
-                    || self
-                        .lower_surface_goal(surface, "loop invariant bundle member")
-                        .ok()
-                        .is_some_and(|lowered| {
-                            crate::kernel::proof::propositions_are_alpha_equal(&lowered, goal)
-                        })
-            };
             if bundle.binder_names.is_empty() {
-                return synthesize().filter(accepted);
+                return synthesize();
             }
-            // A binder takes the name its invariant wrote. The generated name
-            // remains the fallback, tried only when the written spelling came
-            // out different and does not lower back to this member.
-            let written = crate::surface::proof::surface_synthesis::with_synthesis_binder_names(
+            crate::surface::proof::surface_synthesis::with_synthesis_binder_names(
                 &bundle.binder_names,
                 synthesize,
-            )?;
-            if accepted(&written) {
-                return Some(written);
-            }
-            synthesize().filter(|generated| generated != &written && accepted(generated))
+            )
         };
         bundle
             .iteration_entry_selector
             .as_ref()
-            .and_then(|selector| synthesize_at(&bundle.iteration_entry_state, selector))
-            .or_else(|| {
-                bundle
-                    .loop_entry_selector
-                    .as_ref()
-                    .and_then(|selector| synthesize_at(&bundle.loop_entry_state, selector))
-            })
+            .and_then(synthesize_at)
+            .or_else(|| bundle.loop_entry_selector.as_ref().and_then(synthesize_at))
+            // Ranking syntax comes from the declaration, not from this goal.
             .or_else(|| {
                 let written = ranking_descent_surface(bundle)?;
                 (!checked
