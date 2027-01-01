@@ -71,7 +71,9 @@ fn is_search_lowering_target(target: &str) -> bool {
         || target.starts_with("lower_stated_proposition")
         || matches!(
             target,
-            "lower_surface_proposition"
+            "driver.try_deduce"
+                | "SelectedPremises::Written"
+                | "lower_surface_proposition"
                 | "lower_integer_surface_proposition"
                 | "lower_cited_surface_proposition"
                 | "lower_surface_goal"
@@ -113,10 +115,16 @@ fn submitted_proposition(step: &syn::Expr) -> Option<&'static str> {
         _ => return None,
     };
     match path.segments.last()?.ident.to_string().as_str() {
-        "have" | "Have" => Some("apply_step(Have)"),
+        "have" | "have_applied" | "Have" => Some("apply_step(Have)"),
+        "Reveal" => Some("apply_step(Reveal)"),
+        "LetSatisfy" => Some("apply_step(LetSatisfy)"),
+        "Instantiate" => Some("apply_step(Instantiate)"),
+        "CheckUintn" => Some("apply_step(CheckUintn)"),
+        "If" => Some("apply_step(If)"),
+        "Cases" => Some("apply_step(Cases)"),
         "Rewrite" => Some("apply_step(Rewrite)"),
         "ApplyFact" | "ApplyFactUsing" => Some("apply_step(ApplyFact)"),
-        "ApplyPlannedTheorem" => Some("apply_step(ApplyPlannedTheorem)"),
+        "ApplyPlannedTheorem" | "integer_application" => Some("apply_step(ApplyPlannedTheorem)"),
         "ArithmeticUsing" => Some("apply_step(ArithmeticUsing)"),
         _ => None,
     }
@@ -284,6 +292,11 @@ impl<'ast> Visit<'ast> for Inventory {
         self.function = previous;
     }
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        // ProofSearch::try_deduce takes selected evidence. The driver's
+        // method accepts written premises and elaborates them first.
+        if call.method == "try_deduce" {
+            self.record("driver.try_deduce");
+        }
         self.submission(&call.method, call.args.first());
         self.record(&call.method.to_string());
         syn::visit::visit_expr_method_call(self, call);
@@ -292,6 +305,14 @@ impl<'ast> Visit<'ast> for Inventory {
         if let syn::Expr::Path(function) = call.func.as_ref()
             && let Some(segment) = function.path.segments.last()
         {
+            if let Some(owner) = function.path.segments.iter().rev().nth(1) {
+                if owner.ident == "ProofDriver" && segment.ident == "try_deduce" {
+                    self.record("driver.try_deduce");
+                }
+                if owner.ident == "SelectedPremises" && segment.ident == "Written" {
+                    self.record("SelectedPremises::Written");
+                }
+            }
             self.submission(&segment.ident, call.args.iter().nth(1));
         }
         syn::visit::visit_expr_call(self, call);

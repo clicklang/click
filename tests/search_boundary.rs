@@ -1469,6 +1469,13 @@ fn search_cannot_reinterpret_surface_propositions() {
         "scope.open_have(p)",
         "proof.driver().apply_step(have(p, steps))",
         "driver.apply_step(ProofStep::Rewrite(p))",
+        "driver.apply_step(have_applied(p, name, args, premises))",
+        "driver.apply_step_then_close(integer_application(name, args, premises))",
+        "driver.apply_step(ProofStep::Instantiate { quantified: p, arguments })",
+        "driver.apply_step(ProofStep::Reveal(p))",
+        "proof.driver().try_deduce(&[p])",
+        "ProofDriver::try_deduce(&driver, &[p])",
+        "SelectedPremises::Written(&[p])",
         "ProofDriver::apply_step(&driver, ProofStep::ApplyFactUsing { fact: p, premises })",
         "driver.apply_step_then_close(ProofStep::ArithmeticUsing(surfaces))",
         "lower_fixed_state_proposition_with_proof_locals(p, scope)",
@@ -1517,7 +1524,7 @@ fn search_cannot_reinterpret_surface_propositions() {
         ),
         (
             "src/surface/proof/selected_arithmetic/new.rs",
-            "fn solve() { d.apply_step(ProofStep::CloseByFact); d.apply_cited_rewrite(&premise); }",
+            "fn solve() { d.apply_step(ProofStep::CloseByFact); d.apply_cited_rewrite(&premise); d.try_deduce_from(SelectedPremises::Cited(facts)); }",
         ),
     ] {
         proof_search_boundary::check(path, &syn::parse_file(source).unwrap()).unwrap();
