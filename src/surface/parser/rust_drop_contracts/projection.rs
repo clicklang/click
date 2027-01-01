@@ -3,7 +3,7 @@
 //! contributes only its own contract name. Keep the DAG shared until the
 //! parsed contracts are available, including when all guards are empty.
 
-use super::super::program_predicates::{Selection, Variant};
+use super::super::program_predicates::{ProductReceiver, Selection, Variant};
 use super::super::rust_reference_authority::DeclaredRustType;
 use super::*;
 
@@ -19,12 +19,38 @@ impl Operations<'_> {
         position: &SourcePosition,
         edges: &mut BTreeSet<String>,
     ) -> Result<String, ClickError> {
+        let Some(carrier) = self.ownership.product_type(ty) else {
+            return self.select_representation(ty, false, position, edges);
+        };
+        // Select the operation at the nominal type. Only the parsed
+        // operand can tell us whether it is a place or a constructor.
+        let id = self.select_representation(ty, true, position, edges)?;
+        if !self.selections.products.contains_key(&id) {
+            let place = match &self.selections.nodes[&id] {
+                Selection::Product { contract, .. } => Some(contract.clone()),
+                _ if self.destructors.records.contains_key(ty) => None,
+                _ => Some(self.select_representation(ty, false, position, edges)?),
+            };
+            self.selections
+                .products
+                .insert(id.clone(), ProductReceiver { carrier, place });
+        }
+        Ok(id)
+    }
+
+    fn select_representation(
+        &mut self,
+        ty: &str,
+        embedded: bool,
+        position: &SourcePosition,
+        edges: &mut BTreeSet<String>,
+    ) -> Result<String, ClickError> {
         let member = self.member.name();
         // '#' cannot occur in a written identifier. The key is local to
         // this module and never crosses the declaration expansion boundary.
         let key =
             |ty: &str, embedded| format!("{member}#{}{ty}", if embedded { "value#" } else { "" });
-        let mut pending = vec![Step::Visit(ty.into(), false)];
+        let mut pending = vec![Step::Visit(ty.into(), embedded)];
         let mut active = BTreeSet::new();
         while let Some(step) = pending.pop() {
             work(1);
@@ -73,7 +99,35 @@ impl Operations<'_> {
                 children.push(Step::Visit(ty, embedded));
                 id
             };
-            let selected = if let Some(method) = self.methods.get(&ty) {
+            let record = self.destructors.records.get(&ty);
+            let method = self.methods.get(&ty);
+            let selected = if embedded && record.is_some() && method.is_some() {
+                // The same operation applies to a place and to an inline
+                // value. Retain the constructor's order, which need not
+                // agree with the record's physical layout.
+                let Some(ValueShape::Enum { declaration, .. }) = self.ownership.shape(&ty, true)
+                else {
+                    return Err(missing(position, &ty));
+                };
+                let [variant] = declaration.variants.as_slice() else {
+                    return Err(error_at(position, "expected a record product"));
+                };
+                work(variant.fields.len());
+                Selection::Product {
+                    contract: child(ty, false),
+                    datatype: declaration
+                        .generic
+                        .as_ref()
+                        .unwrap_or(&declaration.name)
+                        .clone(),
+                    variant: variant.name.clone(),
+                    fields: if variant.field_names.is_empty() {
+                        (0..variant.fields.len()).map(|i| i.to_string()).collect()
+                    } else {
+                        variant.field_names.clone()
+                    },
+                }
+            } else if let Some(method) = method {
                 let resource = match self.ownership.transfer(&ty) {
                     Some(super::super::rust_type_resources::Transfer::Declared(name)) => name,
                     _ => ty.clone(),
@@ -83,6 +137,10 @@ impl Operations<'_> {
                     receiver: method.receiver.clone(),
                     resource,
                 }
+            } else if record.is_some_and(|target| !embedded || target.has_method()) {
+                // A product and its addressable record have the same user
+                // method. Projecting its fields cannot skip that method.
+                return Err(error_at(position, missing_consuming_contract(&ty)));
             } else {
                 match self.ownership.shape(&ty, embedded) {
                     Some(ValueShape::Trivial) => Selection::Trivial,
@@ -116,15 +174,6 @@ impl Operations<'_> {
                                 .collect(),
                         }
                     }
-                    Some(ValueShape::Record(_)) if self.destructors.records.contains_key(&ty) => {
-                        return Err(error_at(
-                            position,
-                            format!(
-                                "destruction of `{}` requires its explicit memory contract",
-                                display_rust_names(&ty)
-                            ),
-                        ));
-                    }
                     Some(ValueShape::Record(layout)) => Selection::Fields {
                         record: ty,
                         fields: layout
@@ -140,7 +189,14 @@ impl Operations<'_> {
                         let Some(Some(cell)) = declared.owned_cell() else {
                             return Err(missing(position, &ty));
                         };
-                        Selection::Cell(child(cell.instance_name(), false))
+                        let name = cell.instance_name();
+                        Selection::Cell {
+                            by_address: matches!(
+                                self.ownership.shape(&name, false),
+                                Some(ValueShape::Record(_))
+                            ),
+                            contents: child(name, false),
+                        }
                     }
                     None => return Err(missing(position, &ty)),
                 }
@@ -148,7 +204,7 @@ impl Operations<'_> {
             pending.push(Step::Finish(id, selected));
             pending.extend(children);
         }
-        let id = key(ty, false);
+        let id = key(ty, embedded);
         edges.extend(self.direct[&id].iter().cloned());
         Ok(id)
     }

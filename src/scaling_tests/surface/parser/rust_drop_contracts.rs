@@ -136,3 +136,67 @@ fn project_only_the_nontrivial_guards_of_a_shared_destructor() {
         "{samples:?}"
     );
 }
+
+/// A record guard is compiled once. Selecting the same fields in a
+/// product must bind by declaration name, even with a different layout.
+#[test]
+fn product_guards_bind_each_field_once_in_constructor_order() {
+    use super::super::program_predicates::Selection;
+    use crate::languages::interface::InterfaceType;
+
+    let costs = [16_u32, 64, 256].map(|n| {
+        let fields = (0..n)
+            .map(|i| (format!("f{i}"), InterfaceType::Int32, 4 * i, 4))
+            .collect();
+        let layout = RecordLayout::from_explicit_fields(fields, 4 * n, 4).unwrap();
+        let mut parser = Parser::new(
+            "extern void cleanup(struct packet* item) { requires item->f0 == 1; ensures true; }",
+        )
+        .unwrap();
+        parser.struct_layouts.insert("packet".into(), layout);
+        let file = parser.parse_file_items(&[]).unwrap();
+        let mut selections = Selections::default();
+        selections.receiver_inputs.insert("cleanup".into(), 0);
+        selections.nodes.insert(
+            "record".into(),
+            Selection::Contract {
+                operation: "cleanup".into(),
+                receiver: "item".into(),
+                resource: "packet".into(),
+            },
+        );
+        selections.nodes.insert(
+            "product".into(),
+            Selection::Product {
+                contract: "record".into(),
+                datatype: "packet".into(),
+                variant: "New".into(),
+                fields: (0..n).rev().map(|i| format!("f{i}")).collect(),
+            },
+        );
+        let (table, work) = measure_deterministic_work(|| {
+            selections.bind(&parser, file.function_blocks()).unwrap()
+        });
+        let Some(SyntaxProposition::Comparison {
+            left: SyntaxTerm::AlgebraicMatch { arms, .. },
+            ..
+        }) = &table["product"].body
+        else {
+            panic!("expected a guard on the constructor");
+        };
+        let [arm] = arms.as_slice() else {
+            panic!("expected one constructor")
+        };
+        assert_eq!(arm.bindings.len(), n as usize);
+        let SyntaxTerm::If { condition, .. } = &arm.body else {
+            panic!("expected the field comparison");
+        };
+        assert!(
+            matches!(condition.as_ref(), SyntaxProposition::Comparison { left, .. }
+            if left == &arm.bindings.last().unwrap().reference())
+        );
+        assert!(work >= n as usize);
+        work
+    });
+    assert!(costs.windows(2).all(|p| p[1] <= 5 * p[0]), "{costs:?}");
+}

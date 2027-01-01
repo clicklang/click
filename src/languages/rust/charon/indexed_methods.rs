@@ -85,7 +85,7 @@ impl Adapter<'_> {
                 }
                 _ => return Err(refused()),
             };
-            let element = self.type_argument(ty)?;
+            let element = self.ty(ty)?;
             let mutable = method == "index_mut";
             let [
                 Type::Reference {
@@ -108,7 +108,7 @@ impl Adapter<'_> {
             // The inherent impl binds its element first. Check both ends
             // of the call against the compiler's instantiated declaration.
             let ty = pointer.generics.types.iter().next().ok_or_else(refused)?;
-            let element = self.type_argument(ty)?;
+            let element = self.ty(ty)?;
             let (inputs, output) = self.signature_types_at(callee, &[Some(element.clone())])?;
             if inputs != arguments || output != destination {
                 return Err(refused());
@@ -212,7 +212,7 @@ impl Adapter<'_> {
             }) {
             return Err(refused());
         }
-        let element = self.type_argument(&pointer.generics.types[0])?;
+        let element = self.ty(&pointer.generics.types[0])?;
         let receiver = self.ty(call.args[0].ty())?;
         if !(matches!(&receiver, Type::Borrowed {constructor, element: e}
             if constructor == handle && **e == element)

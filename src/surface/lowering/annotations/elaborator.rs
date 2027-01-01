@@ -581,6 +581,15 @@ impl Elaborator<'_> {
                     },
                 ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
+            // A call's copied parameter has no declaration at the proof
+            // site. Its layout gives a field the same carrier as the
+            // corresponding read of the source record.
+            SyntaxTerm::Field { field_type: None, .. } => {
+                let ProgramType::Parameter(ty) = self.copied_parameter_read_type(expression)? else {
+                    return None;
+                };
+                crate::surface::holds_spec_value(ty).then_some(ty)
+            }
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)
             }
@@ -1063,8 +1072,14 @@ impl Elaborator<'_> {
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
             SyntaxTerm::AlgebraicMatch { .. } => self.matched_pointee(expression, typing),
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
+            SyntaxTerm::Call { .. } => self
+                .contract_expression_click_type(expression, typing)?
+                .interface_type()?
+                .to_kernel_type()
+                .pointee_type(),
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
+                CUnaryOp::Load => self.pointee_element_type(operand, typing)?.pointee_type(),
                 CUnaryOp::PointerOffsetBytes(_) => self.pointee_element_type(operand, typing),
                 CUnaryOp::TypedLoad(shape) => shape.value_type.subscript_type(),
                 _ => contract_expression_as_program_expression(expression).and_then(|lowered| {
@@ -1658,10 +1673,7 @@ impl Elaborator<'_> {
                 if let Some(slice) = self.declarations.slice_expression_type(lowered, typing) {
                     return Ok(Some(ClickType::Program(InterfaceType::from(slice))));
                 }
-                if let Some((region, name, accesses)) = region_parameter_read(argument)
-                    && let Ok(ProgramExpression::TypedLoad { value_type, .. }) =
-                        resolve_region_parameter_read(self.retained_states, region, name, &accesses)
-                {
+                if let Some(value_type) = self.copied_parameter_read_type(argument) {
                     return Ok(Some(ClickType::Program(InterfaceType::from(value_type))));
                 }
                 Ok(None)
