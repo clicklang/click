@@ -74,6 +74,38 @@ fn marked(families: usize, width: usize, owned: bool) -> usize {
     work
 }
 
+#[test]
+fn population_reach_propagates_through_recursive_bodies() {
+    use crate::kernel::primitives::PopulationReach;
+    let samples = [8, 32, 128, 512].map(|size| {
+        let mut definitions = vec![
+            CompositeResourceDefinition::new(name(0), vec![], None, false, vec![], vec![])
+                .with_authorized(true),
+        ];
+        definitions.extend((1..size).map(|i| family(i, 1, true)));
+        // The middle family also introduces a private body. The stronger
+        // requirement reaches every ancestor, including the self edges.
+        definitions[size / 2].authorized = true;
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::propagate_body_reach(&mut definitions);
+        });
+        for (i, definition) in definitions.iter().enumerate() {
+            let expected = if i < size / 2 {
+                PopulationReach::Members
+            } else {
+                PopulationReach::Managed
+            };
+            assert_eq!(definition.population_reach, expected);
+        }
+        work
+    });
+    assert!(samples[0] > 0, "{samples:?}");
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 4 * pair[0] + 64),
+        "{samples:?}"
+    );
+}
+
 /// A list of its own family is judged from its body once and never unrolled,
 /// and a family that reads a cell it does not own unmarks what contains it
 /// once per reference.

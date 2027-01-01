@@ -2,14 +2,20 @@ target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "counter.c";
 
+// Only the caller holds the authority to issue and retire these units.
+authorized resource ticket(p: void*) {}
+
 resource payload(data: uint32*) {
     owns *data;
 }
 
 resource spin(p: void*, data: uint32*) {
     owns c: atomic_cell(p);
-    fact c.value == 0 or c.value == 1;
+    fact 0 <= c.value;
+    fact c.value <= 1;
+    // Free holds the integer. Locked holds the winner's ticket.
     owns (c.value) of payload(data);
+    owns (1 - c.value) of ticket(p);
 }
 
 void init(atomic_int* p, uint32* data) {
@@ -27,16 +33,17 @@ void init(atomic_int* p, uint32* data) {
 
 void lock(atomic_int* p, uint32* data) diverges {
     shares spin(p, data) as s;
+    consumes ticket(p);
     produces payload(data);
 } by {
     step();
     loop diverges {
         shares spin(p, data) as s;
+        owns ticket(p);
         initialize by close();
         maintain by {
             with(s) {
-                let { result: r } = step(atomic_exchange, { c: s.c });
-                have r == 0 or r == 1;
+                step(atomic_exchange, { c: s.c });
             }
         }
     }
@@ -47,6 +54,7 @@ void lock(atomic_int* p, uint32* data) diverges {
 void unlock(atomic_int* p, uint32* data) {
     shares spin(p, data) as s;
     consumes payload(data);
+    produces ticket(p);
 } by {
     step();
     with(s) {
@@ -61,6 +69,7 @@ void* increment(void* arg) diverges {
     requires defined(&(arg as (struct counter*))->flag);
     requires defined(&(arg as (struct counter*))->value);
     shares spin(&(arg as (struct counter*))->flag, &(arg as (struct counter*))->value) as s;
+    owns ticket(&(arg as (struct counter*))->flag);
     ensures result == 0;
 } by {
     step();
@@ -81,6 +90,7 @@ int32 run_pair(struct counter* counter) diverges {
     requires defined(&counter->flag);
     requires defined(&counter->value);
     shares spin(&counter->flag, &counter->value) as s;
+    owns 2 of ticket(&counter->flag);
     ensures result == 0 or result == 1;
 } by {
     step();
@@ -111,17 +121,31 @@ int32 increment_twice(struct counter* counter) diverges {
     requires defined(&counter->value);
     consumes a: atomic_cell(&counter->flag);
     consumes counter->value;
+    owns authority(ticket(&counter->flag));
+    requires count(ticket(&counter->flag)) == 0;
     produces s: spin(&counter->flag, &counter->value);
-    ensures s.c.value == 0 or s.c.value == 1;
+    ensures count(ticket(&counter->flag)) == 0;
+    ensures s.c.value == 1;
     ensures result == 0 or result == 1;
 } by {
     step();
     have counter->value == 0u32;
     fold(payload(&counter->value));
     let { s: s } = step(init, { a: a });
+    create(2 of ticket(&counter->flag));
     step(run_pair, { s: s });
-    // The owner can observe the invariant again once the loan ends.
-    observe(s);
+    // Both tickets are back, including any that were never lent.
+    destroy(2 of ticket(&counter->flag));
+    have count(ticket(&counter->flag)) == 0;
+    let { c: cell } = unfold(s);
+    have cell.value == 1 by {
+        if cell.value == 0 {
+            // This would put a live member in an empty population.
+            observe(1 of ticket(&counter->flag));
+            close();
+        } else { close(); }
+    }
+    let s = fold(spin(&counter->flag, &counter->value), { c: cell });
     step();
     close();
 }

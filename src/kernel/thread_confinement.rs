@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use super::primitives::PopulationReach;
 use super::{CompositeResourceDefinition, Resource, ResourceFact};
 
 pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceDefinition]) {
@@ -102,18 +103,26 @@ fn propagate_population_reach_with(
     dependents: &[Vec<usize>],
 ) {
     for definition in definitions.iter_mut() {
-        definition.reaches_population = definition.authorized
-            || definition
-                .contains
-                .iter()
-                .chain(
-                    definition
-                        .matched
-                        .iter()
-                        .flat_map(|body| body.arms.iter())
-                        .flat_map(|arm| arm.contains.iter()),
-                )
-                .any(|spec| matches!(spec.term(), super::ResourceTerm::PopulationAuthority { .. }));
+        let holds_authority = definition
+            .contains
+            .iter()
+            .chain(
+                definition
+                    .matched
+                    .iter()
+                    .flat_map(|body| body.arms.iter())
+                    .flat_map(|arm| arm.contains.iter()),
+            )
+            .any(|spec| matches!(spec.term(), super::ResourceTerm::PopulationAuthority { .. }));
+        definition.population_reach = if holds_authority {
+            PopulationReach::Managed
+        } else if !definition.authorized {
+            PopulationReach::None
+        } else if definition.has_empty_body() {
+            PopulationReach::Members
+        } else {
+            PopulationReach::Managed
+        };
     }
     propagate_allocation_ownership_with(definitions, dependents);
     propagate_unwritten_bytes_with(definitions, dependents);
@@ -121,12 +130,12 @@ fn propagate_population_reach_with(
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
-        .filter_map(|(index, definition)| definition.reaches_population.then_some(index))
+        .filter_map(|(index, definition)| definition.reaches_population().then_some(index))
         .collect();
     while let Some(child) = reaching.pop_front() {
         for &parent in &dependents[child] {
-            if !definitions[parent].reaches_population {
-                definitions[parent].reaches_population = true;
+            if definitions[parent].population_reach < definitions[child].population_reach {
+                definitions[parent].population_reach = definitions[child].population_reach;
                 reaching.push_back(parent);
             }
         }

@@ -49,5 +49,5 @@ void run(int32* o, int32 n, int32 m) {
 ```
 
 ```expect
-fail: population call transfer refused
+fail: missing resource fact `owns tok(o) (quantity n)`
 ```

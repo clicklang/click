@@ -2692,9 +2692,7 @@ fn candidate_wrong_scope_close_is_refused() {
     );
 }
 
-/// An empty-bodied token population: the caller holds one representative
-/// unit and the declared cardinality lives in the tracked population, so
-/// `n of slot(p)` is never one owned entry the reservation can select.
+/// Borrow a memory view and consume a symbolic batch of empty-bodied members.
 fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
     let segment = MemorySegment::new(
         crate::kernel::program_expression::variable("p"),
@@ -2762,44 +2760,48 @@ fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
     )
 }
 
-fn token_population_unit(population: &str, pointer: &Address) -> ResourceFact {
-    ResourceFact::own_composite(
-        population.into(),
-        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
-    )
-}
-
-/// The planner's exclusive reservation has no "N units out of a
-/// population whose count is at least N" step, and a token population
-/// protects no memory, so nothing about the borrow ledger could supply one.
-/// Such a requirement is planned beside a view the same call lends.
+/// The view still needs a stable borrow. The caller must independently
+/// supply the entire batch even though its members have no storage.
 #[test]
 fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
     let pointer = pointer();
     let function = token_population_reader("candidate_population_reader", "slot");
-    let unit = token_population_unit("slot", &pointer);
+    let unit = ResourceFact::own_composite(
+        "slot".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
+    );
+    let batch = ResourceFact::own_quantity(
+        unit.resource().clone(),
+        crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_variable(4242)),
+    );
     let base = caller(&pointer);
-    let caller = base
-        .clone()
-        .with_resource_context(base.resources().clone().unchecked_with_fact(unit.clone()));
     let arguments = vec![
         crate::kernel::test_terms::int32_pointer(pointer.clone()),
         crate::kernel::test_terms::int32_variable_value(4242),
     ];
     let assumptions = nonnegative_quantity(Variable(4242));
-    let callee = bind_program_function_arguments(&caller, &function, &arguments)
-        .expect("population reader arguments should bind");
-    let transfer = prepare_function_resource_transfer(
-        &caller,
-        &callee,
-        &function,
-        &assumptions,
-        &mut ExecutionBudget::new(),
-        true,
-        ResourceTransitionPurpose::CallSite,
-    )
-    .expect("population transfer should run")
-    .expect("a symbolic population quantity should not refuse the plan");
+    let plan_for = |supply| {
+        let caller = base
+            .clone()
+            .with_resource_context(base.resources().clone().unchecked_with_fact(supply));
+        let callee = bind_program_function_arguments(&caller, &function, &arguments)
+            .expect("population reader arguments should bind");
+        prepare_function_resource_transfer(
+            &caller,
+            &callee,
+            &function,
+            &assumptions,
+            &mut ExecutionBudget::new(),
+            true,
+            ResourceTransitionPurpose::CallSite,
+        )
+        .expect("population transfer should run")
+    };
+    assert!(matches!(
+        plan_for(unit),
+        Err(RuntimeError::MissingResource { .. })
+    ));
+    let transfer = plan_for(batch).expect("the supplied batch should transfer beside the view");
     let plan = transfer
         .stable_view_plan
         .as_ref()

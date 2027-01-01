@@ -1009,7 +1009,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             nests_a_view: definition.nests_a_view,
             authorized: definition.authorized,
             sealed: definition.sealed,
-            reaches_population: definition.reaches_population,
+            population_reach: definition.population_reach,
             may_own_allocation: definition.may_own_allocation,
             may_hold_unwritten: definition.may_hold_unwritten,
             may_leave_padding: definition.may_leave_padding,

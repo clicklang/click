@@ -89,5 +89,5 @@ void release_twice(struct child* obj) {
 ```
 
 ```expect
-fail: population call transfer refused
+fail: missing resource fact `owns child_ref(obj)`
 ```

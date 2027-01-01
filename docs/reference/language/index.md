@@ -2663,12 +2663,13 @@ Unfolding it recovers the memory and the lower bound. The caller must
 prove the bound again to fold the payload before releasing it. Another
 participant can change the value between acquisitions.
 
-The invariant can hold one such counted resource. Its arguments must be
+The invariant can hold one such memory payload. Its arguments must be
 parameters of the invariant and its body must directly own initialized
 memory ranges with constant, nonempty bounds. Alternatively, the invariant
 can hold one `int32` prefix such as `owns data[0..c.value];`. In both
-forms the atomic field selects the quantity or length. A folded share
-grants no direct read access.
+forms the atomic field selects the quantity or length. Besides this storage
+the invariant can hold tokens and empty-bodied units at checked quantities.
+A folded share grants no direct read access.
 
 A [worker](c.md#conditional-modeled-pthread-binding) can borrow the
 same invariant as its parent. The
@@ -2686,6 +2687,15 @@ loan unchanged. [Joining a worker](../../concepts/resources.md#thread-completion
 returns its part of the loan. The enclosing call must join every child
 before returning. A join supplies no observation of the invariant's
 current contents.
+
+The counter also uses an empty-bodied `authorized resource` as a
+ticket. The invariant owns `1 - c.value` tickets and `c.value` units of
+the memory payload. Each worker exchanges a ticket for the payload on
+acquisition and reverses the exchange on release. Only the caller holds
+the [population authority](../../concepts/resources.md#populations-and-authority).
+After retiring both returned tickets it rules out a zero flag, since
+the opened invariant would then yield a ticket from an empty population.
+The proof works on each launch failure as well as after two joins.
 
 ### Uninitialized memory
 

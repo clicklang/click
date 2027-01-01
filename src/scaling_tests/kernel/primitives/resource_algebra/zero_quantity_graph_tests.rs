@@ -36,6 +36,39 @@ fn quantity_query_work_is_indexed_over_separately_retained_units() {
 }
 
 #[test]
+fn member_observation_uses_one_exact_population_key() {
+    let assumptions = PureFactContext::new();
+    let sample = |held: u32, unrelated: u32| {
+        let others = (0..unrelated).map(|index| {
+            ResourceFact::own(Resource::Composite {
+                name: format!("other-{index}"),
+                arguments: Vec::new().into(),
+            })
+        });
+        let one = required(1);
+        let units = (0..held).map(|_| one.clone());
+        let view = ResourceFact::View(one.resource().clone());
+        let context =
+            ResourceContext::new().unchecked_with_facts(others.chain(units).chain([view]));
+        let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                assert!(context.holds_member_quantity(&required(held), &assumptions));
+                assert!(!context.holds_member_quantity(&required(held + 1), &assumptions));
+            })
+        });
+        (work, persistent)
+    };
+    let sizes = [8, 32, 128, 512];
+    for samples in [sizes.map(|n| sample(n, 1)), sizes.map(|n| sample(2, n))] {
+        assert!(samples[0].0 > 0 && samples[0].1 > 0, "{samples:?}");
+        for pair in samples.windows(2) {
+            assert!(pair[1].0 <= pair[0].0 + 4, "{samples:?}");
+            assert!(pair[1].1 <= pair[0].1 + 32, "{samples:?}");
+        }
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn zero_ownership_graph_queries_scale_without_fact_index() {

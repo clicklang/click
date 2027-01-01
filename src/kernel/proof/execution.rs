@@ -2000,7 +2000,7 @@ impl CheckedResourceRewrite {
         function: &ProgramFunction,
         definition: &CompositeResourceDefinition,
     ) -> Result<(), String> {
-        if definition.reaches_population() {
+        if definition.population_reach == crate::kernel::primitives::PopulationReach::Managed {
             let memory_only = |spec: &crate::kernel::ResourceSpec| {
                 matches!(
                     spec.term(),

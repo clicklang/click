@@ -16168,15 +16168,11 @@ fn prepare_contract_resource_transfer_unexplained(
     } else {
         Vec::new()
     };
-    // A population's cardinality lives in the population authority
-    // (`crate::kernel::population_authority`), not in the resource algebra:
-    // the caller holds one representative unit whose quantity is the unit,
-    // while `N of p` is discharged definitionally. The stable
-    // planner's exclusive reservation asks for one owned entry that directly
-    // entails the whole requirement, which no representative can supply for a
-    // symbolic or non-unit constant quantity, so such a requirement takes the
-    // definitional route. Any body this route supplies still needs admission
-    // to the callee's partition, since these pieces were outside the reservation.
+    // A batch can span several occurrences. The stable planner reserves
+    // a single entry, so leave non-unit quantities for consumption from
+    // its residual. The caller must supply the whole batch independently
+    // of the population total. Check any resulting body in the callee's
+    // partition because those pieces were outside the reservation.
     let population_quantity_requirements = if purpose.lends() {
         checked_required_resources
             .iter()
@@ -18467,12 +18463,8 @@ fn produced_composite_frontier_conflict<'a>(
 /// Whether a requirement asks for a quantity of a resource population other
 /// than the unit.
 ///
-/// Only `ResourceSpec::quantified` builds one, and only over a composite or
-/// token term, so this is exactly the `N of p` clause. It is not a claim
-/// about one owned entry: the caller holds a representative unit while the
-/// declared cardinality lives in the tracked population, so the count is
-/// decided by the counted-population transition and the definitional route,
-/// never by an exact-entry reservation.
+/// These clauses consume their quantity from the residual after the
+/// planner has reserved individual owners and views.
 fn requirement_is_population_quantity(requirement: &CheckedResourceFact) -> bool {
     matches!(
         requirement.fact.resource(),
@@ -20090,7 +20082,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // pointers of unseen formation included (`assume_entry_clause_spans`);
     // folding checks them.
     let body_assumptions = if unfold {
-        assumptions.clone().project_held_resource_body()
+        held_quantity_context(
+            &evaluation,
+            body_specs,
+            selected.map_or(&definition.facts, |arm| &arm.facts),
+            &assumptions.clone().project_held_resource_body(),
+        )
     } else {
         assumptions.clone()
     };
@@ -20130,11 +20127,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     let refreshed;
     let separated;
     let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
-        && let Some(member) = body.facts().iter().find(|fact| {
-            matches!(
-                fact.resource(),
-                Resource::Memory(_) | Resource::Composite { .. }
-            )
+        && let Some(member) = body.facts().iter().find(|fact| match fact.resource() {
+            Resource::Memory(_) => true,
+            Resource::Composite { name, .. } => shared_invariants::has_storage(name, definitions),
+            _ => false,
         }) {
         let zero = KernelTerm::int32_literal(0);
         let (ranges, bounds, excluded) = if let Some(range) = member.memory_own_range() {
@@ -22157,10 +22153,14 @@ fn consume_returned_resource_unit(
     let ResourceFact::Own(Resource::Composite { name, .. }, quantity) = required else {
         return None;
     };
-    // Authority populations hold ledger fragments and stay linear: a
-    // unit the exit state does not hold exactly is consumed through its
-    // definition's body.
-    interface.composite_resource_definition(name)?;
+    // Owning the bytes of a member is insufficient to create the member.
+    // Only a checked creation or a transfer supplies its folded head.
+    if interface
+        .composite_resource_definition(name)?
+        .is_authorized()
+    {
+        return None;
+    }
 
     let unit = quantity_comparison_holds_views(
         assumptions,
@@ -22353,6 +22353,11 @@ pub(super) fn assembled_composite_body_facts_hold(
     else {
         return false;
     };
+    // An authorized member is a resource in its own right. Its contents
+    // cannot supply the membership, even when the body is empty.
+    if composite.is_own() && definition.is_authorized() {
+        return false;
+    }
     let holds_memory = definition
         .contains()
         .iter()
@@ -24104,6 +24109,31 @@ fn arm_binding_free_facts<'a>(
         .filter(|fact| !spec_proposition_mentions_any_name(fact, &bound))
         .collect();
     lowered_body_facts(evaluation, &arm.contains, facts, evaluation_assumptions)
+}
+
+/// A computed quantity such as `capacity - used` may need the bounds
+/// established by this very owner. Use only facts that stand on their
+/// own before any of its members have been exposed. Never used by a fold.
+fn held_quantity_context(
+    evaluation: &ExecutionState,
+    clauses: &[ResourceSpec],
+    facts: &[SpecProposition],
+    assumptions: &PureFactContext,
+) -> PureFactContext {
+    if facts.is_empty()
+        || !clauses.iter().any(|clause| {
+            matches!(clause.quantity(), ResourceQuantity::Count(expression)
+            if !matches!(expression, ProgramExpression::Variable(_) | ProgramExpression::Value(_)))
+        })
+    {
+        return assumptions.clone();
+    }
+    let model = facts
+        .iter()
+        .filter(|fact| super::owned_footprint_reach::is_model_fact(fact))
+        .collect();
+    lowered_body_facts(evaluation, &[], model, assumptions)
+        .fold(assumptions.clone(), PureFactContext::assume_proposition)
 }
 
 /// `facts` of a body that owns `contains`, each lowered on demand in

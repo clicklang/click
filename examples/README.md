@@ -101,9 +101,10 @@ Current projects:
   input resource.
 - `refcount/` verifies a heap reference count whose stored value equals its
   population of `reference(obj)` members, from initialization to final free.
-- [`shared-counter/`](shared-counter/README.md) verifies two pthread workers
-  sharing one spinlock through `shares`. A native test checks the final
-  count after both launches and after each possible launch failure.
+- [`shared-counter/`](shared-counter/README.md) verifies that two pthread
+  workers share one spinlock and the lock is free on every return. A
+  native test checks the final count after both launches and after each
+  possible launch failure.
 - `shared-refcount/` shares one reference-counted object between its owner and
   two worker threads under a mutex.
 - `bounded-pool/` verifies an object pool's original C with two populations

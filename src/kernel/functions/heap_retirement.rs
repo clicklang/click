@@ -217,7 +217,7 @@ fn is_member_that_views_nothing(
     resource_definition(definitions, name).is_some_and(|definition| {
         !definition.has_a_view
             && !definition.nests_a_view
-            && !definition.reaches_population
+            && !definition.reaches_population()
             && !definition.contains_mutex_authority
             && (!definition.footprint_reads_memory || definition.footprint_reads_only_owned_cells)
     }) && resource.has_proven_positive_quantity(assumptions)

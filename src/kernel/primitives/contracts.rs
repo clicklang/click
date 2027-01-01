@@ -2595,6 +2595,19 @@ impl CompositeResourceDefinition {
         self.instance_schema.as_ref()
     }
 
+    /// A plain unit with no body to expose and no storage to reserve.
+    pub(in crate::kernel) fn has_empty_body(&self) -> bool {
+        self.instance_schema.is_none()
+            && !self.sealed
+            && !self.has_conditional_body()
+            && self.matched.is_none()
+            && self.resource_parameters.is_empty()
+            && self.witnesses.is_empty()
+            && self.children.is_empty()
+            && self.contains.is_empty()
+            && self.facts.is_empty()
+    }
+
     /// Whether this definition requires named ownership. A resource with
     /// witnesses and no model fields may also have ordinary unnamed owners.
     pub(crate) fn has_model_fields(&self) -> bool {
@@ -2639,7 +2652,7 @@ impl CompositeResourceDefinition {
             has_a_view: false,
             nests_a_view: false,
             authorized: false,
-            reaches_population: false,
+            population_reach: PopulationReach::None,
             may_own_allocation: false,
             may_hold_unwritten: false,
             may_leave_padding: false,
@@ -3055,9 +3068,9 @@ impl CompositeResourceDefinition {
     }
 
     /// Whether folding, unfolding or moving this family can touch a
-    /// population: see the `reaches_population` field.
+    /// population directly or through its body.
     pub fn reaches_population(&self) -> bool {
-        self.reaches_population
+        self.population_reach != PopulationReach::None
     }
 
     /// Whether the body has an `uninitialized(...)` clause at any depth: see

@@ -314,7 +314,7 @@ fn project_held_bodies<'a>(
             }
             _ => unreachable!(),
         };
-        let contains: &[ResourceSpec] = if let Resource::Instance(instance) = fact.resource()
+        let (contains, model_facts) = if let Resource::Instance(instance) = fact.resource()
             && definition.matched.is_some()
         {
             let Ok((arm, constructor)) =
@@ -337,13 +337,13 @@ fn project_held_bodies<'a>(
                 let ty = value.program_type();
                 evaluation.locals.set_typed(name.clone(), value.clone(), ty);
             }
-            &arm.contains
+            (arm.contains.as_slice(), &arm.facts)
         } else {
             let Some((_, members)) = definition.selected_members(&evaluation, &body_assumptions)
             else {
                 continue;
             };
-            members
+            (members, &definition.facts)
         };
         let mut budget = ExecutionBudget::beside_live_state();
         if evaluate_composite_resource_body_condition(
@@ -389,12 +389,14 @@ fn project_held_bodies<'a>(
             naming
         };
         // Evaluate written occurrences together, without normalization.
+        let quantity_context =
+            held_quantity_context(&evaluation, &clauses, model_facts, &body_assumptions);
         let children = evaluate_resource_clauses_against_whole_section(
             &evaluation,
             &evaluation,
             &clauses,
             &[],
-            &body_assumptions,
+            &quantity_context,
             &mut budget,
         )
         .map_err(|limit| {

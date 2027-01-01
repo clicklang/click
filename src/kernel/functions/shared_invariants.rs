@@ -102,11 +102,10 @@ pub(in crate::kernel) fn open_shared_instance(
     let marker = definition
         .contains
         .iter()
-        .any(|spec| {
-            matches!(
-                spec.term(),
-                ResourceTerm::Memory(_) | ResourceTerm::Composite { .. }
-            )
+        .any(|spec| match spec.term() {
+            ResourceTerm::Memory(_) => true,
+            ResourceTerm::Composite { name, .. } => has_storage(name, definitions),
+            _ => false,
         })
         .then(|| budget.allocate_kernel_variable())
         .transpose()
@@ -166,6 +165,10 @@ pub(in crate::kernel) fn close_shared_instance(
     Ok(result)
 }
 
+pub(super) fn has_storage(name: &str, definitions: &[CompositeResourceDefinition]) -> bool {
+    resource_definition(definitions, name).is_none_or(|definition| !definition.has_empty_body())
+}
+
 /// A unit needs every byte in its footprint. Check flat owners with
 /// the ordinary partition index and select a folded owner by block.
 /// Only definite overlap with a positive owner implies a zero sample.
@@ -199,10 +202,11 @@ pub(super) fn excludes_unit(
         let Resource::Composite { name, .. } = owner.resource() else {
             return Err(UNKNOWN);
         };
-        if !definitions
-            .binary_search_by(|d| d.name().cmp(name))
-            .is_ok_and(|i| definitions[i].has_argument_direct_body())
-        {
+        let definition = resource_definition(definitions, name).ok_or(UNKNOWN)?;
+        if definition.has_empty_body() {
+            continue;
+        }
+        if !definition.has_argument_direct_body() {
             return Err(UNKNOWN);
         }
         for held in
