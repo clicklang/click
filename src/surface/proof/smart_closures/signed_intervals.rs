@@ -2153,17 +2153,43 @@ mod tests {
         );
     }
     #[test]
-    fn signed_add_and_subtract_replay_with_weakening() {
-        check(
-            "x: int32, y: int32",
-            "requires to_integer(x) <= 5; requires 2 <= to_integer(y);",
-            "to_integer(x) - to_integer(y) <= 4",
-        );
-        check(
-            "x: int32, y: int32",
-            "requires 1 <= to_integer(x); requires 2 <= to_integer(y);",
-            "2 <= to_integer(x) + to_integer(y)",
-        );
+    fn signed_read_bounds_replay_with_weakening() {
+        // The signed endpoint rule handles int32 limits on retained reads.
+        // Ordinary bounds on scalar variables take the general arithmetic path.
+        let c = [(
+            "signed.c",
+            "struct pair { int x; int y; }; void bounded(struct pair *p) {}",
+        )];
+        for (first, goal, law) in [
+            (
+                "to_integer(p->x) <= 5",
+                "to_integer(p->x) + to_integer(p->y) <= 2147483647",
+                "integer::add_le(",
+            ),
+            (
+                "5 <= to_integer(p->x)",
+                "-2147483648 <= to_integer(p->x) - to_integer(p->y)",
+                "integer::subtract_le(",
+            ),
+        ] {
+            let source = format!(
+                r#"verifying "signed.c";
+                void bounded(struct pair *p) {{
+                    owns p->x;
+                    owns p->y;
+                    requires {first};
+                    requires to_integer(p->y) <= 2;
+                }} by {{
+                    have {goal} by {{ deduce({first}, to_integer(p->y) <= 2); }}
+                    step();
+                }}"#
+            );
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &c, "} ‸by {");
+            assert!(expanded.contains(law), "{expanded}");
+            assert!(expanded.contains("integer::le_trans("), "{expanded}");
+            without_implicit_solve(|| verify_c_sources(&expanded, &c))
+                .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+        }
     }
 
     #[test]
