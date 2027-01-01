@@ -3856,6 +3856,9 @@ fn loop_exit_residual_difference(
             witness.locals.restore_binding(name, binding);
         }
     }
+    // Seating this exit's locals is no store the path made, so it drops no
+    // view the successor holds of memory an owner supports.
+    let resources = witness.resources.clone();
     for (name, program_type, sync_slot) in locals {
         let value = seated.locals().get(name)?.clone();
         if *sync_slot {
@@ -3871,6 +3874,7 @@ fn loop_exit_residual_difference(
             false,
         );
     }
+    witness.resources = resources;
     // The successor takes every exit's record of the pointers calls returned.
     // Restoring a local above may have added to it, by storing a new block's
     // pointer.
