@@ -7725,16 +7725,9 @@ pub(super) fn apply_program_equality(
             if !pointer_types_compatible(&left, &right) {
                 vec![program_type_mismatch_expression_path(facts, obligations)]
             } else {
+                let mut obligations = obligations;
+                obligations.extend(pointer_comparison_requirement(state, &left, &right));
                 let (left, right) = (left.into_pointer(), right.into_pointer());
-                if compares_with_possibly_stale_pointer(state, &left, &right, assumptions) {
-                    return vec![ExpressionPath {
-                        outcome: ExpressionOutcome::UndefinedBehavior(
-                            UndefinedBehavior::PossiblyStaleComparison,
-                        ),
-                        facts,
-                        obligations,
-                    }];
-                }
                 let mut facts = facts;
                 // The adjacency guard below does not examine a block that may
                 // be empty, so such a pair needs a byte at each pointer.
@@ -8470,6 +8463,88 @@ pub(super) fn addresses_written_where_read(
         }
     }
     found
+}
+
+/// What a comparison of two pointers owes once a block the function made,
+/// received or freed may have another's address: one side is null, both can be
+/// read now, both are formed from one allocation, or their addresses differ.
+/// GCC and Clang take a pointer kept from a freed block to differ from the
+/// block that replaced it, or to reach other storage, whatever its address is.
+/// Whether it is owed depends on the state alone, never on known facts.
+fn pointer_comparison_requirement(
+    state: &ExecutionState,
+    left: &Pointer,
+    right: &Pointer,
+) -> Option<ProofObligation> {
+    if SpecificationAccessScope::is_active()
+        || *left.address() == Address::null()
+        || *right.address() == Address::null()
+        // Computed from one pointer, so neither can be of a block that
+        // replaced the other's. Read from the terms, not from facts.
+        || left.provenance() == right.provenance()
+    {
+        return None;
+    }
+    let either =
+        |left: Proposition, right: Proposition| Proposition::Or(Box::new(left), Box::new(right));
+    // Something to read at the pointer itself. The end of a live object does
+    // not do: GCC takes it to differ from a block that starts there.
+    let live = |pointer: &Pointer| {
+        let bytes = match pointer.program_type() {
+            ProgramType::Pointer(pointee)
+                if !matches!(
+                    pointee.value(),
+                    ProgramType::Void | ProgramType::Function(_)
+                ) =>
+            {
+                pointee
+                    .value()
+                    .checked_byte_width()
+                    .filter(|bytes| *bytes > 0)
+                    .unwrap_or(1)
+            }
+            _ => 1,
+        };
+        Proposition::memory_loadable(
+            state.memory(),
+            state.memory_point(),
+            pointer.address().clone(),
+            bytes.into(),
+            false,
+        )
+    };
+    let is_null = |pointer: &Pointer| {
+        Proposition::condition_is(pointer_is_null_condition(pointer.address().clone()), true)
+    };
+    let live = Proposition::And(Box::new(live(left)), Box::new(live(right)));
+    // One pointer value, not merely one address: a new block can have the
+    // address of the freed block it replaced.
+    let same_pointer =
+        crate::kernel::spec::pointer_comparison_proposition(left, ComparisonOperator::Equal, right)
+            .filter(|_| {
+                left.program_type()
+                    .pointer_types_compatible(right.program_type())
+            });
+    let goal = [
+        Some(
+            live_addresses_differ_fact(left.address(), right.address())
+                .proposition()
+                .clone(),
+        ),
+        same_pointer,
+        Some(same_allocation_proposition(left, right)),
+        Some(live),
+        Some(is_null(right)),
+        Some(is_null(left)),
+    ]
+    .into_iter()
+    .flatten()
+    .reduce(|rest, first| either(first, rest))?;
+    let mut requirement = ProofObligation::verification_condition(goal)
+        .with_context("a pointer comparison requires both pointers to be live, or one to be null")
+        .with_statement_entry_required(true);
+    requirement.pointer_comparison = true;
+    Some(requirement)
 }
 
 /// Whether an operation takes integers made from a new block's pointer and from

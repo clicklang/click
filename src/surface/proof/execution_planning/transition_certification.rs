@@ -368,10 +368,15 @@ pub(in crate::surface::proof) fn certified_proof_condition_split(
                 context_label,
             )?;
             for obligation in path.obligations() {
-                if !crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                    successor_facts.assumptions(),
-                    obligation.proposition(),
-                ) {
+                let stated = if obligation.is_pointer_comparison() {
+                    obligation.comparison_is_stated(pure_facts.assumptions())
+                } else {
+                    crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                        successor_facts.assumptions(),
+                        obligation.proposition(),
+                    )
+                };
+                if !stated {
                     return Err(missing_condition_prerequisite_error(
                         context_label,
                         obligation,

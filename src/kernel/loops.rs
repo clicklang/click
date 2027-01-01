@@ -4508,6 +4508,12 @@ fn execute_program_loop_exit_paths(
                     mut facts,
                     mut obligations,
                 } = assumption;
+                // Decided from the invariants, as at the head of the loop.
+                let stated = assumptions_with_path_context(assumptions, &invariant_facts, &[]);
+                obligations.retain(|obligation| {
+                    !(obligation.is_pointer_comparison()
+                        && obligation.comparison_is_stated(&stated))
+                });
                 append_required_proof_obligations(
                     &mut obligations,
                     assumptions,

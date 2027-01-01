@@ -11464,6 +11464,7 @@ impl ProofObligation {
             invalid_mutex_held_observation: false,
             unsigned_divisor: false,
             float_to_integer_bound: false,
+            pointer_comparison: false,
             signed_arithmetic_bound: false,
             statement_entry_required: false,
             live_view_write: false,
@@ -11486,6 +11487,7 @@ impl ProofObligation {
             invalid_mutex_held_observation: false,
             unsigned_divisor: false,
             float_to_integer_bound: false,
+            pointer_comparison: false,
             signed_arithmetic_bound: false,
             statement_entry_required: false,
             live_view_write: false,
@@ -11638,6 +11640,30 @@ impl ProofObligation {
         .then_some(UndefinedBehavior::FloatToIntegerOutOfRange)
     }
 
+    /// Whether this is the requirement of a program `==` or `!=` of pointers.
+    pub fn is_pointer_comparison(&self) -> bool {
+        self.pointer_comparison
+    }
+
+    /// Whether `before` states this comparison's requirement. `before` holds
+    /// the facts from before the comparison ran: its own result says nothing
+    /// about whether the pointers could be compared. The conclusion also
+    /// states a guarded form.
+    pub fn comparison_is_stated(&self, before: &PureFactContext) -> bool {
+        let mut goal = self.proposition();
+        loop {
+            if crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
+                before, goal,
+            ) {
+                return true;
+            }
+            let Proposition::Implies(_, conclusion) = goal else {
+                return false;
+            };
+            goal = conclusion;
+        }
+    }
+
     pub(in crate::kernel) fn with_statement_entry_required(mut self, required: bool) -> Self {
         self.statement_entry_required = required;
         self
@@ -11757,6 +11783,7 @@ impl ProofObligation {
             invalid_mutex_held_observation: self.invalid_mutex_held_observation,
             unsigned_divisor: self.unsigned_divisor,
             float_to_integer_bound: self.float_to_integer_bound,
+            pointer_comparison: self.pointer_comparison,
             signed_arithmetic_bound: self.signed_arithmetic_bound,
             statement_entry_required: self.statement_entry_required,
             live_view_write: self.live_view_write,

@@ -63,7 +63,10 @@ fn evaluate_conditional_operand<T>(evaluate: impl FnOnce() -> T) -> T {
 /// justify an earlier operation.
 fn guard_conditional_arithmetic(prefix: &ExecutionFacts, obligations: &mut [ProofObligation]) {
     let is_arithmetic = |bound: &ProofObligation| {
-        bound.float_to_integer_bound || bound.unsigned_divisor || bound.signed_arithmetic_bound
+        bound.float_to_integer_bound
+            || bound.unsigned_divisor
+            || bound.signed_arithmetic_bound
+            || bound.pointer_comparison
     };
     if prefix.is_empty() || !obligations.iter().any(is_arithmetic) {
         return;

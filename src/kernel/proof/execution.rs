@@ -6244,7 +6244,11 @@ impl CheckedBranchSplit {
                     .iter()
                     .any(|fact| !arm_facts.contains(fact.proposition()))
                 || path.obligations.iter().any(|obligation| {
-                    !checked_branch_fact_is_available(arm_facts, obligation.proposition())
+                    if obligation.is_pointer_comparison() {
+                        !obligation.comparison_is_stated(root_facts.assumptions())
+                    } else {
+                        !checked_branch_fact_is_available(arm_facts, obligation.proposition())
+                    }
                 })
             {
                 return false;
