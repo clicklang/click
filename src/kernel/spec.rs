@@ -9704,6 +9704,24 @@ fn spec_expression_pointer_step_width(
             program_expression_pointer_step_width(state, expression)
         }
         SpecExpression::PointerOffset { byte_width, .. } => Some(*byte_width),
+        // A read or a conversion states the type of the pointer it gives, as
+        // it does in a C expression (`program_expression_pointee_type`).
+        SpecExpression::MemoryLoad {
+            value_type: declared,
+            ..
+        }
+        | SpecExpression::AggregateFieldValue {
+            value_type: declared,
+            ..
+        }
+        | SpecExpression::Cast(_, declared)
+        | SpecExpression::PointerCoercion(_, declared) => declared
+            .subscript_type()?
+            .checked_byte_width()
+            .filter(|width| *width != 0),
+        SpecExpression::Subobject { pointer, .. } => {
+            spec_expression_pointer_step_width(state, pointer, result)
+        }
         SpecExpression::Add(left, right) => spec_expression_pointer_step_width(state, left, result)
             .or_else(|| spec_expression_pointer_step_width(state, right, result)),
         SpecExpression::Subtract(left, _) => {
