@@ -32,5 +32,5 @@ int32 f() { ensures result == 0; }
 ```
 
 ```expect
-fail: unclosed goal
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

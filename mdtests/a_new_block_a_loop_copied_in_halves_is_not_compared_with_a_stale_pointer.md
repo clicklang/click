@@ -48,5 +48,5 @@ int32 f(union word* x, union word* y, int32* r) {
 ```
 
 ```expect
-fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

@@ -13,6 +13,7 @@ int32 cmp(int32* q, int32* p) { if (q == p) { return *q; } return 0; }
 ```click
 verifying "compare.c";
 int32 cmp(int32* q, int32* p) {
+    requires viewable(q[0..1]);
     views p[0..1];
     ensures 1 == 1;
 }

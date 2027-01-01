@@ -26,5 +26,5 @@ int32 f(int32* q) {
 ```
 
 ```expect
-fail: use together of integers made from a new allocation and from a pointer that is not shown to point to a live object
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

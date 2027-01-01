@@ -38,5 +38,5 @@ int32 f() {
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```
