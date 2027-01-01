@@ -23812,8 +23812,10 @@ mod layout_query_syntax_tests {
         let empty = RecordLayout::from_explicit_fields(vec![], 0, 1).unwrap();
         assert!(matches!(
             parse(empty).unwrap(),
-            SyntaxTerm::AlgebraicConstructor { variant, arguments, .. }
-                if variant == name && arguments.is_empty()
+            SyntaxTerm::AlgebraicConstructor { algebraic_type, variant, arguments }
+                if algebraic_type.name() == variant
+                    && crate::surface::struct_values::record_name(&variant) == Some(name.as_str())
+                    && arguments.is_empty()
         ));
         let fields = vec![("id".into(), InterfaceType::UInt32, 0, 4)];
         let nonempty = RecordLayout::from_explicit_fields(fields, 4, 4).unwrap();
