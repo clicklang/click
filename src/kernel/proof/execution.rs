@@ -1905,7 +1905,13 @@ impl CheckedResourceRewrite {
             .unchecked_with_facts(expanded.facts().iter().cloned());
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         for child in expanded.facts() {
-            if let Some(owned) = child.owned_resource() {
+            if let Some(owned) = child.owned_resource()
+                && crate::kernel::functions::containment_can_be_stated(
+                    selected.resource(),
+                    owned,
+                    definitions,
+                )
+            {
                 let state = before_state.description();
                 let described =
                     |resource: &Resource| Box::new(resource.described_in(definitions, &state));
@@ -2807,6 +2813,9 @@ fn observed_containment_facts(
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
+        .filter(|child| {
+            crate::kernel::functions::containment_can_be_stated(parent, child, definitions)
+        })
         .map(|child| {
             witnesses.close(Proposition::ResourceContains {
                 parent: described(parent),
@@ -8481,13 +8490,19 @@ impl ExecutionProofCore {
         });
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
             let bound = footprint.resource_bound.as_ref()?;
-            Some(Proposition::ResourceContains {
+            let child = Resource::Footprint(footprint.clone());
+            crate::kernel::functions::containment_can_be_stated(
+                bound,
+                &child,
+                function.composite_resource_definitions(),
+            )
+            .then(|| Proposition::ResourceContains {
                 // The region's footprint is what the bound covered at its entry.
                 parent: Box::new(bound.described_in(
                     function.composite_resource_definitions(),
                     &footprint.entry_description(),
                 )),
-                child: Box::new(Resource::Footprint(footprint.clone())),
+                child: Box::new(child),
             })
         });
         if let Some(fact) = &footprint_bound {

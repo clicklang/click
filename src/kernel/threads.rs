@@ -167,6 +167,9 @@ struct PendingCreateAuthority {
     opaque_mutex_acquisitions: Option<super::mutexes::OpaqueMutexAcquisitions>,
     named_authorities: Option<Arc<super::named_authority::NamedAuthorities>>,
     creation: Option<super::population_authority::storage_creation::CreationEvents>,
+    /// What the resources above hide: a fold made before the outcome is known
+    /// changes the resources of neither outcome.
+    witness_names: super::program_point::HeldWitnessNames,
 }
 
 impl PendingCreateAuthority {
@@ -180,6 +183,7 @@ impl PendingCreateAuthority {
             opaque_mutex_acquisitions: state.opaque_mutex_acquisitions.clone(),
             named_authorities: state.named_authorities.clone(),
             creation: state.population_effects.creation.clone(),
+            witness_names: state.state_at().point.held_witness_names(),
         }
     }
 
@@ -192,6 +196,10 @@ impl PendingCreateAuthority {
         state.opaque_mutex_acquisitions = self.opaque_mutex_acquisitions.clone();
         state.named_authorities = self.named_authorities.clone();
         Arc::make_mut(&mut state.population_effects).creation = self.creation.clone();
+        state
+            .state_at_mut()
+            .point
+            .restore_witness_names(&self.witness_names);
     }
 }
 
@@ -277,6 +285,7 @@ impl PendingThreadCreate {
                     opaque_mutex_acquisitions: storage.success.opaque_mutex_acquisitions.clone(),
                     named_authorities: storage.success.named_authorities.clone(),
                     creation: storage.success.creation.clone(),
+                    witness_names: storage.success.witness_names.clone(),
                 },
                 failure: PendingCreateAuthority {
                     resources: storage.failure.resources.clone(),
@@ -287,6 +296,7 @@ impl PendingThreadCreate {
                     opaque_mutex_acquisitions: storage.failure.opaque_mutex_acquisitions.clone(),
                     named_authorities: storage.failure.named_authorities.clone(),
                     creation: storage.failure.creation.clone(),
+                    witness_names: storage.failure.witness_names.clone(),
                 },
                 deltas: storage.deltas.with_inserted(storage.next_delta, delta),
                 next_delta: storage.next_delta + 1,
@@ -313,6 +323,7 @@ impl PendingThreadCreate {
             opaque_mutex_acquisitions: authority.opaque_mutex_acquisitions.clone(),
             named_authorities: authority.named_authorities.clone(),
             creation: authority.creation.clone(),
+            witness_names: authority.witness_names.clone(),
         };
         let mut deltas = PersistentMap::default();
         for (index, delta) in &storage.deltas {

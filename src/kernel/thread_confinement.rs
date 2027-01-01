@@ -127,6 +127,7 @@ fn propagate_population_reach_with(
     propagate_allocation_ownership_with(definitions, dependents);
     propagate_unwritten_bytes_with(definitions, dependents);
     propagate_padding_with(definitions, dependents);
+    propagate_hidden_pointers_with(definitions, dependents);
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -190,6 +191,29 @@ fn propagate_padding_with(
             if !definitions[parent].may_leave_padding {
                 definitions[parent].may_leave_padding = true;
                 leaving.push_back(parent);
+            }
+        }
+    }
+}
+
+/// Marks each definition whose body binds a pointer no argument gives, or
+/// contains or names a definition so marked.
+fn propagate_hidden_pointers_with(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    let mut hiding = VecDeque::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        definition.hides_pointer = !definition.witnesses().is_empty();
+        if definition.hides_pointer {
+            hiding.push_back(index);
+        }
+    }
+    while let Some(child) = hiding.pop_front() {
+        for &parent in &dependents[child] {
+            if !definitions[parent].hides_pointer {
+                definitions[parent].hides_pointer = true;
+                hiding.push_back(parent);
             }
         }
     }

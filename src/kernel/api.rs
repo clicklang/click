@@ -2731,11 +2731,10 @@ pub fn composite_resource_witness_values(
 ) -> Option<Vec<ProgramValue>> {
     let (definition, arguments, mut state) =
         composite_witness_frame(composite, definitions, source)?;
-    super::functions::bind_composite_witnesses_with_held(
+    super::functions::bind_composite_witnesses(
         definition,
         &arguments,
         &mut state,
-        source.resources(),
         &symbolic_witness_reads(assumptions),
     )
 }

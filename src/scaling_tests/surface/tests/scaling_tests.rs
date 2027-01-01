@@ -17234,3 +17234,143 @@ fn a_call_that_borrows_resources_with_cases_costs_what_it_borrows() {
         );
     }
 }
+
+/// A resource whose body binds a pointer, and one function that opens it.
+fn witness_resource_program(body: &str, tactics: &str) -> (String, String) {
+    let c = format!(
+        "void other(int *p) {{ *p = 1; }}\n\
+         int g(unsigned long *n, unsigned long w, int *p) {{ unsigned long a; {body} return 0; }}"
+    );
+    let click = format!(
+        "resource h(n: uint64*, w: uint64) {{
+            owns n[0..2];
+            let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell);
+        }}
+        verifying \"probe.c\";
+        void other(int32* p) {{ owns *p; }}
+        int32 g(uint64* n, uint64 w, int32* p) {{ owns h(n, w); owns *p; }} by {{
+            step(); {tactics} step_until(function.exit); close();
+        }}"
+    );
+    (c, click)
+}
+
+/// Witness names travel with the path. Opening and closing a resource around
+/// each of many calls costs the same every time.
+#[test]
+fn reopening_a_witness_resource_across_calls_is_linear_in_the_calls() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let (c, click) = witness_resource_program(
+            &"a = n[1]; other(p); ".repeat(size),
+            &"unfold(h(n, w)); step(); fold(h(n, w)); step(other); ".repeat(size),
+        );
+        let (verified, sample) =
+            scaling_sample(size, || verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{size} calls: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("witness resources across calls", &samples);
+}
+
+/// Work to verify `calls` calls that may each replace the pointer `bx(b)` hides,
+/// beside `views` live views and `held` more resources of its kind.
+fn renewed_witness_sample(calls: usize, views: usize, held: usize) -> ScalingSample {
+    let list =
+        |count: usize, one: &dyn Fn(usize) -> String| (0..count).map(one).collect::<String>();
+    let c = format!(
+        "struct box {{ int *p; }}; void g(struct box *b);
+        int f(struct box *b{}{}) {{ {} return 0; }}",
+        list(views, &|i| format!(", int *y{i}")),
+        list(held, &|i| format!(", struct box *h{i}")),
+        "g(b); ".repeat(calls),
+    );
+    let click = format!(
+        "resource bx(b: struct box*) {{
+            let q: int32* where b->p == q; owns b->p; owns q[0..1];
+        }}
+        verifying \"probe.c\";
+        extern void g(struct box* b) {{ owns bx(b); }}
+        int32 f(struct box* b{}{}) {{ owns bx(b); {}{} ensures result == 0; }}",
+        list(views, &|i| format!(", int32* y{i}")),
+        list(held, &|i| format!(", struct box* h{i}")),
+        list(views, &|i| format!("views *y{i}; ")),
+        list(held, &|i| format!("owns bx(h{i}); ")),
+    );
+    let (verified, sample) = scaling_sample(calls.max(views), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{calls} {views}: {}", error.message()));
+    sample
+}
+
+/// A call that takes the resource starts new names without visiting the old ones
+/// or the other held resources.
+#[test]
+fn calls_that_renew_witnesses_are_linear_in_the_calls() {
+    let samples = [4, 16, 64].map(|calls| renewed_witness_sample(calls, 1, 3));
+    assert_near_linear_scaling_at_sampled_sizes("calls that renew witnesses", &samples);
+}
+
+/// The caller's partition separates the resource from all of its views at once.
+#[test]
+fn a_call_that_renews_witnesses_is_linear_in_the_live_views() {
+    let samples = [4, 16, 64].map(|views| renewed_witness_sample(1, views, 1));
+    assert_near_linear_scaling_at_sampled_sizes("live views beside a renewing call", &samples);
+}
+
+/// Naming the witnesses of a body reads the current point by index: opening the
+/// resource again does not walk the points or memory steps since it closed.
+#[test]
+fn opening_a_witness_resource_does_not_walk_the_path_since_it_closed() {
+    let mut opened = Vec::new();
+    for size in [4, 16, 64] {
+        let stores = (0..size).map(|i| format!("*p = {i}; ")).collect::<String>();
+        let (c, click) = witness_resource_program(
+            &format!("a = n[1]; {stores} a = n[1];"),
+            &format!(
+                "unfold(h(n, w)); step(); fold(h(n, w)); {} \
+                 unfold(h(n, w)); step(); fold(h(n, w));",
+                "step(); ".repeat(size)
+            ),
+        );
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("probe.c", &c)])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} stores: {}", error.message()));
+        let work = tactics
+            .iter()
+            .filter(|tactic| tactic.tactic.tactic_name == "unfold")
+            .map(|tactic| tactic.work)
+            .collect::<Vec<_>>();
+        assert_eq!(work.len(), 2, "{tactics:?}");
+        opened.push(work[1]);
+    }
+    // The indexed lookups deepen by a step or two as the path grows.
+    assert!(opened[2] - opened[0] < 16, "{opened:?}");
+}
+
+/// Instances with equal arguments are told apart by index. Receiving, opening
+/// and closing each of many costs the same, however many are held beside it.
+#[test]
+fn equal_instances_that_hide_pointers_are_linear_in_the_instances() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let click = format!(
+            "resource cell(p: int32*) {{ owns *p; }}
+            resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+            verifying \"probe.c\";
+            int32 f() {{ {} ensures result == 0; }} by {{
+                {} step(); close();
+            }}",
+            "consumes r(0); ".repeat(size),
+            "unfold(r(0)); fold(r(0)); ".repeat(size),
+        );
+        let (verified, sample) = scaling_sample(size, || {
+            verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} instances: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("equal instances", &samples);
+}

@@ -1013,6 +1013,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             may_own_allocation: definition.may_own_allocation,
             may_hold_unwritten: definition.may_hold_unwritten,
             may_leave_padding: definition.may_leave_padding,
+            hides_pointer: definition.hides_pointer,
             beside_unwritten: definition.beside_unwritten,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,

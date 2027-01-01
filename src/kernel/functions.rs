@@ -360,6 +360,9 @@ struct FunctionResourceTransfer {
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
     written_write_bounds: Option<Vec<(Resource, Option<Proposition>)>>,
+    /// The writes, by base, inside a resource that binds a pointer and that the caller's
+    /// partition already separates from every live view.
+    writes_apart_from_views: BTreeMap<Address, Vec<MemoryRange>>,
     /// The selected input that contributed an unnamed write effect, if any.
     unbounded_write_source: Option<Box<ResourceFact>>,
     resource_effect_bound: Option<Resource>,
@@ -4393,6 +4396,7 @@ fn execute_verified_function_applications_with_suspension(
                     // the views held beside it.
                     if matches!(bound, Resource::Token { .. })
                         && ledger.protects_only_views_of(caller_state.resources())
+                        || owner_is_apart_from_views(bound, interface, caller_state)
                     {
                         return None;
                     }
@@ -4455,9 +4459,18 @@ fn execute_verified_function_applications_with_suspension(
         } else if let Some(requirements) = written_write_requirements {
             requirements
         } else {
+            let owing_separation = transfer
+                .memory_effects
+                .iter()
+                .filter(|write| {
+                    let apart = transfer.writes_apart_from_views.get(write.base());
+                    !apart.is_some_and(|ranges| ranges.contains(write))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
             verified_call_borrow_requirements(
                 caller_borrows,
-                &transfer.memory_effects,
+                &owing_separation,
                 &effective_assumptions,
                 call_site,
                 first_write_ordinal,
@@ -4925,6 +4938,16 @@ fn execute_verified_function_applications_with_suspension(
                 .collect::<Vec<_>>();
             post_state.complete_staged_memory_as_call_effect(created, &received);
             post_state.note_kept_since(caller_state, &kept_by_caller(&transfer));
+        }
+        // The callee may hand back a resource it closed with other witnesses,
+        // unless it was given and returns only resources that have no body.
+        let nothing_folded = interface
+            .contract_resource_specs()
+            .all(|spec| !crate::kernel::may_fold_a_body(spec));
+        if nothing_folded && transfer.guard_call.is_none() {
+            post_state.keep_witness_names_of(caller_state);
+        } else {
+            post_state.renew_witness_names();
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5653,6 +5676,7 @@ fn execute_verified_function_applications_with_suspension(
                 &kept_resources,
                 opens_sealed,
                 &output_resources,
+                &transfer.writes_apart_from_views,
                 interface,
                 &allocation_assumptions,
                 caller_state,
@@ -5664,6 +5688,7 @@ fn execute_verified_function_applications_with_suspension(
             mut memory,
             effects: allocation_effects,
             retired_allocations,
+            retired_apart_from_views,
             continued_tokens,
             undecided_allocations,
         } = match allocation_delta {
@@ -6661,9 +6686,13 @@ fn execute_verified_function_applications_with_suspension(
         // The retirement ranges are the consumed allocation tokens at
         // entry. Return facts may decide continuity, but they cannot prove
         // that retiring one of those allocations was permitted.
+        let retirements_owing_separation = retired_allocations
+            .into_iter()
+            .filter(|retired| !retired_apart_from_views.contains(retired))
+            .collect::<Vec<_>>();
         obligations.extend(verified_call_borrow_requirements(
             entry_state.borrow_ledger(),
-            &retired_allocations,
+            &retirements_owing_separation,
             assumptions,
             call_site,
             first_retirement_ordinal,
@@ -6727,6 +6756,27 @@ fn verified_call_borrow_requirements(
             call_borrow_requirement(requirement, &site, first_ordinal + index, effect)
         })
         .collect()
+}
+
+/// Whether the caller holds `owner`, whose body binds a pointer, beside nothing
+/// its ledger protects but views. Its partition then separates the two,
+/// whatever that pointer is.
+fn owner_is_apart_from_views(
+    owner: &Resource,
+    interface: &FunctionContractInterface,
+    caller_state: &ExecutionState,
+) -> bool {
+    let Resource::Composite { name, .. } = owner else {
+        return false;
+    };
+    let held = caller_state.resources();
+    interface
+        .composite_resource_definition(name)
+        .is_some_and(|definition| !definition.witnesses().is_empty())
+        && held.holds_as_member(owner)
+        && caller_state
+            .borrow_ledger()
+            .is_none_or(|ledger| ledger.protects_only_views_of(held))
 }
 
 /// Lower the source guard at the call's entry. A false guard makes the
@@ -8781,6 +8831,18 @@ fn prepare_verified_function_call<'a>(
     // The projection above is also retained on the transition record below;
     // no later call path reconstructs the footprint from source clauses.
     let mut transfer = transfer;
+    for (range, source) in &projection_range_sources {
+        crate::instrumentation::record_deterministic_work(1);
+        if source.is_own()
+            && owner_is_apart_from_views(source.resource(), contract_interface, caller_state)
+        {
+            transfer
+                .writes_apart_from_views
+                .entry(range.base().clone())
+                .or_default()
+                .push(range.clone());
+        }
+    }
     let retain_unbounded_source = contract_interface.resource_derived_mutable_frame()
         && caller_state
             .borrow_ledger()
@@ -13306,6 +13368,7 @@ fn apply_verified_heap_allocation_delta(
     preserved_caller_resources: &ResourceContext,
     opens_sealed: bool,
     output_resources: &ResourceContext,
+    writes_apart_from_views: &BTreeMap<Address, Vec<MemoryRange>>,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     mutex_state: &ExecutionState,
@@ -13350,6 +13413,7 @@ fn apply_verified_heap_allocation_delta(
     };
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
+    let mut retired_apart_from_views = BTreeSet::new();
     let mut continued_tokens = Vec::new();
     let mut undecided_allocations = Vec::new();
     // What the callee consumed is read where it was consumed: at the call's
@@ -13413,8 +13477,9 @@ fn apply_verified_heap_allocation_delta(
             "could not inspect input allocation effects at call".to_string(),
         ))
     })?;
+    let (opened_output, _) = open_allocations(output_resources, output_state, output_state, None);
     let output =
-        expand_allocations(output_resources, output_state, output_state).ok_or_else(|| {
+        expand_composites(&opened_output, output_state, output_state).ok_or_else(|| {
             VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
                 "could not inspect output allocation effects at call".to_string(),
             ))
@@ -13444,6 +13509,43 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    // A block a body binds has a new name when the call returns, and only what
+    // the bodies say of the two names shows that it is the block it was given.
+    let binds_a_block = |resources: &ResourceContext| {
+        resources
+            .owned_allocation_tokens()
+            .filter_map(ResourceFact::allocation_size)
+            .any(|(pointer, _)| {
+                super::primitives::resource_witness_pointer(pointer.address()).is_some()
+            })
+    };
+    let body_facts = |folded: &ResourceContext, state: &ExecutionState, memory_of| {
+        let state = state
+            .clone()
+            .with_memory_of(memory_of)
+            .with_resource_context(folded.clone());
+        expand_all_composite_resource_facts_and_propositions_at_state(
+            folded,
+            interface.composite_resource_definitions(),
+            &state,
+            assumptions,
+        )
+        .map(|(_, facts)| facts)
+        .unwrap_or_default()
+    };
+    let continuity_assumptions = if input.has_owned_allocation_tokens()
+        && output.has_owned_allocation_tokens()
+        && (binds_a_block(&input) || binds_a_block(&output))
+    {
+        body_facts(&opened_input, mutex_state, entry_state)
+            .into_iter()
+            .chain(body_facts(&opened_output, output_state, output_state))
+            .fold(allocation_assumptions.clone(), |assumptions, fact| {
+                assumptions.assume_proposition(fact)
+            })
+    } else {
+        allocation_assumptions.clone()
+    };
     let named = NamedByCall::new(arguments, &allocation_assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
     // explicit inputs at entry, separately from the caller's frame. They
@@ -13664,7 +13766,7 @@ fn apply_verified_heap_allocation_delta(
                     bytes,
                     output.address(),
                     size,
-                    &allocation_assumptions,
+                    &continuity_assumptions,
                 ),
                 AllocationContinuity::Same
             )
@@ -13759,7 +13861,7 @@ fn apply_verified_heap_allocation_delta(
                     bytes,
                     output_base,
                     output_bytes,
-                    &allocation_assumptions,
+                    &continuity_assumptions,
                 ) {
                     AllocationContinuity::Same => {
                         retained = true;
@@ -13836,6 +13938,27 @@ fn apply_verified_heap_allocation_delta(
         if bytes.constant_bytes() == Some(0) {
             continue;
         }
+        // The call owns the whole block, and may write all of it, inside a
+        // resource the caller's partition separates from its views.
+        let apart_from_views = writes_apart_from_views
+            .get(&base)
+            .into_iter()
+            .flatten()
+            .any(|write| {
+                crate::instrumentation::record_deterministic_work(1);
+                !write.has_holes()
+                    && super::resource_tracker::cell_source::range_structurally_covers_allocation(
+                        write,
+                        &base,
+                        bytes.byte_operand(),
+                    )
+            })
+            && heap_retirement::lent_owned_memory_covers_allocation(
+                &lent,
+                &base,
+                bytes,
+                &allocation_assumptions,
+            );
         let allocation_range = bytes.byte_range(base.clone());
         // Initializing a mutex gives up the ownership of its storage, and
         // automatic storage is never in a heap block, so a live mutex has no
@@ -13865,8 +13988,11 @@ fn apply_verified_heap_allocation_delta(
         // The allocation token names the whole object. Spell its extent
         // through a byte pointer at the root, retaining the original address
         // and provenance but dropping any narrower pointer bounds.
-        retired_allocations
-            .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
+        let retired = allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds());
+        if apart_from_views {
+            retired_apart_from_views.insert(retired.clone());
+        }
+        retired_allocations.push(retired);
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
             memory = memory
@@ -13930,6 +14056,14 @@ fn apply_verified_heap_allocation_delta(
         if input.satisfies_fact(fact, &allocation_assumptions) {
             continue;
         }
+        // A block still inside the returned resource, at a pointer that
+        // resource hides, stays the resource's to account for. Its name here
+        // is this opening's, so a record of it would outlive the resource.
+        if crate::kernel::primitives::resource_witness_pointer(base).is_some()
+            && !output_resources.contains_exact_representation(fact)
+        {
+            continue;
+        }
         if memory.live_heap_block_size(base).is_some() {
             // The block this call claimed with its value effects
             // (`fresh_result_claim`) states its size at that point. The
@@ -13954,6 +14088,7 @@ fn apply_verified_heap_allocation_delta(
         memory,
         effects: effects.into(),
         retired_allocations,
+        retired_apart_from_views,
         continued_tokens,
         undecided_allocations,
     })
@@ -13986,6 +14121,8 @@ struct VerifiedAllocationDelta {
     memory: SymbolicMemory,
     effects: ExecutionFacts,
     retired_allocations: Vec<MemoryRange>,
+    /// Those of them the caller's partition separates from every live view.
+    retired_apart_from_views: BTreeSet<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
     /// The consumed blocks that a returned one may be or not, or that something
     /// else the call returns may hold.
@@ -13998,6 +14135,7 @@ impl VerifiedAllocationDelta {
             memory: state.memory().clone(),
             effects: ExecutionFacts::new(),
             retired_allocations: Vec::new(),
+            retired_apart_from_views: BTreeSet::new(),
             continued_tokens: Vec::new(),
             undecided_allocations: Vec::new(),
         }
@@ -15659,6 +15797,7 @@ fn prepare_contract_resource_transfer_unexplained(
             memory_effects: Vec::new(),
             consumed_footprint: Vec::new(),
             written_write_bounds: None,
+            writes_apart_from_views: BTreeMap::new(),
             unbounded_write_source: None,
             resource_effect_bound: None,
             post_outputs: None,
@@ -16891,6 +17030,7 @@ fn prepare_contract_resource_transfer_unexplained(
         memory_effects: Vec::new(),
         consumed_footprint: Vec::new(),
         written_write_bounds: None,
+        writes_apart_from_views: BTreeMap::new(),
         unbounded_write_source: None,
         resource_effect_bound: None,
         post_outputs: None,
@@ -18531,36 +18671,20 @@ pub(super) fn prepare_bound_contract_entry_state(
 }
 
 /// Binds a composite definition's existential witnesses as locals of the
-/// body-evaluation state, after its parameters. A witness related to a word
-/// by a `where` fact of the shape `word == address(witness) + tag` is bound
-/// to that word's recorded origin, so folding and unfolding the same body
-/// agree on it; a witness with no recorded origin yet (an unfold whose facts
-/// are about to introduce it) is bound to a fresh symbolic pointer chosen
-/// from the selected definition, witness position, arguments, and word term.
+/// body-evaluation state, after its parameters. The body says only that such
+/// pointers exist, so each is an unknown pointer of its own, unless a fold on
+/// this stretch of the path closed the body with one ([`choose_fold_witnesses`]).
 pub(super) fn bind_composite_witnesses(
     definition: &CompositeResourceDefinition,
     arguments: &[AlgebraicValue],
     state: &mut ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProgramValue>> {
-    let held = state.resources.clone();
-    bind_composite_witnesses_with_held(definition, arguments, state, &held, assumptions)
-}
-
-/// [`bind_composite_witnesses`] with the held resource facts supplied
-/// separately, for callers whose evaluation state carries no resources.
-pub(super) fn bind_composite_witnesses_with_held(
-    definition: &CompositeResourceDefinition,
-    arguments: &[AlgebraicValue],
-    state: &mut ExecutionState,
-    held: &ResourceContext,
-    assumptions: &PureFactContext,
-) -> Option<Vec<ProgramValue>> {
     bind_composite_witness_values(
         definition,
         arguments,
         state,
-        Some(held),
+        None,
         assumptions,
         None,
         None,
@@ -18568,7 +18692,75 @@ pub(super) fn bind_composite_witnesses_with_held(
     )
 }
 
-/// The witnesses that [`bind_composite_witnesses_with_held`] finds no pointer
+/// Whether a `contains` fact can name `parent` and `child`. One that hides a
+/// pointer covers what no name of it says, and a fact about it would outlive a
+/// fold around another pointer, so none is recorded.
+pub fn containment_can_be_stated(
+    parent: &Resource,
+    child: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let hides = |name| CompositeResourceDefinition::named_hides_pointer(definitions, name);
+    let mut pending = vec![parent, child];
+    while let Some(resource) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match resource {
+            Resource::Composite { name, .. } if hides(name) => return false,
+            Resource::Instance(instance) if hides(instance.name()) => return false,
+            Resource::Star(parts) => pending.extend([&parts.0, &parts.1]),
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Pick the witnesses a `fold` of `composite` at `state` closes its body with,
+/// so that every later evaluation of the body at `state` finds them: a word's
+/// recorded origin, the pointer a fact of the body equates it with, or the one
+/// child in `held` the body would take. These are only
+/// proposals, since the fold then owes the body's facts and clauses of them.
+/// Only a fold may call this: an opening knows no more than the body says.
+pub fn choose_fold_witnesses(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &mut ExecutionState,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Option<()> {
+    let Resource::Composite { name, arguments } = composite.resource() else {
+        return Some(());
+    };
+    let Some(definition) = definitions
+        .iter()
+        .find(|definition| definition.name() == name)
+        .filter(|definition| !definition.witnesses().is_empty())
+    else {
+        return Some(());
+    };
+    let mut evaluation = ExecutionState::new().with_memory_of(state);
+    evaluation
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .ok()?;
+    let assumptions = assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads();
+    bind_composite_witness_values(
+        definition,
+        &arguments.native_values(),
+        &mut evaluation,
+        Some(held),
+        &assumptions,
+        None,
+        None,
+        None,
+    )?;
+    state.keep_witness_names_of(&evaluation);
+    Some(())
+}
+
+/// The witnesses that a fold which may close the body with `held` finds no pointer
 /// for, neither from a recorded word nor from a held child, and so names
 /// afresh. For the message of a fold that needs one of them.
 pub(super) fn undetermined_composite_witnesses(
@@ -18612,14 +18804,56 @@ impl AnonymousResourceWitness {
     }
 }
 
-/// Shared witness producer. Returned bodies pass no held context: their
-/// bindings come from declared word origins or the producer's symbolic names.
-/// Explicit folds retain their separate legacy child-description discovery.
+/// The definition and arguments whose witnesses are named together.
+fn witness_key(definition: &CompositeResourceDefinition, arguments: &[AlgebraicValue]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    definition.name().hash(&mut hasher);
+    arguments.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Record in `after` that a tactic opened the held `composite` of `before`: the
+/// pointers its body showed can close it again, and the next opening of an
+/// equal resource shows others.
+pub fn record_opened_witnesses(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    before: &ExecutionState,
+    after: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) {
+    let Resource::Composite { name, arguments } = composite.resource() else {
+        return;
+    };
+    let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name.as_str()))
+    else {
+        return;
+    };
+    let definition = &definitions[index];
+    if definition.witnesses().is_empty() || !composite.is_own() {
+        return;
+    }
+    let witnesses = crate::kernel::composite_resource_witness_values(
+        composite,
+        definitions,
+        before,
+        assumptions,
+    );
+    let pointers = witnesses.into_iter().flatten().enumerate();
+    after.open_witnesses(
+        witness_key(definition, &arguments.native_values()),
+        pointers.filter_map(|(index, value)| Some((index, value.pointer()?.address().clone()))),
+    );
+}
+
+/// Shared witness producer. Only a fold passes `folding`, the resources it
+/// may close the body with; every other caller gets the witness's name.
 fn bind_composite_witness_values(
     definition: &CompositeResourceDefinition,
     arguments: &[AlgebraicValue],
     state: &mut ExecutionState,
-    held: Option<&ResourceContext>,
+    folding: Option<&ResourceContext>,
     assumptions: &PureFactContext,
     instance_scope: Option<(&ResourceInstance, Option<ResourceOccurrenceId>)>,
     mut anonymous: Option<&mut Vec<AnonymousResourceWitness>>,
@@ -18629,71 +18863,104 @@ fn bind_composite_witness_values(
         return Some(Vec::new());
     }
     let words = indexed_witness_origin_words(definition.facts());
-    use std::hash::{Hash, Hasher};
-    let mut argument_hasher = std::collections::hash_map::DefaultHasher::new();
-    arguments.hash(&mut argument_hasher);
-    let argument_identity = argument_hasher.finish();
+    let key = witness_key(definition, arguments);
     let mut values = Vec::new();
     for (index, witness) in definition.witnesses().iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
-        let word = words.get(witness.name()).copied().and_then(|word| {
-            let mut budget = ExecutionBudget::beside_live_state();
-            let paths = super::spec::evaluate_spec_expression_paths_with_loop_entry(
-                state,
-                word,
-                None,
-                assumptions,
-                &mut budget,
-            )
-            .ok()?;
-            let [path] = paths.as_slice() else {
-                return None;
-            };
-            // A complete pointer-sized record is not a scalar witness.
-            // The tag recognizer and canonical witness name consume written words.
-            let (format, operand) = path.value.written_machine()?;
-            if !matches!(
-                format,
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64
-            ) {
-                return None;
-            }
-            Some(KernelTerm::written_machine_operand_view(format, operand))
-        });
+        let equation = words.get(witness.name()).copied();
+        let word =
+            equation.and_then(|(word, _)| witness_word_term(state, word, false, assumptions));
         let origin = word
             .as_ref()
-            .and_then(|term| {
-                let view = MachineOperandView::Shared(term);
-                if view.uint64_constant() == Some(0) {
-                    return Some(Address::null());
-                }
-                let mut used = super::eval::pointer_tags::UsedFacts::new();
-                super::eval::pointer_tags::tagged_address_form_view(view, assumptions, &mut used)
-                    .map(|form| form.pointer)
+            .zip(equation)
+            .and_then(|(word, (_, side))| {
+                let form = |term: &KernelTerm| {
+                    let view = MachineOperandView::Shared(term);
+                    let mut used = super::eval::pointer_tags::UsedFacts::new();
+                    super::eval::pointer_tags::tagged_address_form_view(
+                        view,
+                        assumptions,
+                        &mut used,
+                    )
+                };
+                let recorded = form(word);
+                let pointer = match &recorded {
+                    _ if MachineOperandView::Shared(word).uint64_constant() == Some(0) => {
+                        Address::null()
+                    }
+                    Some(recorded) => recorded.pointer.clone(),
+                    None => return None,
+                };
+                // The recorded origin is some pointer whose address the word
+                // carries, at some tag. It is the witness only when the
+                // body's own equation, with the body's tag, holds of it.
+                let mut candidate = state.clone();
+                candidate.locals.bind_logical_typed(
+                    witness.name().to_string(),
+                    ProgramValue::typed_pointer(pointer.clone(), witness.program_type()),
+                    witness.program_type(),
+                );
+                let address = witness_word_term(&candidate, side, true, assumptions)?;
+                let equal = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+                    let equation =
+                        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                            MachineIntegerType::UInt64,
+                            crate::kernel::CompareRelation::Equal,
+                            [left, right],
+                        );
+                    assumptions.decide_boolean_operand(equation.producer_view()) == Some(true)
+                };
+                let same_tag = recorded.zip(form(&address)).is_some_and(|(word, body)| {
+                    body.pointer == pointer
+                        && (super::eval::pointer_tags::same_tag_syntax(&word.tag, &body.tag)
+                            || equal(word.tag.operand_view(), body.tag.operand_view()))
+                });
+                (same_tag
+                    || equal(
+                        MachineOperandView::Shared(word),
+                        MachineOperandView::Shared(&address),
+                    ))
+                .then_some(pointer)
             })
             .or_else(|| {
-                held.and_then(|held| {
+                folding?;
+                let equal = stated_witness_pointer(definition.facts(), witness.name())?;
+                let equal = evaluated_pointer(state, equal, assumptions)?;
+                // The proof may already call this pointer by the opening's name.
+                state
+                    .path_link()
+                    .opened_witness(key, index)
+                    .filter(|opened| {
+                        let same = StoredConditionTerm::address_equal(opened, &equal);
+                        assumptions.decide_boolean_operand(same.producer_view()) == Some(true)
+                    })
+                    .cloned()
+                    .or(Some(equal))
+            })
+            .or_else(|| {
+                folding.and_then(|held| {
                     held_child_witness(definition, witness.name(), arguments, held, assumptions)
                 })
+            })
+            .or_else(|| {
+                folding?;
+                state.path_link().opened_witness(key, index).cloned()
             });
-        if origin.is_none()
-            && let Some(undetermined) = undetermined.as_deref_mut()
-        {
-            undetermined.push(witness.name().to_owned());
-        }
-        // A witness with no recorded origin is named by the content of the
-        // instance that introduces it: the definition, the witness position,
-        // the argument values, and the word's own value term. The word term
-        // survives materializing the body's cells, which store that same
-        // symbolic load, and changes when the word is stored, so every site
-        // that instantiates the same body at the same word names the same
-        // pointer while a later store names another.
-        let pointer = origin.unwrap_or_else(|| {
+        // A witness is named by the instance that introduces it: the
+        // definition, the witness position, the argument values, the word's
+        // own value term, and the stretch of the path on which no other owner
+        // could have replaced the resource. The word term survives
+        // materializing the body's cells, which store that same symbolic
+        // load, and changes when the word is stored, so every site that
+        // instantiates the same body at the same word names the same pointer
+        // while a later store names another.
+        let name = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            definition.name().hash(&mut hasher);
+            key.hash(&mut hasher);
             index.hash(&mut hasher);
-            argument_identity.hash(&mut hasher);
+            state.path_link().openings(key).hash(&mut hasher);
+            state.path_link().witnesses_since().hash(&mut hasher);
             // Two separately held instances can have the same parameters.
             // Their existential witnesses need separate symbolic names.
             if let Some(scope) = instance_scope {
@@ -18705,10 +18972,30 @@ fn bind_composite_witness_values(
             word.as_ref()
                 .map(|root| super::eval::canonical_root(root).scalar_storage_key())
                 .hash(&mut hasher);
-            let variable =
-                Variable::produced(crate::kernel::Producer::ResourceWitness, hasher.finish());
-            Address::symbolic(variable)
-        });
+            hasher.finish()
+        };
+        let named = state
+            .path_link()
+            .chosen_witness(name)
+            .cloned()
+            .unwrap_or_else(|| {
+                Address::symbolic(Variable::produced(
+                    crate::kernel::Producer::ResourceWitness,
+                    name,
+                ))
+            });
+        if origin.is_none()
+            && let Some(undetermined) = undetermined.as_deref_mut()
+        {
+            undetermined.push(witness.name().to_owned());
+        }
+        let pointer = match origin {
+            Some(origin) if origin != named => {
+                state.choose_witness(name, origin.clone());
+                origin
+            }
+            _ => named,
+        };
         if let Some(anonymous) = anonymous.as_deref_mut()
             && let Some(witness) =
                 AnonymousResourceWitness::of(witness.name(), witness.program_type(), &pointer)
@@ -18780,15 +19067,108 @@ fn held_child_witness(
     candidates.all(|other| other == first).then_some(first)
 }
 
-/// Build the selected definition's witness-to-word table once, preserving the
+/// The pointer expression a conjunct of the body's facts equates `witness` with.
+fn stated_witness_pointer<'a>(
+    facts: &'a [SpecProposition],
+    witness: &str,
+) -> Option<&'a SpecExpression> {
+    let names_witness = |side: &SpecExpression| {
+        matches!(side, SpecExpression::ProgramExpression(ProgramExpression::Variable(name))
+            if name.is_named(witness))
+    };
+    let mut pending = facts.iter().rev().collect::<Vec<_>>();
+    while let Some(fact) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match fact {
+            SpecProposition::And(left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            SpecProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } => match (names_witness(left), names_witness(right)) {
+                (true, false) => return Some(right),
+                (false, true) => return Some(left),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
+fn evaluated_pointer(
+    state: &ExecutionState,
+    expression: &SpecExpression,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let mut budget = ExecutionBudget::beside_live_state();
+    let paths = super::spec::evaluate_spec_expression_paths_with_loop_entry(
+        state,
+        expression,
+        None,
+        assumptions,
+        &mut budget,
+    )
+    .ok()?;
+    let [path] = paths.as_slice() else {
+        return None;
+    };
+    Some(path.value.pointer()?.address().clone())
+}
+
+/// One side of a witness's word equation, as the 64-bit word it evaluates to.
+/// `names_witness` marks the side whose address is the witness's.
+fn witness_word_term(
+    state: &ExecutionState,
+    expression: &SpecExpression,
+    names_witness: bool,
+    assumptions: &PureFactContext,
+) -> Option<KernelTerm> {
+    let mut budget = ExecutionBudget::beside_live_state();
+    let paths = super::spec::evaluate_spec_expression_paths_with_loop_entry(
+        state,
+        expression,
+        None,
+        assumptions,
+        &mut budget,
+    )
+    .ok()?;
+    let [path] = paths.as_slice() else {
+        return None;
+    };
+    // A complete pointer-sized record is not a scalar witness.
+    // The tag recognizer and canonical witness name consume written words.
+    if let Some((format, operand)) = path.value.written_machine() {
+        return matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
+        .then(|| KernelTerm::written_machine_operand_view(format, operand));
+    }
+    // The side that names the witness carries its pointer beside its word.
+    match &path.value {
+        ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) if names_witness => {
+            super::eval::pointer_tags::tag_word(value)
+        }
+        _ => None,
+    }
+}
+
+/// Each witness's equation `word == address(witness) + tag`, as the word and
+/// the side that names the witness. Built once per definition, preserving the
 /// first declaration and right-before-left precedence of the origin relation.
-fn indexed_witness_origin_words(facts: &[SpecProposition]) -> BTreeMap<&str, &SpecExpression> {
+fn indexed_witness_origin_words(
+    facts: &[SpecProposition],
+) -> BTreeMap<&str, (&SpecExpression, &SpecExpression)> {
     fn addresses<'a>(
-        expression: &'a SpecExpression,
+        side: &'a SpecExpression,
         word: &'a SpecExpression,
-        words: &mut BTreeMap<&'a str, &'a SpecExpression>,
+        words: &mut BTreeMap<&'a str, (&'a SpecExpression, &'a SpecExpression)>,
     ) {
-        let mut pending = vec![expression];
+        let mut pending = vec![side];
         while let Some(expression) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             // An address can be a program cast or a cast whose operand
@@ -18816,7 +19196,7 @@ fn indexed_witness_origin_words(facts: &[SpecProposition]) -> BTreeMap<&str, &Sp
             if let ProgramExpression::Variable(name) = operand
                 && let Some(name) = name.named()
             {
-                words.entry(name).or_insert(word);
+                words.entry(name).or_insert((word, side));
             }
         }
     }
@@ -19870,7 +20250,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             definition,
             &instance.arguments.native_values(),
             &mut evaluation,
-            None,
+            (!unfold).then(ResourceContext::new).as_ref(),
             &witness_assumptions,
             Some((instance, occurrence)),
             None,
@@ -21260,13 +21640,12 @@ fn construct_composite_resource_body_with_source(
             }
             ResourceParameterRefusal::WrongType(_) => internal("an argument has the wrong type"),
         })?;
-    let held = selected.is_none().then(|| state.resources.clone());
     let mut anonymous_witnesses = Vec::new();
     let witnesses = bind_composite_witness_values(
         definition,
         &(arguments).native_values(),
         &mut state,
-        held.as_ref(),
+        None,
         assumptions,
         None,
         matches!(&source_kind, CompositeBodySource::Opening { .. })
@@ -22305,6 +22684,20 @@ fn resource_context_satisfies_definitional_fact(
     };
     let required_context =
         ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(required.clone());
+    // Assembling `required` is a fold, so it may pick the body's witnesses.
+    let mut assembly = ExecutionState::at_point(at);
+    if choose_fold_witnesses(
+        required,
+        definitions,
+        &mut assembly,
+        &expanded_available,
+        assumptions,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    let at = &assembly.program_point();
     let Some((required, assembled)) = expand_composite_resource_context(
         &required_context,
         definitions,

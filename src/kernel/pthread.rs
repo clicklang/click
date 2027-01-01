@@ -652,6 +652,7 @@ fn modeled_pthread_indeterminate_handle(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<ExecutionState> {
+    let names = state.state_at().point.held_witness_names();
     let marker = budget.allocate_kernel_variable()?;
     state.set_memory(state.memory().clone().with_call_memory_havoc(
         marker,
@@ -659,6 +660,8 @@ fn modeled_pthread_indeterminate_handle(
         assumptions,
         None,
     ));
+    // This writes the handle and replaces no resource.
+    state.state_at_mut().point.restore_witness_names(&names);
     refresh_local_holding_handle(&mut state, slot, assumptions);
     if let Some(name) = state.locals.slots.get(slot).cloned() {
         let binding = state.locals.binding(&name).cloned();
@@ -1025,7 +1028,7 @@ fn join_paths(
                 super::threads::JoinRuntimeAssumption::ValidJoinSucceeds,
                 &current,
             ) {
-                Ok((next, returned)) => {
+                Ok((mut next, returned)) => {
                     call_result = Some(super::primitives::CallReturn {
                         value: ProgramValue::int32_literal(0).into(),
                         completions: returned.map(|worker| {
@@ -1033,6 +1036,9 @@ fn join_paths(
                             [Some(worker.result)].into()
                         }),
                     });
+                    // The worker may have closed a resource it returns with
+                    // other witnesses.
+                    next.renew_witness_names();
                     StatementOutcome::Normal(Box::new(next))
                 }
                 Err(error) => StatementOutcome::RuntimeError(error),

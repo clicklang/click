@@ -222,10 +222,13 @@ impl ExecutionState {
         let within_opened = clauses_within(&opened.clauses, &clauses, before, assumptions);
         let covers_opened = clauses_within(&clauses, &opened.clauses, before, assumptions);
         let mut kept = Vec::new();
-        if opened.named && within_opened {
+        // No fact can name a resource that hides a pointer. A body around it
+        // still compares by the record below.
+        let stated = crate::kernel::containment_can_be_stated(&folded, &folded, definitions);
+        if stated && opened.named && within_opened {
             kept.push(contains(&opened.resource, &folded));
         }
-        if opened.named && covers_opened {
+        if stated && opened.named && covers_opened {
             kept.push(contains(&folded, &opened.resource));
         }
         // What the body gained is not in the old resource, so a fact about the
@@ -233,7 +236,8 @@ impl ExecutionState {
         let named_parts = clauses
             .iter()
             .all(|(_, part)| !matches!(part, Resource::Instance(_)));
-        if !within_opened
+        if stated
+            && !within_opened
             && named_parts
             && let Some(parts) = clauses
                 .iter()

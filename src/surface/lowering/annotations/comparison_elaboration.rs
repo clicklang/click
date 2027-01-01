@@ -2662,6 +2662,22 @@ impl AnnotationLowerer<'_> {
             .is_some_and(|resources| resources.names_no_memory(name))
     }
 
+    /// Refuses the declared resource `name` in a resource proposition when it
+    /// hides a pointer. Neither its arguments nor its instance name say what
+    /// it covers: a fact about it would outlive a fold around another pointer.
+    fn refuse_a_hidden_pointer(&self, name: &str) -> Result<(), String> {
+        let hides = self
+            .spec_definitions
+            .resources
+            .is_none_or(|resources| resources.hides_pointer(name));
+        if hides {
+            return Err(format!(
+                "a resource proposition cannot name `{name}`, which hides a pointer: its arguments do not say what it covers"
+            ));
+        }
+        Ok(())
+    }
+
     /// Lower an elaborated resource subject.
     fn lower_surface_resource(
         &mut self,
@@ -2671,7 +2687,13 @@ impl AnnotationLowerer<'_> {
         use crate::surface::SurfaceResource as R;
         match resource {
             R::At { selector, resource } => {
-                if let R::Instance { name, identity, .. } = resource.as_ref()
+                if let R::Instance {
+                    name,
+                    family,
+                    identity,
+                    ..
+                } = resource.as_ref()
+                    && self.refuse_a_hidden_pointer(family).is_ok()
                     && let Some(instance) =
                         self.recorded_resource_instance(selector, *identity, name)?
                 {
@@ -2696,10 +2718,18 @@ impl AnnotationLowerer<'_> {
                 Box::new(self.lower_surface_resource(left, environment)?),
                 Box::new(self.lower_surface_resource(right, environment)?),
             )),
-            R::Shadowed { depth, name } => Ok(SpecResource::Value(Resource::Instance(
-                self.shadowed_resource(*depth, name)?.clone(),
-            ))),
-            R::Instance { name, identity, at } => {
+            R::Shadowed { depth, name } => {
+                let instance = self.shadowed_resource(*depth, name)?;
+                self.refuse_a_hidden_pointer(instance.name())?;
+                Ok(SpecResource::Value(Resource::Instance(instance.clone())))
+            }
+            R::Instance {
+                name,
+                family,
+                identity,
+                at,
+            } => {
+                self.refuse_a_hidden_pointer(family)?;
                 self.lower_resource_instance(name, *identity, at.as_ref(), environment)
             }
             R::Footprint(region) => self.lower_resource_footprint(region),
@@ -2716,7 +2746,14 @@ impl AnnotationLowerer<'_> {
                     }
                 },
             )),
-            R::Captured { value } => Ok(SpecResource::Value(value.clone())),
+            R::Captured { value } => {
+                if let Resource::Composite { name, .. } = value {
+                    self.refuse_a_hidden_pointer(name)?;
+                } else if let Resource::Instance(instance) = value {
+                    self.refuse_a_hidden_pointer(instance.name())?;
+                }
+                Ok(SpecResource::Value(value.clone()))
+            }
             // Reads a contract segment, in the state
             // it names, at the width elaboration gave it.
             R::Memory {
@@ -2769,6 +2806,9 @@ impl AnnotationLowerer<'_> {
                 arguments,
                 whole_iterated,
             } => {
+                if !matches!(name.as_str(), "mutex_guard" | "mutex_live") {
+                    self.refuse_a_hidden_pointer(name)?;
+                }
                 if *whole_iterated {
                     let projection = self
                         .spec_definitions
@@ -6334,23 +6374,29 @@ impl Elaborator<'_> {
                 depth: *depth,
                 name: name.clone(),
             },
-            ResourceSubject::Instance { name, identity, at } => R::Instance {
+            ResourceSubject::Instance {
+                name,
+                family,
+                identity,
+                at,
+            } => R::Instance {
                 name: name.clone(),
+                family: family.clone(),
                 identity: *identity,
                 at: at.clone(),
             },
             ResourceSubject::Footprint(region) => R::Footprint(region.clone()),
             // The instance itself, under the call's name for it. One the call
             // does not hand back is refused by `resource_subject_refusal`.
-            ResourceSubject::RegionResource { region, name } => R::Instance {
-                name: crate::surface::diagnostics::describe_resource_subject(subject),
-                identity: self
-                    .retained_states?
-                    .region_resource(region, name)
-                    .ok()?
-                    .identity(),
-                at: None,
-            },
+            ResourceSubject::RegionResource { region, name } => {
+                let instance = self.retained_states?.region_resource(region, name).ok()?;
+                R::Instance {
+                    name: crate::surface::diagnostics::describe_resource_subject(subject),
+                    family: instance.name().to_owned(),
+                    identity: instance.identity(),
+                    at: None,
+                }
+            }
             ResourceSubject::ParameterObject { region, name } => R::ParameterObject {
                 region: region.clone(),
                 name: name.clone(),
