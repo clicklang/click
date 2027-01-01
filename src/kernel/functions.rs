@@ -16168,15 +16168,11 @@ fn prepare_contract_resource_transfer_unexplained(
     } else {
         Vec::new()
     };
-    // A population's cardinality lives in the population authority
-    // (`crate::kernel::population_authority`), not in the resource algebra:
-    // the caller holds one representative unit whose quantity is the unit,
-    // while `N of p` is discharged definitionally. The stable
-    // planner's exclusive reservation asks for one owned entry that directly
-    // entails the whole requirement, which no representative can supply for a
-    // symbolic or non-unit constant quantity, so such a requirement takes the
-    // definitional route. Any body this route supplies still needs admission
-    // to the callee's partition, since these pieces were outside the reservation.
+    // A batch can span several occurrences. The stable planner reserves
+    // a single entry, so leave non-unit quantities for consumption from
+    // its residual. The caller must supply the whole batch independently
+    // of the population total. Check any resulting body in the callee's
+    // partition because those pieces were outside the reservation.
     let population_quantity_requirements = if purpose.lends() {
         checked_required_resources
             .iter()
@@ -18467,12 +18463,8 @@ fn produced_composite_frontier_conflict<'a>(
 /// Whether a requirement asks for a quantity of a resource population other
 /// than the unit.
 ///
-/// Only `ResourceSpec::quantified` builds one, and only over a composite or
-/// token term, so this is exactly the `N of p` clause. It is not a claim
-/// about one owned entry: the caller holds a representative unit while the
-/// declared cardinality lives in the tracked population, so the count is
-/// decided by the counted-population transition and the definitional route,
-/// never by an exact-entry reservation.
+/// These clauses consume their quantity from the residual after the
+/// planner has reserved individual owners and views.
 fn requirement_is_population_quantity(requirement: &CheckedResourceFact) -> bool {
     matches!(
         requirement.fact.resource(),
