@@ -4916,7 +4916,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 rooted
                     .thread_ledger
                     .get_or_insert_with(super::threads::ThreadLedger::new)
-                    .require_collection(handle)?;
+                    .require_collection(handle, function.contract_interface().diverges())?;
             }
             if let Some(transfer) = transfers.by_use.get(&index) {
                 super::mutexes::guard_transfers::root_use(

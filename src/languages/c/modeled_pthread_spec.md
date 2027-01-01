@@ -1,20 +1,22 @@
-# Modeled pthread create/join, mutex, and publication specification, version 15
+# Modeled pthread create/join, mutex, and publication specification, version 16
 
 This trusted specification is an explicit assumption of a conditional Click
 client proof. It does not certify an operating system's pthread implementation.
 
 - `pthread_create` evaluates its arguments once. With null attributes and a
-  direct verified, terminating worker, a zero result creates one joinable child,
+  direct verified worker, a zero result creates one joinable child,
   transfers the worker's checked task resources, and stores a handle in the
   caller's authorized output slot. A nonzero result creates no child and leaves
   those task resources with the caller. The output slot is unspecified on
   failure. The parent cannot use the worker's returned resources or
   postconditions before a checked join.
 - `pthread_join` accepts a live handle for this parent's unique joinable child
-  with exact termination evidence, no detach, cancellation, competing join, or
-  self-join. Under those preconditions the runtime join succeeds, consumes the
-  one completion right, and makes that child's checked output delta and
-  postconditions available. The initial binding requires a null result slot.
+  with no detach, cancellation, competing join, or self-join. A worker must
+  have exact termination evidence unless the worker and the spawning
+  function both declare `diverges`. In that case join may block forever.
+  A returning join succeeds, consumes the one completion right, and makes
+  that child's checked output delta and postconditions available. The
+  initial binding requires a null result slot.
 - Handles are C values associated with an unforgeable creation identity.
   Copies preserve that identity but never duplicate its completion right.
   Integer representations alone grant no thread authority.
@@ -39,6 +41,12 @@ client proof. It does not certify an operating system's pthread implementation.
   `pthread_mutex_destroy` succeeds only for an unlocked initialized mutex,
   consumes its `mutex_live` owner, and returns its protected resource to the caller. These calls do not branch on a failure
   status under their checked preconditions.
+
+A worker can reborrow a `shares` input of the spawning function. The
+parent keeps the same opaque loan. Each atomic opening in either thread
+samples the invariant anew. Only a unique matching input can supply the
+worker, and the call checks the actual arguments. The scope cannot return
+while any child remains outstanding. Join returns no second invariant.
 
 The owner is separate from the guard: it implies neither heldness nor payload
 access. Describing an initialized address grants no ownership. Folded owners

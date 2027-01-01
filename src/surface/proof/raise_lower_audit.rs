@@ -6781,6 +6781,55 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn a_returned_resources_pointer_argument_keeps_its_member_bounds() {
+        let text = r#"
+```c filename=typed.c
+struct pair { int pad; unsigned int value; };
+void pack(unsigned int *p) { (void)p; }
+void test(struct pair *arg) {
+    pack(&arg->value);
+}
+```
+```click
+target "x86_64-unknown-linux-gnu";
+verifying "typed.c";
+
+resource box(p: uint32*) {
+    owns *p;
+}
+
+void pack(uint32* p) {
+    consumes *p;
+    produces box(p);
+} by {
+    step();
+    fold(box(p));
+    step();
+    close();
+}
+
+void test(struct pair* arg) {
+    requires arg != 0;
+    requires defined(&arg->value);
+    consumes arg->value;
+    produces box(&arg->value);
+} by {
+    step(pack);
+    step();
+    close();
+}
+```
+"#;
+        let records = round_trip_records("member.md", text);
+        let returned = records
+            .iter()
+            .find(|row| row[2] == "ResourceContains" && row[6].starts_with("contains(box("))
+            .expect("the call returns the packed member");
+        assert_eq!(returned[0], "same", "{returned:?}");
+        assert!(returned[7].contains("arg->value"), "{returned:?}");
+    }
+
+    #[test]
     fn what_a_returned_unwritten_resource_contains_round_trips() {
         // The call marks the bytes its resource may hold unwritten. What the
         // resource contains is described at the point the call reaches.

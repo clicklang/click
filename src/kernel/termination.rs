@@ -21,6 +21,7 @@ pub use completion::{
 
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
+use super::thread_runtime::ThreadRuntimeBinding;
 use std::sync::Arc;
 
 /// Charges `units` of termination work to the ambient deterministic-work
@@ -1288,26 +1289,25 @@ pub(in crate::kernel) use crate::kernel::program_expression::collect_variables a
 /// about.
 pub(super) fn address_taken_locals(statement: &ProgramStatement) -> BTreeSet<BindingName> {
     let mut names = BTreeSet::new();
-    visit_statement_expressions(statement, IndirectCallees::Include, &mut |expression| {
-        expression_address_taken_locals(expression, &mut names)
+    visit_statements(statement, &mut |statement| {
+        let mut visit = |expression: &ProgramExpression| {
+            expression_address_taken_locals(expression, &mut names)
+        };
+        match statement {
+            ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
+            _ => visit_direct_expressions(statement, IndirectCallees::Include, &mut visit),
+        }
     });
     names
 }
 
-fn visit_statement_expressions(
-    statement: &ProgramStatement,
-    callees: IndirectCallees,
-    visit: &mut impl FnMut(&ProgramExpression),
-) {
+fn visit_statements(statement: &ProgramStatement, visit: &mut impl FnMut(&ProgramStatement)) {
     charge_termination_work(1);
-    match statement {
-        ProgramStatement::Seq(items) => charge_seq_spine(items),
-        ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        _ => visit_direct_expressions(statement, callees, visit),
+    if let ProgramStatement::Seq(items) = statement {
+        charge_seq_spine(items);
     }
-    for_each_statement_child(statement, |child| {
-        visit_statement_expressions(child, callees, visit)
-    });
+    visit(statement);
+    for_each_statement_child(statement, |child| visit_statements(child, visit));
 }
 
 /// The ranking checkers below are syntactic over assignments by name, so a
@@ -4049,17 +4049,53 @@ pub fn static_storage_function_addresses(storage: &ProgramFunction) -> BTreeSet<
     taken
 }
 
-/// Every function whose address `function` takes: in its body, and in the
-/// initial values of the static storage it links, which is where a `const`
-/// callback table names its entries. These are all the ways a function in
-/// the verified set becomes the target of a function pointer.
-fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
-    visit_statement_expressions(
-        &function.source_body,
-        IndirectCallees::Skip,
-        &mut |expression| expression_function_addresses(expression, taken),
-    );
-    static_storage_address_taken(function, taken);
+/// A direct worker in a runtime suspension is a dependency of the
+/// spawning function. Its scoped join can wait for that exact body.
+/// Only that argument position is a direct invocation. Any other use of
+/// the same address, including a static initializer, is still a callback.
+fn function_address_dependencies(
+    function: &ProgramFunction,
+    runtime: Option<&ThreadRuntimeBinding>,
+    calls: &mut BTreeSet<CallDependency>,
+) -> BTreeSet<String> {
+    let mut taken = BTreeSet::new();
+    visit_statements(&function.source_body, &mut |statement| match statement {
+        ProgramStatement::Call {
+            dispatch: CallDispatch::Direct,
+            callee: None,
+            reference_binding: None,
+            function_name,
+            arguments,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            dispatch: CallDispatch::Direct,
+            callee: None,
+            function_name,
+            arguments,
+            ..
+        } if runtime.is_some() => {
+            let worker = runtime.and_then(|binding| binding.worker_parameter(function_name));
+            for (i, argument) in arguments.iter().enumerate() {
+                charge_termination_work(1);
+                if worker == Some(i)
+                    && let ProgramExpression::FunctionAddress(name) = argument
+                {
+                    calls.insert(CallDependency::Named(name.clone()));
+                } else {
+                    expression_function_addresses(argument, &mut taken);
+                }
+            }
+        }
+        ProgramStatement::HeapAllocate { bytes, .. } => {
+            expression_function_addresses(bytes, &mut taken)
+        }
+        _ => visit_direct_expressions(statement, IndirectCallees::Skip, &mut |expression| {
+            expression_function_addresses(expression, &mut taken)
+        }),
+    });
+    static_storage_address_taken(function, &mut taken);
+    taken
 }
 
 fn static_storage_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
@@ -4125,15 +4161,19 @@ fn static_storage_address_taken(function: &ProgramFunction, taken: &mut BTreeSet
 /// the call. A helper that carries its own sidecar contract already has a
 /// verified rule and stays that node; only the contract-less ones are added,
 /// only the ones the verified bodies actually reach, and each is read once.
-type TerminationCallGraph<'a> = (
-    BTreeMap<String, &'a ProgramFunction>,
-    BTreeMap<String, BTreeSet<CallDependency>>,
-);
+struct TerminationCallGraph<'a> {
+    runtime: Option<&'a ThreadRuntimeBinding>,
+    functions: BTreeMap<String, &'a ProgramFunction>,
+    calls: BTreeMap<String, BTreeSet<CallDependency>>,
+    taken_addresses: BTreeMap<String, BTreeSet<String>>,
+}
 
 fn termination_call_graph<'a>(
     partial_rules: &'a [VerifiedFunctionRule],
     inline_bodies: &[&'a ProgramFunction],
+    runtime: Option<&'a ThreadRuntimeBinding>,
 ) -> TerminationCallGraph<'a> {
+    let mut taken_addresses = BTreeMap::new();
     let mut functions = partial_rules
         .iter()
         .map(|rule| (rule.function.name.clone(), &rule.function))
@@ -4176,6 +4216,7 @@ fn termination_call_graph<'a>(
             charge_termination_work(tactics.len());
             found.extend(tactics.iter().cloned().map(CallDependency::from));
         }
+        let taken = function_address_dependencies(function, runtime, &mut found);
         for callee in &found {
             charge_termination_work(1);
             let CallDependency::Named(callee) = callee else {
@@ -4196,21 +4237,25 @@ fn termination_call_graph<'a>(
         // A contract-less function whose address is taken has no rule to
         // answer for it either: a function pointer resolved to it executes
         // its body in place, so that body is a node too.
-        let mut taken = BTreeSet::new();
-        function_address_taken(function, &mut taken);
-        for callback in taken {
+        for callback in &taken {
             charge_termination_work(1);
-            if functions.contains_key(&callback) {
+            if functions.contains_key(callback) {
                 continue;
             }
-            if let Some(body) = unruled_bodies.get(&callback) {
+            if let Some(body) = unruled_bodies.get(callback) {
                 functions.insert(callback.clone(), *body);
-                pending.push(callback);
+                pending.push(callback.clone());
             }
         }
+        taken_addresses.insert(name.clone(), taken);
         calls.insert(name, found);
     }
-    (functions, calls)
+    TerminationCallGraph {
+        runtime,
+        functions,
+        calls,
+        taken_addresses,
+    }
 }
 
 /// Remaining expression-recursion proof coverage: every enclosing loop
@@ -4410,7 +4455,13 @@ pub fn program_termination_height_plan(
     partial_rules: &[VerifiedFunctionRule],
     inline_bodies: &[&ProgramFunction],
 ) -> BTreeMap<String, usize> {
-    let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
+    termination_heights(&termination_call_graph(partial_rules, inline_bodies, None))
+}
+
+fn termination_heights(graph: &TerminationCallGraph<'_>) -> BTreeMap<String, usize> {
+    let TerminationCallGraph {
+        functions, calls, ..
+    } = graph;
     let names = functions.keys().collect::<Vec<_>>();
     let node_of = names
         .iter()
@@ -5993,6 +6044,47 @@ mod local_descent_tests {
         }
     }
 
+    #[test]
+    fn only_the_runtime_worker_position_is_a_direct_dependency() {
+        use crate::kernel::program_expression::{function_address, int32_literal};
+        let runtime = crate::kernel::thread_runtime::test_thread_runtime();
+        let launch = |argument| {
+            ProgramFunction::new(
+                ProgramType::Void,
+                "run",
+                vec![],
+                crate::kernel::program_call(
+                    "pthread_create",
+                    vec![
+                        int32_literal(0),
+                        int32_literal(0),
+                        function_address("spin"),
+                        argument,
+                    ],
+                ),
+            )
+        };
+        let mut calls = BTreeSet::new();
+        let regular = launch(int32_literal(0));
+        let spin = BTreeSet::from(["spin".to_string()]);
+        assert_eq!(
+            function_address_dependencies(&regular, None, &mut calls),
+            spin
+        );
+        assert!(calls.is_empty());
+        assert!(function_address_dependencies(&regular, Some(&runtime), &mut calls).is_empty());
+        assert_eq!(
+            calls,
+            BTreeSet::from([CallDependency::Named("spin".into())])
+        );
+        // Passing the same address as data also exposes it to indirect calls.
+        let escapes = launch(function_address("spin"));
+        assert_eq!(
+            function_address_dependencies(&escapes, Some(&runtime), &mut calls),
+            spin
+        );
+    }
+
     /// The ordinary callback: `sort` calls through a pointer, `caller` hands
     /// it `compare`, and `compare` returns without touching a pointer. Every
     /// address taken names such a function, so the pointer call returns.
@@ -7200,16 +7292,19 @@ mod checked_callee_certification_tests {
         };
         let empty = rule(Some(Arc::new(BTreeSet::new())));
         let missing = rule(None);
-        assert!(termination_call_graph(std::slice::from_ref(&empty), &[]).1["caller"].is_empty());
+        assert!(
+            termination_call_graph(std::slice::from_ref(&empty), &[], None).calls["caller"]
+                .is_empty()
+        );
         let expected = BTreeSet::from(["callee".into()]);
         assert_eq!(
-            termination_call_graph(std::slice::from_ref(&missing), &[]).1["caller"],
+            termination_call_graph(std::slice::from_ref(&missing), &[], None).calls["caller"],
             expected
         );
         // Name-keyed function selection and metadata selection must agree,
         // including when the selected rule lacks dependency evidence.
         assert_eq!(
-            termination_call_graph(&[empty, missing], &[]).1["caller"],
+            termination_call_graph(&[empty, missing], &[], None).calls["caller"],
             expected
         );
     }

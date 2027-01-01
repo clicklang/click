@@ -10049,7 +10049,8 @@ int pthread_join(pthread_t thread, void **retval) {
 
 **Verified use:** [Interface tests](https://github.com/clicklang/click/blob/master/src/surface/parser/transfers.rs),
 [mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md),
-[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md)
+[thread helpers](https://github.com/clicklang/click/blob/master/mdtests/completion_helpers.md),
+[a shared spinlock](https://github.com/clicklang/click/tree/master/examples/shared-counter)
 and [fork and join](https://github.com/clicklang/click/blob/master/examples/concurrency-fork-join/fork_join.c).
 
 ## C++ standard library interfaces

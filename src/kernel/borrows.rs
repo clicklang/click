@@ -1032,6 +1032,8 @@ impl OwnedResourceObservation {
 struct BorrowScopeRecord {
     borrow: BorrowId,
     root: BorrowShareId,
+    /// Only a shared input follows the retained leaf of this scope.
+    shared_input: Option<super::InstanceId>,
     /// The participant allowed to end this scope. A borrowed contract input
     /// has no local close right: its lender lives outside the modular proof.
     close_right: Option<BorrowParticipantId>,
@@ -1049,10 +1051,12 @@ impl BorrowScopeRecord {
         borrow: BorrowId,
         root: BorrowShareId,
         close_right: Option<BorrowParticipantId>,
+        shared_input: Option<super::InstanceId>,
     ) -> Self {
         Self {
             borrow,
             root,
+            shared_input,
             close_right,
             active: true,
             parent: None,
@@ -2435,9 +2439,10 @@ pub(crate) struct StableViewTransferPlan {
     pub(crate) callee_resources: ResourceContext,
     pub(crate) transferred_ownership: Vec<CheckedResourceFact>,
     exclusive_call: Option<ExclusiveCallBinding>,
-    /// A synchronous reborrow moves the existing share with the folded
-    /// instance. Recovery gives the same share back without ending its scope.
-    transferred_shares: Vec<BorrowShareId>,
+    /// A synchronous reborrow returns the original share. A suspended
+    /// use keeps a child share until join. The occurrence identifies the
+    /// parent's opaque support, independent of the worker's post-state.
+    transferred_shares: Vec<(ResourceOccurrenceId, BorrowShareId)>,
     /// Caller spellings for transferred ownership. A partial memory borrow
     /// retains its supplier's carrier on only the requested slice; it never
     /// returns the supplier's larger footprint.
@@ -3809,18 +3814,6 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         .iter()
         .filter(|requirement| requirement.fact.is_own())
     {
-        if let Resource::Instance(instance) = requirement.fact.resource()
-            && let Some(input) = ledger.storage.data.shared_inputs.get(&instance.identity())
-        {
-            if split_reborrowed_views || requirement.role != ResourceTransferRole::Borrow {
-                return Err(StableViewPlanError::InvalidRequirement);
-            }
-            let share = input.authority.share;
-            let transfer = planned_ledger.transfer(share, caller, callee)?;
-            planned_ledger = planned_ledger.apply(&transfer)?;
-            entry_transitions.push(transfer);
-            transferred_shares.push(share);
-        }
         // An empty range has no ownership to reserve or restore. As with
         // an empty view, its endpoints suffice without a backing occurrence.
         if requirement
@@ -4072,6 +4065,18 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
             return Err(error);
         };
         let occurrence = *occurrence;
+        if let Resource::Instance(instance) = requirement.fact.resource()
+            && let Some(input) = ledger.storage.data.shared_inputs.get(&instance.identity())
+        {
+            if requirement.role != ResourceTransferRole::Borrow {
+                return Err(StableViewPlanError::InvalidRequirement);
+            }
+            let share = input.authority.share;
+            let transfer = planned_ledger.transfer(share, caller, callee)?;
+            planned_ledger = planned_ledger.apply(&transfer)?;
+            entry_transitions.push(transfer);
+            transferred_shares.push((occurrence, share));
+        }
         let same_memory_span = match (requirement.fact.resource(), caller_fact.resource()) {
             (Resource::Memory(required), Resource::Memory(caller)) => {
                 match (required.has_wide_bounds(), caller.has_wide_bounds()) {
@@ -5637,10 +5642,13 @@ impl StableViewTransferPlan {
             ledger = ledger.apply(&transition)?;
             transitions.push(transition);
         }
-        for share in self.transferred_shares.into_iter().rev() {
+        for (_, share) in self.transferred_shares.into_iter().rev() {
             let transfer = ledger.transfer(share, self.callee, self.caller)?;
             ledger = ledger.apply(&transfer)?;
             transitions.push(transfer);
+            let (next, _, joins) = ledger.join_available_share_ancestors(share, self.caller)?;
+            ledger = next;
+            transitions.extend(joins);
         }
         let terminal_ledger = ledger.clone();
         ledger = if keep_terminal { ledger } else { parent_ledger };
@@ -7736,6 +7744,7 @@ impl BorrowLedger {
         borrower: BorrowParticipantId,
         record: BorrowRecord,
         protects_memory: bool,
+        shared_input: Option<super::InstanceId>,
     ) -> Result<(), BorrowRefusal> {
         let scope = record.scope;
         let lender = match record.origin {
@@ -7744,9 +7753,10 @@ impl BorrowLedger {
             BorrowOrigin::Reborrowed => return Err(BorrowRefusal::InvalidEvidence),
         };
         Self::advance_borrow_ids(data)?;
-        data.scopes = data
-            .scopes
-            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, lender));
+        data.scopes = data.scopes.with_inserted(
+            scope,
+            BorrowScopeRecord::root(borrow, root, lender, shared_input),
+        );
         data.shares = data
             .shares
             .with_inserted(root, BorrowShareRecord::root(scope, borrower));
@@ -7867,6 +7877,7 @@ impl BorrowLedger {
                     *borrower,
                     record,
                     protects_memory,
+                    None,
                 )?;
             }
             BorrowTransitionEvidence::LendComposite {
@@ -7951,6 +7962,7 @@ impl BorrowLedger {
                     *borrower,
                     record,
                     protects_memory,
+                    None,
                 )?;
             }
             BorrowTransitionEvidence::BorrowedMutexUseRoot {
@@ -7982,7 +7994,7 @@ impl BorrowLedger {
                     assumed_mutex_protected: protected.clone(),
                     ..BorrowRecord::contract_input(*scope, *support)
                 };
-                Self::install_root(&mut data, *borrow, *root, *holder, record, false)?;
+                Self::install_root(&mut data, *borrow, *root, *holder, record, false, None)?;
             }
             BorrowTransitionEvidence::BorrowedRoot {
                 local,
@@ -8041,7 +8053,15 @@ impl BorrowLedger {
                     memory_backing,
                     ..BorrowRecord::contract_input(*scope, *support)
                 };
-                Self::install_root(&mut data, *borrow, *root, *holder, record, protects_memory)?;
+                Self::install_root(
+                    &mut data,
+                    *borrow,
+                    *root,
+                    *holder,
+                    record,
+                    protects_memory,
+                    None,
+                )?;
             }
             BorrowTransitionEvidence::Reborrow {
                 parent,
@@ -8123,6 +8143,7 @@ impl BorrowLedger {
                     BorrowScopeRecord {
                         borrow: *borrow,
                         root: *root,
+                        shared_input: None,
                         close_right: Some(*lender),
                         active: true,
                         parent: Some(parent.scope),
@@ -8187,12 +8208,13 @@ impl BorrowLedger {
                 if parent.holder != Some(*holder) {
                     return Err(BorrowRefusal::WrongHolder);
                 }
-                if !data
+                let scope = data
                     .scopes
                     .get(&parent.scope)
-                    .is_some_and(|scope| scope.active)
-                {
-                    return Err(BorrowRefusal::ScopeEnded);
+                    .filter(|scope| scope.active)
+                    .ok_or(BorrowRefusal::ScopeEnded)?;
+                if let Some(identity) = scope.shared_input {
+                    data.follow_shared_input(identity, *share, *left)?;
                 }
                 let expected_right = data
                     .next_share
@@ -8274,6 +8296,13 @@ impl BorrowLedger {
                         != Some((*left, *right))
                 {
                     return Err(BorrowRefusal::NotSiblings);
+                }
+                if let Some(identity) = data
+                    .scopes
+                    .get(&left_record.scope)
+                    .and_then(|scope| scope.shared_input)
+                {
+                    data.follow_shared_input(identity, *left, parent)?;
                 }
                 for child in [*left, *right] {
                     let record = data.shares.get(&child).cloned().expect("checked child");

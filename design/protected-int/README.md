@@ -37,3 +37,7 @@ The [nonnegative variant](../../mdtests/shared_counted_payload.md) adds
 recovers the bound on acquisition and proves it again after the write.
 The [range example](../../mdtests/shared_protected_integer.md)
 expresses ownership directly as an integer prefix.
+
+The [two-worker counter](../../examples/shared-counter/README.md) uses
+the same lock with an unsigned payload. It splits a single loan across
+two pthread workers and rejoins their shares in the parent.
