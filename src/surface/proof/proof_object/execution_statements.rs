@@ -132,64 +132,6 @@ mod ranking_diagnostic_tests {
     }
 }
 
-/// The C `if` condition standing at this frontier, spelled at that
-/// statement's entry state, when the case split about to happen is exactly
-/// that C branch.
-///
-/// A proof-level case over anything else records nothing: only a decision the
-/// C program itself makes is as written as the loop guard, and only a
-/// condition that matches the statement at the frontier is one of those. The
-/// check is one indexed source lookup and one comparison against the written
-/// condition, so it reads no fact context.
-fn program_branch_condition_at_frontier(
-    execution: &ExecutionProofState,
-    context: &ExecutionProofContext<'_>,
-    condition: &SyntaxProposition,
-) -> Result<Option<SyntaxProposition>, ClickError> {
-    let statement_index = execution.core.frontier.next_statement_index;
-    if !context
-        .constants
-        .source_layout
-        .statement(statement_index)
-        .is_some_and(|region| matches!(region.kind, SourceStatementKind::If { .. }))
-    {
-        return Ok(None);
-    }
-    let FrontierPosition::StatementEntry { remaining } = &execution.core.frontier.position else {
-        return Ok(None);
-    };
-    let Ok((
-        ProgramStatement::If {
-            condition: source, ..
-        },
-        _,
-    )) = split_next_source_operation(remaining)
-    else {
-        return Ok(None);
-    };
-    let canonical = surface_program_condition(
-        &source,
-        &execution.core.state,
-        Some(&execution.presentation.recorded_states),
-    )?;
-    if !super::same_branch_condition(&canonical, condition)
-        && !(context.constants.source_layout.has_call_captures()
-            && super::same_branch_condition(
-                &surface_program_condition(&source, &execution.core.state, None)?,
-                condition,
-            ))
-    {
-        return Ok(None);
-    }
-    Ok(Some(surface_at_program_point(
-        &canonical,
-        &ProgramPointRef {
-            region: CodeRegionRef::Region(statement_index),
-            kind: ProgramPointKind::Entry,
-        },
-    )?))
-}
-
 impl<'a> Proof<'a> {
     /// Binds one call map entry: the callee's binder to the caller's
     /// resource, which must be of the binder's sort. Returns whether the
@@ -306,13 +248,23 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    /// Restores presentation metadata for one generated bundle leaf from the
-    /// two program points the loop rule itself owns. The candidate must lower
-    /// alpha-equivalently to the focused kernel goal; attaching it changes no
-    /// facts, proof topology, or checked proposition.
-    /// The focused bundle member as a refusal names it: its source spelling,
-    /// else the lowered member spelled over the back-edge locals.
+    /// The checked declaration at this back edge. The same boundary stops
+    /// the planner introducing guards and selects the member to diagnose.
+    pub(super) fn declared_bundle_member(&self) -> Option<&SyntaxProposition> {
+        self.execution_context()?
+            .constants
+            .invariant_body_context
+            .as_deref()?
+            .written_forms
+            .spelling(self.goal()?)
+    }
+
     pub(super) fn bundle_member_spelling(&self) -> Option<String> {
+        // A synthesized form can expose a field as a byte-offset load or
+        // insert a pointer cast. Prefer the user's checked declaration.
+        if let Some(member) = self.declared_bundle_member() {
+            return Some(crate::surface::printing::source_click_proposition(member));
+        }
         let presented = self.with_synthesized_bundle_member_surface();
         if let Some(written) = presented.written_goal() {
             let spelled = written.source_text();
@@ -1924,27 +1876,11 @@ impl<'a> Proof<'a> {
             tactic_index,
             "if",
         )?;
-        // A split that is this statement's own C `if` records the decision the
-        // C program made, at the entry state where it was made, so a later
-        // bundle closer can name it after the loop body has overwritten the
-        // cells the condition read.
-        let c_branch_condition =
-            program_branch_condition_at_frontier(&base_execution, context, condition)?;
         let mut arms: [Option<(PureFactStore, ExecutionProofState, Vec<Proposition>)>; 2] =
             [None, None];
         let lowering_condition = self.substitute_fixed_state_locals_in_proposition(condition)?;
         for value in [true, false] {
             let mut arm_execution = base_execution.clone();
-            if let Some(branch_condition) = &c_branch_condition {
-                arm_execution
-                    .presentation
-                    .path_branch_premises
-                    .push(if value {
-                        branch_condition.clone()
-                    } else {
-                        negate_click_proposition(branch_condition)
-                    });
-            }
             let added = match introduce_proof_case_assumption(
                 &mut arm_execution,
                 &tactic_context,

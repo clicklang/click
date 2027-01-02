@@ -263,10 +263,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         if matches!(search_input.context.as_ref(), ProofContext::Pure(_))
-            && let Some(tactics) = plan_int32_increment_definedness_theorem(goal, premise_pairs)
-            && let Some(closed) = attempt::candidate_outcome(
-                search_input.driver().try_generated_linear_script(&tactics),
-            )?
+            && let Some((value, premise, one_first)) = [false, true].into_iter().find_map(|first| {
+                int32_increment_bound(goal, premise_pairs, first)
+                    .map(|(value, pair)| (value, CitedPremise::from_pair(pair), first))
+            })
+            && let Some(closed) = attempt::candidate_outcome(prove_increment(
+                search_input,
+                value,
+                premise,
+                one_first,
+            ))?
             .flatten()
         {
             return Ok(Some(closed));
@@ -291,4 +297,45 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .collect::<Vec<_>>();
         Self::try_signed_definedness_bounds(search_input, width, premises)
     }
+}
+
+/// The same bound justifies both orders. In the reversed case transport
+/// the domain along equality of the two exact Integer sums.
+fn prove_increment<'a>(
+    input: &Proof<'a>,
+    value: SyntaxTerm,
+    bound: CitedPremise,
+    one_first: bool,
+) -> Result<Option<Proof<'a>>, ClickError> {
+    let mut proof = input.driver().apply_cited_planned_theorem(
+        TheoremApplication {
+            name: "click::integer::int32_add_one_defined_of_lt_max".to_string(),
+            arguments: vec![value].into(),
+        },
+        &[bound],
+    )?;
+    if one_first {
+        let Some(sum) = input.signed_sum() else {
+            return Ok(None);
+        };
+        let [one, value] = sum.values;
+        let forward = value.clone().sum_or_difference(one.clone(), false);
+        let reversed = one.clone().sum_or_difference(value.clone(), false);
+        proof = proof.driver().apply_cited_planned_theorem(
+            TheoremApplication {
+                name: "click::integer::sum_commute".to_string(),
+                arguments: vec![
+                    forward.spelling().clone(),
+                    value.spelling().clone(),
+                    one.spelling().clone(),
+                ]
+                .into(),
+            },
+            &[forward.equal_to(&forward)],
+        )?;
+        proof = proof
+            .driver()
+            .apply_cited_rewrite(&reversed.equal_to(&forward))?;
+    }
+    proof.driver().apply_step(ProofStep::CloseByFact).map(Some)
 }

@@ -14,16 +14,8 @@ pub(in crate::surface) fn computes_with_known(goal: &Proposition) -> bool {
     }
 }
 
-/// Choose a goal-local closer when the ordinary checker can compute it.
-pub(in crate::surface) fn plan_context_free_closer(goal: &Proposition) -> Option<ProofTactic> {
-    computes_with_known(goal).then_some(ProofTactic::CloseByFact)
-}
-
-/// The single explicit-certificate search shared by every smart-simplification
-/// construction path. Both the fixed-state proof `deduce` chain and the
-/// post-execution outcome planner must call through here, so a named simple
-/// rule available to one is available to the other. `is_available` is the
-/// caller's judgment of when the current goal closes by `close()`.
+/// Reference planner for testing explicit equality rewrites against the
+/// proof driver. Production search applies the selected typed steps directly.
 #[cfg(test)]
 pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
     goal: &Proposition,
@@ -108,12 +100,8 @@ pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
         if crate::instrumentation::deadline_exceeded() {
             return false;
         }
-        if is_available(&current) {
+        if is_available(&current) || computes_with_known(&current) {
             tactics.push(ProofTactic::CloseByFact);
-            return true;
-        }
-        if let Some(closer) = plan_context_free_closer(&current) {
-            tactics.push(closer);
             return true;
         }
         if let Some(suffix) = closer(&current) {

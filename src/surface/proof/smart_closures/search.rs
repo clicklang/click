@@ -1261,13 +1261,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .goal()
             .and_then(uint64_increment_upper_bound_guard)
             && let Some(sources) = &premises
-            && let Some(step) = sources.iter().find_map(|source| {
+            && let Some((application, premise)) = sources.iter().find_map(|source| {
                 (source.kernel == guard)
-                    .then(|| uint64_increment_upper_bound_application(&source.spelling))
+                    .then(|| uint64_increment_upper_bound_application(source))
                     .flatten()
+                    .map(|application| (application, source))
             })
-            && let Some(applied) =
-                attempt::candidate_outcome(search_input.driver().apply_step(step))?
+            && let Some(applied) = attempt::candidate_outcome(
+                search_input
+                    .driver()
+                    .apply_cited_planned_theorem(application, std::slice::from_ref(premise)),
+            )?
         {
             if applied.focused_discharged() {
                 return Ok(Some(applied));
@@ -2084,12 +2088,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let goal_spelling = search_input.goal_spelling();
-        let binder = match goal_spelling.as_ref() {
-            Some(SyntaxProposition::ForAll { name, .. }) => name.clone(),
-            Some(SyntaxProposition::RangeAll { item, .. }) => item.clone(),
-            _ => return Ok(None),
-        };
         let source = source.clone();
         let mut guards = 0usize;
         let mut conclusion = body.as_ref();
@@ -2097,38 +2095,39 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             guards += 1;
             conclusion = consequent;
         }
-        let Some(quantified) = crate::surface::proof::ProofSearch::resolve_solve_premises(
-            search_input,
-            std::slice::from_ref(&source),
-            &[],
-        )
-        .and_then(|pairs| pairs.into_iter().next())
-        .map(|(_, surface)| surface) else {
-            return Ok(None);
-        };
-        let mut scope = attempt::search_scope("quantified conjunct projection");
-        let Some(introduced) =
-            attempt::candidate_outcome(search_input.driver().apply_step(ProofStep::Intro))?
+        let Some((kernel, spelling)) =
+            Self::resolve_solve_premises(search_input, std::slice::from_ref(&source), &[])
+                .and_then(|pairs| pairs.into_iter().next())
         else {
             return Ok(None);
         };
-        let steps = std::iter::repeat_n(ProofStep::Intro, guards).chain([ProofStep::Instantiate {
-            quantified,
-            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binder.into(),
-            ))],
-        }]);
+        let quantified = CitedPremise { kernel, spelling };
+        let mut scope = attempt::search_scope("quantified conjunct projection");
+        let Some((introduced, binder)) =
+            attempt::candidate_outcome(search_input.driver().introduce_variable(None))?
+        else {
+            return Ok(None);
+        };
+        let Some(argument) = binder.witness() else {
+            return Ok(None);
+        };
         let mut proof = introduced.clone();
         let mut openings = Vec::new();
-        for (index, step) in steps.enumerate() {
-            let Some(next) = attempt::candidate_outcome(proof.driver().apply_step(step))? else {
+        for _ in 0..guards {
+            let Some(next) =
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Intro))?
+            else {
                 return Ok(None);
             };
-            if index < guards {
-                openings.push((proof, next.clone()));
-            }
+            openings.push((proof, next.clone()));
             proof = next;
         }
+        let Some((mut proof, _)) = attempt::candidate_outcome(
+            proof.driver().apply_cited_instance(&quantified, &argument),
+        )?
+        else {
+            return Ok(None);
+        };
         if !proof.focused_discharged() {
             let Some(closed) =
                 attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
@@ -3385,31 +3384,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 closed
             } else if let Some(closed) = attempt::candidate_outcome((|| {
-                let step = if let Some(arguments) = unsigned_sum {
-                    ProofStep::ApplyPlannedTheorem {
-                        application: TheoremApplication {
+                let body = scope.body();
+                let proved = if let Some(arguments) = unsigned_sum {
+                    body.driver().apply_cited_planned_theorem(
+                        TheoremApplication {
                             name: "click::integer::uint64_add_to_integer".into(),
                             arguments: arguments.into(),
                         },
-                        premises: vec![upper.spelling.clone()],
-                    }
+                        std::slice::from_ref(&upper),
+                    )?
                 } else if let Some(operation) = signed_operation
-                    && scope
-                        .body()
-                        .goal()
-                        .and_then(crate::kernel::comparison_form)
-                        .is_some()
+                    && let Some(kernel) = body.goal().and_then(crate::kernel::comparison_form)
                 {
-                    let operation = SyntaxProposition::Comparison {
-                        left: operation,
-                        operator: ComparisonOperator::Equal,
-                        right: spelled_value,
+                    // Use the stored comparison's value reading, exactly
+                    // the form the outer observation will cite.
+                    let claim = CitedPremise {
+                        kernel,
+                        spelling: SyntaxProposition::Comparison {
+                            left: operation,
+                            operator: ComparisonOperator::Equal,
+                            right: spelled_value,
+                        },
                     };
-                    have(operation, vec![ProofStep::CloseByFact])
+                    body.driver().have_by_fact(claim)?.0
                 } else {
                     return Ok(None);
                 };
-                let applied = scope.driver().apply_step(step)?;
+                let applied = scope.driver().with_checked_body(proved);
                 if applied.is_complete() {
                     return Ok(Some(applied));
                 }
@@ -3752,7 +3753,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         for leaf in &mut source_leaves {
-            leaf.spelling = surface_at_program_point(&leaf.spelling, &selector)?;
+            // Qualify a whole universal at entry. Its instantiation will
+            // supply a bound value that is independent of that state.
+            leaf.spelling = if matches!(leaf.kernel, Proposition::ForAll { .. }) {
+                SyntaxProposition::At {
+                    selector: selector.clone(),
+                    proposition: Box::new(leaf.spelling.clone()),
+                }
+            } else {
+                surface_at_program_point(&leaf.spelling, &selector)?
+            };
         }
         let goal_spelling = chosen.goal_spelling();
         let Some(SyntaxProposition::Exists { .. }) = goal_spelling.as_ref() else {
@@ -3794,7 +3804,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(conjuncts) = target.written_conjuncts() else {
             return Ok(None);
         };
-        for conjunct in conjuncts {
+        for (index, conjunct) in conjuncts.into_iter().enumerate() {
             check_verification_deadline()?;
             if proof.facts().pure_known_available(&conjunct.kernel) {
                 continue;
@@ -3802,6 +3812,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(carried) = crate::surface::proof::ProofSearch::try_carry_entry_conjunct(
                 &proof,
                 &conjunct,
+                source_leaves.get(index),
                 &source_leaves,
             )?
             else {
@@ -3817,18 +3828,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_carry_entry_conjunct(
         search_input: &Proof<'a>,
         fact: &CitedPremise,
+        entry: Option<&CitedPremise>,
         sources: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_carry_entry_conjunct");
         let conjunct = &fact.spelling;
-        let entry = |proposition: &SyntaxProposition| SyntaxProposition::At {
-            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Function,
-                kind: ProgramPointKind::Entry,
-            }),
-            proposition: Box::new(proposition.clone()),
-        };
         let Some(mut scope) = attempt::candidate_outcome(
             search_input
                 .driver()
@@ -3842,26 +3847,35 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let SyntaxProposition::Implies(_, consequent) = body.as_ref() else {
                 return Ok(None);
             };
-            for step in [
-                ProofStep::IntroBinder(name.clone()),
-                ProofStep::Intro,
-                ProofStep::Instantiate {
-                    quantified: entry(conjunct),
-                    arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                        (name.clone()).into(),
-                    ))],
-                },
-            ] {
-                let introduces = matches!(&step, ProofStep::Intro | ProofStep::IntroBinder(_));
-                let Some(next) = attempt::candidate_outcome(scope.driver().apply_step(step))?
-                else {
-                    return Ok(None);
-                };
-                if introduces {
-                    openings.push((scope.body().clone(), next.body().clone()));
-                }
-                scope = next;
-            }
+            // Follow this conjunct's slot in the opened existential.
+            // The kernel checks both the instance and its preservation.
+            let Some(entry) =
+                entry.filter(|entry| matches!(entry.kernel, Proposition::ForAll { .. }))
+            else {
+                return Ok(None);
+            };
+            let parent = scope.body();
+            let Some((introduced, binder)) =
+                attempt::candidate_outcome(parent.driver().introduce_variable(Some(name.clone())))?
+            else {
+                return Ok(None);
+            };
+            let Some(argument) = binder.witness() else {
+                return Ok(None);
+            };
+            let Some(guard) =
+                attempt::candidate_outcome(introduced.driver().apply_step(ProofStep::Intro))?
+            else {
+                return Ok(None);
+            };
+            let Some((instance, _)) =
+                attempt::candidate_outcome(guard.driver().apply_cited_instance(entry, &argument))?
+            else {
+                return Ok(None);
+            };
+            openings.push((parent.clone(), introduced.clone()));
+            openings.push((introduced, guard));
+            scope = scope.driver().with_checked_body(instance);
             consequent.as_ref()
         } else {
             conjunct
@@ -6304,94 +6318,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(Some(proof));
         }
-        // At a loop back edge, a bounded read can be restored from the
-        // iteration-entry bound and a separately proved pointwise equality.
-        // Construct only this certificate and let the ordinary driver check
-        // every introduction, instantiation, and rewrite.
-        let goal_spelling = search_input.goal_spelling();
-        if let Some(context) = search_input.execution_context()
-            && let Some(loop_context) = &context.constants.invariant_body_context
-            && let Some(selector) = &loop_context.iteration_entry_selector
-            && let Some(
-                surface_goal @ SyntaxProposition::ForAll {
-                    click_type,
-                    name,
-                    written_name,
-                    body,
-                },
-            ) = goal_spelling.as_ref()
-            && let SyntaxProposition::Implies(guard, bounded) = body.as_ref()
-            && let SyntaxProposition::And(lower, upper) = bounded.as_ref()
-            && let (
-                SyntaxProposition::Comparison {
-                    right: lower_read,
-                    operator: ComparisonOperator::LessEqual,
-                    ..
-                },
-                SyntaxProposition::Comparison {
-                    left: upper_read,
-                    operator: ComparisonOperator::LessThan,
-                    ..
-                },
-            ) = (lower.as_ref(), upper.as_ref())
-            && lower_read == upper_read
-        {
-            let old_read = SyntaxTerm::At {
-                selector: selector.clone(),
-                expression: Box::new(lower_read.clone()),
-            };
-            let quantified = |body| SyntaxProposition::ForAll {
-                click_type: click_type.clone(),
-                name: name.clone(),
-                written_name: written_name.clone(),
-                body: Box::new(body),
-            };
-            let entry_bound = SyntaxProposition::At {
-                selector: selector.clone(),
-                proposition: Box::new(surface_goal.clone()),
-            };
-            let same_read = quantified(SyntaxProposition::Implies(
-                guard.clone(),
-                Box::new(SyntaxProposition::Comparison {
-                    left: old_read.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: lower_read.clone(),
-                }),
-            ));
-            let argument =
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
-            // Both quantified statements are new claims about a different
-            // memory state. Read them where the introduced index is bound.
-            let at_entry = || -> Result<Proof<'a>, ClickError> {
-                let first = search_input.driver().apply_step(ProofStep::Intro)?;
-                let second = first.driver().apply_step(ProofStep::Intro)?;
-                let mut proof = second.clone();
-                for step in [
-                    ProofStep::Instantiate {
-                        quantified: entry_bound,
-                        arguments: vec![argument.clone()],
-                    },
-                    ProofStep::Instantiate {
-                        quantified: same_read,
-                        arguments: vec![argument],
-                    },
-                    ProofStep::Rewrite(SyntaxProposition::Comparison {
-                        left: lower_read.clone(),
-                        operator: ComparisonOperator::Equal,
-                        right: old_read,
-                    }),
-                ] {
-                    proof = proof.driver().apply_step(step)?;
-                }
-                if !proof.focused_discharged() {
-                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
-                }
-                let proof = first.finish_generated_intro(&second, proof)?;
-                search_input.finish_generated_intro(&first, proof)
-            };
-            if let Some(proof) = attempt::candidate_outcome(at_entry())? {
-                return Ok(Some(proof));
-            }
+        if let Some(proof) = Self::try_loop_bound_from_frame(search_input)? {
+            return Ok(Some(proof));
         }
         // A written conjunction is split before any whole-goal derivation,
         // rewrite, transport, or instantiation strategy below runs over it.
@@ -7814,17 +7742,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(None)
     }
 
-    /// Evaluate a recursive call over constants, such as a byte copy
-    /// `output_from(lit, 0u64, 13)` that a fact or the goal names, one level
-    /// at a time. Each level is a `have` that the call equals the arm of its
-    /// definition that constant guards select, `output_from(lit, 0u64, 13) ==
-    /// List::Cons(lit[0u64], output_from(lit, 0u64 + 1u64, 13 - 1))`, proved
-    /// by `unfold` and `close()`; the next level is the arm's recursive call
-    /// with its constants evaluated. Each `have` has the size of one level,
-    /// so the evaluation is linear in its depth, unlike unfolding in the goal,
-    /// which lowers the growing goal at each step. After the last level the
-    /// goal is closed from the equations, without this strategy. At most
-    /// `MAX_GROUND_RECURSION_LEVELS` levels.
+    /// Reveal each call of a constant recursion once. Each new equation
+    /// names just one level. The goal stays fixed as the equality closure
+    /// connects calls to their constructors.
     pub(in crate::surface::proof) fn try_ground_recursion_closure(
         search_input: &Proof<'a>,
         introduced_facts: &[CitedPremise],
@@ -7896,14 +7816,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut levels = 0;
         let mut evaluated_any = false;
         for (point, application) in applications {
-            let at_point = |expression: SyntaxTerm| match &point {
-                Some(selector) => SyntaxTerm::At {
-                    selector: selector.clone(),
-                    expression: Box::new(expression),
-                },
-                None => expression,
-            };
-            // The levels down to the base, read from the definition alone.
+            // Reject symbolic recursion before opening the first definition.
             let mut chain = Vec::new();
             let mut current = Some(application.clone());
             while let Some(call) = current {
@@ -7919,100 +7832,69 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return Ok(None);
                 }
                 check_verification_deadline()?;
-                let Some((arm, next)) = pure_theorems::ground_recursion_level(functions, &call)
-                else {
+                let Some(next) = pure_theorems::ground_recursion_level(functions, &call) else {
                     chain.clear();
                     break;
                 };
-                chain.push((call, arm));
+                chain.push(call);
                 current = next;
             }
-            let Some(value) = pure_theorems::ground_recursion_value(&application.name, &chain)
-            else {
+            if chain.is_empty() {
                 continue;
-            };
-            // One `have` for the call's value, proved from one `have` per
-            // level inside it: only the value joins the proof.
-            let call_value = SyntaxProposition::Comparison {
-                left: at_point(SyntaxTerm::Call {
-                    name: application.name.clone(),
-                    arguments: application.arguments.clone(),
-                }),
-                operator: ComparisonOperator::Equal,
-                right: at_point(value),
-            };
-            let Some(mut scope) = attempt::candidate_outcome(proof.driver().open_have(call_value))?
-            else {
-                continue;
-            };
+            }
+            let mut candidate = proof.clone();
             let mut complete = true;
-            for (call, arm) in chain {
+            for call in chain {
                 check_verification_deadline()?;
-                let call_expression = at_point(SyntaxTerm::Call {
-                    name: call.name.clone(),
-                    arguments: call.arguments.clone(),
-                });
-                let level = SyntaxProposition::Comparison {
-                    left: call_expression.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: at_point(arm),
-                };
-                let Some(nested) = attempt::candidate_outcome(scope.driver().open_have(level))?
-                else {
-                    complete = false;
-                    break;
-                };
                 let Some((revealed, equation)) = attempt::candidate_outcome(
-                    nested
-                        .body()
-                        .driver()
-                        .reveal_function(&call, point.as_ref()),
+                    candidate.driver().reveal_function(&call, point.as_ref()),
                 )?
                 else {
                     complete = false;
                     break;
                 };
-                let rewritten =
-                    attempt::candidate_outcome(revealed.driver().apply_cited_rewrite(&equation))?;
-                let mut nested = nested
-                    .driver()
-                    .with_checked_body(rewritten.unwrap_or(revealed));
-                if !nested.is_complete() {
-                    // `close()` decides a level a constructor states; a
-                    // `Bool` level's guards are decided by `close()`, which does
-                    // not evaluate again (the scope above).
-                    if let Some(known) = attempt::candidate_outcome(
-                        nested.driver().apply_step(ProofStep::CloseByFact),
-                    )? {
-                        nested = known;
-                    } else if let Some(solved) = nested.driver().try_solve_closure()? {
-                        nested = solved;
-                    } else {
-                        complete = false;
-                        break;
-                    }
-                }
-                let Some(joined) = attempt::candidate_outcome(scope.join_nested(nested))? else {
+                candidate = revealed;
+                // A constructor can still carry a literal byte read, or
+                // the definition can retain a closed conditional. Prove
+                // its concrete equation before using it at the next level.
+                let Some(selected) =
+                    crate::kernel::proof::term_rewrite::TermRewrite::constant_definition_projection(
+                        &equation.kernel,
+                    )
+                else {
+                    continue;
+                };
+                let Some(spelling) = candidate.structural_proposition_candidate(&selected) else {
                     complete = false;
                     break;
                 };
-                scope = joined;
+                let Some(level) = attempt::candidate_outcome(
+                    candidate.driver().open_have_kernel(selected, spelling),
+                )?
+                else {
+                    complete = false;
+                    break;
+                };
+                let proved = if let Some(known) =
+                    attempt::candidate_outcome(level.driver().apply_step(ProofStep::CloseByFact))?
+                {
+                    known
+                } else if let Some(solved) = level.driver().try_solve_closure()? {
+                    solved
+                } else {
+                    complete = false;
+                    break;
+                };
+                let Some(joined) = attempt::candidate_outcome(proved.join())? else {
+                    complete = false;
+                    break;
+                };
+                candidate = joined;
             }
             if !complete {
                 continue;
             }
-            if !scope.is_complete() {
-                let Some(known) =
-                    attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
-                else {
-                    continue;
-                };
-                scope = known;
-            }
-            let Some(joined) = attempt::candidate_outcome(scope.join())? else {
-                continue;
-            };
-            proof = joined;
+            proof = candidate;
             evaluated_any = true;
         }
         if !evaluated_any {
@@ -10091,17 +9973,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(Some(closed))
     }
 
-    /// Compare the written descriptors with recorded separation facts. Each
-    /// proposed equality is applied by ordinary rewrite; there is no call to
-    /// solve or transport inside the candidate proof. The tactic work budget
-    /// bounds selection, and at most sixteen separation facts are attempted.
+    /// Compare the checked ranges for each selected separation. Each
+    /// rewrite must be available at the focused goal.
     pub(in crate::surface::proof) fn try_resource_descriptor_rewrite_closure(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_resource_descriptor_rewrite_closure");
         let goal_spelling = search_input.goal_spelling();
-        let Some(target @ SyntaxProposition::Separate { .. }) = goal_spelling.as_ref() else {
+        let (Some(goal), Some(target @ SyntaxProposition::Separate { .. })) =
+            (search_input.goal(), goal_spelling.as_ref())
+        else {
             return Ok(None);
         };
         let Some(surfaces) = search_input.context_surface_propositions() else {
@@ -10111,35 +9993,41 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .requirement_kernel_atoms_for_search()
             .filter(|fact| matches!(fact, Proposition::ResourceSeparate { .. }))
             .take(16)
-            .map(|fact| {
-                surfaces
+            .map(|fact| CitedPremise {
+                kernel: fact.clone(),
+                spelling: surfaces
                     .recorded_requirement_surface(fact)
                     .expect("requirement atoms retain their enclosing source clause")
-                    .clone()
+                    .clone(),
             });
         for source in Self::recorded_entry_separation_sources(search_input, target)
             .into_iter()
             .chain(written_sources)
         {
             check_verification_deadline()?;
-            let mut source = &source;
-            while let SyntaxProposition::At { proposition, .. } = source {
-                source = proposition;
-            }
-            let Some(steps) = resource_descriptor_rewrite_steps(target, source) else {
+            let Some(equalities) = resource_descriptor_equalities(goal, target, &source) else {
                 continue;
             };
             let mut candidate = Some(search_input.clone());
-            for step in steps {
+            for equality in equalities {
                 let Some(proof) = candidate.take() else {
                     break;
                 };
-                candidate = attempt::candidate_outcome(proof.driver().apply_step(step))?;
+                if proof.focused_discharged() {
+                    return Ok(Some(proof));
+                }
+                candidate =
+                    attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&equality))?;
             }
-            if let Some(proof) = candidate
-                && (proof.focused_discharged() || proof.is_complete())
-            {
-                return Ok(Some(proof));
+            if let Some(proof) = candidate {
+                if proof.focused_discharged() {
+                    return Ok(Some(proof));
+                }
+                if let Some(proof) =
+                    attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+                {
+                    return Ok(Some(proof));
+                }
             }
         }
         Ok(None)
@@ -10148,7 +10036,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn recorded_entry_separation_sources(
         proof: &Proof<'a>,
         target: &SyntaxProposition,
-    ) -> Vec<SyntaxProposition> {
+    ) -> Vec<CitedPremise> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("recorded_entry_separation_sources");
         use crate::surface::{ContractSegmentSurface, ResourceSubject};
@@ -10211,9 +10099,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Proposition::ResourceSeparate { left: a, right: b } = fact else {
                     return None;
                 };
-                Some(SyntaxProposition::Separate {
-                    left: source(a, goal_left, left)?,
-                    right: source(b, goal_right, right)?,
+                Some(CitedPremise {
+                    kernel: fact.clone(),
+                    spelling: SyntaxProposition::Separate {
+                        left: source(a, goal_left, left)?,
+                        right: source(b, goal_right, right)?,
+                    },
                 })
             })
             .collect()
@@ -12940,6 +12831,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .driver()
             .apply_cited_instance(&plan.quantified, &plan.argument)
             .ok()
+            .map(|(proof, _)| proof)
     }
 
     fn try_universal_steps_with_arithmetic(
@@ -13725,21 +13617,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             Proposition::ForAll {
                 sort: Sort::INT32, ..
             },
-            SyntaxProposition::ForAll { name, .. },
+            SyntaxProposition::ForAll { .. },
         ) = (goal, surface_goal)
         else {
             return None;
         };
-        let opened = search_input.driver().apply_step(ProofStep::Intro).ok()?;
-        let binding = opened
-            .proposition_obligation()?
-            .surface_bindings
-            .get(name)?;
-        let witness = *binding
-            .machine_word(MachineIntegerType::Int32)?
-            .variable()?;
-        let argument =
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
+        let (opened, binder) = search_input.driver().introduce_variable(None).ok()?;
+        let witness = binder.variable;
+        let argument = binder.argument();
         let antecedent = match (opened.goal()?, opened.goal_spelling()?) {
             (Proposition::Implies(guard, _), SyntaxProposition::Implies(spelling, _)) => {
                 Some(CitedPremise {
@@ -13766,6 +13651,148 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             closed = opened.finish_generated_intro(&input, closed).ok()?;
         }
         search_input.finish_generated_intro(&opened, closed).ok()
+    }
+
+    /// A pointwise frame can restore a bound at a loop back edge. After
+    /// rewriting the current element, closing the same binder over the
+    /// result identifies the required universal in the quantified index.
+    fn try_loop_bound_from_frame(input: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_loop_bound_from_frame");
+        fn bounded_read(body: &Proposition) -> Option<&crate::kernel::KernelTerm> {
+            let Proposition::Implies(_, bounds) = body else {
+                return None;
+            };
+            let Proposition::And(low, high) = bounds.as_ref() else {
+                return None;
+            };
+            let (_, CompareRelation::LessEqual, [_, a], true) =
+                low.machine_comparison_operands()?
+            else {
+                return None;
+            };
+            let (_, CompareRelation::LessThan, [b, _], true) =
+                high.machine_comparison_operands()?
+            else {
+                return None;
+            };
+            (a.root() == b.root()).then(|| a.root())
+        }
+        let Some(Proposition::ForAll {
+            var,
+            sort,
+            name,
+            body,
+        }) = input.goal()
+        else {
+            return Ok(None);
+        };
+        let Some(read) = bounded_read(body) else {
+            return Ok(None);
+        };
+        if input
+            .execution_context()
+            .is_none_or(|c| c.constants.invariant_body_context.is_none())
+        {
+            return Ok(None);
+        }
+
+        // Binders in these two non-nested universals have the same height.
+        // Match the shared read before opening a proof or asking for names.
+        for frame in crate::kernel::search::universal_candidates(input.facts()) {
+            check_verification_deadline()?;
+            crate::instrumentation::record_deterministic_work(1);
+            let Proposition::ForAll {
+                var: index,
+                sort: ty,
+                body,
+                ..
+            } = frame
+            else {
+                continue;
+            };
+            let Proposition::Implies(_, equation) = body.as_ref() else {
+                continue;
+            };
+            let Some((_, CompareRelation::Equal, [a, b], true)) =
+                equation.machine_comparison_operands()
+            else {
+                continue;
+            };
+            if var != index
+                || sort != ty
+                || (read != a.root() && read != b.root())
+                || a.root() == b.root()
+            {
+                continue;
+            }
+            let Some(spelling) = input.structural_proposition_candidate(frame) else {
+                continue;
+            };
+            let candidate = || -> Result<Option<Proof<'a>>, ClickError> {
+                let (first, binder) = input.driver().introduce_variable(None)?;
+                let Some(argument) = binder.witness() else {
+                    return Ok(None);
+                };
+                let Some(Proposition::Implies(guard, _)) = first.goal() else {
+                    return Ok(None);
+                };
+                let second = first.driver().apply_step(ProofStep::Intro)?;
+                let (proof, instance) = second.driver().apply_cited_instance(
+                    &CitedPremise {
+                        kernel: frame.clone(),
+                        spelling,
+                    },
+                    &argument,
+                )?;
+                let Proposition::Implies(_, equality) = instance else {
+                    return Ok(None);
+                };
+                let equality = if read == b.root() {
+                    let Some(reverse) =
+                        crate::kernel::proof::equality_rewrite::reverse_equality(&equality)
+                    else {
+                        return Ok(None);
+                    };
+                    reverse
+                } else {
+                    *equality
+                };
+                let Some(spelling) = proof.structural_proposition_candidate(&equality) else {
+                    return Ok(None);
+                };
+                let mut proof = proof.driver().apply_cited_rewrite(&CitedPremise {
+                    kernel: equality,
+                    spelling,
+                })?;
+                if !proof.focused_discharged() {
+                    let Some(bound) = proof.goal() else {
+                        return Ok(None);
+                    };
+                    let Some(kernel) = crate::kernel::quantifiers::close_forall(
+                        name.clone(),
+                        binder.variable,
+                        sort.clone(),
+                        &Proposition::Implies(guard.clone(), Box::new(bound.clone())),
+                    ) else {
+                        return Ok(None);
+                    };
+                    let Some(spelling) = input.structural_proposition_candidate(&kernel) else {
+                        return Ok(None);
+                    };
+                    (proof, _) = proof
+                        .driver()
+                        .apply_cited_instance(&CitedPremise { kernel, spelling }, &argument)?;
+                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                }
+                let proof = first.finish_generated_intro(&second, proof)?;
+                input.finish_generated_intro(&first, proof).map(Some)
+            };
+            if let Some(proof) = attempt::candidate_outcome(candidate())?.flatten() {
+                return Ok(Some(proof));
+            }
+        }
+        Ok(None)
     }
 
     /// Introduce the actual binders and guard once. A reflexive read
@@ -13979,14 +14006,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if cited.len() == 2
             && let Some(goal) = search_input.goal()
             && signed_nonstrict_parts(goal).is_some()
-            && let Some(tactics) = plan_explicit_predecessor_upper_bound(
+            && let Some(plan) = plan_explicit_predecessor_upper_bound(
                 goal,
                 &cited
                     .iter()
                     .map(|premise| (premise.kernel.clone(), premise.spelling.clone()))
                     .collect::<Vec<_>>(),
             )
-            && let Ok(Some(closed)) = driver.try_generated_linear_script(&tactics)
+            && let Some(closed) = Self::check_atomic_plan(search_input, plan)
             && closed.focused_discharged()
         {
             return Some(closed);
@@ -15426,10 +15453,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             || crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
                 .is_some();
         let typed_first = signed_order || arithmetic_domain;
-        if let Some(tactics) = plan_explicit_predecessor_upper_bound(goal, &premise_pairs)
-            .or_else(|| plan_explicit_le_and_not_lt_implies_eq(goal, &premise_pairs))
-            && matches!(tactics.first(), Some(ProofTactic::PlannedStep(_)))
-            && let Ok(Some(closed)) = proof.driver().try_generated_linear_script(&tactics)
+        if let Some(plan @ AtomicPlan::Theorem { .. }) =
+            plan_explicit_predecessor_upper_bound(goal, &premise_pairs)
+                .or_else(|| plan_explicit_le_and_not_lt_implies_eq(goal, &premise_pairs))
+            && let Some(closed) = Self::check_atomic_plan(&proof, plan)
             && closed.focused_discharged()
         {
             return Some(closed);
@@ -15847,89 +15874,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Some(proof);
             }
         }
-        let tactics = recorded_signed_order_pairs(derivation, premise_pairs)
-            .and_then(|ordered| plan_recorded_signed_order_path(goal, &ordered))
-            .or_else(|| {
-                let ordered = recorded_wide_order_pairs(derivation, premise_pairs)?;
-                plan_recorded_wide_order_path(&ordered)
-            })
+
+        let plan = recorded_arithmetic_pairs(derivation, premise_pairs)
+            .map(AtomicPlan::Arithmetic)
             .or_else(|| plan_recorded_bitvector_equality_path(goal, derivation, premise_pairs))
-            .or_else(|| {
-                if !derivation.is_int32_pinned_constant_equality() {
-                    return None;
-                }
-                let kernels = premise_pairs
-                    .iter()
-                    .map(|(premise, _)| premise.clone())
-                    .collect::<Vec<_>>();
-                plan_arithmetic(ArithmeticEngine::SignedInt32, goal, &kernels)
-                    .and_then(ArithmeticPlan::signed_int32)?;
-                Some(vec![ProofTactic::ArithmeticUsing(
-                    premise_pairs.iter().map(|(_, p)| p.clone()).collect(),
-                )])
-            })
-            .or_else(|| plan_recorded_pointer_alignment(goal, derivation, premise_pairs))
-            .or_else(|| plan_recorded_pointer_word(goal, derivation, premise_pairs))
+            .or_else(|| plan_recorded_pointer(goal, derivation, premise_pairs))
             .or_else(|| {
                 let recorded =
                     recorded_load_address_congruence_path_pairs(derivation, premise_pairs)?;
                 plan_recorded_load_address_congruence(goal, derivation, &recorded)
             })
             .or_else(|| plan_pointer_advanced_load_equality(goal, premise_pairs))
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_increment_upper_bound_step()?.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_upper_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_increment_constant_upper_bound_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_constant_upper_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_increment_strictly_increases_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_strictly_increases(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_one_plus_strictly_increases_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_one_plus_strictly_increases(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_increment_below_max_is_defined_premise()?],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_below_max_is_defined(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_one_plus_below_max_is_defined_premise()?],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_one_plus_below_max_is_defined(goal, &recorded)
-            })
             .or_else(|| {
                 let (first, second) = derivation.int32_nonnegative_add_within_max_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, false)?;
@@ -15941,75 +15896,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let (first, second) =
                     derivation.int32_nonnegative_subtract_within_value_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, false)?;
-                plan_explicit_nonnegative_subtract_within_value_is_defined(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) = derivation.int32_increment_lower_bound_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_lower_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) =
-                    derivation.int32_increment_greater_equal_lower_bound_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_lower_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) =
-                    derivation.int32_increment_strict_greater_lower_bound_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_strict_greater_lower_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) =
-                    derivation.int32_increment_strict_greater_from_strict_lower_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_strict_greater_from_strict_lower(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) = derivation.int32_increment_preserves_order_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_preserves_order(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_positive_predecessor_is_nonnegative_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_positive_predecessor_is_nonnegative(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_positive_predecessor_strictly_decreases_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_positive_predecessor_strictly_decreases(goal, &recorded)
+
+                Some(AtomicPlan::Difference(
+                    recorded.iter().map(CitedPremise::from_pair).collect(),
+                ))
             })
             .or_else(|| {
                 let (first, second) =
@@ -16040,168 +15930,125 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 plan_recorded_int32_equal_one_predecessor(goal, derivation, &recorded)
             })
             .or_else(|| {
-                let recorded = recorded_int32_one_le_predecessor_is_nonnegative_pairs(
-                    derivation,
-                    premise_pairs,
-                )
-                .or_else(|| {
-                    recorded_int32_one_le_predecessor_strictly_decreases_pairs(
-                        derivation,
-                        premise_pairs,
-                    )
-                })?;
-                plan_explicit_one_le_predecessor(goal, &recorded)
-            })
-            .or_else(|| {
                 let (first, second) = derivation.int32_le_and_not_lt_implies_equality_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, true)?;
                 plan_explicit_le_and_not_lt_implies_eq(goal, &recorded)
             })
-            .or_else(|| {
-                let (first, second) = derivation.int32_ge_and_not_gt_implies_equality_premises()?;
-                let recorded = recorded_premise_pairs([first, second], premise_pairs, true)?;
-                plan_explicit_ge_and_not_gt_implies_eq(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_positive_is_nonnegative_step()?.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_positive_is_nonnegative(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_successor_le_implies_lt_step()?.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_successor_le_implies_lt(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_constant_lower_bound_weakening_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_le_transitive_constant_lower(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_negated_strict_successor_bound_step()?
-                        .premise()],
-                    premise_pairs,
-                    true,
-                )?;
-                plan_explicit_negated_strict_successor_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) = derivation.int32_le_and_neq_implies_strict_premises()?;
-                let recorded = recorded_premise_pairs([first, second], premise_pairs, true)?;
-                plan_explicit_le_and_neq_implies_lt(goal, &recorded)
-            })
-            .or_else(|| {
-                let kernels = premise_pairs
-                    .iter()
-                    .map(|(premise, _)| premise.clone())
-                    .collect::<Vec<_>>();
-                crate::surface::checking::arithmetic_plans(goal, &kernels, true).next()?;
-                Some(vec![ProofTactic::ArithmeticUsing(
-                    premise_pairs.iter().map(|(_, p)| p.clone()).collect(),
-                )])
-            });
-        let Some(tactics) = tactics else {
-            if matches!(goal, Proposition::MemoryLoadable { .. }) {
-                attempt::record_search_note(
-                    "solve view certificate planning",
-                    "no source certificate plan was produced from the resolved derivation premises",
-                );
-            }
-            return None;
-        };
-        // An arithmetic tail is a recipe for ordinary composition, not a retained proof step.
-        if let Some(ProofTactic::ArithmeticUsing(listed)) = tactics.last() {
-            let base = if tactics.len() == 1 {
-                search_input.clone()
-            } else {
-                search_input
-                    .driver()
-                    .try_generated_linear_script(&tactics[..tactics.len() - 1])
-                    .ok()??
-            };
-            let pairs = listed
-                .iter()
-                .map(|surface| {
-                    premise_pairs
-                        .iter()
-                        .find(|(_, written)| written == surface)
-                        .cloned()
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let goal_spelling = base.goal_spelling();
-            let Some(surface_goal) = goal_spelling.as_ref() else {
-                let current = base.goal()?;
-                let spelled = spell_signed_goal(current, &pairs)?;
-                let scope = base
-                    .driver()
-                    .open_have_kernel(current.clone(), spelled)
-                    .ok()?;
-                scope.body().goal_spelling()?;
-                let selected = pairs
-                    .iter()
-                    .map(CitedPremise::from_pair)
-                    .collect::<Vec<_>>();
-                let closed = scope.driver().try_deduce_from(&selected)?;
-                return closed
-                    .join()
-                    .ok()?
-                    .driver()
-                    .apply_step(ProofStep::CloseByFact)
-                    .ok();
-            };
-            let kernels = pairs.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
-            for plan in crate::surface::checking::arithmetic_plans(goal, &kernels, true) {
-                let candidate = match plan {
-                    ArithmeticPlan::IntegerAffine(plan) => {
-                        Self::apply_integer_composition(&base, &plan, &pairs, surface_goal, &[])
-                            .ok()
-                            .flatten()
-                    }
-                    ArithmeticPlan::SignedInt32(plan) => {
-                        Self::apply_signed_interval_composition(&base, &plan, &pairs, surface_goal)
-                            .ok()
-                            .flatten()
-                    }
-                    ArithmeticPlan::Special(plan) => {
-                        Self::apply_specialized_composition(&base, &plan, &pairs)
-                            .ok()
-                            .flatten()
-                    }
-                };
-                if candidate.is_some() {
-                    return candidate;
+            .unwrap_or_else(|| AtomicPlan::Arithmetic(premise_pairs.to_vec()));
+        let checked = Self::check_atomic_plan(search_input, plan);
+        if checked.is_none() && matches!(goal, Proposition::MemoryLoadable { .. }) {
+            attempt::record_search_note(
+                "solve view certificate checking",
+                "the resolved derivation did not yield a checked viewability proof",
+            );
+        }
+        checked
+    }
+
+    /// The driver checks the selected kernel inputs. Only the retained
+    /// certificate needs the surface spellings.
+    pub(in crate::surface::proof) fn check_atomic_plan(
+        input: &Proof<'a>,
+        plan: AtomicPlan,
+    ) -> Option<Proof<'a>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("check_atomic_plan");
+        let proof = match plan {
+            AtomicPlan::Theorem {
+                application,
+                premises,
+            } => input
+                .driver()
+                .apply_cited_planned_theorem(application, &premises)
+                .ok()?,
+            AtomicPlan::Rewrites(rewrites) => {
+                let mut proof = input.clone();
+                for equality in &rewrites {
+                    proof = proof.driver().apply_cited_rewrite(equality).ok()?;
                 }
+                proof
             }
-            return None;
+            AtomicPlan::Difference(premises) => {
+                return Self::try_signed_definedness_bounds(
+                    input,
+                    crate::kernel::SignedDefinedWidth::Int32,
+                    premises,
+                )
+                .ok()
+                .flatten();
+            }
+            AtomicPlan::WithFact { claim, proof, then } => {
+                let scope = input
+                    .driver()
+                    .open_have_kernel(claim.kernel, claim.spelling)
+                    .ok()?;
+                let proved = Self::check_atomic_plan(scope.body(), *proof)?;
+                let joined = scope.driver().with_checked_body(proved).join().ok()?;
+                return Self::check_atomic_plan(&joined, *then);
+            }
+            AtomicPlan::Arithmetic(pairs) => {
+                let base = input;
+                let goal = base.goal()?;
+                let goal_spelling = base.goal_spelling();
+                let Some(surface_goal) = goal_spelling.as_ref() else {
+                    let current = base.goal()?;
+                    let spelled = spell_signed_goal(current, &pairs)?;
+                    let scope = base
+                        .driver()
+                        .open_have_kernel(current.clone(), spelled)
+                        .ok()?;
+                    scope.body().goal_spelling()?;
+                    let selected = pairs
+                        .iter()
+                        .map(CitedPremise::from_pair)
+                        .collect::<Vec<_>>();
+                    let closed = scope.driver().try_deduce_from(&selected)?;
+                    return closed
+                        .join()
+                        .ok()?
+                        .driver()
+                        .apply_step(ProofStep::CloseByFact)
+                        .ok();
+                };
+                let kernels = pairs.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
+                for plan in crate::surface::checking::arithmetic_plans(goal, &kernels, true) {
+                    let candidate = match plan {
+                        ArithmeticPlan::IntegerAffine(plan) => {
+                            Self::apply_integer_composition(base, &plan, &pairs, surface_goal, &[])
+                                .ok()
+                                .flatten()
+                        }
+                        ArithmeticPlan::SignedInt32(plan) => {
+                            Self::apply_signed_interval_composition(
+                                base,
+                                &plan,
+                                &pairs,
+                                surface_goal,
+                            )
+                            .ok()
+                            .flatten()
+                        }
+                        ArithmeticPlan::Special(plan) => {
+                            Self::apply_specialized_composition(base, &plan, &pairs)
+                                .ok()
+                                .flatten()
+                        }
+                    };
+                    if candidate.is_some() {
+                        return candidate;
+                    }
+                }
+                return None;
+            }
+        };
+        if proof.focused_discharged() {
+            return Some(proof);
         }
-        // The planner selects only Surface-expressible explicit operations.
-        // Apply those through the same recursive Proof driver used by
-        // authoritative source scripts; the plan is evidence input, not an
-        // independently interpreted semantic certificate.
-        let checked = search_input.driver().try_generated_linear_script(&tactics);
-        if matches!(goal, Proposition::MemoryLoadable { .. })
-            && let Err(error) = &checked
-        {
-            attempt::record_search_note("solve view certificate checking", error.raw_summary());
-        }
-        let proof = attempt::candidate_outcome(checked)
+        proof
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
             .ok()
-            .flatten()
-            .flatten()?;
-        proof.focused_discharged().then_some(proof)
+            .filter(|closed| closed.focused_discharged())
     }
 
     /// Applies one statement step, retaining one newly proved non-load

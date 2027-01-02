@@ -1,10 +1,11 @@
 use super::smart_closures::CitedPremise;
 use super::*;
 use crate::kernel::StoredMachineTerm;
+use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::surface::planning::solve::plan_context_free_closer;
+use crate::surface::planning::solve::computes_with_known;
 
 pub(super) fn surface_logical_children(
     goal: &SyntaxProposition,
@@ -256,10 +257,50 @@ fn contract_expression_for_instantiation_value(value: &StoredMachineTerm) -> Opt
     )))
 }
 
+/// Both identities of a checked introduction, scoped to its continuation.
+pub(super) struct IntroducedBinder {
+    pub(super) variable: Variable,
+    pub(super) name: SurfaceBinder,
+    pub(super) sort: Sort,
+}
+
+impl IntroducedBinder {
+    pub(super) fn argument(&self) -> SyntaxTerm {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(self.name.clone().into()))
+    }
+
+    pub(super) fn witness(&self) -> Option<InstanceWitness> {
+        let variable = self.variable;
+        let kernel = match &self.sort {
+            Sort::ProgramInteger(format) => {
+                InstanceArgument::Machine(StoredMachineTerm::variable(*format, variable).into())
+            }
+            Sort::Integer => {
+                InstanceArgument::Integer(crate::kernel::IntegerTerm::var(variable).into())
+            }
+            Sort::Pointer(domain) => {
+                let ProgramValue::Pointer(pointer) = domain.symbolic_value(variable) else {
+                    return None;
+                };
+                InstanceArgument::Pointer(pointer)
+            }
+            Sort::Algebraic(ty) => InstanceArgument::Algebraic(crate::kernel::AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: crate::kernel::AlgebraicTermNode::Variable(variable),
+            }),
+            Sort::Condition | Sort::Bitvector32 => return None,
+        };
+        Some(InstanceWitness {
+            kernel,
+            spelling: self.argument(),
+        })
+    }
+}
+
 /// The value used to specialize a universal and its spelling for replay.
 /// A proof-local variable keeps the identity assigned by the introduction.
 pub(super) struct InstanceWitness {
-    pub(super) kernel: StoredMachineTerm,
+    pub(super) kernel: InstanceArgument,
     pub(super) spelling: SyntaxTerm,
 }
 
@@ -357,7 +398,7 @@ impl UniversalInstance {
                 spelling: spelling.clone(),
             },
             argument: InstanceWitness {
-                kernel: value.clone(),
+                kernel: InstanceArgument::Machine(value.clone().into()),
                 spelling: argument.clone(),
             },
             guards,
@@ -531,107 +572,21 @@ pub(super) fn plan_explicit_forall_goal_from_premises(
     None
 }
 
-pub(super) fn plan_explicit_named_signed_rule(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    plan_explicit_implies_refuted_antecedent(goal, premise_pairs)
-        .or_else(|| plan_explicit_signed_antisymmetry(goal, premise_pairs))
-        .or_else(|| plan_explicit_discharged_implication_consequent(goal, premise_pairs))
-        .or_else(|| plan_explicit_one_plus_strictly_increases(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_strictly_increases(goal, premise_pairs))
-        .or_else(|| plan_explicit_successor_le_implies_lt(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_preserves_order(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_lower_bound(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_upper_bound(goal, premise_pairs))
-        .or_else(|| plan_explicit_positive_is_nonnegative(goal, premise_pairs))
-        .or_else(|| plan_explicit_le_transitive_constant_lower(goal, premise_pairs))
-        .or_else(|| plan_explicit_strict_implies_nonstrict(goal, premise_pairs))
-        .or_else(|| plan_explicit_greater_equal_to_reversed_less_equal(goal, premise_pairs))
-        .or_else(|| plan_explicit_not_strict_implies_greater_equal(goal, premise_pairs))
-        .or_else(|| plan_explicit_negated_strict_successor_bound(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_strict_greater_lower_bound(goal, premise_pairs))
-        .or_else(|| {
-            SIGNED_TRANSITIVE_CHAINS
-                .into_iter()
-                .find_map(|chain| plan_explicit_transitive(goal, premise_pairs, chain))
-        })
-        .or_else(|| plan_explicit_constant_lower_bound_weakening(goal, premise_pairs))
-        .or_else(|| plan_explicit_constant_strict_upper_bound_weakening(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_constant_upper_bound(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_below_max_is_defined(goal, premise_pairs))
-        .or_else(|| plan_explicit_one_plus_below_max_is_defined(goal, premise_pairs))
-        .or_else(|| plan_explicit_nonnegative_add_within_max_is_defined(goal, premise_pairs))
-        .or_else(|| plan_explicit_nonnegative_subtract_within_value_is_defined(goal, premise_pairs))
-        .or_else(|| plan_explicit_positive_predecessor_is_nonnegative(goal, premise_pairs))
-        .or_else(|| plan_explicit_predecessor_upper_bound(goal, premise_pairs))
-        .or_else(|| plan_explicit_one_le_predecessor(goal, premise_pairs))
-        .or_else(|| plan_explicit_positive_predecessor_strictly_decreases(goal, premise_pairs))
-        .or_else(|| plan_explicit_le_and_neq_implies_lt(goal, premise_pairs))
-        .or_else(|| plan_explicit_le_and_not_lt_implies_eq(goal, premise_pairs))
-        .or_else(|| plan_explicit_ge_and_not_gt_implies_eq(goal, premise_pairs))
-}
-
-fn plan_explicit_signed_antisymmetry(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let Some((
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        CompareRelation::Equal,
-        [left, right],
-        true,
-    )) = comparison(goal)
-    else {
-        return None;
-    };
-    let forward = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel).is_some_and(|(a, b)| a == left && b == right)
-    })?;
-    let reverse = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel).is_some_and(|(a, b)| a == right && b == left)
-    })?;
-    crate::surface::checking::plan_arithmetic(
-        crate::surface::checking::ArithmeticEngine::SignedInt32,
-        goal,
-        &[forward.0.clone(), reverse.0.clone()],
-    )
-    .and_then(crate::surface::checking::ArithmeticPlan::signed_int32)?;
-    Some(vec![ProofTactic::ArithmeticUsing(vec![
-        forward.1.clone(),
-        reverse.1.clone(),
-    ])])
-}
-
-pub(super) fn plan_explicit_le_and_neq_implies_lt(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (left, right) = goal_exact_less_than_parts(goal)?;
-    for (le_kernel, le_surface) in premise_pairs {
-        let Some((le_left, le_right)) = signed_nonstrict_parts(le_kernel) else {
-            continue;
-        };
-        if le_left != left || le_right != right {
-            continue;
-        }
-        for (neq_kernel, neq_surface) in premise_pairs {
-            let matches_neq = matches!(
-                negated_condition(neq_kernel).and_then(comparison_operands),
-                Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, operands))
-                    if operands == [left, right]
-            );
-            if !matches_neq {
-                continue;
-            }
-            surface_nonstrict_parts(le_surface)?;
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                le_surface.clone(),
-                neq_surface.clone(),
-            ])]);
-        }
-    }
-    None
+/// Discovery chooses checked operands and the ordinary proof operation.
+/// A spelling travels with its operand only for certificate emission.
+pub(super) enum AtomicPlan {
+    Arithmetic(Vec<(Proposition, SyntaxProposition)>),
+    Theorem {
+        application: TheoremApplication,
+        premises: Vec<CitedPremise>,
+    },
+    Rewrites(Vec<CitedPremise>),
+    Difference(Vec<CitedPremise>),
+    WithFact {
+        claim: Box<CitedPremise>,
+        proof: Box<Self>,
+        then: Box<Self>,
+    },
 }
 
 /// Select the written separation for a single named statement's read equality.
@@ -1152,64 +1107,105 @@ fn transport_separation_subject(subject: &ResourceSubject) -> Option<TransportRe
     }
 }
 
-/// Equalities of the bases and endpoints written in two memory descriptors.
-/// The planner proposes them; ordinary rewrite checks each equality. No
-/// semantic descriptor normalization or ambient fact search happens here.
-pub(super) fn resource_descriptor_rewrite_steps(
+/// Compare the two selected separations in their original states. The
+/// written ranges supply names for the rewrite, never the operands.
+pub(super) fn resource_descriptor_equalities(
+    goal: &Proposition,
     target: &SyntaxProposition,
-    source: &SyntaxProposition,
-) -> Option<Vec<ProofStep>> {
-    let (
-        SyntaxProposition::Separate { left, right },
-        SyntaxProposition::Separate {
-            left: source_left,
-            right: source_right,
-        },
-    ) = (target, source)
-    else {
-        return None;
+    source: &CitedPremise,
+) -> Option<Vec<CitedPremise>> {
+    fn sides<'p>(
+        mut fact: &'p Proposition,
+        mut spelling: &'p SyntaxProposition,
+    ) -> Option<[(&'p Resource, &'p ResourceSubject); 2]> {
+        // A range can come with separate formation obligations.
+        while let Proposition::And(stated, _) = fact {
+            fact = stated;
+        }
+        while let SyntaxProposition::At { proposition, .. } = spelling {
+            spelling = proposition;
+        }
+        let Proposition::ResourceSeparate { left, right } = fact else {
+            return None;
+        };
+        let SyntaxProposition::Separate { left: a, right: b } = spelling else {
+            return None;
+        };
+        Some([(left, a), (right, b)])
+    }
+    fn parts(resource: &ResourceSubject) -> Option<[&SyntaxTerm; 3]> {
+        match resource {
+            ResourceSubject::Memory(ContractSegment {
+                surface:
+                    ContractSegmentSurface::Range { base, start, end }
+                    | ContractSegmentSurface::RecordRange {
+                        base, start, end, ..
+                    },
+                ..
+            })
+            | ResourceSubject::SavedMemory {
+                base,
+                start,
+                end: Some(end),
+            } => Some([base, start, end]),
+            _ => None,
+        }
+    }
+    let mut equalities = Vec::new();
+    let mut propose = |condition, left: &SyntaxTerm, right: &SyntaxTerm| {
+        equalities.push(CitedPremise {
+            kernel: Proposition::condition_is(condition, true),
+            spelling: SyntaxProposition::Comparison {
+                left: left.clone(),
+                operator: ComparisonOperator::Equal,
+                right: right.clone(),
+            },
+        });
     };
-    let parts = |resource: &ResourceSubject| match resource {
-        ResourceSubject::Memory(ContractSegment {
-            surface:
-                ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::RecordRange {
-                    base, start, end, ..
-                },
-            ..
-        }) => Some([base.clone(), start.clone(), end.clone()]),
-        ResourceSubject::SavedMemory {
-            base,
-            start,
-            end: Some(end),
-        } => Some([base.clone(), start.clone(), end.clone()]),
-        _ => None,
-    };
-    let mut steps = Vec::new();
-    for (target, source) in [(left, source_left), (right, source_right)] {
-        if target == source {
+    for ((a, written_a), (b, written_b)) in sides(goal, target)?
+        .into_iter()
+        .zip(sides(&source.kernel, &source.spelling)?)
+    {
+        if a == b {
             continue;
         }
-        for (left, right) in parts(target)?.into_iter().zip(parts(source)?) {
-            if left == right
-                || contract_expression_as_program_expression(&left)
-                    .zip(contract_expression_as_program_expression(&right))
-                    .is_some_and(|(a, b)| a == b)
-            {
-                continue;
+        let (Resource::Memory(a), Resource::Memory(b)) = (a, b) else {
+            return None;
+        };
+        if a.kind() != b.kind() {
+            return None;
+        }
+        let [base, start, end] = parts(written_a)?;
+        let [other, lo, hi] = parts(written_b)?;
+        if a.base() != b.base() {
+            propose(
+                StoredConditionTerm::written_address_equal(a.base(), b.base()),
+                base,
+                other,
+            );
+        }
+        let relation = CompareRelation::Equal;
+        let format = relation.fact_format(a.kind().machine_format());
+        for ((x, y), (left, right)) in a
+            .stored_bounds()
+            .into_iter()
+            .zip(b.stored_bounds())
+            .zip([(start, lo), (end, hi)])
+        {
+            if x != y {
+                propose(
+                    StoredConditionTerm::written_machine_comparison(
+                        format,
+                        relation,
+                        [x.operand_view(), y.operand_view()],
+                    ),
+                    left,
+                    right,
+                );
             }
-            steps.push(ProofStep::Rewrite(SyntaxProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right,
-            }));
         }
     }
-    if steps.is_empty() {
-        return None;
-    }
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
+    (!equalities.is_empty()).then_some(equalities)
 }
 
 pub(super) fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubject> {
@@ -1364,31 +1360,11 @@ impl PartialEq for WrittenOperand<'_> {
     }
 }
 impl<'a> WrittenOperand<'a> {
-    fn bits32(self) -> Option<u32> {
-        self.0.written_input_view().written_word32()
-    }
-
     // A specific certificate literal requires the exact carrier and all
     // written bits, unlike the low-word reading used for arithmetic.
     fn is_int32(self, value: u32) -> bool {
         self.0.written_input_view().written_literal_bits()
             == Some((MachineIntegerType::Int32, u128::from(value)))
-    }
-
-    /// Match the result of the written int32 addition constructor with a
-    /// right operand of one. It folds a literal and cancels (x - 1) + 1.
-    fn is_int32_successor_of(self, base: Self) -> bool {
-        if let Some(bits) = base.bits32() {
-            return self.is_int32(bits.wrapping_add(1));
-        }
-        if let Some([value, subtrahend]) =
-            base.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-            && subtrahend.is_int32(1)
-        {
-            return self == value;
-        }
-        self.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)
-            .is_some_and(|[value, amount]| value == base && amount.is_int32(1))
     }
 
     fn binary(self, format: MachineIntegerType, operator: MachineBinaryOp) -> Option<[Self; 2]> {
@@ -1599,63 +1575,58 @@ pub(super) fn spell_signed_goal(
     })
 }
 
-/// The source premises of one kernel-selected signed-order path, in chain
-/// order.
-pub(super) fn recorded_signed_order_pairs(
+/// Follow the evidence in proof order. Only the rules which allow an
+/// equivalent condition with opposite polarity may select one here.
+pub(super) fn recorded_arithmetic_pairs(
     derivation: &PropositionDerivation,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
+    pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<(Proposition, SyntaxProposition)>> {
-    derivation.signed_order_path().and_then(|path| {
-        path.iter()
-            .map(|step| {
-                premise_pairs
-                    .iter()
-                    .find(|(kernel, _)| kernel == step.premise())
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(|pairs| pairs.into_iter().cloned().collect::<Vec<_>>())
-    })
-}
-
-/// The source premises of an atomic 64-bit order decision's recorded chain,
-/// in chain order.
-pub(super) fn recorded_wide_order_pairs(
-    derivation: &PropositionDerivation,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<(Proposition, SyntaxProposition)>> {
-    let (_, path) = derivation.wide_order_path()?;
-    let pairs = path
-        .iter()
-        .map(|step| {
-            premise_pairs
-                .iter()
-                .find(|(kernel, _)| kernel == step.premise())
-                .cloned()
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(pairs)
-}
-
-/// A recorded 64-bit order chain closed by Integer arithmetic over its
-/// links: `arithmetic() using` the chain's premises, which expands to the
-/// explicit arithmetic step. A link whose source premise is not
-/// written as `<`, `<=`, `>` or `>=` (a negated order, say) is left to other
-/// routes.
-pub(super) fn plan_recorded_wide_order_path(
-    path: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    if path.len() < 2 {
-        return None;
+    if let Some(path) = derivation.signed_order_path() {
+        return recorded_premise_pairs(path.iter().map(|step| step.premise()), pairs, false);
     }
-    let premises = path
-        .iter()
-        .map(|(_, surface)| {
-            surface_strict_parts(surface)
-                .or_else(|| surface_nonstrict_parts(surface))
-                .map(|_| surface.clone())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(vec![ProofTactic::ArithmeticUsing(premises)])
+    if let Some((_, path)) = derivation.wide_order_path() {
+        if path.len() < 2 {
+            return None;
+        }
+        return recorded_premise_pairs(path.iter().map(|step| step.premise()), pairs, false);
+    }
+    if let Some(step) = derivation
+        .int32_increment_upper_bound_step()
+        .or_else(|| derivation.int32_increment_constant_upper_bound_step())
+        .or_else(|| derivation.int32_increment_strictly_increases_step())
+        .or_else(|| derivation.int32_one_plus_strictly_increases_step())
+        .or_else(|| derivation.int32_positive_predecessor_is_nonnegative_step())
+        .or_else(|| derivation.int32_positive_predecessor_strictly_decreases_step())
+        .or_else(|| derivation.int32_one_le_predecessor_is_nonnegative_step())
+        .or_else(|| derivation.int32_one_le_predecessor_strictly_decreases_step())
+        .or_else(|| derivation.int32_positive_is_nonnegative_step())
+        .or_else(|| derivation.int32_successor_le_implies_lt_step())
+        .or_else(|| derivation.int32_constant_lower_bound_weakening_step())
+    {
+        return recorded_premise_pairs([step.premise()], pairs, false);
+    }
+    if let Some((first, second)) = derivation
+        .int32_increment_lower_bound_steps()
+        .or_else(|| derivation.int32_increment_greater_equal_lower_bound_steps())
+        .or_else(|| derivation.int32_increment_strict_greater_lower_bound_steps())
+        .or_else(|| derivation.int32_increment_strict_greater_from_strict_lower_steps())
+        .or_else(|| derivation.int32_increment_preserves_order_steps())
+    {
+        return recorded_premise_pairs([first.premise(), second.premise()], pairs, false);
+    }
+    if let Some(premise) = derivation
+        .int32_increment_below_max_is_defined_premise()
+        .or_else(|| derivation.int32_one_plus_below_max_is_defined_premise())
+    {
+        return recorded_premise_pairs([premise], pairs, false);
+    }
+    if let Some(step) = derivation.int32_negated_strict_successor_bound_step() {
+        return recorded_premise_pairs([step.premise()], pairs, true);
+    }
+    let (first, second) = derivation
+        .int32_le_and_neq_implies_strict_premises()
+        .or_else(|| derivation.int32_ge_and_not_gt_implies_equality_premises())?;
+    recorded_premise_pairs([first, second], pairs, true)
 }
 
 /// The listed premise pairs that state each of `premises`, in order, or
@@ -1678,34 +1649,6 @@ pub(super) fn recorded_premise_pairs<'a>(
                 .cloned()
         })
         .collect()
-}
-
-pub(super) fn recorded_int32_one_le_predecessor_is_nonnegative_pairs(
-    derivation: &PropositionDerivation,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<(Proposition, SyntaxProposition)>> {
-    let premise = derivation
-        .int32_one_le_predecessor_is_nonnegative_step()?
-        .premise();
-    premise_pairs
-        .iter()
-        .find(|(kernel, _)| kernel == premise)
-        .cloned()
-        .map(|pair| vec![pair])
-}
-
-pub(super) fn recorded_int32_one_le_predecessor_strictly_decreases_pairs(
-    derivation: &PropositionDerivation,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<(Proposition, SyntaxProposition)>> {
-    let premise = derivation
-        .int32_one_le_predecessor_strictly_decreases_step()?
-        .premise();
-    premise_pairs
-        .iter()
-        .find(|(kernel, _)| kernel == premise)
-        .cloned()
-        .map(|pair| vec![pair])
 }
 
 pub(super) fn recorded_int32_equal_one_predecessor_is_nonnegative_pairs(
@@ -1739,7 +1682,7 @@ pub(super) fn plan_recorded_int32_equal_one_predecessor(
     goal: &Proposition,
     derivation: &PropositionDerivation,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let path = derivation
         .int32_equal_one_predecessor_is_nonnegative_path()
         .or_else(|| derivation.int32_equal_one_predecessor_strictly_decreases_path())?;
@@ -1761,116 +1704,26 @@ pub(super) fn plan_recorded_int32_equal_one_predecessor(
         .find(|(kernel, _)| kernel == first.premise())?;
     let first_oriented = orient_surface_bitvector_equality(first, first_surface)?;
     let one_le_surface = surface_one_le_equality_source(&first_oriented)?;
-    let available = premise_pairs
-        .iter()
-        .map(|(kernel, _)| kernel.clone())
-        .collect::<Vec<_>>();
-    let mut current = one_le_kernel.clone();
-    let mut equality_tactics = Vec::with_capacity(path.len() + 1);
-    for step in path {
-        let (_, surface) = premise_pairs
-            .iter()
-            .find(|(kernel, _)| kernel == step.premise())?;
-        let oriented_surface = orient_surface_bitvector_equality(step, surface)?;
-        let oriented_kernel = step.oriented_equality();
-        current =
-            rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available).ok()?;
-        equality_tactics.push(ProofTactic::Rewrite(oriented_surface));
-    }
-    equality_tactics.push(plan_context_free_closer(&current)?);
-
-    let mut predecessor_tactics =
-        plan_explicit_one_le_predecessor(goal, &[(one_le_kernel, one_le_surface.clone())])?;
-    let mut tactics = Vec::with_capacity(predecessor_tactics.len() + 1);
-    tactics.push(ProofTactic::Have(ProofHave {
-        name: None,
-        proposition: one_le_surface,
-        proof: SourceProof::Script(equality_tactics),
-    }));
-    tactics.append(&mut predecessor_tactics);
-    Some(tactics)
+    let proof = plan_equality_steps(&one_le_kernel, path, premise_pairs)?;
+    let claim = CitedPremise {
+        kernel: one_le_kernel,
+        spelling: one_le_surface,
+    };
+    let then = AtomicPlan::Arithmetic(vec![(claim.kernel.clone(), claim.spelling.clone())]);
+    Some(AtomicPlan::WithFact {
+        claim: Box::new(claim),
+        proof: Box::new(proof),
+        then: Box::new(then),
+    })
 }
 
 pub(super) fn plan_recorded_int32_equal_one_predecessor_is_zero(
     goal: &Proposition,
     derivation: &PropositionDerivation,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let path = derivation.int32_equal_one_predecessor_is_zero_path()?;
     plan_equality_steps(goal, path, premise_pairs)
-}
-
-/// A recorded 32-bit order chain closed by Integer arithmetic over its
-/// links, once its last link composes into the goal as a two-premise rule
-/// does.
-pub(super) fn plan_recorded_signed_order_path(
-    goal: &Proposition,
-    path: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    if path.len() < 2 {
-        return plan_explicit_named_signed_rule(goal, path);
-    }
-    let mut current = path[0].clone();
-    for next in &path[1..path.len() - 1] {
-        let (current_lower, current_upper, current_strict) =
-            if let Some((lower, upper)) = signed_strict_parts(&current.0) {
-                (lower, upper, true)
-            } else {
-                let (lower, upper) = signed_nonstrict_parts(&current.0)?;
-                (lower, upper, false)
-            };
-        let (next_lower, next_upper, next_strict) =
-            if let Some((lower, upper)) = signed_strict_parts(&next.0) {
-                (lower, upper, true)
-            } else {
-                let (lower, upper) = signed_nonstrict_parts(&next.0)?;
-                (lower, upper, false)
-            };
-        if current_upper != next_lower {
-            return None;
-        }
-        let (surface_lower, _) = if current_strict {
-            surface_strict_parts(&current.1)?
-        } else {
-            surface_nonstrict_parts(&current.1)?
-        };
-        let (_, surface_upper) = if next_strict {
-            surface_strict_parts(&next.1)?
-        } else {
-            surface_nonstrict_parts(&next.1)?
-        };
-        let strict = current_strict || next_strict;
-        let surface_target = SyntaxProposition::Comparison {
-            left: surface_lower.clone(),
-            operator: if strict {
-                ComparisonOperator::LessThan
-            } else {
-                ComparisonOperator::LessEqual
-            },
-            right: surface_upper.clone(),
-        };
-        let kernel_target = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                if strict {
-                    CompareRelation::LessThan
-                } else {
-                    CompareRelation::LessEqual
-                },
-                [current_lower.0, next_upper.0],
-            ),
-            true,
-        );
-        current = (kernel_target, surface_target);
-    }
-    // The chain's last link must compose into the goal as a two-premise
-    // rule does; the whole chain is then one Integer arithmetic step over
-    // its written premises.
-    let final_edge = path.last()?.clone();
-    plan_explicit_named_signed_rule(goal, &[current, final_edge])?;
-    Some(vec![ProofTactic::ArithmeticUsing(
-        path.iter().map(|(_, surface)| surface.clone()).collect(),
-    )])
 }
 
 fn orient_surface_bitvector_equality(
@@ -1957,7 +1810,7 @@ pub(super) fn plan_recorded_bitvector_equality_path(
     goal: &Proposition,
     derivation: &PropositionDerivation,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let path = derivation.bitvector_equality_path()?;
     plan_equality_steps(goal, path, premise_pairs)
 }
@@ -1966,13 +1819,13 @@ fn plan_equality_steps(
     goal: &Proposition,
     path: &[BitvectorEqualityDerivationStep],
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let available = premise_pairs
         .iter()
         .map(|(kernel, _)| kernel.clone())
         .collect::<Vec<_>>();
     let mut current = goal.clone();
-    let mut tactics = Vec::with_capacity(path.len() + 1);
+    let mut rewrites = Vec::with_capacity(path.len());
     for step in path {
         let (_, surface) = premise_pairs
             .iter()
@@ -1981,63 +1834,29 @@ fn plan_equality_steps(
         let oriented_kernel = step.oriented_equality();
         current =
             rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available).ok()?;
-        tactics.push(ProofTactic::Rewrite(oriented_surface));
+        rewrites.push(CitedPremise {
+            kernel: oriented_kernel,
+            spelling: oriented_surface,
+        });
     }
-    tactics.push(plan_context_free_closer(&current)?);
-    Some(tactics)
+    computes_with_known(&current).then_some(AtomicPlan::Rewrites(rewrites))
 }
 
-/// A pointer-word equality decision is certified by a checked special
-/// certificate naming every retained fact, or by a goal-local closer when it
-/// used none.
-pub(super) fn plan_recorded_pointer_word(
+/// The pointer laws use exactly the facts selected by the kernel.
+pub(super) fn plan_recorded_pointer(
     goal: &Proposition,
     derivation: &PropositionDerivation,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let premises = derivation.pointer_word_premises()?;
+    pairs: &[(Proposition, SyntaxProposition)],
+) -> Option<AtomicPlan> {
+    let premises = match derivation.pointer_alignment_premise() {
+        Some(Some(premise)) => std::slice::from_ref(premise),
+        Some(None) => &[][..],
+        None => derivation.pointer_word_premises()?,
+    };
     if premises.is_empty() {
-        return plan_context_free_closer(goal).map(|closer| vec![closer]);
+        return computes_with_known(goal).then(|| AtomicPlan::Rewrites(Vec::new()));
     }
-    let surfaces = premises
-        .iter()
-        .map(|premise| {
-            premise_pairs
-                .iter()
-                .find(|(kernel, _)| kernel == premise)
-                .map(|(_, surface)| surface.clone())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let kernels = premises.to_vec();
-    crate::surface::checking::plan_arithmetic(
-        crate::surface::checking::ArithmeticEngine::Special,
-        goal,
-        &kernels,
-    )
-    .and_then(crate::surface::checking::ArithmeticPlan::special)?;
-    Some(vec![ProofTactic::ArithmeticUsing(surfaces)])
-}
-
-/// A pointer-alignment decision is certified by a checked special certificate
-/// naming the retained base fact or checking intrinsic allocation alignment.
-pub(super) fn plan_recorded_pointer_alignment(
-    goal: &Proposition,
-    derivation: &PropositionDerivation,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    match derivation.pointer_alignment_premise()? {
-        None => plan_context_free_closer(goal).map(|closer| vec![closer]),
-        Some(premise) => {
-            let (_, surface) = premise_pairs.iter().find(|(kernel, _)| kernel == premise)?;
-            crate::surface::checking::plan_arithmetic(
-                crate::surface::checking::ArithmeticEngine::Special,
-                goal,
-                std::slice::from_ref(premise),
-            )
-            .and_then(crate::surface::checking::ArithmeticPlan::special)?;
-            Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])])
-        }
-    }
+    recorded_premise_pairs(premises, pairs, false).map(AtomicPlan::Arithmetic)
 }
 
 /// Expand registered-load address congruence into the ordinary exact
@@ -2048,7 +1867,7 @@ pub(super) fn plan_recorded_load_address_congruence(
     goal: &Proposition,
     derivation: &PropositionDerivation,
     premise_paths: &[Vec<(Proposition, SyntaxProposition)>],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let paths = derivation.load_address_congruence_paths()?;
     if paths.len() != premise_paths.len() {
         return None;
@@ -2059,7 +1878,7 @@ pub(super) fn plan_recorded_load_address_congruence(
         .map(|(kernel, _)| kernel.clone())
         .collect::<Vec<_>>();
     let mut current = goal.clone();
-    let mut tactics = Vec::new();
+    let mut rewrites = Vec::new();
     for (path, pairs) in paths.iter().zip(premise_paths) {
         if path.len() != pairs.len() {
             return None;
@@ -2069,11 +1888,13 @@ pub(super) fn plan_recorded_load_address_congruence(
             let oriented_kernel = step.oriented_equality();
             current = rewrite_proposition_by_exact_equality(&current, &oriented_kernel, &available)
                 .ok()?;
-            tactics.push(ProofTactic::Rewrite(oriented_surface));
+            rewrites.push(CitedPremise {
+                kernel: oriented_kernel,
+                spelling: oriented_surface,
+            });
         }
     }
-    tactics.push(plan_context_free_closer(&current)?);
-    Some(tactics)
+    computes_with_known(&current).then_some(AtomicPlan::Rewrites(rewrites))
 }
 
 /// The goal-side counterpart of [`signed_strict_parts`]: a strict signed
@@ -2115,17 +1936,6 @@ fn goal_exact_signed_order_parts(
     }
 }
 
-fn increment_base(term: WrittenOperand<'_>) -> Option<WrittenOperand<'_>> {
-    let [left, right] = term.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)?;
-    if right.is_int32(1) {
-        Some(left)
-    } else if left.is_int32(1) {
-        Some(right)
-    } else {
-        None
-    }
-}
-
 /// The operands of a comparison as the native comparison reads them. A
 /// comparison of exact observations, `to_integer(a) < to_integer(b)` or
 /// `to_integer(a) < 7`, is the native comparison of `a` and `b`, so a lemma
@@ -2156,6 +1966,50 @@ fn native_operands(left: &SyntaxTerm, right: &SyntaxTerm) -> (SyntaxTerm, Syntax
         (Some(left), None) if literal(right) => (left.clone(), right.clone()),
         (None, Some(right)) if literal(left) => (left.clone(), right.clone()),
         _ => (left.clone(), right.clone()),
+    }
+}
+
+/// The order of one leg of a signed transitive chain.
+#[derive(Clone, Copy)]
+enum SignedOrder {
+    NonStrict,
+    Strict,
+}
+
+impl SignedOrder {
+    fn surface_parts(self, proposition: &SyntaxProposition) -> Option<(SyntaxTerm, SyntaxTerm)> {
+        if let SyntaxProposition::At {
+            selector,
+            proposition,
+        } = proposition
+        {
+            let (left, right) = self.surface_parts(proposition)?;
+            let at = |expression| SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(expression),
+            };
+            return Some((at(left), at(right)));
+        }
+        let SyntaxProposition::Comparison {
+            left,
+            operator,
+            right,
+        } = proposition
+        else {
+            return None;
+        };
+        match (self, operator) {
+            (Self::Strict, ComparisonOperator::LessThan)
+            | (Self::NonStrict, ComparisonOperator::LessEqual) => {
+                Some(native_operands(left, right))
+            }
+            (Self::Strict, ComparisonOperator::GreaterThan)
+            | (Self::NonStrict, ComparisonOperator::GreaterEqual) => {
+                let (left, right) = native_operands(left, right);
+                Some((right, left))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -2195,527 +2049,13 @@ pub(super) fn uint64_increment_upper_bound_guard(goal: &Proposition) -> Option<P
 }
 
 pub(super) fn uint64_increment_upper_bound_application(
-    guard: &SyntaxProposition,
-) -> Option<ProofStep> {
-    let (value, upper) = surface_strict_parts(guard)?;
-    Some(ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: "click::integer::uint64_add_one_le_of_lt".into(),
-            arguments: vec![value, upper].into(),
-        },
-        premises: vec![guard.clone()],
+    guard: &CitedPremise,
+) -> Option<TheoremApplication> {
+    let (value, upper) = surface_strict_parts(&guard.spelling)?;
+    Some(TheoremApplication {
+        name: "click::integer::uint64_add_one_le_of_lt".into(),
+        arguments: vec![value, upper].into(),
     })
-}
-
-pub(super) fn plan_explicit_increment_upper_bound(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (incremented, goal_upper) = goal_exact_less_equal_parts(goal)?;
-    let base = increment_base(incremented)?;
-
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_base, premise_upper)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if premise_base != base || premise_upper != goal_upper {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_positive_is_nonnegative(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    // `0 <= value` and `value >= 0` are one order; arithmetic closes either
-    // spelling.
-    let (goal_lower, goal_value) = signed_nonstrict_parts(goal)?;
-    if !goal_lower.is_int32(0) {
-        return None;
-    }
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_lower, premise_value)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if !premise_lower.is_int32(0) || premise_value != goal_value {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_le_transitive_constant_lower(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_lower, goal_value) = goal_exact_less_equal_parts(goal)?;
-    let goal_lower_bits = goal_lower.bits32()?;
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_lower, premise_value)) = signed_nonstrict_parts(kernel) else {
-            continue;
-        };
-        let Some(premise_lower_bits) = premise_lower.bits32() else {
-            continue;
-        };
-        if premise_value != goal_value || (goal_lower_bits as i32) >= (premise_lower_bits as i32) {
-            continue;
-        }
-        let constant_leg = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessEqual,
-                [goal_lower.0, premise_lower.0],
-            ),
-            true,
-        );
-        if !normalizes_context_free(&constant_leg) {
-            continue;
-        }
-        surface_nonstrict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-fn plan_explicit_strict_implies_nonstrict(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_left, goal_right) = signed_nonstrict_parts(goal)?;
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_left, premise_right)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if premise_left != goal_left || premise_right != goal_right {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-/// Introduce the implication's antecedents until one meets its exact
-/// opposite from the listed premises. The resulting false closes the body.
-fn plan_explicit_implies_refuted_antecedent(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let mut depth = 0;
-    let mut current = goal;
-    while let Proposition::Implies(antecedent, consequent) = current {
-        depth += 1;
-        let refuted = premise_pairs
-            .iter()
-            .any(|(kernel, _)| match antecedent.as_ref() {
-                Proposition::ConditionIs(condition, expected) => {
-                    kernel == &Proposition::condition_is(condition.clone(), !expected)
-                }
-                Proposition::Not(inner) => kernel == inner.as_ref(),
-                _ => false,
-            });
-        if refuted {
-            let mut body = vec![ProofTactic::CloseByFact];
-            for _ in 0..depth {
-                body = vec![ProofTactic::IntroBlock { binder: None, body }];
-            }
-            return Some(body);
-        }
-        current = consequent;
-    }
-    None
-}
-
-/// Modus ponens over a listed implication premise: walk a (possibly chained)
-/// implication whose antecedents are each listed premises, and close the goal
-/// when a consequent along the walk is the goal. The emitted `apply(fact)`
-/// names the implication and lists its evidence; `close()` then closes the
-/// goal from the consequent.
-fn plan_explicit_discharged_implication_consequent(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let antecedent_listed = |antecedent: &Proposition| {
-        premise_pairs.iter().any(|(kernel, _)| {
-            kernel == antecedent || condition_polarity_equivalent(kernel, antecedent)
-        })
-    };
-    for (kernel, surface) in premise_pairs {
-        let mut current = (kernel, surface);
-        while let (
-            Proposition::Implies(antecedent, consequent),
-            SyntaxProposition::Implies(_, surface_consequent),
-        ) = (current.0, current.1)
-        {
-            if !antecedent_listed(antecedent) {
-                break;
-            }
-            if consequent.as_ref() == goal || condition_polarity_equivalent(consequent, goal) {
-                let (premises, _) = crate::surface::proof::driver::fact_application_parts(surface);
-                let (remaining, _) =
-                    crate::surface::proof::driver::fact_application_parts(surface_consequent);
-                let mut body = vec![
-                    ProofTactic::ApplyFactUsing {
-                        fact: surface.clone(),
-                        premises,
-                    },
-                    ProofTactic::CloseByFact,
-                ];
-                for _ in remaining {
-                    body = vec![ProofTactic::IntroBlock { binder: None, body }];
-                }
-                return Some(body);
-            }
-            current = (consequent, surface_consequent);
-        }
-    }
-    None
-}
-
-fn plan_explicit_greater_equal_to_reversed_less_equal(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_lower, goal_greater) = goal_exact_less_equal_parts(goal)?;
-    for (kernel, surface) in premise_pairs {
-        let Some((
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
-            [greater, lower],
-            true,
-        )) = comparison(kernel)
-        else {
-            continue;
-        };
-        if greater != goal_greater || lower != goal_lower {
-            continue;
-        }
-        surface_nonstrict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-fn plan_explicit_not_strict_implies_greater_equal(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_right, goal_left) = signed_nonstrict_parts(goal)?;
-    for (kernel, surface) in premise_pairs {
-        let matches = matches!(
-            negated_condition(kernel).and_then(comparison_operands),
-            Some((MachineIntegerType::Int32, CompareRelation::LessThan, operands))
-                if operands == [goal_left, goal_right]
-        );
-        if !matches {
-            continue;
-        }
-        let SyntaxProposition::Not(inner) = surface else {
-            continue;
-        };
-        surface_strict_parts(inner)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_negated_strict_successor_bound(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_value, goal_lower) =
-        goal_exact_signed_order_parts(goal, CompareRelation::GreaterEqual)?;
-    let lower = goal_lower.bits32()?;
-    let upper = (lower as i32).checked_add(1)? as u32;
-    for (kernel, surface) in premise_pairs {
-        let Some((
-            MachineIntegerType::Int32,
-            CompareRelation::LessThan,
-            [premise_value, premise_upper],
-        )) = negated_condition(kernel).and_then(comparison_operands)
-        else {
-            continue;
-        };
-        if premise_value != goal_value || !premise_upper.is_int32(upper) {
-            continue;
-        }
-        let SyntaxProposition::Not(inner) = surface else {
-            continue;
-        };
-        surface_strict_parts(inner)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_increment_strict_greater_lower_bound(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (incremented, goal_lower) =
-        goal_exact_signed_order_parts(goal, CompareRelation::GreaterThan)?;
-    let base = increment_base(incremented)?;
-    for (lower_kernel, lower_surface) in premise_pairs {
-        let Some((premise_lower, lower_base)) = signed_nonstrict_parts(lower_kernel) else {
-            continue;
-        };
-        if premise_lower != goal_lower || lower_base != base {
-            continue;
-        }
-        surface_nonstrict_parts(lower_surface)?;
-        for (upper_kernel, upper_surface) in premise_pairs {
-            let Some((upper_base, _)) = signed_strict_parts(upper_kernel) else {
-                continue;
-            };
-            if upper_base != base {
-                continue;
-            }
-            surface_strict_parts(upper_surface)?;
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                lower_surface.clone(),
-                upper_surface.clone(),
-            ])]);
-        }
-    }
-    None
-}
-
-pub(super) fn plan_explicit_increment_strict_greater_from_strict_lower(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (incremented, goal_lower) =
-        goal_exact_signed_order_parts(goal, CompareRelation::GreaterThan)?;
-    let base = increment_base(incremented)?;
-    let [(lower_kernel, lower_surface), (upper_kernel, upper_surface)] = premise_pairs else {
-        return None;
-    };
-    let (premise_lower, lower_base) = signed_strict_parts(lower_kernel)?;
-    let (upper_base, _) = signed_strict_parts(upper_kernel)?;
-    if premise_lower != goal_lower || lower_base != base || upper_base != base {
-        return None;
-    }
-    let (_, surface_value) = surface_strict_parts(lower_surface)?;
-    let (surface_upper_base, _) = surface_strict_parts(upper_surface)?;
-    if surface_upper_base != surface_value {
-        return None;
-    }
-    Some(vec![ProofTactic::ArithmeticUsing(vec![
-        lower_surface.clone(),
-        upper_surface.clone(),
-    ])])
-}
-
-/// The order of one leg of a signed transitive chain.
-#[derive(Clone, Copy)]
-enum SignedOrder {
-    NonStrict,
-    Strict,
-}
-
-impl SignedOrder {
-    fn kernel_parts(
-        self,
-        proposition: &Proposition,
-    ) -> Option<(WrittenOperand<'_>, WrittenOperand<'_>)> {
-        match self {
-            Self::NonStrict => signed_nonstrict_parts(proposition),
-            Self::Strict => signed_strict_parts(proposition),
-        }
-    }
-
-    fn surface_parts(self, proposition: &SyntaxProposition) -> Option<(SyntaxTerm, SyntaxTerm)> {
-        if let SyntaxProposition::At {
-            selector,
-            proposition,
-        } = proposition
-        {
-            let (left, right) = self.surface_parts(proposition)?;
-            let at = |expression| SyntaxTerm::At {
-                selector: selector.clone(),
-                expression: Box::new(expression),
-            };
-            return Some((at(left), at(right)));
-        }
-        let SyntaxProposition::Comparison {
-            left,
-            operator,
-            right,
-        } = proposition
-        else {
-            return None;
-        };
-        match (self, operator) {
-            (Self::Strict, ComparisonOperator::LessThan)
-            | (Self::NonStrict, ComparisonOperator::LessEqual) => {
-                Some(native_operands(left, right))
-            }
-            (Self::Strict, ComparisonOperator::GreaterThan)
-            | (Self::NonStrict, ComparisonOperator::GreaterEqual) => {
-                let (left, right) = native_operands(left, right);
-                Some((right, left))
-            }
-            _ => None,
-        }
-    }
-}
-
-/// The signed transitive chains the planner recognizes, tried in order: the
-/// order of each leg. A chain is strict end to end when either leg is.
-const SIGNED_TRANSITIVE_CHAINS: [(SignedOrder, SignedOrder); 4] = [
-    (SignedOrder::Strict, SignedOrder::Strict),
-    (SignedOrder::NonStrict, SignedOrder::NonStrict),
-    (SignedOrder::NonStrict, SignedOrder::Strict),
-    (SignedOrder::Strict, SignedOrder::NonStrict),
-];
-
-/// Listed `first ~ middle` and `middle ~ last` give the goal `first ~ last`
-/// by Integer arithmetic over the two.
-fn plan_explicit_transitive(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-    (first_order, second_order): (SignedOrder, SignedOrder),
-) -> Option<Vec<ProofTactic>> {
-    let strict =
-        matches!(first_order, SignedOrder::Strict) || matches!(second_order, SignedOrder::Strict);
-    let relation = if strict {
-        CompareRelation::LessThan
-    } else {
-        CompareRelation::LessEqual
-    };
-    let (goal_first, goal_last) = goal_exact_signed_order_parts(goal, relation)?;
-    for (first_kernel, first_surface) in premise_pairs {
-        let Some((first, middle)) = first_order.kernel_parts(first_kernel) else {
-            continue;
-        };
-        if first != goal_first {
-            continue;
-        }
-        for (second_kernel, second_surface) in premise_pairs {
-            let Some((second_middle, last)) = second_order.kernel_parts(second_kernel) else {
-                continue;
-            };
-            if second_middle != middle || last != goal_last {
-                continue;
-            }
-            first_order.surface_parts(first_surface)?;
-            second_order.surface_parts(second_surface)?;
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                first_surface.clone(),
-                second_surface.clone(),
-            ])]);
-        }
-    }
-    None
-}
-
-/// A constant non-strict upper bound sharpens below any larger constant:
-/// `x < c1` follows from a listed `x <= c2` when `c2 < c1`, through
-/// Integer arithmetic over the premise.
-fn plan_explicit_constant_strict_upper_bound_weakening(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_value, goal_upper) = goal_exact_less_than_parts(goal)?;
-    let goal_constant = goal_upper.bits32()?;
-    for (premise_kernel, premise_surface) in premise_pairs {
-        let strict = signed_strict_parts(premise_kernel).is_some();
-        let Some((premise_value, premise_upper)) =
-            signed_nonstrict_parts(premise_kernel).or_else(|| signed_strict_parts(premise_kernel))
-        else {
-            continue;
-        };
-        if premise_value != goal_value {
-            continue;
-        }
-        let Some(premise_constant) = premise_upper.bits32() else {
-            continue;
-        };
-        if (premise_constant as i32) >= (goal_constant as i32) {
-            continue;
-        }
-        if strict {
-            surface_strict_parts(premise_surface)?;
-        } else {
-            surface_nonstrict_parts(premise_surface)?;
-        }
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![
-            premise_surface.clone(),
-        ])]);
-    }
-    None
-}
-
-/// An increment stays under a constant bound that clears its base's constant
-/// bound: `x + 1 <= c1` follows from a listed `x <= c2` when `c2 < c1`,
-/// by Integer arithmetic over the premise.
-pub(super) fn plan_explicit_increment_constant_upper_bound(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (incremented, goal_upper) = goal_exact_less_equal_parts(goal)?;
-    let base = increment_base(incremented)?;
-    let goal_constant = goal_upper.bits32()?;
-    for (premise_kernel, premise_surface) in premise_pairs {
-        let Some((premise_value, premise_upper)) = signed_nonstrict_parts(premise_kernel) else {
-            continue;
-        };
-        if premise_value != base {
-            continue;
-        }
-        let Some(premise_constant) = premise_upper.bits32() else {
-            continue;
-        };
-        if (premise_constant as i32) >= (goal_constant as i32) {
-            continue;
-        }
-        surface_nonstrict_parts(premise_surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![
-            premise_surface.clone(),
-        ])]);
-    }
-    None
-}
-
-/// A constant lower bound relaxes to any smaller constant: `c1 <= x` follows
-/// from a listed `x >= c2` (in either form) when `c1 <= c2`, by Integer
-/// arithmetic over the premise.
-fn plan_explicit_constant_lower_bound_weakening(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_lower, goal_value) = signed_nonstrict_parts(goal)?;
-    let goal_constant = goal_lower.bits32()?;
-    if goal.machine_comparison_kind()
-        != Some((MachineIntegerType::Int32, CompareRelation::LessEqual, true))
-    {
-        return None;
-    }
-    for (premise_kernel, premise_surface) in premise_pairs {
-        let Some((premise_lower, premise_value)) = signed_nonstrict_parts(premise_kernel) else {
-            continue;
-        };
-        if premise_value != goal_value {
-            continue;
-        }
-        let Some(premise_constant) = premise_lower.bits32() else {
-            continue;
-        };
-        if (goal_constant as i32) > (premise_constant as i32) || premise_constant == goal_constant {
-            continue;
-        }
-        surface_nonstrict_parts(premise_surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![
-            premise_surface.clone(),
-        ])]);
-    }
-    None
 }
 
 // Written operand identity for the explicit arithmetic rules below. The
@@ -2727,27 +2067,11 @@ fn same_written_int32_operand(
     operand.retain(MachineIntegerType::Int32) == written.0.retain(MachineIntegerType::Int32)
 }
 
-pub(super) fn plan_explicit_increment_below_max_is_defined(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (_, premise) = int32_increment_bound(goal, premise_pairs, false)?;
-    Some(vec![ProofTactic::ArithmeticUsing(vec![premise.clone()])])
-}
-
-pub(super) fn plan_explicit_one_plus_below_max_is_defined(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (_, premise) = int32_increment_bound(goal, premise_pairs, true)?;
-    Some(vec![ProofTactic::ArithmeticUsing(vec![premise.clone()])])
-}
-
-fn int32_increment_bound<'s>(
+pub(super) fn int32_increment_bound<'s>(
     goal: &Proposition,
     premise_pairs: &'s [(Proposition, SyntaxProposition)],
     one_first: bool,
-) -> Option<(SyntaxTerm, &'s SyntaxProposition)> {
+) -> Option<(SyntaxTerm, &'s (Proposition, SyntaxProposition))> {
     let (crate::kernel::SignedDefinedWidth::Int32, operands, false) =
         crate::kernel::proof::arithmetic_special::signed_definedness_query(goal)?
     else {
@@ -2762,7 +2086,7 @@ fn int32_increment_bound<'s>(
     if !WrittenOperand(one).is_int32(1) {
         return None;
     }
-    for (kernel, surface) in premise_pairs {
+    for pair @ (kernel, surface) in premise_pairs {
         let Some((premise_value, upper)) = signed_strict_parts(kernel) else {
             continue;
         };
@@ -2770,103 +2094,7 @@ fn int32_increment_bound<'s>(
             continue;
         }
         let (value, _) = surface_strict_parts(surface)?;
-        return Some((value, surface));
-    }
-    None
-}
-
-/// An exact named bound supplies the complete domain for a pure increment.
-pub(super) fn plan_int32_increment_definedness_theorem(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    if let Some((value, surface)) = int32_increment_bound(goal, premise_pairs, false) {
-        return Some(vec![
-            int32_increment_definedness_application(value, surface),
-            ProofTactic::CloseByFact,
-        ]);
-    }
-
-    let (value, surface) = int32_increment_bound(goal, premise_pairs, true)?;
-    let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(1)));
-    let increment = SyntaxProposition::Defined {
-        expression: SyntaxTerm::Add(Box::new(value.clone()), Box::new(one)),
-    };
-    // The domains differ only in the order of the exact Integer sum.
-    let observed = wide_arithmetic::to_integer(&value);
-    let one = SyntaxTerm::IntegerLiteral("1".to_string());
-    let value_plus_one = SyntaxTerm::Add(Box::new(observed.clone()), Box::new(one.clone()));
-    let one_plus_value = SyntaxTerm::Add(Box::new(one.clone()), Box::new(observed.clone()));
-    let equal = |left, right| SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    };
-    Some(vec![
-        ProofTactic::Have(ProofHave {
-            name: None,
-            proposition: increment,
-            proof: SourceProof::Script(vec![
-                int32_increment_definedness_application(value, surface),
-                ProofTactic::CloseByFact,
-            ]),
-        }),
-        ProofTactic::Have(ProofHave {
-            name: None,
-            proposition: equal(value_plus_one.clone(), one_plus_value.clone()),
-            proof: SourceProof::Script(vec![
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: "click::integer::sum_commute".to_string(),
-                        arguments: vec![value_plus_one.clone(), observed, one].into(),
-                    },
-                    premises: vec![equal(value_plus_one.clone(), value_plus_one.clone())],
-                }
-                .to_proof_tactic(),
-                ProofTactic::CloseByFact,
-            ]),
-        }),
-        ProofTactic::Rewrite(equal(one_plus_value, value_plus_one)),
-        ProofTactic::CloseByFact,
-    ])
-}
-
-fn int32_increment_definedness_application(
-    value: SyntaxTerm,
-    premise: &SyntaxProposition,
-) -> ProofTactic {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: "click::integer::int32_add_one_defined_of_lt_max".to_string(),
-            arguments: vec![value].into(),
-        },
-        premises: vec![premise.clone()],
-    }
-    .to_proof_tactic()
-}
-
-pub(super) fn plan_explicit_one_plus_strictly_increases(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let Some((MachineIntegerType::Int32, CompareRelation::LessThan, [value, sum], true)) =
-        comparison(goal)
-    else {
-        return None;
-    };
-    let [one, added_value] = sum.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)?;
-    if !one.is_int32(1) || added_value != value {
-        return None;
-    }
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_value, upper)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if premise_value != value || !upper.is_int32(i32::MAX as u32) {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
+        return Some((value, pair));
     }
     None
 }
@@ -2874,14 +2102,14 @@ pub(super) fn plan_explicit_one_plus_strictly_increases(
 pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let (crate::kernel::SignedDefinedWidth::Int32, operands, false) =
         crate::kernel::proof::arithmetic_special::signed_definedness_query(goal)?
     else {
         return None;
     };
     let [value, amount] = [&operands[0], &operands[1]].map(|operand| operand.operand_view());
-    let (_, nonnegative_surface) = premise_pairs.iter().find(|(kernel, _)| {
+    let nonnegative @ (_, nonnegative_surface) = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel).is_some_and(|(left, right)| {
             left.is_int32(0) && same_written_int32_operand(amount, right)
         })
@@ -2900,142 +2128,26 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
             && maximum.is_int32(i32::MAX as u32)
             && same_written_int32_operand(amount, subtracted)
     };
-    let (_, headroom_surface) = premise_pairs.iter().find(|(kernel, _)| {
+    let headroom @ (_, headroom_surface) = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel).is_some_and(|(left, right)| is_headroom(left, right))
             || observed_int32_nonstrict_parts(kernel, is_headroom)
     })?;
-    surface_nonstrict_parts(nonnegative_surface)?;
-    surface_nonstrict_parts(headroom_surface)?;
     let (_, surface_amount) = surface_nonstrict_parts(nonnegative_surface)?;
     let (surface_value, _) = surface_nonstrict_parts(headroom_surface)?;
     // The headroom `MAX - amount` is itself a machine difference, whose
     // observation the Integer bounds would first need as an in-range
     // identity; the named rule states the whole step.
-    Some(vec![
-        ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: "click::integer::int32_add_defined_of_nonneg_of_le_max_sub".to_string(),
-                arguments: vec![surface_value, surface_amount].into(),
-            },
-            premises: vec![nonnegative_surface.clone(), headroom_surface.clone()],
-        }
-        .to_proof_tactic(),
-        ProofTactic::CloseByFact,
-    ])
-}
 
-/// `defined(value - amount)` over `int32` by its two Integer bounds, which
-/// together are the definedness fact: each bound of the exact value is
-/// proved by ordinary Integer laws from `premises` and the normalized
-/// type-range bound of `value` it needs.
-fn int32_definedness_by_integer_bounds(
-    value: SyntaxTerm,
-    amount: SyntaxTerm,
-    subtract: bool,
-    premises: Vec<SyntaxProposition>,
-) -> Vec<ProofTactic> {
-    let observe = |operand: SyntaxTerm| SyntaxTerm::Call {
-        name: "to_integer".to_string(),
-        arguments: vec![operand].into(),
-    };
-    let literal = |text: &str| SyntaxTerm::IntegerLiteral(text.to_string());
-    let less_equal = |left, right| SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::LessEqual,
-        right,
-    };
-    let (left, right) = (Box::new(observe(value.clone())), Box::new(observe(amount)));
-    let exact = if subtract {
-        SyntaxTerm::Subtract(left, right)
-    } else {
-        SyntaxTerm::Add(left, right)
-    };
-    let minimum = SyntaxTerm::Negate(Box::new(literal("2147483648")));
-    // A sum of a nonnegative amount reaches below the type only through
-    // `value`'s lower range; a difference of one reaches above it only
-    // through `value`'s upper range.
-    let range = if subtract {
-        less_equal(observe(value), literal("2147483647"))
-    } else {
-        less_equal(minimum.clone(), observe(value))
-    };
-    let mut listed = premises;
-    listed.push(range.clone());
-    let have = |proposition: SyntaxProposition, proof: Vec<ProofTactic>| {
-        ProofTactic::Have(ProofHave {
-            name: None,
-            proposition,
-            proof: SourceProof::Script(proof),
-        })
-    };
-    vec![
-        have(range.clone(), vec![ProofTactic::CloseByFact]),
-        have(
-            less_equal(minimum, exact.clone()),
-            vec![ProofTactic::ArithmeticUsing(listed.clone())],
-        ),
-        have(
-            less_equal(exact, literal("2147483647")),
-            vec![ProofTactic::ArithmeticUsing(listed)],
-        ),
-        ProofTactic::CloseByFact,
-    ]
-}
-
-pub(super) fn plan_explicit_nonnegative_subtract_within_value_is_defined(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (crate::kernel::SignedDefinedWidth::Int32, operands, true) =
-        crate::kernel::proof::arithmetic_special::signed_definedness_query(goal)?
-    else {
-        return None;
-    };
-    let [value, amount] = [&operands[0], &operands[1]].map(|operand| operand.operand_view());
-    let (_, nonnegative_surface) = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel).is_some_and(|(left, right)| {
-            left.is_int32(0) && same_written_int32_operand(amount, right)
-        })
-    })?;
-    let (_, within_value_surface) = premise_pairs.iter().find(|(kernel, _)| {
-        signed_nonstrict_parts(kernel).is_some_and(|(left, right)| {
-            same_written_int32_operand(amount, left) && same_written_int32_operand(value, right)
-        })
-    })?;
-    let (_, surface_amount) = surface_nonstrict_parts(nonnegative_surface)?;
-    let (_, surface_value) = surface_nonstrict_parts(within_value_surface)?;
-    Some(int32_definedness_by_integer_bounds(
-        surface_value,
-        surface_amount,
-        true,
-        vec![nonnegative_surface.clone(), within_value_surface.clone()],
-    ))
-}
-
-pub(super) fn plan_explicit_positive_predecessor_is_nonnegative(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_lower, predecessor) = goal_exact_less_equal_parts(goal)?;
-    if !goal_lower.is_int32(0) {
-        return None;
-    }
-    let [value, amount] =
-        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-    if !amount.is_int32(1) {
-        return None;
-    }
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_lower, premise_value)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if !premise_lower.is_int32(0) || premise_value != value {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
+    Some(AtomicPlan::Theorem {
+        application: TheoremApplication {
+            name: "click::integer::int32_add_defined_of_nonneg_of_le_max_sub".to_string(),
+            arguments: vec![surface_value, surface_amount].into(),
+        },
+        premises: vec![
+            CitedPremise::from_pair(nonnegative),
+            CitedPremise::from_pair(headroom),
+        ],
+    })
 }
 
 /// Apply the predecessor bound to the exact value and endpoint named in the
@@ -3043,7 +2155,7 @@ pub(super) fn plan_explicit_positive_predecessor_is_nonnegative(
 pub(super) fn plan_explicit_predecessor_upper_bound(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let observed = match goal {
         Proposition::ConditionIs(condition, truth) => crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(condition.producer_view(), *truth),
         _ => None,
@@ -3055,62 +2167,26 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
     if !amount.is_int32(1) {
         return None;
     }
-    let (_, nonnegative) = premise_pairs.iter().find(|(kernel, _)| {
+    let nonnegative = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel)
             .is_some_and(|(lower, bounded)| lower.is_int32(0) && bounded == value)
     })?;
-    let (_, surface) = premise_pairs.iter().find(|(kernel, _)| {
+    let endpoint @ (_, surface) = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel)
             .is_some_and(|(bounded, upper)| bounded == value && upper == goal_upper)
     })?;
     let (value, upper) = surface_nonstrict_parts(surface)?;
-    Some(vec![
-        ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: "click::integer::int32_sub_one_le_of_nonneg_of_le".into(),
-                arguments: vec![value, upper].into(),
-            },
-            premises: vec![nonnegative.clone(), surface.clone()],
-        }
-        .to_proof_tactic(),
-        ProofTactic::CloseByFact,
-    ])
-}
 
-pub(super) fn plan_explicit_one_le_predecessor(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let value = if let Some((goal_lower, predecessor)) = goal_exact_less_equal_parts(goal) {
-        if !goal_lower.is_int32(0) {
-            return None;
-        }
-        let [value, amount] =
-            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-        if !amount.is_int32(1) {
-            return None;
-        }
-        value
-    } else {
-        let (predecessor, value) = goal_exact_less_than_parts(goal)?;
-        let [predecessor_value, amount] =
-            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-        if predecessor_value != value || !amount.is_int32(1) {
-            return None;
-        }
-        value
-    };
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_lower, premise_value)) = signed_nonstrict_parts(kernel) else {
-            continue;
-        };
-        if !premise_lower.is_int32(1) || premise_value != value {
-            continue;
-        }
-        surface_nonstrict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
+    Some(AtomicPlan::Theorem {
+        application: TheoremApplication {
+            name: "click::integer::int32_sub_one_le_of_nonneg_of_le".into(),
+            arguments: vec![value, upper].into(),
+        },
+        premises: vec![
+            CitedPremise::from_pair(nonnegative),
+            CitedPremise::from_pair(endpoint),
+        ],
+    })
 }
 
 fn one_le_predecessor_value(goal: &Proposition) -> Option<WrittenOperand<'_>> {
@@ -3151,33 +2227,10 @@ fn surface_one_le_equality_source(surface: &SyntaxProposition) -> Option<SyntaxP
     }
 }
 
-pub(super) fn plan_explicit_positive_predecessor_strictly_decreases(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (predecessor, value) = goal_exact_less_than_parts(goal)?;
-    let [predecessor_value, amount] =
-        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
-    if predecessor_value != value || !amount.is_int32(1) {
-        return None;
-    }
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_lower, premise_value)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if !premise_lower.is_int32(0) || premise_value != value {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
 pub(super) fn plan_explicit_le_and_not_lt_implies_eq(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let Some((
         format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
         CompareRelation::Equal,
@@ -3187,29 +2240,31 @@ pub(super) fn plan_explicit_le_and_not_lt_implies_eq(
     else {
         return None;
     };
-    let (_, bound) = premise_pairs.iter().find(|(kernel, _)| {
+    let bound = premise_pairs.iter().find(|(kernel, _)| {
         signed_nonstrict_parts(kernel).is_some_and(|(a, b)| a == left && b == right)
     })?;
-    let (_, failed_guard) = premise_pairs.iter().find(|(kernel, _)| {
+    let failed_guard = premise_pairs.iter().find(|(kernel, _)| {
         negated_signed_order_parts(kernel)
             .is_some_and(|(a, b, strict)| strict && a == left && b == right)
     })?;
-    let (left, right) = surface_nonstrict_parts(bound)?;
-    let premises = vec![bound.clone(), failed_guard.clone()];
+
     if format == MachineIntegerType::UInt32 {
-        return Some(vec![ProofTactic::ArithmeticUsing(premises)]);
+        return Some(AtomicPlan::Arithmetic(vec![
+            bound.clone(),
+            failed_guard.clone(),
+        ]));
     }
-    Some(vec![
-        ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: "click::integer::int32_eq_of_le_of_not_lt".into(),
-                arguments: vec![left, right].into(),
-            },
-            premises,
-        }
-        .to_proof_tactic(),
-        ProofTactic::CloseByFact,
-    ])
+    let (left, right) = surface_nonstrict_parts(&bound.1)?;
+    Some(AtomicPlan::Theorem {
+        application: TheoremApplication {
+            name: "click::integer::int32_eq_of_le_of_not_lt".into(),
+            arguments: vec![left, right].into(),
+        },
+        premises: vec![
+            CitedPremise::from_pair(bound),
+            CitedPremise::from_pair(failed_guard),
+        ],
+    })
 }
 
 /// Plans the small proof that commonly finishes a pointer/index loop:
@@ -3222,7 +2277,7 @@ pub(super) fn plan_explicit_le_and_not_lt_implies_eq(
 pub(super) fn plan_pointer_advanced_load_equality(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
+) -> Option<AtomicPlan> {
     let (
         MachineIntegerType::Int32 | MachineIntegerType::UInt32,
         CompareRelation::Equal,
@@ -3245,10 +2300,15 @@ pub(super) fn plan_pointer_advanced_load_equality(
         else {
             continue;
         };
-        let (pointer_surface, fact_array_pointer) = if fact_left == &left_pointer {
-            (pointer_surface.clone(), fact_right)
+
+        let pointer = CitedPremise {
+            kernel: pointer_kernel.clone(),
+            spelling: pointer_surface.clone(),
+        };
+        let (pointer, fact_array_pointer) = if fact_left == &left_pointer {
+            (pointer, fact_right)
         } else if fact_right == &left_pointer {
-            (reverse_surface_equality(pointer_surface)?, fact_left)
+            (pointer.reversed_equality()?, fact_left)
         } else {
             continue;
         };
@@ -3278,16 +2338,16 @@ pub(super) fn plan_pointer_advanced_load_equality(
             operator: ComparisonOperator::Equal,
             right: index_right,
         };
-        return Some(vec![
-            ProofTactic::Have(ProofHave {
-                name: None,
-                proposition: index_surface.clone(),
-                proof: SourceProof::Script(index_proof),
-            }),
-            ProofTactic::Rewrite(pointer_surface),
-            ProofTactic::Rewrite(index_surface),
-            ProofTactic::CloseByFact,
-        ]);
+
+        let index = CitedPremise {
+            kernel: index_goal,
+            spelling: index_surface,
+        };
+        return Some(AtomicPlan::WithFact {
+            claim: Box::new(index.clone()),
+            proof: Box::new(index_proof),
+            then: Box::new(AtomicPlan::Rewrites(vec![pointer, index])),
+        });
     }
     None
 }
@@ -3336,179 +2396,6 @@ fn pointer_int32_scaled_value(offset: &AddressOffset) -> Option<SharedMachineInt
     (byte_width == 4).then_some(index)
 }
 
-pub(super) fn plan_explicit_ge_and_not_gt_implies_eq(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let Some((
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        CompareRelation::Equal,
-        [left, right],
-        true,
-    )) = comparison(goal)
-    else {
-        return None;
-    };
-    for (ge_kernel, ge_surface) in premise_pairs {
-        let Some((
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
-            [ge_left, ge_right],
-            true,
-        )) = comparison(ge_kernel)
-        else {
-            continue;
-        };
-        if ge_left != left || ge_right != right {
-            continue;
-        }
-        for (not_gt_kernel, not_gt_surface) in premise_pairs {
-            let matches_not_gt = matches!(
-                negated_condition(not_gt_kernel).and_then(comparison_operands),
-                Some((MachineIntegerType::Int32, CompareRelation::GreaterThan, operands))
-                    if operands == [left, right]
-            );
-            if !matches_not_gt {
-                continue;
-            }
-            surface_nonstrict_parts(ge_surface)?;
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                ge_surface.clone(),
-                not_gt_surface.clone(),
-            ])]);
-        }
-    }
-    None
-}
-
-pub(super) fn plan_explicit_increment_strictly_increases(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (base, incremented) = goal_exact_less_than_parts(goal)?;
-    if increment_base(incremented)? != base {
-        return None;
-    }
-
-    for (kernel, surface) in premise_pairs {
-        let Some((premise_base, _)) = signed_strict_parts(kernel) else {
-            continue;
-        };
-        if premise_base != base {
-            continue;
-        }
-        surface_strict_parts(surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_successor_le_implies_lt(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (lower, value) = signed_strict_parts(goal)?;
-    for (bound_kernel, bound_surface) in premise_pairs {
-        let Some((successor, bound_value)) = signed_nonstrict_parts(bound_kernel) else {
-            continue;
-        };
-        let Some(lower_bits) = lower.bits32() else {
-            continue;
-        };
-        if bound_value != value || !successor.is_int32(lower_bits.wrapping_add(1)) {
-            continue;
-        }
-        let no_overflow = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [lower.0, successor.0],
-            ),
-            true,
-        );
-        if !normalizes_context_free(&no_overflow) {
-            continue;
-        }
-        surface_nonstrict_parts(bound_surface)?;
-        return Some(vec![ProofTactic::ArithmeticUsing(vec![
-            bound_surface.clone(),
-        ])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_increment_preserves_order(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (next_lower, next_value) = goal_exact_less_equal_parts(goal)?;
-    for (order_kernel, order_surface) in premise_pairs {
-        let Some((lower, value)) = signed_nonstrict_parts(order_kernel) else {
-            continue;
-        };
-        for (upper_kernel, upper_surface) in premise_pairs {
-            let Some((upper_value, _)) = signed_strict_parts(upper_kernel) else {
-                continue;
-            };
-            if upper_value != value {
-                continue;
-            }
-            if !next_lower.is_int32_successor_of(lower) || !next_value.is_int32_successor_of(value)
-            {
-                continue;
-            }
-            let Some(_) = surface_nonstrict_parts(order_surface) else {
-                continue;
-            };
-            let Some(_) = surface_strict_parts(upper_surface) else {
-                continue;
-            };
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                order_surface.clone(),
-                upper_surface.clone(),
-            ])]);
-        }
-    }
-    None
-}
-
-pub(super) fn plan_explicit_increment_lower_bound(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    // Reads `lower <= x + 1` in either spelling (`x + 1 >= lower`).
-    let (goal_lower, incremented) = goal_exact_less_equal_parts(goal)?;
-    let base = increment_base(incremented)?;
-
-    for (lower_kernel, lower_surface) in premise_pairs {
-        let Some((premise_lower, lower_base)) = signed_nonstrict_parts(lower_kernel) else {
-            continue;
-        };
-        if premise_lower != goal_lower || lower_base != base {
-            continue;
-        }
-        let Some(_) = surface_nonstrict_parts(lower_surface) else {
-            continue;
-        };
-        for (upper_kernel, upper_surface) in premise_pairs {
-            let Some((upper_base, _)) = signed_strict_parts(upper_kernel) else {
-                continue;
-            };
-            if upper_base != base {
-                continue;
-            }
-            let Some(_) = surface_strict_parts(upper_surface) else {
-                continue;
-            };
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                lower_surface.clone(),
-                upper_surface.clone(),
-            ])]);
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod shared_goal_spelling_tests {
     use super::*;
@@ -3552,7 +2439,7 @@ mod shared_goal_spelling_tests {
         ] {
             let root = crate::kernel::KernelTerm::written_machine_literal(format, bits);
             let operand = WrittenOperand((&root).into());
-            assert_eq!(operand.bits32(), Some(1));
+            assert_eq!(operand.0.written_input_view().written_word32(), Some(1));
             assert_eq!(operand.is_int32(1), exact);
             assert!(!root.has_cached_machine_leaf());
         }
@@ -3695,14 +2582,14 @@ mod shared_goal_spelling_tests {
             operator: ComparisonOperator::GreaterThan,
             right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
         };
+
+        assert!(signed_strict_parts(&proposition) == signed_nonstrict_parts(&nonstrict));
+        let selected = (proposition.clone(), strict_surface);
         assert_eq!(
-            plan_explicit_strict_implies_nonstrict(
-                &nonstrict,
-                &[(proposition.clone(), strict_surface.clone())]
-            ),
-            Some(vec![ProofTactic::ArithmeticUsing(vec![strict_surface])])
+            recorded_premise_pairs([&proposition], std::slice::from_ref(&selected), false),
+            Some(vec![selected])
         );
-        assert!(plan_explicit_strict_implies_nonstrict(&nonstrict, &pairs).is_none());
+        assert!(recorded_premise_pairs([&proposition], &pairs, false).is_none());
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
             exports

@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use syn::visit::Visit;
 
 pub const MANIFEST: &str = include_str!("proof_search_edges.tsv");
-const SEARCH_LOWERING_MANIFEST: &str = include_str!("search_lowering_edges.tsv");
 const NORMALIZE_EXPANSION_MANIFEST: &str = include_str!("normalize_expansion_edges.tsv");
 pub const OWNERSHIP_FALLBACK_MANIFEST: &str = include_str!("ownership_fallback_edges.tsv");
 const DRIVER_METHODS: &str = include_str!("proof_driver_methods.txt");
@@ -86,6 +85,9 @@ fn is_search_lowering_target(target: &str) -> bool {
                 | "lower_named_formula"
                 // A script submitted for checking reads its written
                 // premises too, even when a helper constructed the steps.
+                | "try_generated_linear_script"
+                | "try_addressed_linear_script"
+                | "run_addressed_linear_script"
                 | "run_linear_script"
                 | "try_authoritative_linear_script"
                 | "try_authoritative_linear_script_reporting"
@@ -189,6 +191,9 @@ impl Inventory {
 
     fn record(&mut self, target: &str) {
         if (self.search_module || self.owner == "ProofSearch") && is_search_lowering_target(target)
+            // A generated script is always planner output, including
+            // one submitted by a helper outside a search module.
+            || target == "try_generated_linear_script"
             || is_normalize_expansion_target(target)
             || TARGETS
                 .lines()
@@ -503,14 +508,15 @@ pub fn expected() -> BTreeMap<String, usize> {
         // Legacy normalization has its own ratchet in required CI. A
         // general proof-search allowance cannot authorize these references.
         .filter(|line| {
-            !line.contains("\tsearch-lowering\t")
-                && !line
-                    .rsplit('\t')
-                    .nth(1)
-                    .is_some_and(is_normalize_expansion_target)
+            !line
+                .rsplit('\t')
+                .nth(1)
+                .is_some_and(is_normalize_expansion_target)
         })
         .chain(NORMALIZE_EXPANSION_MANIFEST.lines())
-        .chain(SEARCH_LOWERING_MANIFEST.lines())
+        // A reviewed search or expansion dependency cannot authorize
+        // interpreting a generated spelling as proof input.
+        .filter(|line| !line.contains("\tsearch-lowering\t"))
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .map(|line| {
             let (key, count) = line.rsplit_once('\t').expect("dependency record count");

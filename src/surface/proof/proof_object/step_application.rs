@@ -5,6 +5,14 @@ use crate::kernel::MachineBinaryOp;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
 
+/// One checked introduction. A universal also identifies the fresh
+/// variable assigned to its body, including after binder freshening.
+struct CheckedIntroduction {
+    state: KernelProofHandle,
+    replay_binder: Option<SurfaceBinder>,
+    bound: Option<(SurfaceBinder, crate::kernel::Variable)>,
+}
+
 /// Shift the existing aliases for this one name by one lexical level.
 fn shift_intro_outer_bindings<T: Clone>(
     bindings: &mut PersistentBinderMap<T>,
@@ -1322,10 +1330,10 @@ impl<'a> Proof<'a> {
     // Preserve the rule/dispatcher frame boundary described above; `intro`
     // owns several by-value proposition variants.
     #[inline(never)]
-    pub(super) fn apply_intro(
+    fn apply_intro(
         &self,
         rename: Option<SurfaceBinder>,
-    ) -> Result<(KernelProofHandle, Option<SurfaceBinder>), ClickError> {
+    ) -> Result<CheckedIntroduction, ClickError> {
         // A written universal already names the variable to introduce.
         // Only a rename, a shadowed/generated name or a generic type needs
         // the binder's structural form. Never consult the message text to
@@ -1401,6 +1409,7 @@ impl<'a> Proof<'a> {
         let mut integer_binding = None;
         let mut machine_binding = None;
         let mut algebraic_binding = None;
+        let mut bound = None;
         let state = self
             .state
             .apply_intro(|current, introduction, introduced| {
@@ -1494,6 +1503,9 @@ impl<'a> Proof<'a> {
                     ),
                     _ => None,
                 };
+                if let PropositionIntroduction::Universal{variable,..}=&introduction {
+                    bound= introduced_name.clone().map(|name|(name,*variable));
+                }
                 let bound_name = introduced_name.clone();
                 if let Some(name) = introduced_name {
                     if let PropositionIntroduction::Universal { variable, .. } = &introduction
@@ -1677,7 +1689,11 @@ impl<'a> Proof<'a> {
             && integer_binding.is_none()
             && machine_binding.is_none()
         {
-            return Ok((state, replay_binder));
+            return Ok(CheckedIntroduction {
+                state,
+                replay_binder,
+                bound,
+            });
         }
         if let Some((name, variable, algebraic_type)) = algebraic_binding {
             locals.set_algebraic_values(locals.algebraic_values.with_inserted(
@@ -1721,7 +1737,11 @@ impl<'a> Proof<'a> {
                     })?;
             }
         }
-        Ok((state.with_locals(locals), replay_binder))
+        Ok(CheckedIntroduction {
+            state: state.with_locals(locals),
+            replay_binder,
+            bound,
+        })
     }
 
     #[inline(never)]

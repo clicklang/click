@@ -3,7 +3,7 @@ use super::local_predicate_unfold::PredicateExpansion;
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
 use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
-use crate::surface::proof::surface_certificates::InstanceWitness;
+use crate::surface::proof::surface_certificates::{InstanceWitness, IntroducedBinder};
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Resolve a written citation at the instruction's proof point. Search
@@ -383,17 +383,33 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             },
             None => call,
         };
-        let proof = self.apply_step(ProofStep::Reveal(target))?;
-        let missing = || {
-            self.proof
-                .step_error("the function reveal did not produce its defining equation")
-        };
-        let kernel = proof.checked_facts().first().ok_or_else(missing)?;
-        let equation = CitedPremise {
-            kernel: kernel.clone(),
-            spelling: proof.revealed_equation(kernel).ok_or_else(missing)?.clone(),
-        };
-        Ok((proof, equation))
+        self.observe_step_result(ProofStep::Reveal(target), false, |step| {
+            self.ensure_focused_goal(&step)?;
+            // Replay must resolve to the same kind of declaration.
+            if self
+                .proof
+                .predicate_definitions()
+                .predicates
+                .get(&application.name)
+                .is_some()
+            {
+                return Err(self.proof.step_error("expected a function in this reveal"));
+            }
+            let reveal = |proof: &Proof<'a>| {
+                let (transition, equation) =
+                    proof.apply_function_definition_at(application, point)?;
+                let state = proof.publish_checked_transition(transition)?;
+                Ok((
+                    proof.driver().record_checked_step(step.clone(), state),
+                    equation,
+                ))
+            };
+            if super::execution_statements::implicit_solve_disabled() {
+                reveal(self.proof)
+            } else {
+                self.with_proved_lowering_requirements(&step, reveal)
+            }
+        })
     }
 
     /// A reveal of the selected application produces both its body and the
@@ -443,20 +459,54 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// Return the kernel's actual witness with its local name. The witness
+    /// can specialize other universals without evaluating a name as source.
+    pub(in crate::surface::proof) fn introduce_variable(
+        &self,
+        rename: Option<SurfaceBinder>,
+    ) -> Result<(Proof<'a>, IntroducedBinder), ClickError> {
+        let step = rename
+            .clone()
+            .map_or(ProofStep::Intro, ProofStep::IntroBinder);
+        self.observe_step_result(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let Some(Proposition::ForAll { sort, .. }) = self.proof.goal() else {
+                return Err(self.proof.step_error("expected a universal goal"));
+            };
+            let intro = self.proof.apply_intro(rename)?;
+            let (name, variable) = intro.bound.ok_or_else(|| {
+                self.proof
+                    .step_error("the introduced variable has no proof name")
+            })?;
+            let evidence = intro
+                .replay_binder
+                .map(ProofStep::IntroBinder)
+                .unwrap_or(step);
+            Ok((
+                self.record_checked_step(evidence, intro.state),
+                IntroducedBinder {
+                    variable,
+                    name,
+                    sort: sort.clone(),
+                },
+            ))
+        })
+    }
+
     /// Replay names the universal. The planner has its kernel proposition.
     pub(in crate::surface::proof) fn apply_cited_instance(
         &self,
         source: &CitedPremise,
         argument: &InstanceWitness,
-    ) -> Result<Proof<'a>, ClickError> {
+    ) -> Result<(Proof<'a>, Proposition), ClickError> {
         let step = ProofStep::Instantiate {
             quantified: source.spelling.clone(),
             arguments: vec![argument.spelling.clone()],
         };
-        self.observe_step(step, false, |step| {
+        self.observe_step_result(step, false, |step| {
             self.ensure_focused_goal(&step)?;
-            let state = self.proof.instantiate_selected(source, argument)?;
-            Ok(self.record_checked_step(step, state))
+            let (state, conclusion) = self.proof.instantiate_selected(source, argument)?;
+            Ok((self.record_checked_step(step, state), conclusion))
         })
     }
 
@@ -617,9 +667,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // unnamed binder needs an explicit name in the replay step.
         let mut replay_binder = None;
         let mut introduce = |rename| {
-            let (state, generated) = driver_proof.apply_intro(rename)?;
-            replay_binder = generated;
-            Ok(state)
+            let intro = driver_proof.apply_intro(rename)?;
+            replay_binder = intro.replay_binder;
+            Ok(intro.state)
         };
         let checked_proposition_successor = match &step {
             ProofStep::CheckTerminationLocal(function) => Some(

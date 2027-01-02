@@ -4015,6 +4015,37 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
+    /// Propose a concrete equation for one level of a revealed definition.
+    /// A constructor can still contain reads of immutable string bytes after
+    /// the defining conditional has folded. Neither their contents nor the
+    /// truth of a closed guard requires any facts from the caller.
+    pub fn constant_definition_projection(equation: &Proposition) -> Option<Proposition> {
+        let literal = crate::kernel::eval::literal_form(equation);
+        let equation = literal.as_ref().unwrap_or(equation);
+        let mut decisions = HashMap::new();
+        for guard in Self::conditional_guards(equation) {
+            let value =
+                crate::kernel::proof::fact_reasoning::literal_value_if_guard(guard.producer_view())
+                    .or_else(|| {
+                        [true, false].into_iter().find(|&truth| {
+                            crate::kernel::proof::fact_reasoning::computes_leaf(
+                                &Proposition::condition_is(guard.clone(), truth),
+                            )
+                        })
+                    });
+            if let Some(value) = value {
+                decisions.insert(guard, value);
+            }
+        }
+        if decisions.is_empty() {
+            return literal;
+        }
+        let selected = TermRewrite::for_decided_guards(&decisions, &decisions)
+            .proposition(equation)
+            .ok()?;
+        (selected != *equation).then_some(selected).or(literal)
+    }
+
     pub fn conditional_guards(proposition: &Proposition) -> Vec<StoredConditionTerm> {
         let empty = HashMap::new();
         let mut walker = TermRewrite::for_conditions(&empty);

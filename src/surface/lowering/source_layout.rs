@@ -2073,10 +2073,6 @@ impl SourceExecutionLayout {
         self.data.call_results.get(&region)
     }
 
-    pub(in crate::surface) fn has_call_captures(&self) -> bool {
-        !self.data.call_captures.is_empty()
-    }
-
     pub(in crate::surface) fn snapshots_step_results(&self) -> bool {
         self.data.snapshot_step_results
     }

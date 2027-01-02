@@ -5116,15 +5116,13 @@ fn with_constant_arguments(application: &ClickFunctionApplication) -> ClickFunct
     }
 }
 
-/// One level of a recursive function's evaluation at `application`: the arm
-/// of its definition that constant `if` guards select, and the one recursive
-/// call in that arm with its constant arguments evaluated, `None` at the
-/// base. `None` when a guard is not constant, the function is generic or
-/// not recursive, or the arm makes more than one recursive call.
+/// Plan the next reveal from the constant branch of this declaration.
+/// An outer None rejects the candidate. An inner None ends the chain.
+/// Only the kernel equation of the subsequent reveal can supply a fact.
 pub(super) fn ground_recursion_level(
     functions: &ClickFunctionEnvironment,
     application: &ClickFunctionApplication,
-) -> Option<(SyntaxTerm, Option<ClickFunctionApplication>)> {
+) -> Option<Option<ClickFunctionApplication>> {
     let definition = functions.get(&application.name)?;
     if definition.decreases().is_none()
         || !definition.type_parameters().is_empty()
@@ -5174,9 +5172,8 @@ pub(super) fn ground_recursion_level(
         .into_iter()
         .filter(|call| call.name == application.name)
         .collect::<Vec<_>>();
-    let arm = with_constant_fields(&arm);
     match calls.as_slice() {
-        [] => Some((arm, None)),
+        [] => Some(None),
         [next] => {
             // The evaluation is over constants: arithmetic that does not
             // fold, such as a count plus a symbolic field's length, leaves
@@ -5185,7 +5182,7 @@ pub(super) fn ground_recursion_level(
             if next.arguments.iter().any(has_arithmetic) {
                 return None;
             }
-            Some((arm, Some(next)))
+            Some(Some(next))
         }
         _ => None,
     }
@@ -5251,63 +5248,4 @@ fn with_constant_fields(expression: &SyntaxTerm) -> SyntaxTerm {
             .and_then(|(value, ty)| constant_expression(value, ty))
             .unwrap_or_else(|| other.clone()),
     }
-}
-
-/// The value of a ground recursion from its levels, each `(call, arm)` from
-/// [`ground_recursion_level`], first call first: the base arm, with each
-/// earlier arm's recursive call replaced by the value below it. `None` when
-/// an arm holds its call where no value can be put.
-pub(super) fn ground_recursion_value(
-    name: &str,
-    levels: &[(ClickFunctionApplication, SyntaxTerm)],
-) -> Option<SyntaxTerm> {
-    let ((_, base), rest) = levels.split_last()?;
-    let mut value = base.clone();
-    for (_, arm) in rest.iter().rev() {
-        value = with_call_replaced(arm, name, &value)?;
-    }
-    // A count the levels add to is one constant: `0 + 1 + 1` is `2`.
-    Some(with_constant_fields(&value))
-}
-
-/// `expression` with its one call of `name` replaced by `value`, through
-/// constructors and `+` and `-`, the places a recursive arm holds its call.
-fn with_call_replaced(
-    expression: &SyntaxTerm,
-    name: &str,
-    value: &SyntaxTerm,
-) -> Option<SyntaxTerm> {
-    let replace = |expression: &SyntaxTerm| with_call_replaced(expression, name, value);
-    Some(match expression {
-        SyntaxTerm::Call { name: called, .. } if called == name => value.clone(),
-        SyntaxTerm::AlgebraicConstructor {
-            algebraic_type,
-            variant,
-            arguments,
-        } => SyntaxTerm::AlgebraicConstructor {
-            algebraic_type: algebraic_type.clone(),
-            variant: variant.clone(),
-            arguments: arguments.iter().map(replace).collect::<Option<_>>()?,
-        },
-        SyntaxTerm::Call {
-            name: called,
-            arguments,
-        } => SyntaxTerm::Call {
-            name: called.clone(),
-            arguments: arguments.with_values(arguments.iter().map(replace).collect::<Option<_>>()?),
-        },
-        SyntaxTerm::Add(left, right) => {
-            SyntaxTerm::Add(Box::new(replace(left)?), Box::new(replace(right)?))
-        }
-        SyntaxTerm::Subtract(left, right) => {
-            SyntaxTerm::Subtract(Box::new(replace(left)?), Box::new(replace(right)?))
-        }
-        other => {
-            let calls = click_function_applications(&SyntaxProposition::Value(other.clone()), &[]);
-            if calls.iter().any(|call| call.name == name) {
-                return None;
-            }
-            other.clone()
-        }
-    })
 }

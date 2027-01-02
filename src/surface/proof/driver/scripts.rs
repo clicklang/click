@@ -420,10 +420,86 @@ impl<'a> PropositionArmInterface<'a> {
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    /// Interpret the author's initializer on the focused entry obligation.
+    /// Its source indices and nested expansions belong to the script driver.
+    pub(in crate::surface::proof) fn check_loop_initializer(
+        &self,
+        loop_index: usize,
+        source: &FrontierLoopProofSource,
+        proof: &SourceProof,
+        mut expansion_capture: Option<&mut ExpansionCapture>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let root = self.proof.clone();
+        let initialize_site = source.proof_site.as_ref();
+        let tactics = match proof.tactics() {
+            Some([]) | None => &[ProofTactic::Close][..],
+            Some(tactics) => tactics,
+        };
+        let sites = match source.initialize_source_index {
+            Some(first) => {
+                crate::surface::proof::pure_theorems::claim_script_sites(&root, tactics, first)
+            }
+            // An omitted or empty initializer belongs to the loop. Its generated
+            // closer has no written occurrence or simple tactic budget of its own.
+            None => vec![root.site().at_source_tactic(usize::MAX); tactics.len()],
+        };
+        let recorder = if let (Some(capture), Some(site), Some(start)) = (
+            expansion_capture.as_deref(),
+            initialize_site,
+            source.initialize_source_index,
+        ) {
+            capture.proposition_script(site, start, tactics)
+        } else {
+            None
+        };
+        let root =
+            root.with_nested_tactic_capture(recorder.as_ref().map(|record| record.nested.clone()));
+        let _origin = proof
+            .uses_implicit_tail()
+            .then(|| crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve"));
+        let mut declined = None;
+        let mut pending = None;
+        let checked = root.driver().try_addressed_linear_script(
+            tactics,
+            &sites,
+            &mut declined,
+            Some(&mut pending),
+            true,
+        )?;
+        let checked = match (checked, declined, pending) {
+            (Some(done), _, _) => done,
+            // A checked-only script may end with facts that close the joint
+            // goal directly. Never use a declined tactic's nested goal here.
+            (None, None, Some(last)) => last.driver().apply_step(ProofStep::CloseByFact)?,
+            _ => {
+                return Err(root
+                    .step_error(format!(
+                        "loop {loop_index} initialization did not close its goal"
+                    ))
+                    .with_proof_refusal(ProofRefusal::IncompleteProof));
+            }
+        };
+        if let (Some(recording), Some(site)) = (recorder, initialize_site) {
+            for (index, recorder) in recording.targets {
+                if let Some(result) = recorder.result() {
+                    let steps = result.map_err(ClickError::new)?;
+                    record_proof_site_tactic_expansion(
+                        expansion_capture.as_deref_mut(),
+                        site,
+                        index,
+                        &steps,
+                    );
+                }
+            }
+        }
+        Ok(checked)
+    }
+
     /// Checks source whose caller has already selected this Proof driver as
     /// the semantic authority. Explicit operation failures propagate instead
     /// of being converted into a compatibility miss; recursive scopes and
     /// branch arms inherit the same rule.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn try_authoritative_linear_script(
         &self,
         tactics: &[ProofTactic],
@@ -458,20 +534,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             unfinished,
             implicit_tail,
         )
-    }
-
-    /// Checks an explicit planner candidate without attributing its block
-    /// positions to a written source body, then restores the caller's site.
-    pub(in crate::surface::proof) fn try_generated_linear_script(
-        &self,
-        tactics: &[ProofTactic],
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        driver_proof
-            .at_source_tactic(usize::MAX)
-            .driver()
-            .try_authoritative_linear_script(tactics)
-            .map(|proof| proof.map(|proof| proof.at_site(driver_proof.site())))
     }
 
     /// Each tactic keeps its written site. An arm runs its own block, then
