@@ -1326,7 +1326,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(Some(proof));
             }
             proof = super::super::without_implicit_solve(|| {
-                prove_integer_claim(&proof, step.claim, step.law)
+                prove_generated_claim(&proof, step.claim, step.law)
             })?
             .0;
         }
@@ -1339,7 +1339,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if !same_word(source, &normal.spelling()) {
                 proof = super::super::without_implicit_solve(|| {
                     let (joined, equality) =
-                        prove_integer_claim(&proof, eq(original, normal), None)?;
+                        prove_generated_claim(&proof, eq(original, normal), None)?;
                     if joined.focused_discharged() {
                         return Ok(joined);
                     }
@@ -1353,7 +1353,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Some((base, x, y)) = distinct_tags {
             let distinct = x.relation(ComparisonOperator::NotEqual, &y);
             proof = super::super::without_implicit_solve(|| {
-                let (joined, bound) = prove_integer_claim(&proof, distinct, None)?;
+                let (joined, bound) = prove_generated_claim(&proof, distinct, None)?;
                 if joined.focused_discharged() {
                     return Ok(joined);
                 }

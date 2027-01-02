@@ -453,11 +453,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let zero = literal(&BigInt::zero());
         attempt::candidate_outcome((|| {
-            let (proof, upper) = prove_integer_claim(input, less_equal(&value, &zero), None)?;
-            let (proof, lower) = prove_integer_claim(&proof, less_equal(&zero, &value), None)?;
+            let (proof, upper) = prove_generated_claim(input, less_equal(&value, &zero), None)?;
+            let (proof, lower) = prove_generated_claim(&proof, less_equal(&zero, &value), None)?;
             let equation = relation(&value, Op::Equal, &zero);
             let law = integer_law("le_antisymmetric", vec![value, zero], vec![upper, lower]);
-            let (proof, _) = prove_integer_claim(&proof, equation, Some(law))?;
+            let (proof, _) = prove_generated_claim(&proof, equation, Some(law))?;
             proof.driver().apply_step(ProofStep::CloseByFact)
         })())
     }
@@ -581,7 +581,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                          cited: &mut Vec<CitedPremise>,
                          claim|
              -> Result<(), ClickError> {
-                let (next, fact) = prove_integer_claim(proof, claim, None)?;
+                let (next, fact) = prove_generated_claim(proof, claim, None)?;
                 *proof = next;
                 cited.push(fact);
                 Ok(())
@@ -662,7 +662,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             cited.push(bound);
                         }
                         let identity = relation(&observed, Op::Equal, &exact);
-                        let (next, identity) = prove_integer_claim(&proof, identity, None)?;
+                        let (next, identity) = prove_generated_claim(&proof, identity, None)?;
                         proof = next;
                         if let Some(endpoint) = endpoint {
                             let endpoint = literal(&endpoint);
@@ -716,7 +716,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             literal(&slack),
                         );
                         let value = literal(&(&bound * &scale + &slack));
-                        let (next, threshold_equality) = prove_integer_claim(
+                        let (next, threshold_equality) = prove_generated_claim(
                             &proof,
                             relation(&threshold, Op::Equal, &value),
                             None,
@@ -737,7 +737,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             vec![q.clone(), factor.clone()],
                             vec![],
                         );
-                        (proof, _) = prove_integer_claim(&closed.join()?, commuted, Some(law))?;
+                        (proof, _) = prove_generated_claim(&closed.join()?, commuted, Some(law))?;
                         if lower {
                             let negated = relation(&reverse, Op::Equal, &raw_scaled);
                             let law = integer_law(
@@ -745,11 +745,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 vec![factor.clone(), observed],
                                 vec![],
                             );
-                            (proof, _) = prove_integer_claim(&proof, negated, Some(law))?;
+                            (proof, _) = prove_generated_claim(&proof, negated, Some(law))?;
                         }
                         // Congruence combines the two named equations when
                         // the quotient is negated.
-                        let (next, equality) = prove_integer_claim(
+                        let (next, equality) = prove_generated_claim(
                             &proof,
                             relation(&product, Op::Equal, &raw_scaled),
                             None,
@@ -776,7 +776,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             vec![q, literal(&bound), factor, literal(&slack)],
                             guards,
                         );
-                        let (next, rounded) = prove_integer_claim(&next, rounded, Some(law))?;
+                        let (next, rounded) = prove_generated_claim(&next, rounded, Some(law))?;
                         proof = next;
                         cited.push(rounded);
                     }

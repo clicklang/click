@@ -838,7 +838,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 ))
                         });
                         let law = integer_composition::integer_law(name, args, domains);
-                        prove_integer_claim(&proof, claim, Some(law)).map(|(next, _)| next)
+                        prove_generated_claim(&proof, claim, Some(law)).map(|(next, _)| next)
                     }
                     Reason::Rewrites(rewrites) => {
                         let mut scope = proof

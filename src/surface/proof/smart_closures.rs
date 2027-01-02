@@ -51,7 +51,7 @@ fn integer_application(
 
 /// Prove the generated claim using the ordinary theorem and fact checks.
 /// Return the citation from the checked join, including for a known claim.
-fn prove_integer_claim<'a>(
+fn prove_generated_claim<'a>(
     proof: &Proof<'a>,
     claim: CitedPremise,
     law: Option<(TheoremApplication, Vec<CitedPremise>)>,
@@ -828,6 +828,20 @@ pub(super) fn denied_equality(proposition: &Proposition) -> Option<Proposition> 
 }
 
 impl CitedPremise {
+    fn both(self, other: Self) -> Self {
+        Self {
+            kernel: Proposition::And(Box::new(self.kernel), Box::new(other.kernel)),
+            spelling: SyntaxProposition::And(Box::new(self.spelling), Box::new(other.spelling)),
+        }
+    }
+
+    fn either(self, other: Self) -> Self {
+        Self {
+            kernel: Proposition::Or(Box::new(self.kernel), Box::new(other.kernel)),
+            spelling: SyntaxProposition::Or(Box::new(self.spelling), Box::new(other.spelling)),
+        }
+    }
+
     /// Split only the conjunctions explicitly present in the source.
     /// One atom may itself denote several kernel conditions. Keep those
     /// conditions together with the one spelling that states them.

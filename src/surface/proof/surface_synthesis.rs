@@ -6490,7 +6490,7 @@ fn source_parameter_name(name: crate::kernel::BindingName) -> crate::kernel::Bin
     }
 }
 
-fn surface_float_comparison(
+pub(in crate::surface::proof) fn surface_float_comparison(
     operator: crate::kernel::ComparisonOperator,
     left: SyntaxTerm,
     right: SyntaxTerm,
