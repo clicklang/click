@@ -136,9 +136,10 @@ pub fn admit_declared_entry_resources(
     for (member, source) in conditional {
         if let Some(unit) =
             OwnedFootprintDerivation::new(definitions, &state, assumptions).unit_footprint(&member)
-            && (unit.excluded_by(
+            && (quantity_exclusion::excludes_unit(
                 &partition,
                 declared_views.as_ref(),
+                &unit.required,
                 definitions,
                 &state,
                 assumptions,

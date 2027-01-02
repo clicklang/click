@@ -2,7 +2,7 @@
 //! The Integer planner in `smart_closures` reads native premises, ranges
 //! and operation identities directly. Only a selected proof needs syntax.
 
-use super::wide_arithmetic::{Carrier, Relation, relate, relation_parts, to_integer};
+use super::wide_arithmetic::{Carrier, Relation, relate};
 use super::*;
 use crate::kernel::CompareRelation;
 
@@ -272,31 +272,6 @@ fn explicit_native_rewrite_equality(
     }
 }
 
-/// `l == r` for an equality spelled `at(S, l) == at(S, r)` or `at(S, l == r)`.
-fn unanchored_equality(surface: &SyntaxProposition) -> Option<SyntaxProposition> {
-    match surface {
-        SyntaxProposition::At { proposition, .. } => Some(proposition.as_ref().clone()),
-        SyntaxProposition::Comparison {
-            left:
-                SyntaxTerm::At {
-                    selector: left_selector,
-                    expression: left,
-                },
-            operator,
-            right:
-                SyntaxTerm::At {
-                    selector: right_selector,
-                    expression: right,
-                },
-        } if left_selector == right_selector => Some(SyntaxProposition::Comparison {
-            left: left.as_ref().clone(),
-            operator: *operator,
-            right: right.as_ref().clone(),
-        }),
-        _ => None,
-    }
-}
-
 /// The two sides of an algebraic equality fact.
 fn is_constructor(term: &crate::kernel::AlgebraicTerm) -> bool {
     matches!(
@@ -316,71 +291,70 @@ impl<'a> Proof<'a> {
     }
 }
 
-/// The proof `if`s `close()` writes through a definition, and their ends.
-enum DefinitionPlan {
-    Split {
-        condition: SyntaxProposition,
-        then_plan: Box<DefinitionPlan>,
-        else_plan: Box<DefinitionPlan>,
-    },
-    /// An end, reached through `unfolds`: the applications of the ends
-    /// followed into their definitions, each unfolded after the fact's own.
-    End {
-        unfolds: Vec<ClickFunctionApplication>,
-        value: SyntaxTerm,
-    },
-}
-
-/// What each end of a [`DefinitionPlan`] refutes: the fact `f(args) == k`,
-/// by `f(args) != k` read from the definition with the goal false.
-/// The goal a definition's conditions are compared with: as written, and
-/// as lowered here.
-struct DefinitionGoal<'g> {
-    text: String,
-    surface: &'g SyntaxProposition,
-    kernel: &'g Proposition,
-}
-
-/// Whether two propositions are comparisons with the same operator, or
-/// otherwise of the same kind: a lowered comparison is tried only then.
-fn same_shape(left: &SyntaxProposition, right: &SyntaxProposition) -> bool {
-    match (left, right) {
-        (
-            SyntaxProposition::Comparison { operator: left, .. },
-            SyntaxProposition::Comparison {
-                operator: right, ..
-            },
-        ) => left == right,
-        _ => std::mem::discriminant(left) == std::mem::discriminant(right),
-    }
-}
-
-struct DefinitionRefutation {
-    application: ClickFunctionApplication,
-
+/// A refutation of `f(args) == k` on the branch where the goal is false.
+/// Keep the goal and budget shared across both arms. The equations used to
+/// reach a leaf are local to its branch.
+struct DefinitionRefutation<'p> {
+    goal: &'p Proposition,
     fact: crate::surface::proof::smart_closures::CitedPremise,
+    leaves: usize,
+    meets_goal: bool,
 }
 
-/// An integer constant, or a `bool` one as `1` or `0`: a definition's end
-/// and the value a fact gives its application.
-fn definition_end_value(expression: &SyntaxTerm) -> Option<i128> {
-    integer_literal_value(expression)
-        .or_else(|| crate::surface::bool_literal_value(expression).map(i128::from))
-}
-
-/// A written literal is untyped where a raised one is a typed constant;
-/// both name the same value.
-fn integer_literal_value(expression: &SyntaxTerm) -> Option<i128> {
-    match expression {
-        SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-        SyntaxTerm::ProgramExpression(crate::kernel::ProgramExpression::Value(value)) => {
-            value.machine_literal()?.to_i128()
+fn definition_sides(equation: &Proposition) -> Option<[crate::kernel::KernelTerm; 2]> {
+    use crate::kernel::{IntegerComparisonOperator, KernelTermNode as Node};
+    let Proposition::ConditionIs(condition, truth) = equation else {
+        return None;
+    };
+    let root = condition.producer_view().root();
+    // A boolean call stated directly carries its result in the polarity
+    // of the fact. Keep the original proposition for the actual rewrite.
+    if matches!(root.node(), Node::Call { .. }) {
+        return Some([
+            root.clone(),
+            crate::kernel::KernelTerm::boolean_literal(*truth),
+        ]);
+    }
+    if !truth {
+        return None;
+    }
+    match root.node() {
+        Node::BoolCompare {
+            relation: CompareRelation::Equal,
+            arguments,
+            ..
         }
+        | Node::IntegerCompare {
+            operator: IntegerComparisonOperator::Equal,
+            arguments,
+        }
+        | Node::BoolEqual { arguments } => Some(arguments.clone()),
         _ => None,
     }
 }
 
-/// Whether either side of a written comparison is a sum or a difference.
+/// Conversions on a function result enclose the same branch tree. Inspect
+/// its guards inside the conversion. Always rewrite by the entire equation.
+fn definition_head(mut root: &crate::kernel::KernelTerm) -> &crate::kernel::KernelTerm {
+    use crate::kernel::KernelTermNode as Node;
+    while let Node::MachineObservation { operand, .. }
+    | Node::MachineCast { operand, .. }
+    | Node::IntegerToMachine { operand, .. }
+    | Node::BoolCast { operand, .. } = root.node()
+    {
+        root = operand;
+    }
+    root
+}
+
+fn definition_literal(root: &crate::kernel::KernelTerm) -> bool {
+    use crate::kernel::KernelTermNode as Node;
+    matches!(
+        definition_head(root).node(),
+        Node::IntegerLiteral(_) | Node::BoolLiteral(_) | Node::MachineLiteral(_)
+    )
+}
+
 fn writes_sum_or_difference(left: &SyntaxTerm, right: &SyntaxTerm) -> bool {
     [left, right]
         .into_iter()

@@ -467,8 +467,8 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
     let integer_values = integer_values.unwrap_or(&no_integer_values);
     let obligation_assumptions = obligation_assumptions.unwrap_or(assumptions);
     let written;
-    let reads = match clause.typed() {
-        Some(clause) => clause.reads(),
+    let reads = match clause.reads() {
+        Some(reads) => reads,
         None => {
             written = crate::surface::lowering::click_proposition_read_bindings(clause.source());
             &written
@@ -579,6 +579,67 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
     refuse_impossible_loads(&obligations, obligation_assumptions)
         .map_err(StatedPropositionRefusal::Evaluation)?;
     Ok((lowered, introductions, facts, obligations))
+}
+
+/// Read the descriptor once in the caller, discharging the same checks
+/// required when its name occurs in a stated resource relation.
+pub(in crate::surface::proof) fn capture_resource_argument(
+    argument: &SyntaxTerm,
+    assumptions: &PureFactContext,
+    environment: ContractEnvironment<'_>,
+    frame: FixedStateFrame<'_>,
+    definitions: SpecDefinitions<'_>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+) -> Result<crate::kernel::Resource, String> {
+    let states = FixedStateLowering::for_names(
+        &crate::surface::lowering::contract_expression_read_bindings(argument),
+        environment,
+        frame.pre_state,
+        frame.state,
+        frame.result,
+        false,
+    );
+    let descriptor = crate::surface::lowering::elaborate_fixed_state_resource_argument(
+        argument,
+        states.pointer_types,
+        &states.entry_state,
+        &states.lowering_state,
+        states.entry_values,
+        states.current_values,
+        algebraic_values.clone(),
+        integer_values,
+        frame.result,
+        frame.recorded_states,
+        definitions,
+        crate::surface::lowering::FixedStateDeclarations {
+            at_exceptional_exit: frame.at_exceptional_exit,
+            click_parameter_types: environment
+                .click_parameter_types
+                .cloned()
+                .unwrap_or_default(),
+            ..Default::default()
+        },
+    )?;
+    let (value, obligations) = crate::kernel::lower_checked_proof_resource(
+        &states.lowering_state,
+        &descriptor,
+        Some(&states.entry_state),
+        assumptions,
+    )
+    .map_err(|refusal| refusal.message)?;
+    refuse_impossible_loads(&obligations, assumptions)?;
+    refuse_unproved_conversion_bounds(
+        &obligations,
+        assumptions,
+        &StatedSite::new(
+            StatedForm::Expression(argument),
+            frame.state,
+            environment.values,
+        )
+        .with_integer_values(integer_values),
+    )?;
+    Ok(value)
 }
 
 /// A fold retains the obligations of the compiled body fact. Check them

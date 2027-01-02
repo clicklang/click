@@ -28,10 +28,7 @@ pub mod effective_type;
 mod equality_graph;
 mod eval;
 mod execution_value;
-pub use eval::typed_reads::{
-    FieldScope as TransportFieldScope, FieldSelection as TransportFieldSelection,
-    record_field as record_transport_field,
-};
+pub use eval::typed_reads::FieldSelection as TransportFieldSelection;
 pub use execution_value::{ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 pub use execution_value::{RetainedProgramValue, storage_keys::ScalarStorageKey};
 pub(crate) mod fact_collections;

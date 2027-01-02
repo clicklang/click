@@ -97,10 +97,17 @@ pub struct PreparedLoopInvariantEdge {
     head_iterations: crate::kernel::IntegerTerm,
     facts: PureFactStore,
     obligations: Vec<crate::kernel::ProofObligation>,
+    readings: Vec<(usize, Proposition)>,
     binding: super::execution::CheckedLoopInvariantLowerings,
 }
 
 impl PreparedLoopInvariantEdge {
+    /// Declaration positions and their bare readings before preceding
+    /// obligations guard them. Side conditions have no declaration spelling.
+    pub fn declared_readings(&self) -> &[(usize, Proposition)] {
+        &self.readings
+    }
+
     pub fn state(&self) -> &crate::kernel::ExecutionState {
         &self.state
     }
@@ -1132,10 +1139,21 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         &self,
         context: PropositionKnownContext,
     ) -> Result<Self, PropositionCloseError> {
+        self.apply_close_by_fact_in(context, None, &[])
+    }
+
+    /// An execution proof can also cite the current ownership partition.
+    /// A pure theorem has only its explicit separation premises.
+    pub fn apply_close_by_fact_in(
+        &self,
+        context: PropositionKnownContext,
+        state: Option<&crate::kernel::ExecutionState>,
+        definitions: &[crate::kernel::CompositeResourceDefinition],
+    ) -> Result<Self, PropositionCloseError> {
         let (goal, facts) = self
             .focused_proposition()
             .ok_or(PropositionCloseError::NotProposition)?;
-        if facts.holds_false() {
+        if facts.holds_false() || facts.proves_exclusion(goal.proposition(), state, definitions) {
             return Ok(self.closed_focused());
         }
         let proposition = goal.proposition();
@@ -2324,7 +2342,9 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
             binders,
             Some(definitions),
         )?;
-        self.open_prepared_invariant_body(&edge, ranking_measures, presentation)
+        self.open_prepared_invariant_body(&edge, ranking_measures, |goal, intros, _| {
+            presentation(goal, intros)
+        })
     }
 
     pub fn prepare_loop_invariant_edge(
@@ -2396,12 +2416,14 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
             "loop invariant bundle",
             "invariant bundle: lower obligations",
         );
-        let obligations = crate::kernel::loop_invariant_obligations_at_back_edge(
+        let mut readings = Vec::new();
+        let obligations = crate::kernel::api::prepare_back_edge_invariants(
             &back_edge_state,
             loop_entry,
             checks,
             head_iterations,
             facts.assumptions(),
+            &mut readings,
         )
         .map_err(|error| format!("loop invariant classification: {error}"))?;
         drop(lowering_timing);
@@ -2411,6 +2433,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
             head_iterations: head_iterations.clone(),
             facts,
             obligations,
+            readings,
             binding: super::execution::CheckedLoopInvariantLowerings {
                 retained_state: execution.core.state.clone(),
                 checks: checks.to_vec(),
@@ -2424,6 +2447,9 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
 
     /// The kernel constructs the exact root and its complete premises. The
     /// language supplies presentation only, never obligations or assumptions.
+    /// The final presentation argument contains only the nonnegativity
+    /// members in component order followed by descent. Read conditions
+    /// precede these members and have no measure spelling.
     pub fn open_prepared_invariant_body(
         &self,
         edge: &PreparedLoopInvariantEdge,
@@ -2431,6 +2457,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
         presentation: impl FnOnce(
             &Proposition,
             &[Option<Arc<crate::kernel::LoweringIntroductions>>],
+            &[crate::kernel::ProofObligation],
         ) -> P,
     ) -> Result<
         (
@@ -2459,21 +2486,22 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
             return Err("prepared invariant edge belongs to another execution context".into());
         }
         // The ranking members follow the invariants in declaration order.
-        let ranking = crate::kernel::loop_ranking_obligations_at_back_edge(
+        let ranking = crate::kernel::loops::read_loop_ranking(
             &edge.state,
             &edge.iteration_entry,
-            &edge.head_iterations,
+            Some(&edge.head_iterations),
             ranking_measures,
             edge.assumptions(),
+            &mut crate::kernel::ExecutionBudget::beside_live_state(),
         )
         .map_err(|reason| {
             format!("could not read the loop's declared ranking measure: {reason}")
         })?;
-        let wide = edge.obligations.len() + ranking.len() > 24;
+        let wide = edge.obligations.len() + ranking.obligations.len() > 24;
         let (members, introductions): (Vec<_>, Vec<_>) = edge
             .obligations
             .iter()
-            .chain(&ranking)
+            .chain(&ranking.obligations)
             .map(|obligation| {
                 let introductions = obligation.shared_introductions();
                 if wide
@@ -2502,7 +2530,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
             crate::kernel::StoredConditionTerm::constant(true),
             true,
         ));
-        let display = presentation(&goal, &introductions);
+        let display = presentation(&goal, &introductions, ranking.measures());
         let root = Self::root(
             self.state.locals.clone(),
             ProofBranch::new(

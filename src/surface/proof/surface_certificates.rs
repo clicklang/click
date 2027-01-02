@@ -1,3 +1,4 @@
+use super::smart_closures::CitedPremise;
 use super::*;
 use crate::kernel::StoredMachineTerm;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
@@ -255,193 +256,126 @@ fn contract_expression_for_instantiation_value(value: &StoredMachineTerm) -> Opt
     )))
 }
 
-/// Ordinary guard goals required by a planned specialization. The fast
-/// instantiate operation itself preserves these implications. Search proves
-/// only guards absent from the selected explicit premises, retaining each
-/// successful proof as an ordinary `have` certificate.
-pub(super) fn instantiation_guard_tactics(
-    quantified: &SyntaxProposition,
-    argument: &SyntaxTerm,
-    instance: &Proposition,
-    premises: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let available = premises
-        .iter()
-        .flat_map(|(premise, _)| atomic_conjuncts(premise))
-        .collect::<Vec<_>>();
-    let guard_available = |guard: &Proposition| {
-        atomic_conjuncts(guard).all(|guard| {
-            if available.contains(&guard) {
-                return true;
-            }
-            let Proposition::ConditionIs(condition, expected) = guard else {
-                return false;
-            };
-            condition.producer_view().constant().or_else(|| {
-                crate::kernel::proof::fact_reasoning::trivial_condition_value(condition)
-            }) == Some(*expected)
-        })
-    };
-    let mut remaining = instance;
-    while let Proposition::Implies(guard, conclusion) = remaining {
-        if !guard_available(guard) {
-            break;
-        }
-        remaining = conclusion;
-    }
-    // An existing guard needs no new spelling or proof. This also covers
-    // ordinary range/lambda spellings of a universal, without requiring its
-    // source to be written as an explicit forall.
-    if !matches!(remaining, Proposition::Implies(..)) {
-        return Some(Vec::new());
-    }
-    let (selector, quantified) = match quantified {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => (Some(selector), proposition.as_ref()),
-        other => (None, other),
-    };
-    let SyntaxProposition::ForAll { name, body, .. } = quantified else {
-        return None;
-    };
-    let mut written =
-        substitute_click_proposition(body, &BTreeMap::from([(name.clone(), argument.clone())]))
-            .ok()?;
-    let mut kernel = instance;
-    let evidence = premises
-        .iter()
-        .map(|(_, surface)| surface.clone())
-        .collect::<Vec<_>>();
-    let mut tactics = Vec::new();
-    while let Proposition::Implies(guard, conclusion) = kernel {
-        let SyntaxProposition::Implies(surface_guard, rest) = written else {
-            return None;
-        };
-        if !guard_available(guard) {
-            let proposition = match selector {
-                Some(selector) => SyntaxProposition::At {
-                    selector: selector.clone(),
-                    proposition: surface_guard,
-                },
-                None => *surface_guard,
-            };
-            tactics.push(ProofTactic::Have(ProofHave {
-                name: None,
-                proposition,
-                proof: SourceProof::Script(vec![ProofTactic::Deduce(ProofDeduce {
-                    premises: evidence.clone(),
-                })]),
-            }));
-        }
-        written = *rest;
-        kernel = conclusion;
-    }
-    Some(tactics)
+/// Specialize a selected universal under the bindings of this proof.
+/// A new guard needs its own proof, but its meaning is already fixed by
+/// the kernel substitution. Retain the spelling solely for replay.
+pub(super) struct UniversalInstance {
+    pub(super) quantified: CitedPremise,
+    pub(super) argument: SyntaxTerm,
+    pub(super) guards: Vec<CitedPremise>,
+    pub(super) premises: Vec<CitedPremise>,
+    pub(super) transport: Option<CitedPremise>,
 }
 
+impl UniversalInstance {
+    pub(super) fn plan(
+        quantified: &Proposition,
+        spelling: &SyntaxProposition,
+        argument: &SyntaxTerm,
+        instance: &Proposition,
+        premises: Vec<CitedPremise>,
+        needs_transport: bool,
+    ) -> Option<Self> {
+        let available = premises
+            .iter()
+            .flat_map(|premise| atomic_conjuncts(&premise.kernel))
+            .collect::<Vec<_>>();
+        let guard_available = |guard: &Proposition| {
+            atomic_conjuncts(guard).all(|guard| {
+                if available.contains(&guard) {
+                    return true;
+                }
+                let Proposition::ConditionIs(condition, expected) = guard else {
+                    return false;
+                };
+                condition.producer_view().constant().or_else(|| {
+                    crate::kernel::proof::fact_reasoning::trivial_condition_value(condition)
+                }) == Some(*expected)
+            })
+        };
+        let mut conditions = Vec::new();
+        let mut conclusion = instance;
+        while let Proposition::Implies(guard, next) = conclusion {
+            conditions.push((guard.as_ref(), guard_available(guard)));
+            conclusion = next;
+        }
+
+        // If all guards are available, even a compact range quantifier
+        // works without spelling any intermediate proposition.
+        let mut guards = Vec::new();
+        let mut transport = None;
+        if needs_transport || conditions.iter().any(|(_, known)| !known) {
+            let (selector, binder) = match spelling {
+                SyntaxProposition::At {
+                    selector,
+                    proposition,
+                } => (Some(selector), proposition.as_ref()),
+                other => (None, other),
+            };
+            let SyntaxProposition::ForAll { name, body, .. } = binder else {
+                return None;
+            };
+            let cite = |kernel: &Proposition, written| CitedPremise {
+                kernel: kernel.clone(),
+                spelling: match selector {
+                    Some(selector) => SyntaxProposition::At {
+                        selector: selector.clone(),
+                        proposition: Box::new(written),
+                    },
+                    None => written,
+                },
+            };
+            let mut written = substitute_click_proposition(
+                body,
+                &BTreeMap::from([(name.clone(), argument.clone())]),
+            )
+            .ok()?;
+            for (guard, known) in conditions {
+                let SyntaxProposition::Implies(antecedent, rest) = written else {
+                    return None;
+                };
+                if !known {
+                    guards.push(cite(guard, *antecedent));
+                }
+                written = *rest;
+            }
+            if needs_transport {
+                transport = Some(cite(conclusion, written));
+            }
+        }
+        Some(Self {
+            quantified: CitedPremise {
+                kernel: quantified.clone(),
+                spelling: spelling.clone(),
+            },
+            argument: argument.clone(),
+            guards,
+            premises,
+            transport,
+        })
+    }
+}
+
+/// Try each listed universal with the selected arguments. The direct
+/// closer gets first choice. More expensive transport is considered only
+/// if a caller supplies a way to check the prospective conclusion.
 pub(super) fn plan_explicit_forall_instantiation(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-        let Proposition::ForAll {
-            var, sort, body, ..
-        } = kernel
-        else {
-            continue;
-        };
-        if *sort != Sort::INT32 {
-            continue;
-        }
-        let other_kernels = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (kernel, _))| kernel.clone())
-            .collect::<Vec<_>>();
-        let other_surfaces = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (_, surface))| surface.clone())
-            .collect::<Vec<_>>();
-        for value in crate::kernel::forall_instantiation_candidate_values(kernel, goal) {
-            let Some(argument) = contract_expression_for_instantiation_value(&value) else {
-                continue;
-            };
-            let Some(instantiated) =
-                crate::kernel::try_instantiate_guided_candidate(body, **var, &value)
-            else {
-                continue;
-            };
-            let Ok((_, conclusion)) =
-                discharge_instantiated_guards(instantiated.clone(), &other_kernels)
-            else {
-                continue;
-            };
-            // The closer is `close()`, so the instantiated conclusion must
-            // match the goal by exactly the equivalence `close()` checks.
-            if conclusion != *goal {
-                continue;
-            }
-            let pairs = other_kernels
-                .iter()
-                .cloned()
-                .zip(other_surfaces.iter().cloned())
-                .collect::<Vec<_>>();
-            let mut tactics =
-                instantiation_guard_tactics(surface, &argument, &instantiated, &pairs)?;
-            tactics.push(ProofTactic::Instantiate {
-                quantified: surface.clone(),
-                arguments: vec![argument],
-            });
-            tactics.push(ProofTactic::CloseByFact);
-            return Some(tactics);
-        }
-    }
-    None
-}
-
-pub(super) struct UniversalConclusionPlan {
-    pub(super) tactics: Vec<ProofTactic>,
-    pub(super) conclusion: Option<SelectedConclusion>,
-}
-
-pub(super) struct SelectedConclusion {
-    pub(super) source: SyntaxProposition,
-    pub(super) target: SyntaxProposition,
-    pub(super) premises: Vec<SyntaxProposition>,
-}
-
-pub(super) fn plan_explicit_forall_instantiation_transport(
-    goal: &Proposition,
-    surface_goal: &SyntaxProposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
     extra_arguments: &[(StoredMachineTerm, SyntaxTerm)],
-    conclusion_gate: &dyn Fn(&Proposition) -> bool,
-) -> Option<UniversalConclusionPlan> {
+    transport: &dyn Fn(&Proposition) -> bool,
+) -> Option<UniversalInstance> {
     for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-        let Proposition::ForAll { sort, .. } = kernel else {
-            continue;
-        };
-        if *sort != Sort::INT32 {
+        if !matches!(
+            kernel,
+            Proposition::ForAll {
+                sort: Sort::INT32,
+                ..
+            }
+        ) {
             continue;
         }
-        let discharge_kernels = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (kernel, _))| kernel.clone())
-            .collect::<Vec<_>>();
-        let using_surfaces = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (_, surface))| surface.clone())
-            .collect::<Vec<_>>();
-        let mut arguments = extra_arguments.to_vec();
-        arguments.extend(
+        let arguments = extra_arguments.iter().cloned().chain(
             crate::kernel::forall_instantiation_candidate_values(kernel, goal)
                 .into_iter()
                 .filter_map(|value| {
@@ -449,134 +383,63 @@ pub(super) fn plan_explicit_forall_instantiation_transport(
                         .map(|argument| (value, argument))
                 }),
         );
+        let premises = other_premises(premise_pairs, index);
         for (value, argument) in arguments {
-            if let Some(tactics) = plan_explicit_universal_conclusion_discharge(
-                kernel,
-                surface,
-                value,
-                &argument,
-                goal,
-                surface_goal,
-                &discharge_kernels,
-                &using_surfaces,
-                Some(conclusion_gate),
+            if let Some(plan) = plan_instance(
+                kernel, surface, &value, &argument, goal, &premises, transport,
             ) {
-                return Some(tactics);
+                return Some(plan);
             }
         }
     }
     None
 }
 
-/// Plans an explicit certificate for a universal goal: introduce the binder
-/// (and implication antecedent), then specialize one listed universal premise
-/// at the introduced binder. Instantiation adds the specialized fact.
-/// Search can then prove an ordinary conclusion from the selected instance.
-/// The instantiated guards discharge from the introduced antecedent plus the
-/// remaining listed premises.
-#[allow(clippy::too_many_arguments)]
-fn plan_explicit_universal_conclusion_discharge(
-    premise_kernel: &Proposition,
-    premise_surface: &SyntaxProposition,
-    argument_term: StoredMachineTerm,
-    argument_expression: &SyntaxTerm,
-    goal_conclusion: &Proposition,
-    surface_goal_conclusion: &SyntaxProposition,
-    discharge_kernels: &[Proposition],
-    using_surfaces: &[SyntaxProposition],
-    conclusion_gate: Option<&dyn Fn(&Proposition) -> bool>,
-) -> Option<UniversalConclusionPlan> {
+fn other_premises(pairs: &[(Proposition, SyntaxProposition)], index: usize) -> Vec<CitedPremise> {
+    pairs
+        .iter()
+        .enumerate()
+        .filter(|(other, _)| *other != index)
+        .map(|(_, pair)| CitedPremise::from_pair(pair))
+        .collect()
+}
+
+fn plan_instance(
+    kernel: &Proposition,
+    surface: &SyntaxProposition,
+    value: &StoredMachineTerm,
+    argument: &SyntaxTerm,
+    goal: &Proposition,
+    premises: &[CitedPremise],
+    transport: &dyn Fn(&Proposition) -> bool,
+) -> Option<UniversalInstance> {
     let Proposition::ForAll {
-        var: premise_var,
+        var,
         sort: Sort::INT32,
-        body: premise_body,
+        body,
         ..
-    } = premise_kernel
+    } = kernel
     else {
         return None;
     };
-    let instantiated = crate::kernel::try_instantiate_guided_candidate(
-        premise_body,
-        **premise_var,
-        &argument_term,
-    )?;
-    let (_, conclusion) =
-        discharge_instantiated_guards(instantiated.clone(), discharge_kernels).ok()?;
-    let closes_by_known =
-        conclusion == *goal_conclusion || conclusion.clone() == goal_conclusion.clone();
-    // Constant-argument instances offer several instantiation candidates, so
-    // the caller may insist the instantiated conclusion provably reaches the
-    // goal before accepting a transport that check would reject.
-    if !closes_by_known
-        && let Some(gate) = conclusion_gate
-        && !gate(&conclusion)
-    {
+    let instance = crate::kernel::try_instantiate_guided_candidate(body, **var, value)?;
+    let claims = premises
+        .iter()
+        .map(|p| p.kernel.clone())
+        .collect::<Vec<_>>();
+    let (_, conclusion) = discharge_instantiated_guards(instance.clone(), &claims).ok()?;
+    let needs_transport = conclusion != *goal;
+    if needs_transport && !transport(&conclusion) {
         return None;
     }
-    // Retain the instantiated conclusion's spelling when the goal needs
-    // a rewrite or arithmetic proof after instantiation.
-    let transport_closure = if closes_by_known {
-        None
-    } else {
-        // A loop-exit universal invariant fact is written through an
-        // `at(point, ...)` wrapper; peel it here and restore it on the
-        // substituted transport source so the source lowers at the same
-        // state the premise denotes.
-        let (premise_selector, premise_forall) = match premise_surface {
-            SyntaxProposition::At {
-                selector,
-                proposition,
-            } => (Some(selector), proposition.as_ref()),
-            other => (None, other),
-        };
-        let SyntaxProposition::ForAll {
-            name: premise_binder,
-            body: premise_surface_body,
-            ..
-        } = premise_forall
-        else {
-            return None;
-        };
-        let premise_surface_conclusion = match premise_surface_body.as_ref() {
-            SyntaxProposition::Implies(_, conclusion) => conclusion.as_ref(),
-            body => body,
-        };
-        let substitutions = std::iter::once((premise_binder.clone(), argument_expression.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let source =
-            substitute_click_proposition(premise_surface_conclusion, &substitutions).ok()?;
-        let source = match premise_selector {
-            Some(selector) => SyntaxProposition::At {
-                selector: selector.clone(),
-                proposition: Box::new(source),
-            },
-            None => source,
-        };
-        Some((source, surface_goal_conclusion.clone()))
-    };
-    let pairs = discharge_kernels
-        .iter()
-        .cloned()
-        .zip(using_surfaces.iter().cloned())
-        .collect::<Vec<_>>();
-    let mut tactics =
-        instantiation_guard_tactics(premise_surface, argument_expression, &instantiated, &pairs)?;
-    tactics.push(ProofTactic::Instantiate {
-        quantified: premise_surface.clone(),
-        arguments: vec![argument_expression.clone()],
-    });
-    let conclusion = transport_closure.map(|(source, target)| SelectedConclusion {
-        source,
-        target,
-        premises: using_surfaces.to_vec(),
-    });
-    if conclusion.is_none() {
-        tactics.push(ProofTactic::CloseByFact);
-    }
-    Some(UniversalConclusionPlan {
-        tactics,
-        conclusion,
-    })
+    UniversalInstance::plan(
+        kernel,
+        surface,
+        argument,
+        &instance,
+        premises.to_vec(),
+        needs_transport,
+    )
 }
 
 /// Finds the comparison operand written as the same expression at a named
@@ -621,80 +484,37 @@ fn comparison_state_expression_pair(
     )
 }
 
+/// Specialize at the actual variable bound by `intro`. Opening a second
+/// copy of the quantifier would leave guards referring to another variable.
 pub(super) fn plan_explicit_forall_goal_from_premises(
     goal: &Proposition,
-    surface_goal: &SyntaxProposition,
+    witness: Variable,
+    argument: &SyntaxTerm,
+    antecedent: Option<&CitedPremise>,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<UniversalConclusionPlan> {
-    let Proposition::ForAll {
-        var: goal_var,
-        sort: sort @ Sort::INT32,
-        body: goal_body,
-        ..
-    } = goal
-    else {
-        return None;
-    };
-    // Compare the goal's body as `intro` will open it: at a fresh variable.
-    let (goal_witness, goal_body) =
-        crate::kernel::quantifiers::open_quantifier(*goal_var, sort, goal_body)?;
-    let goal_body = Box::new(goal_body);
-    let SyntaxProposition::ForAll {
-        name: binder_name,
-        body: surface_body,
-        ..
-    } = surface_goal
-    else {
-        return None;
-    };
-    let (antecedent, goal_conclusion, surface_antecedent) =
-        match (goal_body.as_ref(), surface_body.as_ref()) {
-            (
-                Proposition::Implies(antecedent, conclusion),
-                SyntaxProposition::Implies(surface_antecedent, _),
-            ) => (
-                Some(antecedent.as_ref().clone()),
-                conclusion.as_ref(),
-                Some(surface_antecedent.as_ref().clone()),
-            ),
-            (body, _) => (None, body, None),
-        };
-    let surface_goal_conclusion = match surface_body.as_ref() {
-        SyntaxProposition::Implies(_, conclusion) => conclusion.as_ref(),
-        body => body,
-    };
+) -> Option<UniversalInstance> {
+    let value = StoredMachineTerm::variable(MachineIntegerType::Int32, witness);
     for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-        let mut discharge_kernels = antecedent.iter().cloned().collect::<Vec<_>>();
-        let mut using_surfaces = surface_antecedent.iter().cloned().collect::<Vec<_>>();
-        for (other, (other_kernel, other_surface)) in premise_pairs.iter().enumerate() {
-            if other == index {
-                continue;
-            }
-            discharge_kernels.push(other_kernel.clone());
-            using_surfaces.push(other_surface.clone());
-        }
-        let Some(mut plan) = plan_explicit_universal_conclusion_discharge(
+        if !matches!(
             kernel,
-            surface,
-            StoredMachineTerm::variable(MachineIntegerType::Int32, goal_witness),
-            &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                (binder_name.clone()).into(),
-            )),
-            goal_conclusion,
-            surface_goal_conclusion,
-            &discharge_kernels,
-            &using_surfaces,
-            None,
-        ) else {
+            Proposition::ForAll {
+                sort: Sort::INT32,
+                ..
+            }
+        ) {
             continue;
-        };
-        let mut tactics = vec![ProofTactic::Intro];
-        if antecedent.is_some() {
-            tactics.push(ProofTactic::Intro);
         }
-        tactics.append(&mut plan.tactics);
-        plan.tactics = tactics;
-        return Some(plan);
+        let mut premises = other_premises(premise_pairs, index);
+        if let Some(guard) = antecedent {
+            premises.insert(0, guard.clone());
+        }
+        if let Some(plan) =
+            plan_instance(kernel, surface, &value, argument, goal, &premises, &|_| {
+                true
+            })
+        {
+            return Some(plan);
+        }
     }
     None
 }
@@ -805,24 +625,24 @@ pub(super) fn plan_explicit_le_and_neq_implies_lt(
 /// Select the written separation for a single named statement's read equality.
 /// Selection is syntactic and bounded by the explicit premises. The driver
 /// checks the selected footprint's landing state before invoking preserve.
-pub(super) fn single_statement_preservation_premise(
+pub(super) fn single_statement_preservation_premise<'p>(
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<SyntaxProposition> {
+    premises: &'p [CitedPremise],
+) -> Option<&'p Proposition> {
     let (region, _) = preservation_read(source, target)?;
-    let separation = premises.iter().find(|premise| matches!(premise,
+    let separation = premises.iter().find(|premise| matches!(&premise.spelling,
         SyntaxProposition::Separate { left: ResourceSubject::Footprint(selected), .. } if selected == &region
     ))?;
     // The only other admitted citation is the reflexive source. Preserve
     // establishes its observation's definedness along with the equality.
     if !premises
         .iter()
-        .all(|premise| premise == separation || premise == source)
+        .all(|premise| premise.kernel == separation.kernel || &premise.spelling == source)
     {
         return None;
     }
-    Some(separation.clone())
+    Some(&separation.kernel)
 }
 
 /// The explicit old/current observation shared by preservation expansions.
@@ -900,79 +720,32 @@ pub(super) fn preservation_separation_matches(
     }
 }
 
-/// Expand a written list of footprint separations into independent preservation
-/// equalities. Endpoint connectivity is ordinary equality reasoning; this reads
-/// no execution history and discovers no missing footprint or premise.
-pub(super) fn statement_preservation_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    let (start, read) = preservation_read(source, target)?;
-    let mut steps = Vec::new();
-    let mut includes_start = false;
-    for premise in premises {
-        if premise == source {
-            continue;
-        }
-        let SyntaxProposition::Separate {
-            left: ResourceSubject::Footprint(region),
-            ..
-        } = premise
-        else {
-            return None;
-        };
-        if !matches!(region, CodeRegionRef::Region(_) | CodeRegionRef::Path(_)) {
-            return None;
-        }
-        includes_start |= region == &start;
-        let at = |kind| SyntaxTerm::At {
-            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: region.clone(),
-                kind,
-            }),
-            expression: Box::new(read.clone()),
-        };
-        steps.push(ProofStep::Have {
-            name: None,
-            proposition: SyntaxProposition::Comparison {
-                left: at(ProgramPointKind::Exit),
-                operator: ComparisonOperator::Equal,
-                right: at(ProgramPointKind::Entry),
-            },
-            proof: Box::new(
-                ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-                    .expect("close is an ordinary certificate step"),
-            ),
-        });
-    }
-    if !includes_start {
-        return None;
-    }
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
+/// How to transport a selected comparison or implication. Each leaf points
+/// at its original fact and the subset of the selected footprint evidence
+/// for each of its reads. Branches follow the current goal's conjunctions.
+pub(super) enum PreservationPart<'p> {
+    Split,
+    Right,
+    Join,
+    Leaf(Box<PreservationLeaf<'p>>),
 }
 
-/// Carry a comparison whose read operands change state. All selected
-/// footprints remain ordinary preservation steps; no ambient premise discovery.
-pub(super) fn comparison_preservation_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    let pairs = comparison_preservation_reads(source, target)?;
-    read_preservation_rewrite_steps(source, pairs, premises)
+pub(super) struct PreservationLeaf<'p> {
+    pub source: CitedPremise,
+    pub reads: Vec<PreservedRead<'p>>,
+    pub rewrite: bool,
 }
 
-/// Preserve matching logical trees under an implication. Walk only the written
-/// trees, deduplicate exact read pairs, and let equality closure connect the
-/// whole fact after preservation. Rewriting the whole goal once per read would
-/// make replay quadratic in the number of distinct reads.
-pub(super) fn implication_preservation_steps(
+pub(super) struct PreservedRead<'p> {
+    pub historical: SyntaxTerm,
+    pub current: SyntaxTerm,
+    pub separations: Vec<&'p CitedPremise>,
+}
+
+fn implication_preservation_reads(
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
+) -> Option<Vec<(SyntaxTerm, SyntaxTerm)>> {
     if !matches!(target, SyntaxProposition::Implies(..)) {
         return None;
     }
@@ -1017,90 +790,7 @@ pub(super) fn implication_preservation_steps(
             _ => return None,
         }
     }
-    let (mut steps, _) = read_preservation_steps(source, pairs, premises)?;
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
-}
-
-fn read_preservation_rewrite_steps(
-    source: &SyntaxProposition,
-    pairs: Vec<(SyntaxTerm, SyntaxTerm)>,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    let (mut steps, equalities) = read_preservation_steps(source, pairs, premises)?;
-    steps.extend(equalities.into_iter().map(ProofStep::Rewrite));
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
-}
-
-/// Construct the ordinary read equalities. Premise selection is indexed by
-/// written subject, so many logical leaves do not rescan all separations.
-fn read_preservation_steps(
-    source: &SyntaxProposition,
-    pairs: Vec<(SyntaxTerm, SyntaxTerm)>,
-    premises: &[SyntaxProposition],
-) -> Option<(Vec<ProofStep>, Vec<SyntaxProposition>)> {
-    let separations = premises
-        .iter()
-        .filter(|p| *p != source)
-        .cloned()
-        .collect::<Vec<_>>();
-    let selected = if pairs.len() == 1 {
-        vec![separations]
-    } else {
-        let mut selected = vec![Vec::new(); pairs.len()];
-        let mut by_subject = std::collections::HashMap::<TransportReadSubject, Vec<usize>>::new();
-        for (index, (_, read)) in pairs.iter().enumerate() {
-            crate::instrumentation::record_deterministic_work(1);
-            by_subject
-                .entry(transport_read_subject(read)?)
-                .or_default()
-                .push(index);
-        }
-        for premise in separations {
-            crate::instrumentation::record_deterministic_work(1);
-            let SyntaxProposition::Separate {
-                left: ResourceSubject::Footprint(_),
-                right,
-            } = &premise
-            else {
-                return None;
-            };
-            let indices = by_subject.get(&transport_separation_subject(right)?)?;
-            // Each visit emits this explicitly supplied preservation in a
-            // selected read proof, including several fields of one resource.
-            for &index in indices {
-                crate::instrumentation::record_deterministic_work(1);
-                selected[index].push(premise.clone());
-            }
-        }
-        selected
-    };
-    let have = |proposition, steps| ProofStep::Have {
-        name: None,
-        proposition,
-        proof: Box::new(ProofCertificate::from_steps(steps).expect("ordinary preservation proof")),
-    };
-    // The written source is a premise, not a new assumption. Each written
-    // separation is used by at least one preservation proof and checked there.
-    let mut steps = vec![have(source.clone(), vec![ProofStep::CloseByFact])];
-    let mut equalities = Vec::new();
-    for ((historical, current), separations) in pairs.into_iter().zip(selected) {
-        let reflexive = SyntaxProposition::Comparison {
-            left: historical.clone(),
-            operator: ComparisonOperator::Equal,
-            right: historical.clone(),
-        };
-        let bridge = SyntaxProposition::Comparison {
-            left: current,
-            operator: ComparisonOperator::Equal,
-            right: historical,
-        };
-        let equality_steps = statement_preservation_steps(&reflexive, &bridge, &separations)?;
-        steps.push(have(bridge.clone(), equality_steps));
-        equalities.push(bridge);
-    }
-    Some((steps, equalities))
+    Some(pairs)
 }
 
 /// Read bridges selected by the written comparison only.
@@ -1258,225 +948,152 @@ fn scalar_preservation_read_leaves(
     (!reads.is_empty()).then_some(reads)
 }
 
-/// Select scalar leaves from the written historical conjunction. Index the
-/// leaf spellings once: neither ambient facts nor candidate histories are read.
-pub(super) fn conjunction_projection_preservation_steps(
+/// Select a single transition for each historical comparison. A projection
+/// or a permutation can name fewer leaves than the source. Preserve the
+/// exact kernel child, including when one selector covers the whole tree.
+pub(super) fn preservation_plan<'p>(
+    kernel: &Proposition,
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
+    evidence: &'p [CitedPremise],
+) -> Option<Vec<PreservationPart<'p>>> {
+    use std::collections::HashMap;
     if !matches!(
         target,
-        SyntaxProposition::Comparison { .. } | SyntaxProposition::And(..)
+        SyntaxProposition::Comparison { .. }
+            | SyntaxProposition::And(..)
+            | SyntaxProposition::Implies(..)
     ) {
         return None;
     }
-    let mut pending = vec![(source, None)];
-    let mut leaves = std::collections::HashMap::new();
-    let mut conjunction = false;
-    while let Some((proposition, retained_state)) = pending.pop() {
+    let mut pending = vec![(kernel, source, None)];
+    let mut leaves = Vec::new();
+    let mut by_spelling = HashMap::new();
+    while let Some((fact, spelling, at)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        match proposition {
-            SyntaxProposition::And(left, right) => {
-                conjunction = true;
-                pending.push((right.as_ref(), retained_state));
-                pending.push((left.as_ref(), retained_state));
-            }
+        match spelling {
             SyntaxProposition::At {
                 selector,
                 proposition,
-            } if retained_state.is_none() => {
-                pending.push((proposition.as_ref(), Some(selector)));
+            } if at.is_none() => {
+                pending.push((fact, proposition, Some(selector)));
             }
-            SyntaxProposition::Comparison { .. } => {
-                if let Some(retained_state) = retained_state {
-                    // One selected witness. Failure of its ordinary proof does
-                    // not retry another state or discover extra premises.
-                    leaves.entry(proposition).or_insert(retained_state);
-                }
-            }
-            _ => {}
-        }
-    }
-    if !conjunction {
-        return None;
-    }
-    let mut pending = vec![Some(target)];
-    let mut selected = Vec::new();
-    let mut shape = Vec::new();
-    while let Some(node) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match node {
-            Some(SyntaxProposition::And(left, right)) => {
-                pending.push(None);
-                pending.push(Some(right));
-                pending.push(Some(left));
-            }
-            Some(target @ SyntaxProposition::Comparison { .. }) => {
-                let retained_state = leaves.get(target)?;
-                let source = SyntaxProposition::At {
-                    selector: (*retained_state).clone(),
-                    proposition: Box::new(target.clone()),
+            SyntaxProposition::And(left, right) => {
+                let Proposition::And(l, r) = fact else {
+                    return None;
                 };
-                shape.push(Some(selected.len()));
-                selected.push((source, target));
+                pending.push((r, right, at));
+                pending.push((l, left, at));
             }
-            None => shape.push(None),
-            _ => return None,
+            _ => {
+                let spelling = if let Some(selector) = at {
+                    by_spelling.entry(spelling).or_insert(leaves.len());
+                    SyntaxProposition::At {
+                        selector: selector.clone(),
+                        proposition: Box::new(spelling.clone()),
+                    }
+                } else {
+                    spelling.clone()
+                };
+                leaves.push(CitedPremise {
+                    kernel: fact.clone(),
+                    spelling,
+                });
+            }
         }
     }
-    conjunction_leaf_preservation_steps(source, premises, selected, shape)
-}
-
-/// Preserve a written conjunction tree without rescanning its premises at each
-/// branch. Only scalar leaves are copied; the tree is traversed by reference.
-pub(super) fn conjunction_preservation_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    if !matches!(target, SyntaxProposition::And(..)) {
-        return None;
+    // Index the supplied separations once. A single footprint may protect
+    // multiple projections, so a leaf borrows the original citations.
+    let separations = evidence
+        .iter()
+        .filter(|s| {
+            matches!(
+                &s.spelling,
+                SyntaxProposition::Separate {
+                    left: ResourceSubject::Footprint(_),
+                    ..
+                }
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut by_subject = HashMap::<TransportReadSubject, Vec<usize>>::new();
+    for (index, separation) in separations.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let SyntaxProposition::Separate { right, .. } = &separation.spelling
+            && let Some(subject) = transport_separation_subject(right)
+        {
+            by_subject.entry(subject).or_default().push(index);
+        }
     }
-    enum Task<'a> {
-        Visit(
-            &'a SyntaxProposition,
-            &'a SyntaxProposition,
-            Option<&'a ProgramPointSelector>,
-        ),
+    enum Task<'g> {
+        Visit(&'g SyntaxProposition),
+        Right,
         Join,
     }
-    let mut pending = vec![Task::Visit(source, target, None)];
-    let mut leaves = Vec::new();
-    let mut shape = Vec::new();
+    let mut pending = vec![Task::Visit(target)];
+    let mut plan = Vec::new();
+    let mut used = vec![false; separations.len()];
+    let mut next = 0;
     while let Some(task) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        let Task::Visit(source, target, retained_state) = task else {
-            shape.push(None);
-            continue;
-        };
-        if let SyntaxProposition::At {
-            selector,
-            proposition,
-        } = source
-        {
-            if retained_state.is_some() {
-                return None;
-            }
-            pending.push(Task::Visit(proposition, target, Some(selector)));
-        } else if let (SyntaxProposition::And(sl, sr), SyntaxProposition::And(tl, tr)) =
-            (source, target)
-        {
-            pending.push(Task::Join);
-            pending.push(Task::Visit(sr, tr, retained_state));
-            pending.push(Task::Visit(sl, tl, retained_state));
-        } else {
-            let source = match retained_state {
-                Some(selector) => SyntaxProposition::At {
-                    selector: selector.clone(),
-                    proposition: Box::new(source.clone()),
-                },
-                None => source.clone(),
-            };
-            shape.push(Some(leaves.len()));
-            leaves.push((source, target));
-        }
-    }
-    conjunction_leaf_preservation_steps(source, premises, leaves, shape)
-}
-
-/// Both matching trees and selected/regrouped trees use one premise index and
-/// the same ordinary scalar proofs. `shape` is the target's postorder tree.
-fn conjunction_leaf_preservation_steps(
-    source: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-    leaves: Vec<(SyntaxProposition, &SyntaxProposition)>,
-    shape: Vec<Option<usize>>,
-) -> Option<Vec<ProofStep>> {
-    use std::collections::{HashMap, HashSet};
-    // Hash each explicit source once, rather than compare the whole conjunction
-    // with every premise. Each leaf is still proved by ordinary `close()`.
-    let mut sources = leaves
-        .iter()
-        .map(|(source, _)| source)
-        .collect::<HashSet<_>>();
-    sources.insert(source);
-    let mut by_subject = HashMap::<TransportReadSubject, Vec<usize>>::new();
-    let mut used = vec![false; premises.len()];
-    for (index, premise) in premises.iter().enumerate() {
-        crate::instrumentation::record_deterministic_work(1);
-        if sources.contains(premise) {
-            used[index] = true;
-            continue;
-        }
-        let SyntaxProposition::Separate {
-            left: ResourceSubject::Footprint(_),
-            right,
-        } = premise
-        else {
-            return None;
-        };
-        by_subject
-            .entry(transport_separation_subject(right)?)
-            .or_default()
-            .push(index);
-    }
-    let mut proofs = Vec::with_capacity(leaves.len());
-    for (source, target) in &leaves {
-        let reads = comparison_preservation_reads(source, target)?;
-        let mut selected = Vec::new();
-        let mut previous = None;
-        for (_, read) in &reads {
-            let key = transport_read_subject(read)?;
-            // Two operands can read the same subject; cite its evidence once.
-            if previous.as_ref() == Some(&key) {
+        let goal = match task {
+            Task::Right => {
+                plan.push(PreservationPart::Right);
                 continue;
             }
-            if let Some(indices) = by_subject.get(&key) {
-                for &index in indices {
-                    crate::instrumentation::record_deterministic_work(1);
-                    used[index] = true;
-                    selected.push(premises[index].clone());
-                }
+            Task::Join => {
+                plan.push(PreservationPart::Join);
+                continue;
             }
-            previous = Some(key);
-        }
-        proofs.push(Some(comparison_preservation_steps(
-            source, target, &selected,
-        )?));
-    }
-    if used.iter().any(|used| !used) {
-        return None;
-    }
-    let mut built = Vec::new();
-    for node in shape {
-        if let Some(index) = node {
-            built.push((
-                Some(std::sync::Arc::new(leaves[index].1.clone())),
-                proofs[index].take()?,
-            ));
+            Task::Visit(SyntaxProposition::And(left, right)) => {
+                plan.push(PreservationPart::Split);
+                pending.push(Task::Join);
+                pending.push(Task::Visit(right));
+                pending.push(Task::Right);
+                pending.push(Task::Visit(left));
+                continue;
+            }
+            Task::Visit(goal) => goal,
+        };
+        let index = by_spelling.get(goal).copied().unwrap_or(next);
+        let source = leaves.get(index)?.clone();
+        next += 1;
+        let rewrite = !matches!(goal, SyntaxProposition::Implies(..));
+        let pairs = if rewrite {
+            comparison_preservation_reads(&source.spelling, goal)?
         } else {
-            let (right_label, right) = built.pop()?;
-            let (left_label, left) = built.pop()?;
-            // Children were constructed above from ordinary steps. Do not walk
-            // their entire certificate trees again at every enclosing `both`.
-            let certificate = |steps| {
-                Box::new(
-                    ProofCertificate::from_steps_checking_arithmetic_later(steps)
-                        .expect("ordinary conjunction proof"),
-                )
+            implication_preservation_reads(&source.spelling, goal)?
+        };
+        let single = leaves.len() == 1 && pairs.len() == 1;
+        let mut reads = Vec::with_capacity(pairs.len());
+        for (historical, current) in pairs {
+            let selected = if single {
+                used.fill(true);
+                separations.clone()
+            } else {
+                let indices = by_subject.get(&transport_read_subject(&current)?)?;
+                indices
+                    .iter()
+                    .map(|&index| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        used[index] = true;
+                        separations[index]
+                    })
+                    .collect()
             };
-            built.push((
-                None,
-                vec![ProofStep::Both {
-                    conjuncts: [left_label, right_label],
-                    left_proof: certificate(left),
-                    right_proof: certificate(right),
-                }],
-            ));
+            reads.push(PreservedRead {
+                historical,
+                current,
+                separations: selected,
+            });
         }
+        plan.push(PreservationPart::Leaf(Box::new(PreservationLeaf {
+            source,
+            reads,
+            rewrite,
+        })));
     }
-    built.pop().map(|(_, steps)| steps)
+    used.into_iter().all(|used| used).then_some(plan)
 }
 
 #[derive(Eq, PartialEq, Hash)]
@@ -1583,7 +1200,7 @@ pub(super) fn resource_descriptor_rewrite_steps(
     Some(steps)
 }
 
-fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubject> {
+pub(super) fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubject> {
     match proposition {
         SyntaxProposition::Loadable { segment }
             if segment.state == ContractSegmentState::Current =>
@@ -1619,186 +1236,24 @@ pub(super) fn separation_index_arguments(mut arguments: Vec<SyntaxTerm>) -> Vec<
     arguments
 }
 
-/// Ordinary proof of a selected viewability restriction. This visits only
-/// written descriptors and premises; no state, history, or ambient facts.
-pub(super) fn viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<(Vec<ProofStep>, bool)> {
-    if source == target || !premises.contains(source) {
-        return None;
-    }
-    let parent = viewability_resource(source)?;
-    let child = viewability_resource(target)?;
-    if let (ResourceSubject::Memory(parent_segment), ResourceSubject::Memory(child_segment)) =
-        (&parent, &child)
-    {
-        let range_base = |segment: &ContractSegment| match &segment.surface {
-            ContractSegmentSurface::Range { base, .. }
-            | ContractSegmentSurface::RecordRange { base, .. } => Some(base.clone()),
-            _ => None,
-        };
-        if let (Some(parent_base), Some(child_base)) =
-            (range_base(parent_segment), range_base(child_segment))
-            && parent_base != child_base
-        {
-            let equality = SyntaxProposition::Comparison {
-                left: child_base,
-                operator: ComparisonOperator::Equal,
-                right: parent_base.clone(),
-            };
-            if !premises.contains(&equality) {
-                return None;
-            }
-            let mut segment = child_segment.clone();
-            segment.base = parent_segment.base.clone();
-            match &mut segment.surface {
-                ContractSegmentSurface::Range { base, .. }
-                | ContractSegmentSurface::RecordRange { base, .. } => *base = parent_base,
-                _ => unreachable!(),
-            }
-            let intermediate = SyntaxProposition::Loadable { segment };
-            let (steps, narrow_range) =
-                viewability_restriction_steps(source, &intermediate, premises)?;
-            return Some((
-                vec![
-                    ProofStep::Have {
-                        name: None,
-                        proposition: intermediate,
-                        proof: Box::new(
-                            ProofCertificate::from_steps(steps).expect("ordinary view restriction"),
-                        ),
-                    },
-                    ProofStep::Rewrite(equality),
-                    ProofStep::CloseByFact,
-                ],
-                narrow_range,
-            ));
-        }
-    }
-    let containment = SyntaxProposition::Contains {
-        parent: parent.clone(),
-        child: child.clone(),
-    };
-    let mut steps = Vec::new();
-    let mut narrow_range = false;
-    if !premises.contains(&containment) {
-        let (ResourceSubject::Memory(parent), ResourceSubject::Memory(child)) = (&parent, &child)
-        else {
-            return None;
-        };
-        if parent.state != child.state {
-            return None;
-        }
-        fn endpoints(segment: &ContractSegment) -> Option<(&SyntaxTerm, &SyntaxTerm, &SyntaxTerm)> {
-            match &segment.surface {
-                ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::RecordRange {
-                    base, start, end, ..
-                } => Some((base, start, end)),
-                _ => None,
-            }
-        }
-        let (base, lo, hi) = endpoints(parent)?;
-        let (child_base, inner_lo, inner_hi) = endpoints(child)?;
-        // Different rows of a global array can share a lowered base while
-        // their offsets live in the lowered bounds. The subrange application
-        // below uses written endpoints, so it must also use one written base.
-        if base != child_base {
-            return None;
-        }
-        let bounds = [(lo, inner_lo), (inner_lo, inner_hi), (inner_hi, hi)].map(|(left, right)| {
-            SyntaxProposition::Comparison {
-                left: left.clone(),
-                operator: ComparisonOperator::LessEqual,
-                right: right.clone(),
-            }
-        });
-        // Constant endpoint comparisons close by computation with `close()`.
-        // Nonconstant bounds still have to be explicitly selected by planning.
-        for bound in &bounds {
-            if premises.contains(bound) {
-                continue;
-            }
-            let SyntaxProposition::Comparison { left, right, .. } = bound else {
-                unreachable!()
-            };
-            let literal = |value: &SyntaxTerm| {
-                matches!(
-                    value,
-                    SyntaxTerm::IntegerLiteral(_)
-                        | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
-                )
-            };
-            if !literal(left) || !literal(right) {
-                return None;
-            }
-            steps.push(ProofStep::Have {
-                name: None,
-                proposition: bound.clone(),
-                proof: Box::new(
-                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-                        .expect("constant comparison is an ordinary known step"),
-                ),
-            });
-        }
-        narrow_range = true;
-        steps.push(ProofStep::Have {
-            name: None,
-            proposition: containment.clone(),
-            proof: Box::new(
-                ProofCertificate::from_steps(vec![
-                    ProofStep::ApplyPlannedTheorem {
-                        application: TheoremApplication {
-                            name: "click::separation::contains_subrange".into(),
-                            arguments: separation_index_arguments(
-                                [base, lo, hi, inner_lo, inner_hi].map(Clone::clone).into(),
-                            )
-                            .into(),
-                        },
-                        premises: bounds.to_vec(),
-                    },
-                    ProofStep::CloseByFact,
-                ])
-                .expect("ordinary theorem application is a certificate step"),
-            ),
-        });
-    }
-    steps.push(ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: "click::separation::viewable_restrict".into(),
-            arguments: vec![
-                SyntaxTerm::Resource(Box::new(parent)),
-                SyntaxTerm::Resource(Box::new(child)),
-            ]
-            .into(),
-        },
-        premises: vec![source.clone(), containment],
-    });
-    steps.push(ProofStep::CloseByFact);
-    Some((steps, narrow_range))
+/// The written names of the offset and the two intermediate resources
+/// in a displaced interval. Their endpoints are supplied by the kernel.
+pub(super) struct RebasedView {
+    pub(super) offset: SyntaxTerm,
+    pub(super) remaining: SyntaxTerm,
+    pub(super) tail: ResourceSubject,
+    pub(super) rebased: ResourceSubject,
 }
 
-/// A displaced view is first restricted to the offset, then rebased, then
-/// restricted to its requested length. Every link is an ordinary library law.
-pub(super) fn rebased_viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<(SyntaxProposition, Vec<ProofStep>)>> {
-    let parent = viewability_resource(source)?;
-    let child = viewability_resource(target)?;
-    let (ResourceSubject::Memory(parent_segment), ResourceSubject::Memory(child_segment)) =
-        (&parent, &child)
-    else {
-        return None;
-    };
+pub(super) fn rebased_view(
+    parent_segment: &ContractSegment,
+    child_segment: &ContractSegment,
+) -> Option<RebasedView> {
     if parent_segment.state != child_segment.state {
         return None;
     }
-    let (base, lo, hi) = parent_segment.surface_range()?;
-    let (child_base, zero, requested) = child_segment.surface_range()?;
+    let (base, _, hi) = parent_segment.surface_range()?;
+    let (child_base, zero, _) = child_segment.surface_range()?;
     let ProgramExpression::Add(pointer, offset) =
         contract_expression_as_program_expression(child_base)?
     else {
@@ -1839,340 +1294,20 @@ pub(super) fn rebased_viewability_restriction_steps(
     };
     let tail = range(parent_segment, &offset, hi)?;
     let rebased = range(child_segment, zero, &remaining)?;
-    let contains = |a: &ResourceSubject, b: &ResourceSubject| SyntaxProposition::Contains {
-        parent: a.clone(),
-        child: b.clone(),
-    };
-    let viewable = |a: &ResourceSubject| {
-        let ResourceSubject::Memory(segment) = a else {
-            unreachable!()
-        };
-        SyntaxProposition::Loadable {
-            segment: segment.clone(),
-        }
-    };
-    // Keep computed machine endpoints inside an explicit observation. A bare
-    // subtraction in a comparison parses as mathematical integer arithmetic.
-    let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
-        name: "to_integer".into(),
-        arguments: vec![value.clone()].into(),
-    };
-    let bound = |left: &SyntaxTerm, right: &SyntaxTerm| SyntaxProposition::Comparison {
-        left: observe(left),
-        operator: ComparisonOperator::LessEqual,
-        right: observe(right),
-    };
-    let apply = |name: &str, arguments, premises| {
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: format!("click::separation::{name}"),
-                    arguments,
-                },
-                premises,
-            },
-            ProofStep::CloseByFact,
-        ]
-    };
-    let arg = |resource: &ResourceSubject| SyntaxTerm::Resource(Box::new(resource.clone()));
-    let mut cited = premises.to_vec();
-    let mut goals = Vec::new();
-    for goal in [
-        bound(lo, &offset),
-        bound(&offset, hi),
-        bound(hi, hi),
-        bound(zero, &offset),
-        bound(zero, zero),
-        bound(zero, requested),
-        bound(requested, &remaining),
-    ] {
-        if !cited.contains(&goal) {
-            goals.push((
-                goal.clone(),
-                vec![ProofStep::ArithmeticUsing(cited.clone())],
-            ));
-            cited.push(goal);
-        }
-    }
-    for (a, b, steps) in [
-        (
-            &parent,
-            &tail,
-            apply(
-                "contains_subrange",
-                separation_index_arguments(vec![
-                    base.clone(),
-                    lo.clone(),
-                    hi.clone(),
-                    offset.clone(),
-                    hi.clone(),
-                ])
-                .into(),
-                cited.clone(),
-            ),
-        ),
-        (
-            &tail,
-            &rebased,
-            apply(
-                "contains_rebase",
-                separation_index_arguments(vec![base.clone(), offset, hi.clone()]).into(),
-                cited.clone(),
-            ),
-        ),
-        (
-            &rebased,
-            &child,
-            apply(
-                "contains_subrange",
-                separation_index_arguments(vec![
-                    child_base.clone(),
-                    zero.clone(),
-                    remaining,
-                    zero.clone(),
-                    requested.clone(),
-                ])
-                .into(),
-                cited.clone(),
-            ),
-        ),
-    ] {
-        let containment = contains(a, b);
-        goals.push((containment.clone(), steps));
-        goals.push((
-            viewable(b),
-            apply(
-                "viewable_restrict",
-                vec![arg(a), arg(b)].into(),
-                vec![viewable(a), containment],
-            ),
-        ));
-    }
-    Some(goals)
+    Some(RebasedView {
+        offset,
+        remaining,
+        tail,
+        rebased,
+    })
 }
 
-/// Plan an element-range restriction whose kernel view has a native byte
-/// count. The ordinary resource laws perform the element-width scaling;
-/// planning only proves the written endpoint bounds.
-pub(super) fn native_viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<(SyntaxProposition, Vec<ProofStep>)>> {
-    let requirements = viewability_restriction_requirements(source, target)?;
-    let mut cited = premises.to_vec();
-    let mut goals = Vec::new();
-    for requirement in requirements {
-        if cited.contains(&requirement) {
-            continue;
-        }
-        let step = if matches!(
-            &requirement,
-            SyntaxProposition::Comparison {
-                operator: ComparisonOperator::Equal,
-                ..
-            }
-        ) {
-            ProofStep::CloseByFact
-        } else {
-            ProofStep::ArithmeticUsing(cited.clone())
-        };
-        goals.push((requirement.clone(), vec![step]));
-        cited.push(requirement);
-    }
-    let (steps, _) = viewability_restriction_steps(source, target, &cited)?;
-    goals.push((target.clone(), steps));
-    Some(goals)
-}
-
-/// Plan a narrow range with one computed upper endpoint through the explicit
-/// signed operation identity. Search applies these steps under its budget;
-/// replay retains the resulting arithmetic steps and library steps.
-pub(super) fn computed_viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<(SyntaxProposition, Vec<ProofStep>)>> {
-    let parent = viewability_resource(source)?;
-    let child = viewability_resource(target)?;
-    let (ResourceSubject::Memory(parent_segment), ResourceSubject::Memory(child_segment)) =
-        (&parent, &child)
-    else {
-        return None;
+/// A computed endpoint may need an explicit bridge between the exact
+/// integer expression and the machine argument of a subrange theorem.
+pub(super) fn has_direct_endpoints(segment: &ContractSegment) -> bool {
+    let Some((_, lo, hi)) = segment.surface_range() else {
+        return false;
     };
-    let (
-        ContractSegmentSurface::Range {
-            base,
-            start: lo,
-            end: hi,
-        },
-        ContractSegmentSurface::Range {
-            base: child_base,
-            start: inner_lo,
-            end: inner_hi,
-        },
-    ) = (&parent_segment.surface, &child_segment.surface)
-    else {
-        return None;
-    };
-    if base != child_base || parent_segment.state != child_segment.state {
-        return None;
-    }
-    let expression = contract_expression_as_program_expression(inner_hi)?;
-    let (left, right, law) = match expression {
-        ProgramExpression::Add(left, right) => {
-            (left, right, "click::integer::int32_add_to_integer")
-        }
-        ProgramExpression::Subtract(left, right) => {
-            (left, right, "click::integer::int32_subtract_to_integer")
-        }
-        _ => return None,
-    };
-    let observe = |value: SyntaxTerm| SyntaxTerm::Call {
-        name: "to_integer".into(),
-        arguments: vec![value].into(),
-    };
-    let exact_left = Box::new(observe(SyntaxTerm::ProgramExpression((*left).clone())));
-    let exact_right = Box::new(observe(SyntaxTerm::ProgramExpression((*right).clone())));
-    let exact = if law == "click::integer::int32_add_to_integer" {
-        SyntaxTerm::Add(exact_left, exact_right)
-    } else {
-        SyntaxTerm::Subtract(exact_left, exact_right)
-    };
-    let compare = |left, operator, right| SyntaxProposition::Comparison {
-        left,
-        operator,
-        right,
-    };
-    let have = |proposition, steps| (proposition, steps);
-    let mut cited = premises.to_vec();
-    let mut steps = Vec::new();
-    for (left, right) in [
-        (observe(lo.clone()), observe(inner_lo.clone())),
-        (observe(inner_lo.clone()), exact.clone()),
-        (exact.clone(), observe(hi.clone())),
-        (
-            SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral("2147483648".into()))),
-            exact.clone(),
-        ),
-        (
-            exact.clone(),
-            SyntaxTerm::IntegerLiteral("2147483647".into()),
-        ),
-    ] {
-        let bound = compare(left.clone(), ComparisonOperator::LessEqual, right.clone());
-        steps.push(have(
-            bound.clone(),
-            vec![ProofStep::ArithmeticUsing(cited.clone())],
-        ));
-        cited.push(bound);
-    }
-    let defined = SyntaxProposition::Defined {
-        expression: inner_hi.clone(),
-    };
-    steps.push(have(defined.clone(), vec![ProofStep::CloseByFact]));
-    cited.push(defined.clone());
-    let identity = compare(observe(inner_hi.clone()), ComparisonOperator::Equal, exact);
-    steps.push(have(
-        identity.clone(),
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: law.into(),
-                    arguments: vec![
-                        SyntaxTerm::ProgramExpression(*left),
-                        SyntaxTerm::ProgramExpression(*right),
-                    ]
-                    .into(),
-                },
-                premises: vec![defined],
-            },
-            ProofStep::CloseByFact,
-        ],
-    ));
-    cited.push(identity.clone());
-    for (left, right) in [
-        (observe(inner_lo.clone()), observe(inner_hi.clone())),
-        (observe(inner_hi.clone()), observe(hi.clone())),
-    ] {
-        let bound = compare(left, ComparisonOperator::LessEqual, right);
-        steps.push(have(
-            bound.clone(),
-            vec![ProofStep::Rewrite(identity.clone()), ProofStep::CloseByFact],
-        ));
-        cited.push(bound);
-    }
-    let containment = SyntaxProposition::Contains {
-        parent: parent.clone(),
-        child: child.clone(),
-    };
-    steps.push(have(
-        containment.clone(),
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: "click::separation::contains_subrange".into(),
-                    arguments: separation_index_arguments(
-                        [base, lo, hi, inner_lo, inner_hi].map(Clone::clone).into(),
-                    )
-                    .into(),
-                },
-                premises: cited.clone(),
-            },
-            ProofStep::CloseByFact,
-        ],
-    ));
-    cited.push(containment);
-    steps.push(have(
-        target.clone(),
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: "click::separation::viewable_restrict".into(),
-                    arguments: vec![
-                        SyntaxTerm::Resource(Box::new(parent)),
-                        SyntaxTerm::Resource(Box::new(child)),
-                    ]
-                    .into(),
-                },
-                premises: cited,
-            },
-            ProofStep::CloseByFact,
-        ],
-    ));
-    Some(steps)
-}
-
-/// The explicit alias and endpoint facts needed by the ordinary subrange law.
-/// Planning proves these; the driver only consumes the selected facts.
-pub(super) fn viewability_restriction_requirements(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-) -> Option<Vec<SyntaxProposition>> {
-    if source == target {
-        return None;
-    }
-    let ResourceSubject::Memory(parent) = viewability_resource(source)? else {
-        return None;
-    };
-    let ResourceSubject::Memory(child) = viewability_resource(target)? else {
-        return None;
-    };
-    if parent.state != child.state {
-        return None;
-    }
-    let endpoints = |segment: ContractSegment| match segment.surface {
-        ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::RecordRange {
-            base, start, end, ..
-        } => Some((base, start, end)),
-        _ => None,
-    };
-    let (base, lo, hi) = endpoints(parent)?;
-    let (child_base, inner_lo, inner_hi) = endpoints(child)?;
-    // Computed endpoints have mathematical Integer semantics in a range,
-    // while a machine-typed theorem argument can denote a wrapping operation.
-    // Those need an explicit operation-identity bridge, not just order bounds.
     let direct = |bound: &SyntaxTerm| {
         matches!(
             bound,
@@ -2189,29 +1324,7 @@ pub(super) fn viewability_restriction_requirements(
                 )
         )
     };
-    if ![&lo, &hi, &inner_lo, &inner_hi].into_iter().all(direct) {
-        return None;
-    }
-    let mut requirements = Vec::new();
-    if base != child_base {
-        requirements.push(SyntaxProposition::Comparison {
-            left: child_base,
-            operator: ComparisonOperator::Equal,
-            right: base,
-        });
-    }
-    for (left, right) in [
-        (lo, inner_lo.clone()),
-        (inner_lo, inner_hi.clone()),
-        (inner_hi, hi),
-    ] {
-        requirements.push(SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessEqual,
-            right,
-        });
-    }
-    Some(requirements)
+    direct(lo) && direct(hi)
 }
 
 fn signed_order<T>(
@@ -2291,7 +1404,7 @@ fn comparison(
     let (format, relation, operands) = comparison_operands(condition)?;
     Some((format, relation, operands, *truth))
 }
-fn signed_order_parts(
+pub(super) fn signed_order_parts(
     condition: &StoredConditionTerm,
 ) -> Option<(WrittenOperand<'_>, WrittenOperand<'_>, bool)> {
     signed_order(comparison_operands(condition)?)

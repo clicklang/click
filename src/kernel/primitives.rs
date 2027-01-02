@@ -18977,6 +18977,9 @@ pub struct PureFactContext {
         AddressBase,
         crate::persistent::PersistentSet<Proposition>,
     >,
+    /// One overlapping unconditional containment, selected without walking
+    /// the block's memory_containers bucket.
+    pub(super) folded_containments: FoldedContainments,
     /// Every separation proposition fact, memory or not, in the
     /// proposition order of `prop_facts`. The provers that cannot key a
     /// separation query by block pair scan these instead of every

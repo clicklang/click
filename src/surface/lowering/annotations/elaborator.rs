@@ -2229,6 +2229,7 @@ pub(in crate::surface) struct StatementParameters {
 pub(in crate::surface) struct ClauseRef<'a> {
     source: &'a SyntaxProposition,
     typed: Option<&'a ElaboratedProofClause>,
+    instance: Option<&'a DefinitionInstance<'a>>,
 }
 
 impl<'a> From<&'a SyntaxProposition> for ClauseRef<'a> {
@@ -2236,6 +2237,7 @@ impl<'a> From<&'a SyntaxProposition> for ClauseRef<'a> {
         Self {
             source,
             typed: None,
+            instance: None,
         }
     }
 }
@@ -2247,6 +2249,123 @@ impl<'a> ClauseRef<'a> {
 
     pub(in crate::surface) fn typed(self) -> Option<&'a ElaboratedProofClause> {
         self.typed
+    }
+}
+
+/// A defining equation with fresh lexical slots. Its declarations and
+/// result type are independent of any particular application. Only the
+/// argument expressions are typed in the caller's lexical scope.
+pub(in crate::surface) struct DefinitionClause {
+    source: SyntaxProposition,
+    parameters: Vec<(SurfaceBinder, ClickType)>,
+    typed: ElaboratedProofClause,
+}
+
+pub(in crate::surface) struct DefinitionInstance<'a> {
+    clause: &'a DefinitionClause,
+    arguments: Vec<&'a SyntaxTerm>,
+    captures: ClauseCaptures,
+    reads: BTreeSet<crate::kernel::BindingName>,
+}
+
+impl DefinitionClause {
+    pub(in crate::surface) fn new(
+        source: SyntaxProposition,
+        parameters: Vec<(SurfaceBinder, ClickType)>,
+        definitions: SpecDefinitions<'_>,
+    ) -> Self {
+        let declarations = StatementParameters::new(&[], BTreeMap::new()).declarations;
+        let context = SpecElaborationContext::default();
+        let declared =
+            super::declared_scope::DeclaredScope::of_context(&declarations, &context, None);
+        let mut typing = TypingEnvironment::in_scope(&declared);
+        for (name, ty) in &parameters {
+            typing.declare(name.clone(), ty.clone());
+        }
+        let typed = bind_clause(&source, &typing, &declarations, definitions, None);
+        Self {
+            source,
+            parameters,
+            typed,
+        }
+    }
+
+    pub(in crate::surface) fn instantiate<'a>(
+        &'a self,
+        arguments: Vec<&'a SyntaxTerm>,
+    ) -> DefinitionInstance<'a> {
+        assert_eq!(arguments.len(), self.parameters.len());
+        let mut reads = BTreeSet::new();
+        let mut captures = BTreeSet::new();
+        for argument in &arguments {
+            reads.extend(crate::surface::lowering::contract_expression_read_bindings(
+                argument,
+            ));
+            crate::surface::lowering::collect_contract_expression_referenced_bindings(
+                argument,
+                &mut captures,
+            );
+        }
+        DefinitionInstance {
+            clause: self,
+            arguments,
+            reads,
+            captures: ClauseCaptures::from_bindings(captures),
+        }
+    }
+}
+
+impl DefinitionInstance<'_> {
+    pub(in crate::surface) fn as_clause(&self) -> ClauseRef<'_> {
+        ClauseRef {
+            source: &self.clause.source,
+            typed: Some(&self.clause.typed),
+            instance: Some(self),
+        }
+    }
+}
+
+impl<'a> ClauseRef<'a> {
+    pub(in crate::surface) fn reads(self) -> Option<&'a BTreeSet<crate::kernel::BindingName>> {
+        match self.instance {
+            Some(application) => Some(&application.reads),
+            None => self.typed.map(ElaboratedProofClause::reads),
+        }
+    }
+
+    pub(super) fn captures(self) -> Option<&'a ClauseCaptures> {
+        match self.instance {
+            Some(application) => Some(&application.captures),
+            None => self.typed.map(|clause| &clause.captures),
+        }
+    }
+
+    pub(super) fn bind_arguments(
+        self,
+        lowerer: &mut AnnotationLowerer<'_>,
+        context: SpecElaborationContext,
+    ) -> Result<SpecElaborationContext, String> {
+        let Some(instance) = self.instance else {
+            return Ok(context);
+        };
+        let declarations = lowerer.declarations();
+        let declared = super::declared_scope::DeclaredScope::of_context(
+            &declarations,
+            &context,
+            lowerer.retained_states,
+        );
+        let typing = TypingEnvironment::in_scope(&declared);
+        // All operands see the caller. Fresh slot identities are disjoint
+        // from any written or generated name in the arguments.
+        let mut body = context.clone();
+        for ((name, ty), value) in instance.clause.parameters.iter().zip(&instance.arguments) {
+            let value = super::definition_argument_value(value, ty);
+            let (binding, _) = lowerer
+                .with_elaborator(|e| e.native_let_value(&value, Some(ty), &typing))
+                .ok_or("could not type the argument of a defining equation")?;
+            body = lowerer.let_body_environment(name, &binding, &body)?;
+        }
+        Ok(body)
     }
 }
 
@@ -2283,6 +2402,7 @@ impl StatementClause {
         ClauseRef {
             source: &self.source,
             typed: self.typed.get(),
+            instance: None,
         }
     }
 }

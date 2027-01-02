@@ -72,6 +72,7 @@ fn is_search_lowering_target(target: &str) -> bool {
         || matches!(
             target,
             "driver.try_deduce"
+                | "select_deduction"
                 | "SelectedPremises::Written"
                 | "lower_surface_proposition"
                 | "lower_integer_surface_proposition"
@@ -89,6 +90,7 @@ fn is_search_lowering_target(target: &str) -> bool {
                 | "try_authoritative_linear_script"
                 | "try_authoritative_linear_script_reporting"
                 | "try_authoritative_linear_script_leaving_open"
+                | "apply_ordinary_transport_steps"
                 | "apply_have_step"
                 | "apply_named_have_step"
                 | "lower_proposition_spelling"
@@ -141,19 +143,47 @@ struct Inventory {
     search_module: bool,
     function: String,
     owner: String,
+    // Direct constructors assigned to simple locals in the current block.
+    local_steps: Vec<(String, Option<&'static str>)>,
     edges: BTreeMap<(String, String, String), usize>,
     errors: Vec<String>,
 }
 impl Inventory {
+    fn checks_submissions(&self) -> bool {
+        self.search_module || matches!(self.owner.as_str(), "ProofSearch" | "ProofDriver")
+    }
+
+    fn step_kind(&self, step: &syn::Expr) -> Option<&'static str> {
+        match step {
+            syn::Expr::Path(path) => {
+                let id = path.path.get_ident()?;
+                self.local_steps
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| id == name)?
+                    .1
+            }
+            syn::Expr::MethodCall(call) if call.method == "clone" && call.args.is_empty() => {
+                self.step_kind(&call.receiver)
+            }
+            _ => submitted_proposition(step),
+        }
+    }
+
     fn submission(&mut self, method: &syn::Ident, step: Option<&syn::Expr>) {
-        if (self.search_module || self.owner == "ProofSearch")
+        // A driver helper building a written step on the planner's behalf
+        // crosses the same boundary as a direct submission in search.
+        if self.checks_submissions()
             && matches!(
                 method.to_string().as_str(),
                 "apply" | "apply_step" | "apply_step_then_close"
             )
-            && let Some(target) = step.and_then(submitted_proposition)
+            && let Some(target) = step.and_then(|expr| self.step_kind(expr))
         {
-            self.record(target);
+            *self
+                .edges
+                .entry((self.owner.clone(), self.function.clone(), target.to_owned()))
+                .or_default() += 1;
         }
     }
 
@@ -296,6 +326,27 @@ impl<'ast> Visit<'ast> for Inventory {
         };
         self.visit_block(&item.block);
         self.function = previous;
+    }
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        if !self.checks_submissions() {
+            return syn::visit::visit_block(self, block);
+        }
+        let before = self.local_steps.len();
+        for stmt in &block.stmts {
+            self.visit_stmt(stmt);
+            if let syn::Stmt::Local(local) = stmt
+                && let syn::Pat::Ident(name) = &local.pat
+            {
+                let kind = local
+                    .init
+                    .as_ref()
+                    .and_then(|init| self.step_kind(&init.expr));
+                if kind.is_some() || !self.local_steps.is_empty() {
+                    self.local_steps.push((name.ident.to_string(), kind));
+                }
+            }
+        }
+        self.local_steps.truncate(before);
     }
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         // ProofSearch::try_deduce takes selected evidence. The driver's

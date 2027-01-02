@@ -1,7 +1,7 @@
 // Scaling coverage for constant-bound selection beside earlier outcomes.
 
 #[test]
-fn signed_intervals_lower_only_new_claims_at_each_plan_size() {
+fn signed_intervals_check_each_plan_size_without_reinterpreting_claims() {
     use super::*;
     use crate::surface::proof::surface_lowering::count_lowerings;
 
@@ -27,27 +27,24 @@ fn signed_intervals_lower_only_new_claims_at_each_plan_size() {
                 .unwrap();
             for length in [0, 1, 8, 32] {
                 let (result, count) = count_lowerings(|| {
-                    let mut selected = root
-                        .signed_plan_to_surface(&plan, &pairs, &spelling)
-                        .unwrap();
-                    // Start at the second premise. Scaling by one makes each
-                    // have a duplicate, so it reports no newly added fact.
-                    let plan = &mut selected.plan;
+                    let mut plan = plan.clone();
+                    // Scaling by one repeats the same checked fact. Its index is
+                    // in the original plan even when no new fact gets published.
+                    let result =
+                        crate::kernel::proof::signed_arithmetic::signed_arithmetic_claim(goal)
+                            .unwrap();
                     for _ in 0..length {
-                        plan.nodes.push(SignedArithmeticStep::Scale {
+                        plan.nodes.push(SignedArithmeticNode::Scale {
                             source: plan.conclusion,
-                            coefficient: SyntaxTerm::IntegerLiteral("1".into()),
-                            result: premises[1].spelling.clone(),
+                            coefficient: BigInt::from(1),
+                            result: result.clone(),
                         });
                         plan.conclusion = plan.nodes.len() - 1;
                     }
-                    ProofSearch::apply_signed_interval_composition(root, &selected)
+                    ProofSearch::apply_signed_interval_composition(root, &plan, &pairs, &spelling)
                 });
                 assert!(result.unwrap().unwrap().is_complete());
-                assert_eq!(
-                    count, length,
-                    "only the generated have claims need lowering"
-                );
+                assert_eq!(count, 0, "typed steps should not need lowering");
             }
         },
     );

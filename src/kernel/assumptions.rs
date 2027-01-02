@@ -6285,12 +6285,20 @@ impl PureFactContext {
     }
 
     /// Files a `ResourceContains` fact under its parent's key.
-    fn adjust_resource_contains_fact(&mut self, proposition: &Proposition) {
+    fn adjust_resource_contains_fact(&mut self, source: &std::sync::Arc<Proposition>) {
+        let proposition = source.as_ref();
         let Proposition::ResourceContains { parent, child } = proposition else {
             return;
         };
         match &**child {
             Resource::Memory(range) => {
+                // Only unconditional facts about stable descriptions can
+                // identify a current owner by its resource key alone.
+                if matches!(parent.as_ref(), Resource::Composite { .. })
+                    && parent.moment().is_none()
+                {
+                    self.folded_containments.insert(range, source);
+                }
                 self.memory_containers =
                     with_adjusted_member(&self.memory_containers, &range.base().base, proposition);
             }
@@ -6879,7 +6887,7 @@ impl PureFactContext {
             self.adjust_separation_block_fact(proposition);
             self.adjust_memory_separation_fact(proposition);
             self.adjust_nonmemory_separation_fact(proposition);
-            self.adjust_resource_contains_fact(proposition);
+            self.adjust_resource_contains_fact(&shared);
             self.adjust_pointer_class_fact(proposition);
             self.adjust_open_place(proposition);
             self.content_fingerprint ^= Self::fingerprint(2, &proposition);

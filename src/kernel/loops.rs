@@ -4591,31 +4591,19 @@ pub(super) fn collect_invariant_check_obligations(
         head_iterations,
         assumptions,
         budget,
-        false,
-        None,
+        InvariantCollection::Execution,
     )
 }
 
-pub(super) fn collect_invariant_check_obligations_without_search(
-    state: &ExecutionState,
-    loop_entry_state: &ExecutionState,
-    invariant_checks: &[LoopInvariantCheck],
-    phase: InvariantPhase,
-    head_iterations: Option<&IntegerTerm>,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<ProofObligation>> {
-    collect_invariant_check_obligations_with_mode(
-        state,
-        loop_entry_state,
-        invariant_checks,
-        phase,
-        head_iterations,
-        assumptions,
-        budget,
-        true,
-        None,
-    )
+/// A joint entry proof needs each declaration's entire judgment. A back
+/// edge proves the outstanding obligations and may quote the bare clauses
+/// that occur inside them. Neither presentation changes the required goals.
+pub(super) enum InvariantCollection<'a> {
+    Execution,
+    #[cfg(test)]
+    Outstanding,
+    Entry(&'a mut [Vec<LoopEntryGoal>]),
+    BackEdge(&'a mut Vec<(usize, Proposition)>),
 }
 
 /// Collects every declaration's exact lowered goals before outstanding-obligation
@@ -4635,8 +4623,7 @@ pub(super) fn collect_loop_entry_goals(
         None,
         assumptions,
         budget,
-        true,
-        Some(declarations),
+        InvariantCollection::Entry(declarations),
     )
 }
 
@@ -4778,7 +4765,7 @@ fn with_lent_written_claims(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn collect_invariant_check_obligations_with_mode(
+pub(super) fn collect_invariant_check_obligations_with_mode(
     state: &ExecutionState,
     loop_entry_state: &ExecutionState,
     invariant_checks: &[LoopInvariantCheck],
@@ -4786,9 +4773,9 @@ fn collect_invariant_check_obligations_with_mode(
     head_iterations: Option<&IntegerTerm>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    without_search: bool,
-    mut declarations: Option<&mut [Vec<LoopEntryGoal>]>,
+    mut collection: InvariantCollection<'_>,
 ) -> ExecutionResult<Vec<ProofObligation>> {
+    let without_search = !matches!(collection, InvariantCollection::Execution);
     // `iterations` counts the passes completed: none at entry, and at a back
     // edge one more than the head the pass started from.
     let iterations = match (phase, head_iterations) {
@@ -4884,7 +4871,7 @@ fn collect_invariant_check_obligations_with_mode(
                     .with_context(format!(
                         "{context}: this invariant cannot hold here: {reason}"
                     ));
-                if let Some(declarations) = declarations.as_deref_mut() {
+                if let InvariantCollection::Entry(declarations) = &mut collection {
                     declarations[declaration_index].push(LoopEntryGoal {
                         obligation: goal.clone(),
                         uses_declaration: false,
@@ -4944,7 +4931,7 @@ fn collect_invariant_check_obligations_with_mode(
                     "loop invariant bundle",
                     "invariant obligations: retain required members",
                 );
-                if let Some(declarations) = declarations.as_deref_mut() {
+                if let InvariantCollection::Entry(declarations) = &mut collection {
                     // Entry has one proof of the entire conjunction. In
                     // A and (A implies B), A is owed independently, so the
                     // second member can be B. Every successor extends this
@@ -4989,6 +4976,16 @@ fn collect_invariant_check_obligations_with_mode(
                 // a hidden guard with a written connective.
                 let (proposition, guard_introductions) =
                     wrap_path_context_with_introductions(path.proposition.clone(), &facts, &guards);
+                // A conditional reading names only its path. The declaration
+                // itself can spell an unguarded reading, including one under
+                // the obligations of earlier declarations.
+                if let InvariantCollection::BackEdge(readings) = &mut collection
+                    && !guard_introductions.iter().any(|intro| {
+                        matches!(intro, crate::kernel::LoweringIntroduction::PathFactGuard)
+                    })
+                {
+                    readings.push((declaration_index, path.proposition.clone()));
+                }
                 let mut introductions = guard_introductions;
                 introductions.extend(path.introductions.iter().cloned());
                 let introductions = std::sync::Arc::new(introductions);
@@ -5077,8 +5074,41 @@ pub(super) fn collect_loop_ranking_obligations(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> Result<Vec<ProofObligation>, String> {
+    Ok(read_loop_ranking(
+        state,
+        iteration_entry_state,
+        head_iterations,
+        ranking_measures,
+        assumptions,
+        budget,
+    )?
+    .obligations)
+}
+
+/// The read conditions are checked alongside the measures. Only the latter
+/// can borrow the spelling of a declared component or the descent clause.
+#[derive(Default, Debug)]
+pub(super) struct LoopRankingGoals {
+    pub(super) obligations: Vec<ProofObligation>,
+    first_measure: usize,
+}
+
+impl LoopRankingGoals {
+    pub(super) fn measures(&self) -> &[ProofObligation] {
+        &self.obligations[self.first_measure..]
+    }
+}
+
+pub(super) fn read_loop_ranking(
+    state: &ExecutionState,
+    iteration_entry_state: &ExecutionState,
+    head_iterations: Option<&IntegerTerm>,
+    ranking_measures: &[RankingComponent],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> Result<LoopRankingGoals, String> {
     if ranking_measures.is_empty() {
-        return Ok(Vec::new());
+        return Ok(LoopRankingGoals::default());
     }
     let mut reader = crate::kernel::termination::RankingMeasureReader {
         assumptions,
@@ -5121,6 +5151,7 @@ pub(super) fn collect_loop_ranking_obligations(
             None,
         );
     }
+    let first_measure = obligations.len();
     for (measure, post) in ranking_measures.iter().zip(post.iter()) {
         obligations.push(
             ProofObligation::verification_condition(
@@ -5150,7 +5181,10 @@ pub(super) fn collect_loop_ranking_obligations(
                 crate::kernel::termination::ranking_measures_display(ranking_measures)
             )),
     );
-    Ok(obligations)
+    Ok(LoopRankingGoals {
+        obligations,
+        first_measure,
+    })
 }
 
 /// The ranking members, or one refusal obligation naming why the declared

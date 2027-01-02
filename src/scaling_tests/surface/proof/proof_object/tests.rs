@@ -43,10 +43,6 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
                 state.clone(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(size - 1),
-            kind: ProgramPointKind::Entry,
-        };
         let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("missing premise raising"),
             0,
@@ -54,7 +50,6 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&state, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -236,10 +231,6 @@ fn same_block_offset_rewrite_work(
             entry.clone(),
         );
     }
-    let anchor = ProgramPointRef {
-        region: CodeRegionRef::Region(state_count - 1),
-        kind: ProgramPointKind::Entry,
-    };
     let root = Proof::for_fixed_state_goal_in_frame(
         crate::surface::ClaimId::test("same-block offset equality"),
         0,
@@ -253,7 +244,6 @@ fn same_block_offset_rewrite_work(
         ),
         ParameterBinding::default(),
         FixedStateFrame::new(&entry, &state, None, &retained_states),
-        Some(&anchor),
         &surfaces,
         SpecDefinitions::new(&predicates, &functions),
         &theorems,
@@ -1503,10 +1493,6 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
                 ExecutionState::new(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(7),
-            kind: ProgramPointKind::Entry,
-        };
         let surfaces = SurfacePropositionMap::default();
         let sum = reads.iter().cloned().fold(int32_literal(0), int32_add);
         let goal =
@@ -1518,7 +1504,6 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             goal,
             ParameterBinding::default(),
             FixedStateFrame::new(&state, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -1569,7 +1554,6 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
                 alias.clone(),
                 ParameterBinding::default(),
                 FixedStateFrame::new(&state, &state, None, &retained_states),
-                Some(&anchor),
                 &alias_surfaces,
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
@@ -1625,10 +1609,6 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
                 entry.clone(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(size - 1),
-            kind: ProgramPointKind::Entry,
-        };
         let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("current scalar premise"),
             0,
@@ -1636,7 +1616,6 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&entry, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -1727,10 +1706,6 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
                 entry.clone(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(size - 1),
-            kind: ProgramPointKind::Entry,
-        };
         let kernel = lower_fixed_state_proposition_with_assumptions(
             surface,
             &PureFactContext::new(),
@@ -1747,7 +1722,6 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&entry, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -1892,10 +1866,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 ExecutionState::new(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(7),
-            kind: ProgramPointKind::Entry,
-        };
         let surfaces = SurfacePropositionMap::default();
         let sum = reads
             .iter()
@@ -1914,7 +1884,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             goal,
             ParameterBinding::default(),
             FixedStateFrame::new(&state, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -1992,7 +1961,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 None,
                 &recorded_retained_states,
             ),
-            Some(&anchor),
             &recorded_surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -2027,7 +1995,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 alias.clone(),
                 ParameterBinding::default(),
                 FixedStateFrame::new(&state, &state, None, &recorded_retained_states),
-                Some(&anchor),
                 &alias_surfaces,
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
@@ -2473,7 +2440,6 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                         |state| OpenBranch::proposition_in(state, goal.clone()),
                         ParameterBinding::default(),
                         FixedStateFrame::new(&state, &state, None, &retained_states),
-                        None,
                         &surfaces,
                         SpecDefinitions::new(&predicates, &functions),
                         &theorems,
@@ -3001,10 +2967,6 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
                 state.clone(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(size - 1),
-            kind: ProgramPointKind::Entry,
-        };
         let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("retained conditional spelling"),
             0,
@@ -3012,7 +2974,6 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&entry, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
@@ -3386,7 +3347,6 @@ fn separation_at_a_recorded_point_work(owners: u64, points: usize) -> usize {
             },
             ParameterBinding::default(),
             FixedStateFrame::new(&held, &state, None, &retained_states),
-            None,
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,

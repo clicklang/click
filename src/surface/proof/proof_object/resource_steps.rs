@@ -3,6 +3,8 @@
 use super::*;
 use crate::kernel::StoredResourceField;
 use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
+use crate::surface::lowering::DefinitionClause;
+use crate::surface::proof::theorem_application::Constructor;
 
 impl<'a> Proof<'a> {
     /// Whether `resource` names a declared family that is not an
@@ -1885,13 +1887,29 @@ impl<'a> Proof<'a> {
                 Some(spec_definitions),
             )
         };
-        let definition = generics::instantiate_function_for_surface_call(
-            definition,
-            &checked_arguments,
-            &argument_type,
-            spec_definitions,
-        )
-        .map_err(|message| self.step_error(message))?;
+        // Only a declaration with value parameters has a closed lexical
+        // body. An array or a point selector supplies a read environment,
+        // and a callback or a generic instantiation can change the body.
+        let lexical = selector.is_none()
+            && definition.type_parameters().is_empty()
+            && !lambdas::requires_specialization(definition)
+            && !definition
+                .parameters()
+                .iter()
+                .any(crate::surface::parameter_is_click_array_ref);
+        let specialized;
+        let definition = if definition.type_parameters().is_empty() {
+            definition
+        } else {
+            specialized = generics::instantiate_function_for_surface_call(
+                definition,
+                &checked_arguments,
+                &argument_type,
+                spec_definitions,
+            )
+            .map_err(|message| self.step_error(message))?;
+            &specialized
+        };
         let Some(definition_body) = definition.body() else {
             if let Some((owner, _)) = application.name.split_once("::")
                 && spec_definitions
@@ -1948,7 +1966,7 @@ impl<'a> Proof<'a> {
             .collect::<Vec<_>>();
         if recorded.contains(&true)
             && !crate::surface::validation::reads_keep_recorded_arguments(
-                &definition,
+                definition,
                 &recorded,
                 spec_definitions.functions,
             )
@@ -1958,30 +1976,52 @@ impl<'a> Proof<'a> {
                 application.name
             )));
         }
-        let checked_body = bound_function_body(
-            definition_body,
-            definition.return_type(),
-            &arguments,
-            spec_definitions.functions,
-        )
-        .map_err(|message| {
+        let equation;
+        let instance;
+        let checked_equality;
+        let formation_error = |message| {
             self.step_error(format!(
                 "could not instantiate function `{}` for `{tactic}`: {message}",
                 application.name
             ))
-        })?;
-        let checked_body =
-            crate::surface::lowering::pure_function_result_value(&definition, checked_body);
-        let checked_equality = SyntaxProposition::Comparison {
-            left: at_point(SyntaxTerm::Call {
-                name: application.name.clone(),
-                arguments: checked_arguments.clone(),
-            }),
-            operator: ComparisonOperator::Equal,
-            right: at_point(checked_body),
+        };
+        let clause = if lexical {
+            let declarations = match self.context.as_ref() {
+                ProofContext::Pure(context) => &context.theorems,
+                ProofContext::FixedState(context) => &context.theorems,
+                ProofContext::Execution(context) => &context.theorems,
+            };
+            let (path, slots) = definition_arguments(definition_body, &arguments);
+            equation = declarations
+                .equation(&application.name, path, |path, definitions| {
+                    definition_clause(definition, definition_body, path, definitions)
+                })
+                .map_err(formation_error)?;
+            instance = equation.instantiate(slots);
+            instance.as_clause()
+        } else {
+            let checked_body = bound_function_body(
+                definition_body,
+                definition.return_type(),
+                &arguments,
+                spec_definitions.functions,
+            )
+            .map_err(formation_error)?;
+            checked_equality = SyntaxProposition::Comparison {
+                left: at_point(SyntaxTerm::Call {
+                    name: application.name.clone(),
+                    arguments: checked_arguments.clone(),
+                }),
+                operator: ComparisonOperator::Equal,
+                right: at_point(crate::surface::lowering::pure_function_result_value(
+                    definition,
+                    checked_body,
+                )),
+            };
+            (&checked_equality).into()
         };
         let equality = lower_fixed_state_proposition_through_kernel_with(
-            (&checked_equality).into(),
+            clause,
             self.facts().assumptions(),
             environment(&values, &array_refs),
             fixed_state,
@@ -2032,7 +2072,7 @@ impl<'a> Proof<'a> {
         let surface_body =
             select_known_unfold_body(&surface_body).map_err(|message| self.step_error(message))?;
         let surface_body =
-            crate::surface::lowering::pure_function_result_value(&definition, surface_body);
+            crate::surface::lowering::pure_function_result_value(definition, surface_body);
         let surface_equality = SyntaxProposition::Comparison {
             left: at_point(SyntaxTerm::Call {
                 name: application.name.clone(),
@@ -3235,15 +3275,13 @@ impl<'a> Proof<'a> {
             // outcome path interprets ordinary resource arguments.
             let source_resource = resource;
             let resource = &self.resolve_proof_resource_arguments(resource)?;
-            let mut transition = self.with_resource_value_names(|| {
+            self.with_resource_value_names(|| {
                 if at_outcome {
                     self.apply_outcome_resource_fold(resource)
                 } else {
                     self.apply_execution_resource_fold(resource, source_resource)
                 }
-            })?;
-            transition.clear_existential_projection();
-            transition
+            })?
         };
         let state = self.publish_checked_transition(transition)?;
         Ok(Self {
@@ -3745,6 +3783,139 @@ fn fold_end_parameter_binding(end: &SyntaxTerm) -> Option<crate::kernel::Binding
 
 mod search;
 
+/// Inspect exactly the constructors selected by the leading matches.
+/// Parameters and then selected fields have consecutive positions. An
+/// uninspected subtree is one argument regardless of its size.
+fn definition_arguments<'a>(
+    body: &SyntaxTerm,
+    arguments: &'a [(&FunctionParameter, SyntaxTerm)],
+) -> (Vec<Constructor>, Vec<&'a SyntaxTerm>) {
+    let mut positions = BTreeMap::new();
+    let mut slots = Vec::new();
+    for (parameter, argument) in arguments {
+        positions.insert(SurfaceBinder::from(parameter.name()), slots.len());
+        slots.push(Some(argument));
+    }
+    let mut path = Vec::new();
+    let mut selected = body;
+    while let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = selected {
+        let name = match scrutinee.as_ref() {
+            SyntaxTerm::Binding(name) => SurfaceBinder::from(name),
+            SyntaxTerm::AlgebraicVariable { name, .. } => name.clone(),
+            _ => break,
+        };
+        let Some(&position) = positions.get(&name) else {
+            break;
+        };
+        let Some(SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            arguments: fields,
+        }) = slots[position]
+        else {
+            break;
+        };
+        let Some(arm) = arms.iter().find(|arm| {
+            arm.type_name == algebraic_type.name
+                && arm.variant == *variant
+                && arm.bindings.len() == fields.len()
+        }) else {
+            break;
+        };
+        path.push(Constructor {
+            position,
+            ty: algebraic_type.clone(),
+            variant: variant.clone(),
+        });
+        slots[position] = None;
+        for (field, argument) in arm.bindings.iter().zip(fields) {
+            positions.insert(field.clone(), slots.len());
+            slots.push(Some(argument));
+        }
+        selected = &arm.body;
+    }
+    (path, slots.into_iter().flatten().collect())
+}
+
+/// Compile a declaration case with a fresh slot for each argument or
+/// exposed field. Only the selected constructors are rebuilt here. None
+/// of their caller values, names, memory points or evidence enter the plan.
+fn definition_clause(
+    definition: &ClickFunctionDefinition,
+    body: &SyntaxTerm,
+    path: &[Constructor],
+    definitions: SpecDefinitions<'_>,
+) -> Result<DefinitionClause, String> {
+    let mut types = definition
+        .parameters()
+        .iter()
+        .map(|parameter| Some(parameter.click_type().clone()))
+        .collect::<Vec<_>>();
+    let mut fields = Vec::new();
+    for step in path {
+        types[step.position] = None;
+        let ty = crate::surface::lowering::algebraic_kernel_type(definitions.functions, &step.ty)?;
+        let variant = ty
+            .variant(&step.variant)
+            .ok_or_else(|| format!("unknown variant `{}`", step.variant))?;
+        let start = types.len();
+        types.extend(
+            variant
+                .fields
+                .iter()
+                .map(|field| Some(generics::click_type_from_algebraic_value_type(field))),
+        );
+        fields.push(start..types.len());
+    }
+    let mut parameters = Vec::new();
+    let mut terms = types
+        .into_iter()
+        .map(|ty| {
+            ty.map(|ty| {
+                let name = SurfaceBinder::fresh();
+                let term = name.reference();
+                parameters.push((name, ty));
+                term
+            })
+        })
+        .collect::<Vec<_>>();
+    for (step, fields) in path.iter().zip(fields).rev() {
+        let arguments = fields
+            .map(|i| terms[i].take().expect("selected field"))
+            .collect();
+        terms[step.position] = Some(SyntaxTerm::AlgebraicConstructor {
+            algebraic_type: step.ty.clone(),
+            variant: step.variant.clone(),
+            arguments,
+        });
+    }
+    let arguments = definition
+        .parameters()
+        .iter()
+        .zip(terms)
+        .map(|(parameter, term)| (parameter, term.expect("definition parameter")))
+        .collect::<Vec<_>>();
+    let checked = bound_function_body(
+        body,
+        definition.return_type(),
+        &arguments,
+        definitions.functions,
+    )?;
+    let source = SyntaxProposition::Comparison {
+        left: SyntaxTerm::Call {
+            name: definition.name().to_owned(),
+            arguments: arguments
+                .into_iter()
+                .map(|(_, term)| term)
+                .collect::<Vec<_>>()
+                .into(),
+        },
+        operator: ComparisonOperator::Equal,
+        right: crate::surface::lowering::pure_function_result_value(definition, checked),
+    };
+    Ok(DefinitionClause::new(source, parameters, definitions))
+}
+
 /// A pure function's body at `arguments`, each bound to a generated name
 /// by a `let` at its parameter's type, around the body with its parameters
 /// renamed to those names. An array parameter's argument is written in its
@@ -3822,17 +3993,8 @@ fn bound_function_body(
         for ((binding, field), field_type) in arm.bindings.iter().zip(fields).zip(field_types) {
             let fresh = SurfaceBinder::fresh();
             arm_renames.insert(binding.clone(), fresh.reference());
-            // A literal `0` for a pointer field is that pointer type's null.
-            let value = match field_type.interface_type() {
-                Some(ty)
-                    if crate::surface::lowering::argument_is_null_pointer_constant(field, ty) =>
-                {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        ProgramValue::typed_pointer(Address::null(), ty.to_kernel_type()),
-                    ))
-                }
-                _ => field.clone(),
-            };
+            let value = crate::surface::lowering::definition_argument_value(field, &field_type)
+                .into_owned();
             arm_lets.push((fresh, Some(field_type), value));
         }
         let body = substitute_contract_expression(&arm.body, &arm_renames)?;

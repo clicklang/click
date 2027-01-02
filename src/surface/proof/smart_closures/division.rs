@@ -365,16 +365,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 continue;
             };
-            let p = input.lower_integer_surface_proposition(&written, "division premise")?;
-            let readings = if p.machine_comparison_kind().is_some() {
-                crate::kernel::machine_integer::comparison::integer_readings_with_promotions(&p)
-            } else {
-                vec![p]
-            };
-            for p in readings {
-                if let Some((Op::LessEqual, [a, b], true)) = p.written_integer_comparison() {
-                    sources.push((source.clone(), wa.clone(), wb.clone(), a, b));
-                }
+            for (a, b) in integer_composition::less_equal_readings(&premise.kernel) {
+                sources.push((source.clone(), wa.clone(), wb.clone(), a, b));
             }
         }
         let mut operands = ArithmeticOperands::new(input);
