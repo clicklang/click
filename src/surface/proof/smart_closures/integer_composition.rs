@@ -285,7 +285,7 @@ pub(super) enum Step {
         premises: Vec<CitedPremise>,
     },
     Close,
-    Both([Option<Arc<SyntaxProposition>>; 2]),
+    Both,
 }
 
 fn have(claim: Comparison, body: Vec<Step>) -> Step {
@@ -1588,7 +1588,7 @@ fn argument_domains(steps: &[Step]) -> Result<Vec<CitedPremise>, ClickError> {
                 );
             }
             Step::Have(_, body) => pending.extend(body.iter().rev()),
-            Step::Close | Step::Both(_) => {}
+            Step::Close | Step::Both => {}
         }
     }
     operand_domains(operands)
@@ -1792,17 +1792,18 @@ pub(super) fn run_scope<'a>(
             driver.apply_cited_planned_theorem(application, &premises)
         }
         Step::Close => driver.apply_step(ProofStep::CloseByFact),
-        Step::Both(conjuncts) => {
-            let close = || {
-                Box::new(ProofCertificate::from_validated_steps(vec![
-                    ProofStep::CloseByFact,
-                ]))
-            };
-            driver.apply_step(ProofStep::Both {
-                conjuncts,
-                left_proof: close(),
-                right_proof: close(),
-            })
+        Step::Both => {
+            let (both, split, ids) = proof.split_focused_both()?;
+            let checkpoint = both.conjunction_checkpoint(ids)?;
+            let left = both
+                .focus_branch(ids[0])?
+                .driver()
+                .apply_step(ProofStep::CloseByFact)?;
+            let right = left
+                .focus_branch(ids[1])?
+                .driver()
+                .apply_step(ProofStep::CloseByFact)?;
+            right.join_focused_both(&checkpoint, split, ids)
         }
     }
 }
@@ -2534,18 +2535,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 domain_proofs.push(Step::Have(Box::new(domain.clone()), vec![Step::Close]));
             } else if let Some(query) = query {
-                if let Proposition::And(left, right) = kernel
+                if matches!(kernel, Proposition::And(..))
                     && query
                         .bounds()
                         .iter()
                         .all(|bound| range_bound_available(&prepared, bound))
                 {
-                    let conjuncts = [left, right]
-                        .map(|bound| prepared.conjunct_goal_spelling(bound).map(Arc::new));
-                    domain_proofs.push(Step::Have(
-                        Box::new(domain.clone()),
-                        vec![Step::Both(conjuncts)],
-                    ));
+                    domain_proofs.push(Step::Have(Box::new(domain.clone()), vec![Step::Both]));
                 } else {
                     let scope = prepared
                         .driver()

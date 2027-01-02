@@ -746,7 +746,7 @@ src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::appl
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	close_refuted_fact	2
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	try_direct_logical_closure	1
 src/surface/proof/smart_closures/signed_intervals.rs	mixed	::prove_rewritten_claim	driver	3
-src/surface/proof/smart_closures/integer_composition.rs	mixed	::run_scope	driver	4
+src/surface/proof/smart_closures/integer_composition.rs	mixed	::run_scope	driver	6
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	driver	5
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	try_integer_algebra	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_solve_closure	1

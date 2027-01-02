@@ -7848,22 +7848,19 @@ pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<P
     Some(Proposition::condition_is(condition, true))
 }
 
-/// Certifies the nonnegativity invariant carried by an owned declared-resource
-/// coefficient in a concrete ghost state.
-pub fn prove_owned_resource_quantity_nonnegative(
+/// Check the selected owner's coefficient once. Its fact and the
+/// derivation kept by the execution proof refer to the same operand.
+pub(super) fn checked_owned_quantity(
     state: &ExecutionState,
     owned: &ResourceFact,
-    claimed: &Proposition,
     assumptions: &PureFactContext,
-) -> Option<Theorem> {
+) -> Option<(Proposition, Theorem)> {
     if !state.resources().satisfies_fact(owned, assumptions) {
         return None;
     }
-    let conclusion = owned_quantity_nonnegative_claim(owned)?;
-    if claimed != &conclusion {
-        return None;
-    }
-    theorem_from_exact_context_fact(assumptions, conclusion)
+    let fact = owned_quantity_nonnegative_claim(owned)?;
+    let derivation = theorem_from_exact_context_fact(assumptions, fact.clone())?;
+    Some((fact, derivation))
 }
 
 /// Whether two states agree on population body access and on the families

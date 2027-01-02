@@ -1323,7 +1323,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             .resources()
             .holds_member_quantity(&requested_units, &assumptions);
     let abstract_resource = if quantity_only {
-        requested_units
+        requested_units.clone()
     } else {
         state
             .resources()
@@ -1380,7 +1380,18 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         && abstract_resource
             .core_with_assumptions(&assumptions)
             .is_some();
-    if abstract_resource.is_own() {
+    // An owner can supply a different quantity from the one written.
+    // Its evidence can only be recorded under the operand it describes.
+    if abstract_resource.is_own()
+        && requested_units.owned_quantity_stored() != abstract_resource.owned_quantity_stored()
+    {
+        return Err(ClickError::new(format!(
+            "`{claim_label}` tactic {tactic_index}: kernel rejected the quantity witness for `observe({})`",
+            describe_resource_clause(resource)
+        )));
+    }
+    let prepared = prepare(&abstract_resource)?;
+    if let Some((nonnegative_kernel, derivation)) = prepared.owned_quantity() {
         let count_authority = abstract_resource.clone();
         if counts_population
             && (!shows_member_body
@@ -1434,38 +1445,11 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             operator: ComparisonOperator::LessEqual,
             right: observed_quantity.clone(),
         };
-        let nonnegative_kernel = lower_outcome_proposition_with_assumptions(
-            parameter_binding,
-            &state,
-            &state,
-            native_result,
-            available_pure_facts.assumptions(),
-            &nonnegative_witness,
-            spec_definitions,
-        )
-        .map_err(|message| {
-            ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: could not lower `observe({})` quantity witness: {message}",
-                describe_resource_clause(resource)
-            ))
-        })?;
-        let nonnegative_derivation = prove_owned_resource_quantity_nonnegative(
-            &state,
-            &count_authority,
-            &nonnegative_kernel,
-            &assumptions,
-        )
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: kernel rejected the quantity witness for `observe({})`",
-                describe_resource_clause(resource)
-            ))
-        })?;
-        if !count_derivations.contains(&nonnegative_derivation) {
-            count_derivations.insert(nonnegative_derivation);
+        if !count_derivations.contains(derivation) {
+            count_derivations.insert(derivation.clone());
         }
-        surface_propositions.record_lowering(&nonnegative_witness, &nonnegative_kernel)?;
-        available_pure_facts.insert(nonnegative_kernel);
+        surface_propositions.record_lowering(&nonnegative_witness, nonnegative_kernel)?;
+        available_pure_facts.insert(nonnegative_kernel.clone());
         // The observed count is nonnegative: the kernel states that as a
         // population fact of the entry, and a certificate that cites it
         // needs this spelling of it.
@@ -1487,7 +1471,6 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 .record_lowering(&count_nonnegative_witness, &count_nonnegative_kernel)?;
         }
     }
-    let prepared = prepare(&abstract_resource)?;
     if counts_population && !shows_member_body {
         // No member is known to be held, or it holds nothing: the observation
         // names checked count and quantity facts only.
@@ -2673,12 +2656,31 @@ pub(super) struct CheckedResourceUnfold {
     pub(super) body_was_already_exposed: bool,
 }
 
+/// A resource application and its source occurrence. A written head
+/// can be selected while checking instance ambiguity or capturing entry
+/// reads. A search already knows the selected operands. Neither case
+/// changes the ordinary permission and body checks.
+pub(super) struct UnfoldHead<'s> {
+    pub(super) source: &'s ResourceClause,
+    pub(super) resolved: ResourceClause,
+    pub(super) selected: Option<ResourceFact>,
+}
+
+impl<'s> UnfoldHead<'s> {
+    pub(super) fn written(resolved: ResourceClause, source: &'s ResourceClause) -> Self {
+        Self {
+            source,
+            resolved,
+            selected: None,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn unfold_composite_resource_for_proof(
     resource_environment: &ResourceEnvironment,
     kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
-    resource: &ResourceClause,
-    source_resource: &ResourceClause,
+    head: &UnfoldHead<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     facts: PureFactStore,
@@ -2692,8 +2694,7 @@ pub(super) fn unfold_composite_resource_for_proof(
     unfold_composite_resource_for_proof_with_access(
         resource_environment,
         kernel_source,
-        resource,
-        source_resource,
+        head,
         parameter_binding,
         state,
         None,
@@ -2712,8 +2713,7 @@ pub(super) fn unfold_composite_resource_for_proof(
 pub(super) fn open_composite_resource_for_proof(
     resource_environment: &ResourceEnvironment,
     kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
-    resource: &ResourceClause,
-    source_resource: &ResourceClause,
+    head: &UnfoldHead<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     facts: PureFactStore,
@@ -2725,8 +2725,7 @@ pub(super) fn open_composite_resource_for_proof(
     unfold_composite_resource_for_proof_with_access(
         resource_environment,
         kernel_source,
-        resource,
-        source_resource,
+        head,
         parameter_binding,
         state,
         None,
@@ -2745,8 +2744,7 @@ pub(super) fn open_composite_resource_for_proof(
 pub(super) fn unfold_composite_resource_for_proof_with_access(
     resource_environment: &ResourceEnvironment,
     kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
-    resource: &ResourceClause,
-    source_resource: &ResourceClause,
+    head: &UnfoldHead<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     result: Option<FixedStateResult<'_>>,
@@ -2765,8 +2763,7 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     let mut unfolded = unfold_composite_resource_with_facts(
         resource_environment,
         kernel_source.map(|(function, before)| (function, before, &before_facts)),
-        resource,
-        source_resource,
+        head,
         parameter_binding,
         state,
         result,
@@ -2837,8 +2834,7 @@ fn decided_by_kernel_condition_decision(
 fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     resource_environment: &ResourceEnvironment,
     kernel_source: Option<(&ProgramFunction, &ExecutionState, &PureFactStore)>,
-    resource: &ResourceClause,
-    source_resource: &ResourceClause,
+    head: &UnfoldHead<'_>,
     parameter_binding: ParameterBinding<'_>,
     mut state: ExecutionState,
     result: Option<FixedStateResult<'_>>,
@@ -2851,6 +2847,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<UnfoldedCompositeResource, ClickError> {
+    let resource = &head.resolved;
+    let source_resource = head.source;
     let folded_state = state.clone();
     let definition = composite_resource_law_definition(
         resource_environment,
@@ -2883,14 +2881,17 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         claim_label,
         tactic_index,
     )?);
-    let mut abstract_resource = lower_resource_clause_at_state_with_assumptions(
-        resource,
-        parameter_binding,
-        &state,
-        result,
-        available_pure_facts.assumptions(),
-        Some(spec_definitions),
-    )?;
+    let mut abstract_resource = match &head.selected {
+        Some(selected) => selected.clone(),
+        None => lower_resource_clause_at_state_with_assumptions(
+            resource,
+            parameter_binding,
+            &state,
+            result,
+            available_pure_facts.assumptions(),
+            Some(spec_definitions),
+        )?,
+    };
     let selected = select_composite_resource_body(
         definition,
         abstract_resource.resource(),
@@ -6391,8 +6392,7 @@ mod guarded_unmatched_materialization_tests {
         let checked = unfold_composite_resource_for_proof_with_access(
             &resources,
             None,
-            resource,
-            resource,
+            &UnfoldHead::written(resource.clone(), resource),
             ParameterBinding::new(parsed.parameters(), &arguments),
             state,
             None,

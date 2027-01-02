@@ -46,9 +46,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 state,
             )
         })?;
-        let resolved = input.resolve_proof_resource_arguments(&clause).ok()?;
-        let lowered = lower_resource_clause_at_state(&resolved, parameters, state).ok()?;
-        (lowered == *selected).then_some(ProofStep::UnfoldResource(clause))
+        Some(ProofStep::UnfoldResource(clause))
     }
 
     /// `close()`'s automatic opening (design/proof-reuse.md R4): the `unfold`
@@ -72,24 +70,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let state = &execution.core.state;
         let parameter_binding = context.parameter_binding();
         let assumptions = search_input.facts().assumptions();
-        // A held instance's arguments may be values only the function's
-        // entry holds, spelled `old(...)`: they lower at the entry state.
-        let entry = context
-            .constants
-            .function_entry_state
-            .as_ref()
-            .unwrap_or(state);
-        let lower = |clause: &ResourceClause| {
-            crate::surface::lowering::lower_resource_clause_at_current_locals_with_entry_and_assumptions(
-                clause,
-                parameter_binding,
-                entry,
-                state,
-                None,
-                assumptions,
-                context.spec_definitions,
-            )
-        };
         let opening = search_input.with_resource_value_names(|| {
             let mut opening = None;
             for held in state.resources().composite_facts() {
@@ -116,13 +96,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 ) else {
                     continue;
                 };
-                // The spelling is admitted only when it names the held resource.
-                let Ok(resolved) = search_input.resolve_proof_resource_arguments(&clause) else {
-                    continue;
-                };
-                if !lower(&resolved).is_ok_and(|lowered| lowered.resource() == held.resource()) {
-                    continue;
-                }
                 // The body holds `missing`, or holds a resource whose own body
                 // does: a box inside an option of one, opened one layer per
                 // retry. The children are the compiled body's at the held
@@ -179,16 +152,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if opening.is_some() {
                     return None;
                 }
-                opening = Some(clause);
+                // A written, unquantified unfold asks for one unit. The
+                // supplier can hold more than one unit.
+                opening = Some((ResourceFact::own(held.resource().clone()), clause));
             }
             opening
         });
-        let Some(clause) = opening else {
+        let Some((requested, clause)) = opening else {
             return Ok(None);
         };
         let applied = search_input
             .driver()
-            .apply_step(ProofStep::UnfoldResource(clause));
+            .unfold_selected_resource(requested, clause);
         crate::surface::proof::attempt::candidate_outcome(applied)
     }
 }

@@ -2787,6 +2787,7 @@ pub struct PreparedResourceObservation {
     event: CheckedResourceObservation,
     before_facts: PureFactStore,
     allowed: Vec<Proposition>,
+    quantity: Option<(Proposition, Theorem)>,
     body: Option<ObservedResourceBody>,
 }
 
@@ -2800,6 +2801,14 @@ struct ObservedResourceBody {
 }
 
 impl PreparedResourceObservation {
+    /// The selected coefficient is nonnegative. Borrow its checked fact
+    /// and the derivation to retain together, before consuming the event.
+    pub fn owned_quantity(&self) -> Option<(&Proposition, &Theorem)> {
+        self.quantity
+            .as_ref()
+            .map(|(fact, derivation)| (fact, derivation))
+    }
+
     pub fn state(&self) -> &ExecutionState {
         &self.event.after_state
     }
@@ -2897,6 +2906,18 @@ impl CheckedResourceObservation {
                 .is_ordinary_abstract_family(name),
             _ => true,
         };
+        let quantity = if observed.is_own() {
+            Some(
+                crate::kernel::api::checked_owned_quantity(
+                    before_state,
+                    observed,
+                    before_facts.assumptions(),
+                )
+                .ok_or("count observation has no checked bound derivation")?,
+            )
+        } else {
+            None
+        };
         let mut count_facts = Vec::new();
         if counted {
             let crate::kernel::Resource::Composite { name, .. } = observed.resource() else {
@@ -2918,17 +2939,11 @@ impl CheckedResourceObservation {
             if bound.is_none() && !shows_body {
                 return Err("count observation lacks member ownership or count authority");
             }
-            let nonnegative = crate::kernel::api::owned_quantity_nonnegative_claim(observed)
+            let (nonnegative, _) = quantity
+                .as_ref()
                 .ok_or("count observation requires owned member quantity")?;
-            crate::kernel::api::prove_owned_resource_quantity_nonnegative(
-                before_state,
-                observed,
-                &nonnegative,
-                before_facts.assumptions(),
-            )
-            .ok_or("count observation has no checked bound derivation")?;
             count_facts.extend(bound);
-            count_facts.push(nonnegative);
+            count_facts.push(nonnegative.clone());
             if !shows_body {
                 return Ok(PreparedResourceObservation {
                     event: Self {
@@ -2938,6 +2953,7 @@ impl CheckedResourceObservation {
                     },
                     before_facts: before_facts.clone(),
                     allowed: count_facts,
+                    quantity,
                     body: None,
                 });
             }
@@ -3194,6 +3210,7 @@ impl CheckedResourceObservation {
             },
             before_facts: before_facts.clone(),
             allowed,
+            quantity,
             body: Some(ObservedResourceBody {
                 declared: ResourceContext::new_with_equalities(assumptions)
                     .unchecked_with_facts(raw_children),

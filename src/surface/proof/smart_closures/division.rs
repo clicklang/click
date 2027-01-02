@@ -616,7 +616,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             }
                         }
                     }
-                    Step::Close | Step::Both(_) => {}
+                    Step::Close | Step::Both => {}
                 }
             }
             proof = integer_composition::run_scope(&proof, step, &[])?;

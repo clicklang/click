@@ -1509,7 +1509,6 @@ fn verify_theorem_ensure(
     } else {
         completion.proposition().clone()
     };
-    let checked_completion = TheoremProofCompletion::Proposition(completion);
     let kernel_variables = theorem
         .parameters()
         .iter()
@@ -1520,48 +1519,21 @@ fn verify_theorem_ensure(
             _ => None,
         })
         .collect::<Option<Vec<_>>>();
-    // Kernel authority now comes from the completion the checked proof already
-    // issued, never from a second proof of the same conclusion. A certificate
-    // whose only steps are cited rewrites and a normalizing closer offers that
-    // rewrite chain to the kernel as well, so the retained certificate's own
-    // citations are validated; the plain constructor remains the route for
-    // every other shape, and for a rewrite chain the kernel rejects.
-    let kernel_authority = match (kernel_variables, &checked_completion) {
-        (Some(variables), TheoremProofCompletion::Proposition(completion)) => {
-            certificate_int32_rewrites(
-                &certificate,
-                claim_label.printed(),
-                context,
-                spec_definitions,
-            )
-            .and_then(|rewrites| {
-                prove_universally_quantified_pure_implication_by_int32_rewrites(
-                    context
-                        .requires
-                        .iter()
-                        .map(crate::kernel::clone_proposition_iteratively)
-                        .collect(),
-                    goal.clone(),
-                    variables.clone(),
-                    rewrites,
-                    completion,
-                )
-            })
-            .or_else(|| {
-                prove_universally_quantified_pure_implication(
-                    context
-                        .requires
-                        .iter()
-                        .map(crate::kernel::clone_proposition_iteratively)
-                        .collect(),
-                    goal.clone(),
-                    variables,
-                    completion,
-                )
-            })
-        }
-        _ => None,
-    };
+    // The completed judgment already contains the result of every
+    // checked rewrite. The certificate is retained for expansion only.
+    let kernel_authority = kernel_variables.and_then(|variables| {
+        prove_universally_quantified_pure_implication(
+            context
+                .requires
+                .iter()
+                .map(crate::kernel::clone_proposition_iteratively)
+                .collect(),
+            goal.clone(),
+            variables,
+            &completion,
+        )
+    });
+    let checked_completion = TheoremProofCompletion::Proposition(completion);
     Ok(VerifiedPureTheorem {
         theorem_definition: theorem.clone(),
         ensure_index,
@@ -2108,43 +2080,6 @@ fn contract_fact_values(fact: &Proposition) -> Option<Vec<crate::kernel::StoredP
         .collect()
 }
 
-/// Lets direct smart pure proofs search by applying checked proof steps.
-///
-/// Failed descendants are simply discarded. A successful descendant already
-/// owns both the semantic successor and the exact simple certificate that
-/// produced it, so ordinary operation does not reconstruct and check that
-/// certificate through the legacy gateway.
-/// The ordered int32 equalities a rewrite certificate ending in `close()` cites.
-///
-/// Returns `None` for any other certificate shape, or when a cited surface
-/// proposition does not lower.
-fn certificate_int32_rewrites(
-    certificate: &ProofCertificate,
-    claim_label: &str,
-    context: &PureTheoremContext,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Option<Vec<Proposition>> {
-    let steps = certificate.steps();
-    let (rewrite_steps, closer) = steps.split_at(steps.len().saturating_sub(1));
-    if !matches!(closer, [ProofStep::CloseByFact]) || rewrite_steps.is_empty() {
-        return None;
-    }
-    rewrite_steps
-        .iter()
-        .map(|step| match step {
-            ProofStep::Rewrite(surface) => lower_pure_theorem_proposition(
-                claim_label,
-                surface,
-                context.contract_environment(),
-                &context.point,
-                spec_definitions,
-            )
-            .ok(),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Addresses each tactic of a theorem's claim-level script by its source
 /// tactic occurrence, in the flat pre-order numbering the source mapper,
 /// `click expand` and `click profile` share, so a failure or a trace step
@@ -2166,6 +2101,8 @@ pub(super) fn claim_script_sites(
         .collect()
 }
 
+/// A successful descendant carries both its checked judgment and the
+/// simple certificate that produced it. A failed descendant can be dropped.
 fn check_direct_pure_goal_with_proof(
     has_written_tactic: bool,
     implicit: bool,
@@ -3983,6 +3920,40 @@ mod tests {
             None,
         )?;
         Ok(verified.remove(0))
+    }
+
+    #[test]
+    fn pure_rewrite_authority_uses_the_completion_without_reading_the_certificate() {
+        use crate::surface::lowering::count_clause_elaborations;
+
+        let check = |steps: &str| {
+            let source = format!(
+                "theorem eq(x: int32, y: int32) {{
+                requires x == y;
+                ensures x == y by {{ {steps} close(); }}
+            }}"
+            );
+            let ((verified, lowerings), clauses) = count_clause_elaborations(|| {
+                super::super::surface_lowering::count_lowerings(|| {
+                    verify_instantiation_theorem(&source)
+                })
+            });
+            let verified = verified.unwrap();
+            assert!(verified.kernel_authority.is_some());
+            (verified, lowerings, clauses)
+        };
+        let (_, baseline, baseline_clauses) = check("");
+        let (rewritten, with_rewrite, clauses) = check("rewrite(x, y);");
+        assert!(matches!(
+            rewritten.proof_certificate().unwrap().steps(),
+            [ProofStep::Rewrite(_), ProofStep::CloseByFact]
+        ));
+        assert_eq!(with_rewrite, baseline + 1);
+        // The driver reads one equality. In debug builds the elaborator
+        // also checks the declared types against the lowering context.
+        // Neither build should read it again to reconstruct authority.
+        let debug_check = usize::from(cfg!(debug_assertions));
+        assert_eq!(clauses, baseline_clauses + 1 + debug_check);
     }
 
     #[cfg(not(feature = "fast-gate"))]

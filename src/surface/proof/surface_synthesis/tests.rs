@@ -1148,8 +1148,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
         let checked = super::super::resources::unfold_composite_resource_for_proof(
             &resources,
             None,
-            resource,
-            resource,
+            &super::super::resources::UnfoldHead::written(resource.clone(), resource),
             parameters,
             state,
             crate::kernel::proof::PureFactStore::default(),
@@ -1237,8 +1236,7 @@ fn an_unfold_records_containment_only_of_a_resource_that_hides_no_pointer() {
         super::super::resources::unfold_composite_resource_for_proof(
             &resources,
             None,
-            resource,
-            resource,
+            &super::super::resources::UnfoldHead::written(resource.clone(), resource),
             ParameterBinding::new(parsed.parameters(), &arguments),
             state,
             crate::kernel::proof::PureFactStore::default(),

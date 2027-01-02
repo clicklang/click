@@ -1473,6 +1473,16 @@ fn search_cannot_reinterpret_surface_propositions() {
         "driver.apply_step_then_close(integer_application(name, args, premises))",
         "driver.apply_step(ProofStep::Instantiate { quantified: p, arguments })",
         "driver.apply_step(ProofStep::Reveal(p))",
+        "driver.apply_step(ProofStep::Both { conjuncts, left_proof, right_proof })",
+        "driver.apply_step(ProofStep::Witness(w))",
+        "driver.apply_step(ProofStep::UnfoldResource(resource))",
+        "lower_resource_clause_at_state(&clause, parameters, state)",
+        "driver.apply_step(ProofStep::ObserveResource(r))",
+        "driver.apply_step(ProofStep::ObserveSubject(s))",
+        "driver.apply_step(ProofStep::ApplyTheorem(app))",
+        "driver.apply_step(plan(p))",
+        "let step = plan(p); driver.apply_step(step.clone())",
+        "driver.apply_step(if test { a } else { b })",
         "scope.driver().try_authoritative_linear_script(&body)",
         "driver.try_authoritative_linear_script_leaving_open(&steps, &mut pending, false)",
         "driver.try_authoritative_linear_script_reporting(&steps, trace)",
@@ -1542,6 +1552,10 @@ fn search_cannot_reinterpret_surface_propositions() {
         (
             "src/surface/proof/smart_closures/new.rs",
             "fn generated() { scope.open_have_kernel(p, spelling); }",
+        ),
+        (
+            "src/surface/proof/smart_closures/new.rs",
+            "fn advance() { let step = ProofStep::Intro; driver.apply_step(step.clone()); driver.apply_step(ProofStep::Step); driver.apply_step(ProofStep::Enumerate); }",
         ),
         (
             "src/surface/planning/new.rs",

@@ -464,6 +464,35 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// Open the selected composite at the frontier. An instance with
+    /// matching arguments still competes with the ordinary supplier.
+    pub(in crate::surface::proof) fn unfold_selected_resource(
+        &self,
+        selected: ResourceFact,
+        source: ResourceClause,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.observe_step(ProofStep::UnfoldResource(source), false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let ProofStep::UnfoldResource(source) = &step else {
+                unreachable!()
+            };
+            let mut head = UnfoldHead {
+                resolved: source.clone(),
+                source,
+                selected: Some(selected),
+            };
+            let transition = match self
+                .proof
+                .try_unfold_instance_by_arguments(&mut head, &[])?
+            {
+                Some(transition) => transition,
+                None => self.proof.apply_execution_resource_unfold(head, &[])?,
+            };
+            let state = self.proof.publish_checked_transition(transition)?;
+            Ok(self.record_checked_step(step, state))
+        })
+    }
+
     /// Check an existential using a value from this proof. Keep its
     /// spelling for the witness instruction in the certificate.
     pub(in crate::surface::proof) fn apply_selected_witness(
@@ -813,20 +842,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     ProofStep::UnfoldWitnesses { names, .. } => names.as_slice(),
                     _ => &[],
                 };
-                // Resolve proof bindings before either the execution or
-                // outcome path interprets ordinary resource arguments.
-                let source_resource = resource;
-                let resource = &driver_proof.resolve_proof_resource_arguments(resource)?;
-                if let Some(transition) = driver_proof.try_unfold_instance_by_arguments(
-                    resource,
-                    source_resource,
-                    names,
-                )? {
+                let bound = driver_proof.resolve_proof_resource_arguments(resource)?;
+                let mut head = UnfoldHead::written(bound, resource);
+                if let Some(transition) =
+                    driver_proof.try_unfold_instance_by_arguments(&mut head, names)?
+                {
                     Ok(transition)
                 } else if driver_proof.focused_outcome_data().is_some() {
-                    driver_proof.apply_outcome_resource_unfold(resource, source_resource, names)
+                    driver_proof.apply_outcome_resource_unfold(&head.resolved, resource, names)
                 } else {
-                    driver_proof.apply_execution_resource_unfold(resource, source_resource, names)
+                    driver_proof.apply_execution_resource_unfold(head, names)
                 }
             }
             ProofStep::ReleaseView(resource) => {

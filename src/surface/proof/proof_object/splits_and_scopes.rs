@@ -1148,8 +1148,7 @@ impl<'a> Proof<'a> {
                 let checked = open_composite_resource_for_proof(
                     context.resource_environment,
                     Some((context.function, execution.core.reached_state())),
-                    resource,
-                    resource,
+                    &UnfoldHead::written(resource.clone(), resource),
                     context.parameter_binding(),
                     (*execution.core.state).clone(),
                     self.facts().clone(),
