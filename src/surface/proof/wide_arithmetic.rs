@@ -11,9 +11,9 @@
 //! laws, and `close()` concludes the goal. It checks intrinsic type ranges
 //! and the exact operation identities from their two stated bounds. The
 //! checked steps are retained directly for expansion.
-use super::smart_closures::CitedPremise;
+use super::smart_closures::{CitedPremise, Operand};
 use super::*;
-use crate::kernel::CompareRelation;
+use crate::kernel::{CompareRelation, MachineOperandView};
 
 /// Which integers a goal orders: the 64-bit ones, or `uint32`, whose order
 /// this route reads only for an order goal ([`Carrier::of_order_goal`]).
@@ -106,12 +106,6 @@ impl Carrier {
             Self::Int64 => crate::kernel::MachineIntegerType::Int64,
             Self::UInt32 => crate::kernel::MachineIntegerType::UInt32,
         }
-    }
-
-    /// The type's range, as Integer literals.
-    fn range(self) -> (String, String) {
-        let (minimum, maximum) = crate::kernel::machine_integer::range::range(self.machine_type());
-        (minimum.to_string(), maximum.to_string())
     }
 }
 
@@ -275,18 +269,6 @@ pub(super) fn relate(
     }
 }
 
-fn order(lower: SyntaxTerm, upper: SyntaxTerm, strict: bool) -> SyntaxProposition {
-    relate(
-        lower,
-        upper,
-        if strict {
-            Relation::Less
-        } else {
-            Relation::LessEqual
-        },
-    )
-}
-
 /// The exact Integer observation of a machine expression. The certificate
 /// reads `to_integer(2u64)` as an atom, so spell a literal as its Integer.
 /// A negative literal is a negation of the unsigned magnitude in Surface.
@@ -320,17 +302,6 @@ pub(super) fn is_literal_observation(term: &SyntaxTerm) -> bool {
         || matches!(term, SyntaxTerm::Negate(inner) if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)))
 }
 
-/// The sums and differences inside `expression`, innermost first.
-fn collect_operations(expression: &SyntaxTerm, operations: &mut Vec<SyntaxTerm>) {
-    if let SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) = expression {
-        collect_operations(left, operations);
-        collect_operations(right, operations);
-        if !operations.contains(expression) {
-            operations.push(expression.clone());
-        }
-    }
-}
-
 fn wide_literal(value: &SyntaxTerm) -> Option<i128> {
     use crate::kernel::MachineIntegerType as M;
     value
@@ -351,40 +322,156 @@ fn wide_literal(value: &SyntaxTerm) -> Option<i128> {
         })
 }
 
-/// The operands of the sums and differences in `expression` that are not
-/// themselves one, and are not literals: the values whose type range the
-/// Integer claim may need.
-fn collect_atoms(expression: &SyntaxTerm, atoms: &mut Vec<SyntaxTerm>) {
-    match expression {
-        SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
-            collect_atoms(left, atoms);
-            collect_atoms(right, atoms);
-        }
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
-            if value
-                .value()
-                .written_machine()
-                .is_some_and(|(format, word)| match format {
-                    crate::kernel::MachineIntegerType::UInt64
-                    | crate::kernel::MachineIntegerType::Int64 => {
-                        word.uint64_constant().is_some() || word.int64_constant().is_some()
-                    }
-                    crate::kernel::MachineIntegerType::UInt32 => word.word32_constant().is_some(),
-                    _ => false,
-                }) => {}
-        atom => {
-            if !atoms.contains(atom) {
-                atoms.push(atom.clone());
+/// Selected native operands and the exact arithmetic on their observations.
+/// A local holding a sum is an atom when read as a local. It supplies the
+/// operation as well when a selected identity explicitly names that sum.
+#[derive(Default)]
+struct WideInputs {
+    atoms: Vec<Operand>,
+    operations: Vec<WideOperation>,
+    atomic: std::collections::HashSet<crate::kernel::SharedIntegerTerm>,
+    sums: std::collections::HashSet<crate::kernel::SharedIntegerTerm>,
+}
+
+struct WideOperation {
+    spelling: SyntaxTerm,
+    observed: Operand,
+    exact: Operand,
+    domain: Option<CitedPremise>,
+}
+
+impl WideInputs {
+    /// Retain operands in evaluation order. Only a written operation incurs
+    /// its own bounds. Reading a stored value never evaluates its producer.
+    fn collect(
+        &mut self,
+        value: MachineOperandView<'_>,
+        spelling: &SyntaxTerm,
+        ty: MachineIntegerType,
+    ) -> Option<Operand> {
+        use crate::kernel::MachineBinaryOp::{Add, Subtract};
+        crate::instrumentation::record_deterministic_work(1);
+        let observed = Operand::observe(value, ty, spelling)?;
+        let (left, right, subtract) = match spelling {
+            SyntaxTerm::Add(a, b) => (a, b, false),
+            SyntaxTerm::Subtract(a, b) => (a, b, true),
+            _ => {
+                if wide_literal(spelling).is_none()
+                    && self.atomic.insert(observed.exact_value().clone())
+                {
+                    self.atoms.push(observed.clone());
+                }
+                return Some(observed);
             }
+        };
+        if !self.sums.insert(observed.exact_value().clone()) {
+            return Some(observed);
         }
+        let (_, op @ (Add | Subtract), [a, b]) = value.binary()? else {
+            return None;
+        };
+        if (op == Subtract) != subtract {
+            return None;
+        }
+        let a = self.collect(a, left, ty)?;
+        let b = self.collect(b, right, ty)?;
+        let domain = if ty == MachineIntegerType::Int64 {
+            Some(CitedPremise::signed_sum_domain(value, spelling)?)
+        } else {
+            None
+        };
+        self.operations.push(WideOperation {
+            spelling: spelling.clone(),
+            observed: observed.clone(),
+            exact: a.sum_or_difference(b, subtract),
+            domain,
+        });
+        Some(observed)
+    }
+
+    /// The kernel can close `next == i + 1` by identity, leaving just
+    /// `true`. The value bound to `next` still contains the exact machine
+    /// operation. The equality chooses where to expose its operands.
+    fn identity(
+        &mut self,
+        proof: &Proof<'_>,
+        carrier: Carrier,
+        left: &SyntaxTerm,
+        right: &SyntaxTerm,
+    ) {
+        let Some(view) = proof.premise_fixed_state_view() else {
+            return;
+        };
+        for alias in [left, right] {
+            let Some(ProgramExpression::Variable(name)) =
+                contract_expression_as_program_expression(alias)
+            else {
+                continue;
+            };
+            let Some((_, value)) = view
+                .fixed_state
+                .state
+                .locals()
+                .get(&name)
+                .and_then(|v| v.written_machine())
+            else {
+                continue;
+            };
+            let ty = carrier.machine_type();
+            self.collect(value, &carrier.typed_literals(left), ty);
+            self.collect(value, &carrier.typed_literals(right), ty);
+            break;
+        }
+    }
+
+    fn operands(
+        &mut self,
+        [a, b]: [MachineOperandView<'_>; 2],
+        carrier: Carrier,
+        left: &SyntaxTerm,
+        right: &SyntaxTerm,
+    ) {
+        self.collect(a, left, carrier.machine_type());
+        self.collect(b, right, carrier.machine_type());
+    }
+
+    fn comparison(
+        &mut self,
+        fact: &Proposition,
+        carrier: Carrier,
+        left: &SyntaxTerm,
+        right: &SyntaxTerm,
+    ) {
+        use crate::kernel::machine_integer::comparison::{
+            directed_machine_comparison, structural_native_comparison_of_integer_observation,
+        };
+        let Proposition::ConditionIs(condition, truth) = fact else {
+            return;
+        };
+        let native;
+        let (relation, operands, truth) =
+            if let Some((_, relation, operands)) = condition.producer_view().comparison() {
+                (relation, operands, *truth)
+            } else {
+                let Some((converted, truth)) = structural_native_comparison_of_integer_observation(
+                    condition.producer_view(),
+                    *truth,
+                ) else {
+                    return;
+                };
+                native = converted;
+                let Some((_, relation, operands)) = native.producer_view().comparison() else {
+                    return;
+                };
+                (relation, operands, truth)
+            };
+        let (_, operands) = directed_machine_comparison(relation, operands, truth);
+        self.operands(operands, carrier, left, right);
     }
 }
 
-/// Whether `expression` is a linear side: a sum or difference, or a plain
-/// operand. A side that is itself a product, a quotient, a shift or a mask
-/// is not a linear claim, and an equality over one is left to the families
-/// that read those operations. Such an operation inside a sum is an operand
-/// like any other: `(n - n % 4u64) - r` is linear in `n`, `n % 4u64` and `r`.
+/// An equality of a product, quotient, shift or mask belongs to its own
+/// arithmetic family. Such an expression inside a sum is one operand.
 fn linear(expression: &SyntaxTerm) -> bool {
     !matches!(
         expression,
@@ -441,14 +528,15 @@ pub(super) fn have(proposition: SyntaxProposition, proof: Vec<ProofStep>) -> Pro
 /// A comparison carried across the bridge. Select both readings from
 /// the original operands. Equality shares a machine representation, so
 /// the selected carrier also fixes how its words are observed.
-struct BridgeComparison {
+struct BridgeComparison<'p> {
+    operands: [MachineOperandView<'p>; 2],
     forward: CitedPremise,
     observation: CitedPremise,
 }
 
-impl BridgeComparison {
+impl<'p> BridgeComparison<'p> {
     fn new(
-        kernel: &Proposition,
+        kernel: &'p Proposition,
         carrier: Carrier,
         lower: &SyntaxTerm,
         upper: &SyntaxTerm,
@@ -473,6 +561,7 @@ impl BridgeComparison {
         let native = logical_condition_for_operand_views(format, op, [left, right]);
         let ty = carrier.machine_type();
         Some(Self {
+            operands: [left, right],
             forward: CitedPremise {
                 kernel: Proposition::condition_is(native, true),
                 spelling: relate(lower.clone(), upper.clone(), relation),

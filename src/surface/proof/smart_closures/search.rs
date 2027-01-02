@@ -4,7 +4,7 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::search::copied_values::GoalRead;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::surface::proof::smart_execution::{CitedResource, FootprintProof, TransportSource};
+use crate::surface::proof::smart_execution::{FootprintProof, TransportSource};
 
 /// Look only at the relation and its two operand roots. In particular, a
 /// failed probe before CloseByFact must not raise or lower the whole goal.
@@ -10396,6 +10396,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 });
             }
         }
+        let goal_a = CitedResource::new(goal_left, left);
+        let goal_b = CitedResource::new(goal_right, right);
         for candidate in candidates {
             check_verification_deadline()?;
             let Proposition::ResourceSeparate { left: a, right: b } = &candidate else {
@@ -10430,37 +10432,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     search_input.step_error("a separation restriction source has no Surface form")
                 })
             };
-            let (a, b) = (source(a)?, source(b)?);
-            for (a, b) in [(a.clone(), b.clone()), (b, a)] {
-                let separate = SyntaxProposition::Separate {
-                    left: a.clone(),
-                    right: b.clone(),
-                };
-                let premises = vec![
-                    separate,
-                    SyntaxProposition::Contains {
-                        parent: a.clone(),
-                        child: left.clone(),
-                    },
-                    SyntaxProposition::Contains {
-                        parent: b.clone(),
-                        child: right.clone(),
-                    },
-                ];
+            let a = CitedResource::new(a, &source(a)?);
+            let b = CitedResource::new(b, &source(b)?);
+            for (a, b) in [(&a, &b), (&b, &a)] {
+                let premises = [a.separate(b), a.contains(&goal_a), b.contains(&goal_b)];
                 let mut proof = search_input.clone();
-                let mut proved = true;
+                let mut proved = Vec::with_capacity(premises.len());
                 for (index, premise) in premises.iter().enumerate() {
-                    let Some(scope) =
-                        attempt::candidate_outcome(proof.driver().open_have(premise.clone()))?
+                    let Some(scope) = attempt::candidate_outcome(
+                        proof
+                            .driver()
+                            .open_have_kernel(premise.kernel.clone(), premise.spelling.clone()),
+                    )?
                     else {
-                        proved = false;
                         break;
                     };
                     // Never recursively search for a larger separation here.
                     let closed = if index == 0 {
                         scope.driver().try_direct_logical_closure()?
                     } else if indexed_read
-                        && let Some(step) = Self::indexed_containment_step(premise)
+                        && let Some(step) = Self::indexed_containment_step(&premise.spelling)
                         && let Some(closed) =
                             attempt::candidate_outcome(scope.driver().apply_step_then_close(step))?
                     {
@@ -10471,29 +10462,28 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .try_solve_closure_with_facts(introduced_facts)?
                     };
                     let Some(closed) = closed else {
-                        proved = false;
                         break;
                     };
-                    proof = closed.join()?;
+                    let (next, checked) = closed.join_cited()?;
+                    proof = next;
+                    proved.push(checked);
                 }
-                if !proved {
+                if proved.len() != premises.len() {
                     continue;
                 }
-                let resource_arg =
-                    |r: &crate::surface::ResourceSubject| SyntaxTerm::Resource(Box::new(r.clone()));
-                proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
+                proof = proof.driver().apply_cited_planned_theorem(
+                    TheoremApplication {
                         name: "click::separation::separate_restrict".into(),
                         arguments: vec![
-                            resource_arg(&a),
-                            resource_arg(&b),
-                            resource_arg(left),
-                            resource_arg(right),
+                            a.argument(),
+                            b.argument(),
+                            goal_a.argument(),
+                            goal_b.argument(),
                         ]
                         .into(),
                     },
-                    premises,
-                })?;
+                    &proved,
+                )?;
                 if proof.is_complete() || proof.goal() != search_input.goal() {
                     return Ok(Some(proof));
                 }
@@ -10543,31 +10533,38 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let mut proof = search_input.clone();
-        let mut reached = None;
+        let root = CitedResource::new(goal_parent, parent);
+        let mut reached: Option<CitedResource> = None;
         for fact in &chain {
-            let Some(link @ SyntaxProposition::Contains { child: next, .. }) =
-                &search_input.unsigned_surface_fact(fact)
+            let (
+                Proposition::ResourceContains { child, .. },
+                Some(SyntaxProposition::Contains {
+                    parent,
+                    child: name,
+                }),
+            ) = (fact, search_input.unsigned_surface_fact(fact))
             else {
                 return Err(search_input
                     .step_error("a containment this goal follows from has no Surface form"));
             };
-            if let Some(reached) = &reached {
-                let so_far = SyntaxProposition::Contains {
-                    parent: parent.clone(),
-                    child: Clone::clone(reached),
-                };
-                proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: "click::separation::contains_trans".into(),
-                        arguments: [parent, reached, next]
-                            .map(|resource| SyntaxTerm::Resource(Box::new(resource.clone())))
-                            .to_vec()
-                            .into(),
+            let next = CitedResource::new(child, &name);
+            if let Some(middle) = &reached {
+                let link = CitedPremise {
+                    kernel: fact.clone(),
+                    spelling: SyntaxProposition::Contains {
+                        parent,
+                        child: name,
                     },
-                    premises: vec![so_far, link.clone()],
-                })?;
+                };
+                proof = proof.driver().apply_cited_planned_theorem(
+                    TheoremApplication {
+                        name: "click::separation::contains_trans".into(),
+                        arguments: vec![root.argument(), middle.argument(), next.argument()].into(),
+                    },
+                    &[root.contains(middle), link],
+                )?;
             }
-            reached = Some(next.clone());
+            reached = Some(next);
         }
         if proof.is_complete() || proof.goal() != search_input.goal() {
             return Ok(Some(proof));
@@ -10587,64 +10584,72 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let SyntaxProposition::Separate { left, right } = surface_goal else {
             return Ok(None);
         };
-        let (a, b, other, reversed) = match (left, right) {
-            (crate::surface::ResourceSubject::Star(a, b), other) => (a, b, other, false),
-            (other, crate::surface::ResourceSubject::Star(a, b)) => (a, b, other, true),
-            _ => return Ok(None),
+        let Some(mut kernel) = search_input.goal() else {
+            return Ok(None);
         };
-        let resource_arg = |resource: &crate::surface::ResourceSubject| {
-            SyntaxTerm::Resource(Box::new(resource.clone()))
+        while let Proposition::And(first, _) = kernel {
+            kernel = first;
+        }
+        let Proposition::ResourceSeparate { left: a, right: b } = kernel else {
+            return Ok(None);
         };
-        let separate = |left: &crate::surface::ResourceSubject,
-                        right: &crate::surface::ResourceSubject| {
-            SyntaxProposition::Separate {
-                left: left.clone(),
-                right: right.clone(),
-            }
+        let first = CitedResource::new(a, left);
+        let second = CitedResource::new(b, right);
+        let (star, [a, b], other, reversed) = if let Some(pair) = first.children() {
+            (&first, pair, &second, false)
+        } else if let Some(pair) = second.children() {
+            (&second, pair, &first, true)
+        } else {
+            return Ok(None);
         };
         let mut proof = search_input.clone();
         let mut premises = Vec::new();
-        for child in [a.as_ref(), b.as_ref()] {
+        for child in [&a, &b] {
             check_verification_deadline()?;
-            let premise = if reversed {
-                separate(other, child)
+            let claim = if reversed {
+                other.separate(child)
             } else {
-                separate(child, other)
+                child.separate(other)
             };
-            let scope = proof.driver().open_have(premise.clone())?;
+            let scope = proof
+                .driver()
+                .open_have_kernel(claim.kernel, claim.spelling)?;
             let Some(closed) = scope
                 .driver()
                 .try_solve_closure_with_facts(introduced_facts)?
             else {
                 return Ok(None);
             };
-            proof = closed.join()?;
+            let (next, fact) = closed.join_cited()?;
+            proof = next;
             if reversed {
-                proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
+                proof = proof.driver().apply_cited_planned_theorem(
+                    TheoremApplication {
                         name: "click::separation::separate_symm".into(),
-                        arguments: vec![resource_arg(other), resource_arg(child)].into(),
+                        arguments: vec![other.argument(), child.argument()].into(),
                     },
-                    premises: vec![premise],
-                })?;
+                    &[fact],
+                )?;
+                premises.push(child.separate(other));
+            } else {
+                premises.push(fact);
             }
-            premises.push(separate(child, other));
         }
-        proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
+        proof = proof.driver().apply_cited_planned_theorem(
+            TheoremApplication {
                 name: "click::separation::separate_star".into(),
-                arguments: vec![resource_arg(a), resource_arg(b), resource_arg(other)].into(),
+                arguments: vec![a.argument(), b.argument(), other.argument()].into(),
             },
-            premises,
-        })?;
+            &premises,
+        )?;
         if reversed {
-            proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
+            proof = proof.driver().apply_cited_planned_theorem(
+                TheoremApplication {
                     name: "click::separation::separate_symm".into(),
-                    arguments: vec![resource_arg(right), resource_arg(left)].into(),
+                    arguments: vec![star.argument(), other.argument()].into(),
                 },
-                premises: vec![separate(right, left)],
-            })?;
+                &[star.separate(other)],
+            )?;
         }
         if proof.is_complete() || proof.goal() != search_input.goal() {
             Ok(Some(proof))

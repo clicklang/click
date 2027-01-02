@@ -1,7 +1,7 @@
 //! Search exposes historical endpoint equalities as ordinary, explicit facts.
 use super::*;
 use crate::kernel::proof::preservation::CellObservation;
-use crate::surface::proof::smart_closures::{CitedPremise, denied_equality};
+use crate::surface::proof::smart_closures::{CitedPremise, CitedResource, denied_equality};
 use crate::surface::proof::surface_lowering::lowered_negation;
 
 /// Alternatives for proving a single separation goal. Some callers have
@@ -12,41 +12,6 @@ pub(in crate::surface::proof) enum FootprintProof<'p> {
     SavedIndex(&'p SyntaxTerm),
     CoveringRange,
     Members,
-}
-
-/// A range and the expression that names it at the current proof site.
-/// Each separation changes only the recorded footprint on the left.
-pub(in crate::surface::proof) struct CitedResource {
-    pub(in crate::surface::proof) kernel: Resource,
-    pub(in crate::surface::proof) spelling: ResourceSubject,
-}
-
-impl CitedResource {
-    pub(in crate::surface::proof) fn capture(
-        proof: &Proof<'_>,
-        view: crate::surface::proof::proof_object::FixedStateOperationView<'_>,
-        spelling: ResourceSubject,
-    ) -> Result<Self, ClickError> {
-        let kernel = proof.capture_memory_range(&spelling, view)?;
-        Ok(Self { kernel, spelling })
-    }
-
-    pub(in crate::surface::proof) fn separate_from(
-        &self,
-        region: &CodeRegionRef,
-        footprint: &std::sync::Arc<crate::kernel::RegionFootprint>,
-    ) -> CitedPremise {
-        CitedPremise {
-            kernel: Proposition::ResourceSeparate {
-                left: Box::new(Resource::Footprint(footprint.clone())),
-                right: Box::new(self.kernel.clone()),
-            },
-            spelling: SyntaxProposition::Separate {
-                left: ResourceSubject::Footprint(region.clone()),
-                right: self.spelling.clone(),
-            },
-        }
-    }
 }
 
 /// Name an observation at the two selected points. This is the same cell

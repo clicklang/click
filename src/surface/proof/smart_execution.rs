@@ -12,7 +12,7 @@ mod scaling_tests {
 
 // Source spelling adapters for the kernel ProofSearch interface.
 mod history_equalities;
-pub(super) use history_equalities::{CitedResource, FootprintProof};
+pub(super) use history_equalities::FootprintProof;
 mod search;
 pub(super) use search::{TransportSource, execute_until};
 

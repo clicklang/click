@@ -666,6 +666,82 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
+/// A selected resource and its name in the proof. Projections, order
+/// reversals and restrictions keep the same instance or memory range.
+pub(in crate::surface::proof) struct CitedResource {
+    pub(in crate::surface::proof) kernel: Resource,
+    pub(in crate::surface::proof) spelling: ResourceSubject,
+}
+
+impl CitedResource {
+    pub(in crate::surface::proof) fn capture(
+        proof: &Proof<'_>,
+        view: crate::surface::proof::proof_object::FixedStateOperationView<'_>,
+        spelling: ResourceSubject,
+    ) -> Result<Self, ClickError> {
+        let kernel = proof.capture_memory_range(&spelling, view)?;
+        Ok(Self { kernel, spelling })
+    }
+
+    pub(in crate::surface::proof) fn separate_from(
+        &self,
+        region: &CodeRegionRef,
+        footprint: &std::sync::Arc<crate::kernel::RegionFootprint>,
+    ) -> CitedPremise {
+        Self {
+            kernel: Resource::Footprint(footprint.clone()),
+            spelling: ResourceSubject::Footprint(region.clone()),
+        }
+        .separate(self)
+    }
+
+    fn new(kernel: &Resource, spelling: &ResourceSubject) -> Self {
+        Self {
+            kernel: kernel.clone(),
+            spelling: spelling.clone(),
+        }
+    }
+
+    fn argument(&self) -> SyntaxTerm {
+        SyntaxTerm::Resource(Box::new(self.spelling.clone()))
+    }
+
+    fn separate(&self, other: &Self) -> CitedPremise {
+        CitedPremise {
+            kernel: Proposition::ResourceSeparate {
+                left: Box::new(self.kernel.clone()),
+                right: Box::new(other.kernel.clone()),
+            },
+            spelling: SyntaxProposition::Separate {
+                left: self.spelling.clone(),
+                right: other.spelling.clone(),
+            },
+        }
+    }
+
+    fn contains(&self, child: &Self) -> CitedPremise {
+        CitedPremise {
+            kernel: Proposition::ResourceContains {
+                parent: Box::new(self.kernel.clone()),
+                child: Box::new(child.kernel.clone()),
+            },
+            spelling: SyntaxProposition::Contains {
+                parent: self.spelling.clone(),
+                child: child.spelling.clone(),
+            },
+        }
+    }
+
+    fn children(&self) -> Option<[Self; 2]> {
+        let (Resource::Star(pair), ResourceSubject::Star(left, right)) =
+            (&self.kernel, &self.spelling)
+        else {
+            return None;
+        };
+        Some([Self::new(&pair.0, left), Self::new(&pair.1, right)])
+    }
+}
+
 /// A written theorem step resolves its spellings at dispatch. A planned
 /// application carries already selected facts. Deduction always receives
 /// resolved citations and has no syntax-only mode.
@@ -790,19 +866,6 @@ impl CitedPremise {
         Self {
             kernel: kernel.clone(),
             spelling: spelling.clone(),
-        }
-    }
-
-    /// A joined `have` reports the checked claim first, including when it
-    /// was already known and did not add a fact. Its spelling is for expansion.
-    pub(super) fn from_have(proof: &Proof<'_>, spelling: SyntaxProposition) -> Self {
-        Self {
-            kernel: proof
-                .checked_facts()
-                .first()
-                .expect("a joined `have` reports its claim")
-                .clone(),
-            spelling,
         }
     }
 
@@ -989,6 +1052,14 @@ impl Operand {
             CitedPremise::integer_bound(&self.term, self.surface.clone(), minimum, false),
             CitedPremise::integer_bound(&self.term, self.surface, maximum, true),
         ]
+    }
+
+    pub(super) fn exact_value(&self) -> &crate::kernel::SharedIntegerTerm {
+        &self.term
+    }
+
+    pub(super) fn equal_to(&self, other: &Self) -> CitedPremise {
+        integer_composition::relation(self, crate::kernel::IntegerComparisonOperator::Equal, other)
     }
 
     pub(super) fn sum_or_difference(self, right: Self, subtract: bool) -> Self {

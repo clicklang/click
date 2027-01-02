@@ -51,11 +51,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_loca
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_fact_transport	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have_as_written	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_contains_chain_closure	apply_step(ApplyPlannedTheorem)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_separation_restriction_closure	apply_step(ApplyPlannedTheorem)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_separation_restriction_closure	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_star_separation_closure	apply_step(ApplyPlannedTheorem)	3
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_star_separation_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	4
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Rewrite)	1
@@ -69,5 +64,3 @@ src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSea
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	open_have_as_written	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_step(Rewrite)	2
-src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	apply_step(Have)	4
-src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	open_have	1
