@@ -331,7 +331,7 @@ pub(super) struct Bounds {
 impl Bounds {
     pub(super) fn new(
         proof: &Proof<'_>,
-        cited: Option<&[CitedPremise]>,
+        cited: &[CitedPremise],
         premises: &[&SyntaxProposition],
         goal: &SyntaxProposition,
     ) -> Self {
@@ -341,12 +341,7 @@ impl Bounds {
                 Some((MachineIntegerType::Int32, _, true))
             )
         };
-        let Some(cited) = cited else {
-            return Self {
-                inputs: vec![],
-                goal: None,
-            };
-        };
+
         // A named or written conjunction supplies the same order links
         // as separate citations. Keep the original evidence for replay.
         let mut inputs = Vec::new();

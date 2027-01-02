@@ -886,9 +886,9 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
-/// The premises of a deduction or theorem application: spellings, which the
-/// application lowers where it is checked, or facts the caller already holds,
-/// cited with their spellings and never lowered again.
+/// A written theorem step resolves its spellings at dispatch. A planned
+/// application carries already selected facts. Deduction always receives
+/// resolved citations and has no syntax-only mode.
 #[derive(Clone, Copy)]
 pub(in crate::surface::proof) enum SelectedPremises<'p> {
     Written(&'p [SyntaxProposition]),
@@ -5669,9 +5669,8 @@ mod native_observation_tests {
         with_goal(
             "theorem direct(x: int32, y: int32) { requires x <= y; ensures x <= y; }",
             |root, premises| {
-                let (typed, typed_count) = count_lowerings(|| {
-                    ProofSearch::try_deduce(root, SelectedPremises::Cited(premises))
-                });
+                let (typed, typed_count) =
+                    count_lowerings(|| ProofSearch::try_deduce(root, premises));
                 let (written, written_count) = count_lowerings(|| {
                     root.driver()
                         .try_deduce(std::slice::from_ref(&premises[0].spelling))
@@ -5679,6 +5678,20 @@ mod native_observation_tests {
                 assert_eq!((typed_count, written_count), (0, 1));
                 assert!(typed.unwrap().is_complete());
                 assert!(written.unwrap().is_complete());
+                let unresolved = SyntaxProposition::Comparison {
+                    left: SyntaxTerm::Binding("absent".into()),
+                    operator: ComparisonOperator::Equal,
+                    right: SyntaxTerm::IntegerLiteral("0".into()),
+                };
+                let (result, count) = count_lowerings(|| {
+                    root.driver()
+                        .try_deduce(&[premises[0].spelling.clone(), unresolved])
+                });
+                assert!(
+                    result.is_none(),
+                    "an unresolved second citation cannot be ignored"
+                );
+                assert_eq!(count, 2, "an invalid citation is tried only at dispatch");
             },
         );
     }

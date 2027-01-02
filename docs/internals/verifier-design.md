@@ -373,6 +373,13 @@ If a proof changes execution state, instantiate the claim at that state
 and check its requirements there. Equality of printed text never licenses
 reuse across states.
 
+Resolve the full premise list of `deduce` in the driver, even when the
+first premise matches the goal. An unresolved citation fails at that
+boundary. Search takes a slice of checked citations. A theorem used as a
+bridge contributes its checked conclusions to the next application,
+including conclusions already present in the proof. The delta of new
+facts is insufficient for this purpose.
+
 A clause has a lexical scope and can have many execution states. Keep the
 source and its typed bindings together (`StatementClause` and `ClauseRef`).
 Resolve names, formal types, captured variables and the set of reads when

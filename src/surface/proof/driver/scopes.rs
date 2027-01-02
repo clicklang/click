@@ -2,7 +2,7 @@
 use super::*;
 use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
-use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
+use crate::surface::proof::smart_closures::CitedPremise;
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn close_return_scope(
@@ -471,7 +471,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
 
     pub(in crate::surface::proof) fn try_deduce_from(
         &self,
-        premises: SelectedPremises<'_>,
+        premises: &[CitedPremise],
     ) -> Option<ProofScope<'a>> {
         let body = ProofSearch::try_deduce(&self.proof.body, premises)?;
         Some(self.proof.replacing_body(body))
@@ -543,12 +543,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
-        let premises = self.proof.cite_premises(surfaces, "deduce premise");
-        let selected = match &premises {
-            Ok(cited) => SelectedPremises::Cited(cited),
-            Err(_) => SelectedPremises::Written(surfaces),
-        };
-        ProofSearch::try_deduce(self.proof, selected)
+        // Resolve every written premise at this proof site, including
+        // those a successful strategy may not need. A failed citation
+        // cannot be reinterpreted by a different search strategy.
+        let premises = self.proof.cite_premises(surfaces, "deduce premise").ok()?;
+        ProofSearch::try_deduce(self.proof, &premises)
     }
 
     /// Open a generated have, preserving its native arithmetic presentation.
