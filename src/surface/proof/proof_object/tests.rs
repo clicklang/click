@@ -6777,7 +6777,17 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         )
         .expect("test proposition should lower")
     };
+    use crate::surface::proof::smart_closures::CitedPremise;
+    use crate::surface::proof::smart_execution::TransportSource;
     let kernel_source = lower(&source);
+    let selected = CitedPremise {
+        kernel: kernel_source.clone(),
+        spelling: source.clone(),
+    };
+    let unavailable = CitedPremise {
+        kernel: lower(&missing),
+        spelling: missing.clone(),
+    };
     let kernel_extracted = lower(&extracted);
     let surface_propositions = SurfacePropositionMap::default();
     let result = int32_value(0);
@@ -6813,8 +6823,8 @@ fn fixed_state_transport_can_follow_another_checked_step() {
             assert!(
                 crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                     &(refined),
-                    &source,
-                    &missing,
+                    TransportSource::Selected(&selected),
+                    &unavailable,
                     std::iter::empty()
                 )
                 .expect("an ordinary optional transport miss is not a verification refusal")
@@ -6824,22 +6834,29 @@ fn fixed_state_transport_can_follow_another_checked_step() {
                 crate::instrumentation::with_deadline(std::time::Duration::ZERO, || {
                     crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                         &(refined),
-                        &source,
-                        &missing,
+                        TransportSource::Selected(&selected),
+                        &unavailable,
                         std::iter::empty(),
                     )
                 })
                 .is_err(),
                 "an interrupted search must not become an ordinary miss"
             );
-            let searched = crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
-                &(refined),
-                &source,
-                &source,
-                std::iter::empty(),
-            )
-            .expect("the optional transport search should run")
-            .expect("the available source should transport");
+            let (searched, readings) =
+                crate::surface::proof::surface_lowering::count_lowerings(|| {
+                    crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
+                        &(refined),
+                        TransportSource::Selected(&selected),
+                        &selected,
+                        std::iter::empty(),
+                    )
+                    .expect("the optional transport search should run")
+                    .expect("the available source should transport")
+                });
+            assert_eq!(
+                readings, 0,
+                "transport retained the checked claim after another step"
+            );
             assert_eq!(searched.certificate().steps().len(), 2);
             assert!(refined.state.shares_state_with(&retained_refined.state));
         }
@@ -11248,14 +11265,27 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
         operator: ComparisonOperator::Equal,
         right: term(8_170_003),
     };
-    let kernel_source = lower_fixed_state_proposition_with_assumptions(
-        &source,
-        &PureFactContext::new(),
-        ParameterBinding::new(parsed_function.parameters(), &arguments),
-        FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
-    )
-    .expect("the exact transport source should lower");
+    use crate::surface::proof::smart_closures::CitedPremise;
+    use crate::surface::proof::smart_execution::TransportSource;
+    let lower = |surface| {
+        lower_fixed_state_proposition_with_assumptions(
+            surface,
+            &PureFactContext::new(),
+            ParameterBinding::new(parsed_function.parameters(), &arguments),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        )
+        .expect("transport source and target should lower")
+    };
+    let kernel_source = lower(&source);
+    let selected = CitedPremise {
+        kernel: kernel_source.clone(),
+        spelling: source.clone(),
+    };
+    let unavailable = CitedPremise {
+        kernel: lower(&missing),
+        spelling: missing.clone(),
+    };
 
     let mut samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
@@ -11297,9 +11327,9 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
             let retained = progressed.clone();
             let rejected = crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
                 &(progressed),
-                &source,
-                &missing,
-                [source.clone()],
+                TransportSource::Selected(&selected),
+                &unavailable,
+                [selected.clone()],
             )
             .expect("a bounded rejected transport search should remain prompt");
             assert!(
@@ -11316,9 +11346,9 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
         let before = fact_node_allocations();
         let transported = crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
             &(progressed),
-            &source,
-            &source,
-            [source.clone()],
+            TransportSource::Selected(&selected),
+            &selected,
+            [selected.clone()],
         )
         .expect("the bounded source candidate search should run")
         .expect("the source candidate should produce one checked transport descendant");

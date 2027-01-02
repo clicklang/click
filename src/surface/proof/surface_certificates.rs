@@ -625,24 +625,24 @@ pub(super) fn plan_explicit_le_and_neq_implies_lt(
 /// Select the written separation for a single named statement's read equality.
 /// Selection is syntactic and bounded by the explicit premises. The driver
 /// checks the selected footprint's landing state before invoking preserve.
-pub(super) fn single_statement_preservation_premise(
+pub(super) fn single_statement_preservation_premise<'p>(
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<SyntaxProposition> {
+    premises: &'p [CitedPremise],
+) -> Option<&'p Proposition> {
     let (region, _) = preservation_read(source, target)?;
-    let separation = premises.iter().find(|premise| matches!(premise,
+    let separation = premises.iter().find(|premise| matches!(&premise.spelling,
         SyntaxProposition::Separate { left: ResourceSubject::Footprint(selected), .. } if selected == &region
     ))?;
     // The only other admitted citation is the reflexive source. Preserve
     // establishes its observation's definedness along with the equality.
     if !premises
         .iter()
-        .all(|premise| premise == separation || premise == source)
+        .all(|premise| premise.kernel == separation.kernel || &premise.spelling == source)
     {
         return None;
     }
-    Some(separation.clone())
+    Some(&separation.kernel)
 }
 
 /// The explicit old/current observation shared by preservation expansions.

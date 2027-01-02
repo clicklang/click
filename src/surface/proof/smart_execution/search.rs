@@ -1,5 +1,15 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
+use crate::surface::proof::smart_closures::CitedPremise;
+
+/// A selected fact has a kernel identity. For an unchanged read,
+/// `old(x) == old(x)` just selects which observation to preserve.
+/// It is neither an assumption nor a new fact to look up.
+#[derive(Clone, Copy)]
+pub(in crate::surface::proof) enum TransportSource<'p> {
+    Selected(&'p CitedPremise),
+    EarlierRead,
+}
 
 /// Runs `step_until` as ordinary steps on one checked path, refusing
 /// where it would have to split. The returned fact
@@ -242,9 +252,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the checked successor so callers reuse its ordinary proof.
     pub(in crate::surface::proof) fn try_fixed_state_fact_transport(
         search_input: &Proof<'a>,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        candidates: impl IntoIterator<Item = SyntaxProposition>,
+        source: TransportSource<'_>,
+        target: &CitedPremise,
+        candidates: impl IntoIterator<Item = CitedPremise>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_fixed_state_fact_transport");
@@ -293,31 +303,41 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Search for an ordinary proof from explicitly selected facts.
     pub(in crate::surface::proof) fn try_fact_transport_from_candidates(
         search_input: &Proof<'a>,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        candidates: impl IntoIterator<Item = SyntaxProposition>,
+        source: TransportSource<'_>,
+        target: &CitedPremise,
+        candidates: impl IntoIterator<Item = CitedPremise>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_fact_transport_from_candidates");
-        let source_fact =
-            search_input.lower_surface_proposition(source, "known transport source")?;
-        Self::fact_transport_candidate_search(
-            search_input,
-            source,
-            target,
-            candidates,
-            &source_fact,
-        )
+        check_verification_deadline()?;
+        if search_input.goal() == Some(&target.kernel) {
+            return Self::fact_transport_candidate_search(search_input, source, target, candidates);
+        }
+        // A frontier may request a fact instead of closing the focus.
+        // Fork once for the checked target, before trying any alternatives.
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(target.kernel.clone(), target.spelling.clone()),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(done) =
+            Self::fact_transport_candidate_search(scope.body(), source, target, candidates)?
+        else {
+            return Ok(None);
+        };
+        attempt::candidate_outcome(scope.driver().with_checked_body(done).join())
     }
 
     /// Construct a proof from the named candidates and the retained execution
     /// evidence. Every successful route records ordinary proof steps.
     pub(in crate::surface::proof) fn fact_transport_candidate_search(
         search_input: &Proof<'a>,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        candidates: impl IntoIterator<Item = SyntaxProposition>,
-        source_fact: &Proposition,
+        source: TransportSource<'_>,
+        target: &CitedPremise,
+        candidates: impl IntoIterator<Item = CitedPremise>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("fact_transport_candidate_search");
@@ -325,11 +345,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Err(search_input.step_error("fact transport discovery needs explicit premises"));
         }
         check_verification_deadline()?;
-        if search_input.facts().pure_known_available(source_fact)
+        let earlier;
+        let (source, source_fact) = match source {
+            TransportSource::Selected(fact) => (&fact.spelling, Some(&fact.kernel)),
+            TransportSource::EarlierRead => {
+                let Some(spelling) = old_reflexive_transport_source(&target.spelling) else {
+                    return Ok(None);
+                };
+                earlier = spelling;
+                (&earlier, None)
+            }
+        };
+        let target = &target.spelling;
+        if source_fact.is_none_or(|fact| search_input.facts().pure_known_available(fact))
             && let Some(proof) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_ordinary_transport_steps(target, vec![ProofStep::CloseByFact]),
+                search_input.driver().apply_step(ProofStep::CloseByFact),
             )?
         {
             return Ok(Some(proof));

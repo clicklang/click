@@ -3,6 +3,16 @@ use super::*;
 use crate::surface::proof::smart_closures::{CitedPremise, denied_equality};
 use crate::surface::proof::surface_lowering::lowered_negation;
 
+/// Alternatives for proving a single separation goal. Some callers have
+/// already identified the store index at the region's entry.
+pub(in crate::surface::proof) enum FootprintProof<'p> {
+    Known,
+    IndexedStore,
+    SavedIndex(&'p SyntaxTerm),
+    CoveringRange,
+    Members,
+}
+
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the individual effects that a selected indexed read survived.
     /// Every proposed footprint separation and preservation is checked in
@@ -235,51 +245,32 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 operator: ComparisonOperator::Equal,
                 right: at(ProgramPointKind::Entry),
             };
-            let separated = attempt::candidate_outcome(
-                proof
-                    .driver()
-                    .apply_step(have(separation.clone(), ProofStep::CloseByFact)),
-            )?;
-            let separated = match separated {
-                Some(separated) => Some(separated),
-                // A struct copy stores several members itself. A call's several
-                // members are its whole write range, and proving each separate
-                // would cost a search per member at every recent call.
-                None if (outcome || derive_separation || Some(selector) == named.as_ref())
-                    && (footprint.members.len() == 1
-                        || footprint.writes_only_own_stores
-                        || footprint.writes_unnamed_across_one_call()) =>
-                {
-                    // Only the indexed attempt is about one written element.
-                    if !loop_exit
-                        && footprint.members.len() == 1
-                        && let Some(written) = footprint.members.front()
-                        && let Some(separated) = Self::try_distinct_indexed_store_separation(
-                            &proof,
-                            written,
-                            &kept,
-                            &separation,
-                        )?
-                    {
-                        Some(separated)
-                    } else if returned
-                        || derive_separation
-                        || Some(selector) == named.as_ref()
-                        || footprint.writes_unnamed_across_one_call()
-                    {
-                        attempt::candidate_outcome(Self::try_memory_footprint_separation(
-                            &proof,
-                            &footprint,
-                            &kept,
-                            &separation,
-                        ))?
-                        .flatten()
-                    } else {
-                        None
-                    }
+            let mut methods = vec![FootprintProof::Known];
+            // A struct copy stores several members itself. A call's several
+            // members are its whole write range, and proving each separate
+            // would cost a search per member at every recent call.
+            if (outcome || derive_separation || Some(selector) == named.as_ref())
+                && (footprint.members.len() == 1
+                    || footprint.writes_only_own_stores
+                    || footprint.writes_unnamed_across_one_call())
+            {
+                if !loop_exit && footprint.members.len() == 1 {
+                    methods.push(FootprintProof::IndexedStore);
                 }
-                None => None,
-            };
+                if returned
+                    || derive_separation
+                    || Some(selector) == named.as_ref()
+                    || footprint.writes_unnamed_across_one_call()
+                {
+                    methods.push(FootprintProof::Members);
+                }
+            }
+            let separated = attempt::candidate_outcome(Self::try_memory_footprint_separation(
+                &proof,
+                &separation,
+                &methods,
+            ))?
+            .flatten();
             let Some(separated) = separated else {
                 continue;
             };
@@ -546,8 +537,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let cell_separation = separate(store, kept.clone());
-        let Some(mut proof) =
-            Self::try_distinct_index_separation(&proof, &kept, write_index, &cell_separation)?
+        let Some(mut proof) = Self::try_memory_footprint_separation(
+            &proof,
+            &cell_separation,
+            &[FootprintProof::SavedIndex(&write_index)],
+        )?
         else {
             return Ok(None);
         };
@@ -639,11 +633,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// For a symbolic single-element store, the index inequality can prove
     /// separation directly. The footprint check ties the written element to
     /// the recorded store before its read equality is used.
-    pub(in crate::surface::proof) fn try_distinct_indexed_store_separation(
+    fn try_distinct_indexed_store_separation(
         search_input: &Proof<'a>,
         written: &Resource,
         kept: &ResourceSubject,
-        footprint_separation: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_distinct_indexed_store_separation");
@@ -706,14 +699,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        Self::try_distinct_index_separation(search_input, kept, write_index, footprint_separation)
+        Self::try_distinct_index_separation(search_input, kept, write_index)
     }
 
     fn try_distinct_index_separation(
         search_input: &Proof<'a>,
         kept: &ResourceSubject,
         write_index: SyntaxTerm,
-        footprint_separation: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_distinct_index_separation");
@@ -762,8 +754,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .expect("ordinary indexed separation");
             attempt::candidate_outcome(proof.driver().apply_have_step(&separation, &apply))
         };
-        let certificate = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-            .expect("ordinary fact lookup");
         // Without the recorded disequality, an order must supply it first.
         let Some(scope) =
             attempt::candidate_outcome(search_input.driver().open_have_as_written(distinct))?
@@ -790,11 +780,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(proof) = proof else {
             return Ok(None);
         };
-        attempt::candidate_outcome(
-            proof
-                .driver()
-                .apply_have_step(footprint_separation, &certificate),
-        )
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     /// A strict comparison refutes equality of the two selected indices.
@@ -860,30 +846,87 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(None)
     }
 
-    /// Prove separation for each recorded write before checking separation
-    /// from the complete footprint.
+    /// Interpret the proposed read once. All alternatives see the same
+    /// checked region, range, program points and lowering requirements.
     pub(in crate::surface::proof) fn try_memory_footprint_separation(
         search_input: &Proof<'a>,
-        footprint: &crate::kernel::RegionFootprint,
-        kept: &ResourceSubject,
-        footprint_separation: &SyntaxProposition,
+        spelling: &SyntaxProposition,
+        methods: &[FootprintProof<'_>],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_memory_footprint_separation");
+        let SyntaxProposition::Separate { left, right: kept } = spelling else {
+            return Ok(None);
+        };
+        let Some(scope) =
+            attempt::candidate_outcome(search_input.driver().open_have(spelling.clone()))?
+        else {
+            return Ok(None);
+        };
+        let body = scope.body();
+        let mut stated = body.goal();
+        while let Some(Proposition::And(first, _)) = stated {
+            stated = Some(first);
+        }
+        let Some(Proposition::ResourceSeparate {
+            left: region,
+            right: range,
+        }) = stated
+        else {
+            return Ok(None);
+        };
+        let Resource::Footprint(footprint) = region.as_ref() else {
+            return Ok(None);
+        };
+        for method in methods {
+            let checked = match method {
+                FootprintProof::Known => {
+                    attempt::candidate_outcome(body.driver().apply_step(ProofStep::CloseByFact))?
+                }
+                FootprintProof::IndexedStore if footprint.members.len() == 1 => {
+                    let Some(written) = footprint.members.front() else {
+                        continue;
+                    };
+                    Self::try_distinct_indexed_store_separation(body, written, kept)?
+                }
+                FootprintProof::IndexedStore => continue,
+                FootprintProof::SavedIndex(index) => {
+                    Self::try_distinct_index_separation(body, kept, (*index).clone())?
+                }
+                FootprintProof::CoveringRange => {
+                    Self::try_covering_range_separation(body, footprint, kept, range)?
+                }
+                FootprintProof::Members if footprint.writes_unnamed_across_one_call() => {
+                    Self::try_kept_range_separation(body, footprint, left, range)?
+                }
+                FootprintProof::Members => {
+                    Self::try_footprint_members(body, footprint, kept, range)?
+                }
+            };
+            if let Some(closed) = checked {
+                return attempt::candidate_outcome(scope.driver().with_checked_body(closed).join());
+            }
+        }
+        Ok(None)
+    }
+
+    /// The recorded write and the selected read supply both sides of
+    /// each member goal. The saved spelling is only for expansion.
+    fn try_footprint_members(
+        search_input: &Proof<'a>,
+        footprint: &crate::kernel::RegionFootprint,
+        kept: &ResourceSubject,
+        range: &Resource,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_footprint_members");
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
         let _recorded_points = super::super::surface_synthesis::SynthesisRecordedPointsScope::enter(
             view.fixed_state.recorded_states,
         );
-        let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-            .expect("ordinary footprint separation");
         let mut proof = search_input.clone();
-        // A call given an owner of memory no range names has no writes to
-        // list. What the caller kept across it bounds them instead.
-        if footprint.writes_unnamed_across_one_call() {
-            return Self::try_kept_range_separation(&proof, footprint, footprint_separation);
-        }
         for member in &footprint.members {
             check_verification_deadline()?;
             crate::instrumentation::record_deterministic_work(1);
@@ -909,17 +952,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 left: written,
                 right: kept.clone(),
             };
-            if let Some(checked) =
-                attempt::candidate_outcome(proof.driver().apply_have_step(&separation, &known))?
-            {
-                proof = checked;
-                continue;
-            }
-            let Some(goal) =
-                attempt::candidate_outcome(proof.driver().open_have(separation.clone()))?
+            let relation = Proposition::ResourceSeparate {
+                left: Box::new(member.clone()),
+                right: Box::new(range.clone()),
+            };
+            let Some(goal) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_have_kernel(relation, separation.clone()),
+            )?
             else {
                 return Ok(None);
             };
+            if let Some(checked) =
+                attempt::candidate_outcome(goal.driver().apply_step(ProofStep::CloseByFact))?
+            {
+                proof = checked.join()?;
+                continue;
+            }
             let Some(separated) = goal
                 .driver()
                 .try_indexed_separation_restriction(&separation)?
@@ -931,7 +981,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             proof = separated.join()?;
         }
-        attempt::candidate_outcome(proof.driver().apply_have_step(footprint_separation, &known))
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     /// State that the region's one call misses the whole range the caller
@@ -939,37 +989,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the range then separate it from the call too.
     fn try_kept_range_separation(
         search_input: &Proof<'a>,
-        footprint: &crate::kernel::RegionFootprint,
-        footprint_separation: &SyntaxProposition,
+        footprint: &std::sync::Arc<crate::kernel::RegionFootprint>,
+        left: &ResourceSubject,
+        kept: &Resource,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_kept_range_separation");
-        let (Some(view), Some(goal), SyntaxProposition::Separate { left, .. }) = (
-            search_input.premise_fixed_state_view(),
-            attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .open_have(footprint_separation.clone()),
-            )?,
-            footprint_separation,
-        ) else {
+        let (Some(view), Resource::Memory(range)) = (search_input.premise_fixed_state_view(), kept)
+        else {
             return Ok(None);
         };
-        let mut stated = goal.goal();
-        while let Some(Proposition::And(left, _)) = stated {
-            stated = Some(left);
-        }
-        let Some(Proposition::ResourceSeparate { right, .. }) = stated else {
-            return Ok(None);
-        };
-        let Resource::Memory(range) = right.as_ref() else {
-            return Ok(None);
-        };
+        let _recorded_points = super::super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+            view.fixed_state.recorded_states,
+        );
         let Some(member) = footprint.kept_range_around(range) else {
             return Ok(None);
         };
-        let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-            .expect("ordinary footprint separation");
         let mut proof = search_input.clone();
         if member != range {
             let Some(whole) = super::super::surface_synthesis::synthesize_surface_resource_subject(
@@ -987,14 +1022,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 left: left.clone(),
                 right: whole,
             };
-            let Some(separated) =
-                attempt::candidate_outcome(proof.driver().apply_have_step(&separation, &known))?
+            let relation = Proposition::ResourceSeparate {
+                left: Box::new(Resource::Footprint(footprint.clone())),
+                right: Box::new(Resource::Memory(member.clone())),
+            };
+            let Some(separated) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_have_kernel(relation, separation)
+                    .and_then(|goal| goal.driver().apply_step(ProofStep::CloseByFact))
+                    .and_then(|checked| checked.join()),
+            )?
             else {
                 return Ok(None);
             };
             proof = separated;
         }
-        attempt::candidate_outcome(proof.driver().apply_have_step(footprint_separation, &known))
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     /// Use the named store to preserve the exact field observation across
@@ -1066,8 +1110,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             left: ResourceSubject::Footprint(exit.region.clone()),
             right: kept.clone(),
         };
-        let Some(proof) =
-            Self::try_memory_footprint_separation(search_input, &footprint, &kept, &separation)?
+        let Some(proof) = Self::try_memory_footprint_separation(
+            search_input,
+            &separation,
+            &[FootprintProof::Members],
+        )?
         else {
             return Ok(None);
         };
@@ -1212,9 +1259,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_history_indexed_equalities");
-        if old_reflexive_transport_source(target).as_ref() != Some(source)
-            || !search_input.goal_lowers_from(target)?
-        {
+        if old_reflexive_transport_source(target).as_ref() != Some(source) {
             return Ok(None);
         }
         let SyntaxProposition::Comparison {
@@ -1225,19 +1270,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        if read != old.as_ref() {
-            return if crate::surface::proposition_names_result(target) {
-                Self::try_returned_index_preservation(search_input, target, old)
-            } else {
-                Ok(None)
-            };
-        }
-        if !matches!(
-            contract_expression_as_program_expression(read),
-            Some(ProgramExpression::Index(..))
-        ) {
+        let returned = read != old.as_ref();
+        if returned && !crate::surface::proposition_names_result(target) {
             return Ok(None);
         }
+        let Some(ProgramExpression::Index(base, index)) =
+            contract_expression_as_program_expression(old)
+        else {
+            return Ok(None);
+        };
+        let kept = ResourceSubject::SavedMemory {
+            base: SyntaxTerm::ProgramExpression(*base),
+            start: SyntaxTerm::ProgramExpression(*index),
+            end: None,
+        };
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
@@ -1259,9 +1305,39 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if records.get(&exit).is_none() {
                 continue;
             }
+            // For a result read, first expose a stated separation covering
+            // this store. A failed candidate leaves the original proof alone.
+            let candidate = if returned {
+                let Ok(Resource::Footprint(recorded)) = records.footprint(region) else {
+                    continue;
+                };
+                if !recorded.complete
+                    || recorded.members.len() != 1
+                    || !matches!(recorded.members.front(), Some(Resource::Memory(_)))
+                {
+                    continue;
+                }
+                let separation = SyntaxProposition::Separate {
+                    left: ResourceSubject::Footprint(region.clone()),
+                    right: kept.clone(),
+                };
+                let Some(separated) =
+                    attempt::candidate_outcome(Self::try_memory_footprint_separation(
+                        search_input,
+                        &separation,
+                        &[FootprintProof::CoveringRange],
+                    ))?
+                    .flatten()
+                else {
+                    continue;
+                };
+                separated
+            } else {
+                proof.clone()
+            };
             let at = |selector| SyntaxTerm::At {
                 selector,
-                expression: Box::new(read.clone()),
+                expression: old.clone(),
             };
             let equality = SyntaxProposition::Comparison {
                 left: at(exit),
@@ -1271,151 +1347,97 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // Expose the selected endpoint terms to ordinary equality reasoning.
             // No premise or memory history is reconstructed during replay.
             let candidate = (|| {
-                let scope = proof.driver().open_have_as_written(equality)?;
-                scope.driver().apply_step(ProofStep::CloseByFact)?.join()
+                let scope = candidate.driver().open_have_as_written(equality)?;
+                let unchanged = scope.driver().apply_step(ProofStep::CloseByFact)?.join()?;
+                if returned {
+                    unchanged.driver().apply_step(ProofStep::CloseByFact)
+                } else {
+                    Ok(unchanged)
+                }
             })();
             if let Some(unchanged) = attempt::candidate_outcome(candidate)? {
+                if returned {
+                    return Ok(Some(unchanged));
+                }
                 proof = unchanged;
             }
+        }
+        if returned {
+            return Ok(None);
         }
         attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
-    /// Choose a recorded write and a stated separation for a returned indexed
-    /// read. The selected write is checked again through its named footprint;
-    /// the final `close()` checks that this equality actually closes the result.
-    fn try_returned_index_preservation(
+    /// Use the checked cell and the recorded write as the index key.
+    /// State the separation for the covering side of the selected fact.
+    fn try_covering_range_separation(
         search_input: &Proof<'a>,
-        target: &SyntaxProposition,
-        read: &SyntaxTerm,
+        footprint: &crate::kernel::RegionFootprint,
+        kept: &ResourceSubject,
+        cell: &Resource,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_returned_index_preservation");
-        let Some(ProgramExpression::Index(base, index)) =
-            contract_expression_as_program_expression(read)
-        else {
-            return Ok(None);
-        };
-        let kept = ResourceSubject::SavedMemory {
-            base: SyntaxTerm::ProgramExpression(*base),
-            start: SyntaxTerm::ProgramExpression(*index),
-            end: None,
-        };
-        let (Some(view), Some(spellings)) = (
-            search_input.premise_fixed_state_view(),
+        crate::kernel::search::record_discovery("try_covering_range_separation");
+        let (Some(spellings), Some(written @ Resource::Memory(written_range))) = (
             search_input.context_surface_propositions(),
+            footprint.members.front(),
         ) else {
             return Ok(None);
         };
-        let records = view.fixed_state.recorded_states;
-        let have = |proposition, step| ProofStep::Have {
-            name: None,
-            proposition,
-            proof: Box::new(
-                ProofCertificate::from_steps(vec![step]).expect("an ordinary preservation step"),
-            ),
+        let Some(candidates) = search_input
+            .facts()
+            .assumptions()
+            .resource_separation_candidates(written, cell)
+        else {
+            return Ok(None);
         };
-        for (selector, _) in records.iter() {
+        for candidate in candidates {
             check_verification_deadline()?;
-            let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: region @ CodeRegionRef::Region(_),
-                kind: ProgramPointKind::Entry,
-            }) = selector
+            crate::instrumentation::record_deterministic_work(1);
+            let Proposition::ResourceSeparate { left, right } = candidate else {
+                continue;
+            };
+            let Some(mut surface) = spellings.recorded_requirement_surface(candidate) else {
+                continue;
+            };
+            while let SyntaxProposition::At { proposition, .. } = surface {
+                surface = proposition;
+            }
+            let SyntaxProposition::Separate {
+                left: lhs,
+                right: rhs,
+            } = surface
             else {
                 continue;
             };
-            let Ok(Resource::Footprint(recorded)) = records.footprint(region) else {
+            let same_storage = |resource: &Resource| {
+                matches!(resource, Resource::Memory(range)
+                    if range.base().base == written_range.base().base)
+            };
+            let (covering, spelling) = if same_storage(left) {
+                (left, lhs)
+            } else if same_storage(right) {
+                (right, rhs)
+            } else {
                 continue;
             };
-            let Some(written @ Resource::Memory(written_range)) = recorded.members.front() else {
-                continue;
+            let relation = Proposition::ResourceSeparate {
+                left: covering.clone(),
+                right: Box::new(cell.clone()),
             };
-            if !recorded.complete || recorded.members.len() != 1 {
-                continue;
-            }
-            let footprint = SyntaxProposition::Separate {
-                left: ResourceSubject::Footprint(region.clone()),
+            let separation = SyntaxProposition::Separate {
+                left: spelling.clone(),
                 right: kept.clone(),
             };
-            let Some(lowered) = attempt::candidate_outcome(
-                search_input.lower_surface_proposition(&footprint, "preserved cell"),
-            )?
-            else {
-                continue;
-            };
-            let mut split = &lowered;
-            while let Proposition::And(stated, _) = split {
-                split = stated;
-            }
-            let Proposition::ResourceSeparate { right, .. } = split else {
-                continue;
-            };
-            let Some(candidates) = search_input
-                .facts()
-                .assumptions()
-                .resource_separation_candidates(written, right)
-            else {
-                continue;
-            };
-            for candidate in candidates {
-                check_verification_deadline()?;
-                crate::instrumentation::record_deterministic_work(1);
-                let Proposition::ResourceSeparate { left, right } = candidate else {
-                    continue;
-                };
-                let Some(mut surface) = spellings.recorded_requirement_surface(candidate) else {
-                    continue;
-                };
-                while let SyntaxProposition::At { proposition, .. } = surface {
-                    surface = proposition;
-                }
-                let SyntaxProposition::Separate {
-                    left: left_surface,
-                    right: right_surface,
-                } = surface
-                else {
-                    continue;
-                };
-                let same_storage = |resource: &Resource| {
-                    matches!(resource, Resource::Memory(range)
-                        if range.base().base == written_range.base().base)
-                };
-                let covering = if same_storage(left) {
-                    left_surface
-                } else if same_storage(right) {
-                    right_surface
-                } else {
-                    continue;
-                };
-                let separation = SyntaxProposition::Separate {
-                    left: covering.clone(),
-                    right: kept.clone(),
-                };
-                let at = |kind| SyntaxTerm::At {
-                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                        region: region.clone(),
-                        kind,
-                    }),
-                    expression: Box::new(read.clone()),
-                };
-                let equality = SyntaxProposition::Comparison {
-                    left: at(ProgramPointKind::Exit),
-                    operator: ComparisonOperator::Equal,
-                    right: at(ProgramPointKind::Entry),
-                };
-                let steps = vec![
-                    have(separation, ProofStep::CloseByFact),
-                    have(footprint.clone(), ProofStep::CloseByFact),
-                    have(equality, ProofStep::CloseByFact),
-                    ProofStep::CloseByFact,
-                ];
-                if let Some(proof) = attempt::candidate_outcome(
-                    search_input
-                        .driver()
-                        .apply_ordinary_transport_steps(target, steps),
-                )? {
-                    return Ok(Some(proof));
-                }
+            let checked = (|| {
+                let goal = search_input
+                    .driver()
+                    .open_have_kernel(relation, separation)?;
+                let separated = goal.driver().apply_step(ProofStep::CloseByFact)?.join()?;
+                separated.driver().apply_step(ProofStep::CloseByFact)
+            })();
+            if let Some(done) = attempt::candidate_outcome(checked)? {
+                return Ok(Some(done));
             }
         }
         Ok(None)
