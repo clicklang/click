@@ -97,6 +97,7 @@ with_proved_lowering_requirements
 split_outcome_paths
 plan_invariant_bundle_closure
 close_loop_entry
+check_loop_initializer
 close_bundle_member_by_solve
 observe_step
 observe_step_result

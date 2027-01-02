@@ -158,7 +158,7 @@ src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_theorem_obligatio
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	try_solve_closure	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_theorem_application	driver	1
 src/surface/proof/execution_planning/loop_planning.rs	driver	ProofDriver::close_loop_entry	driver	3
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_initialization_pure_proof	driver	2
+src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_initialization_pure_proof	driver	1
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_otherwise	driver	1
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_one_loop_preservation_proof	driver	1
 src/surface/proof/guarded_consequents/search.rs	search	ProofSearch::prove_guard	driver	2
@@ -1005,6 +1005,7 @@ src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_arm	driv
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::join_interface	driver	1
 src/surface/proof/driver/scripts.rs	driver	ReturnInterface::open	driver	1
 src/surface/proof/driver/scripts.rs	driver	ReturnInterface::step	driver	1
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::check_loop_initializer	driver	2
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_indexed_store_separation	try_distinct_index_separation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_loaded_array_frame	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_masked_read_alias	driver	5
