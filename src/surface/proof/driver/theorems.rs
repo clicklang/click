@@ -15,7 +15,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .proof
                 .step_error("`apply(fact)` requires an implication fact"));
         }
-        let cited = self.proof.cite_premise(fact.clone(), "`apply` fact")?;
+        let cited = self.cite_premise(fact, "`apply` fact")?;
         let direct = self.apply_cited_fact(&cited, None);
         if direct.is_ok() || implicit_solve_disabled() {
             return direct;

@@ -551,10 +551,15 @@ pub(super) struct PureInductionSetup {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct InductionPremise {
+    pub(super) kernel: Proposition,
+    pub(super) introductions: crate::kernel::LoweringIntroductions,
+    pub(super) spelling: SyntaxProposition,
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct PureStructuralInductionApplication {
-    /// The selected theorem's exact requirements and their written forms.
-    pub(super) kernel_premises: Vec<Proposition>,
-    pub(super) surface_premises: Vec<SyntaxProposition>,
+    pub(super) premises: Vec<InductionPremise>,
     pub(super) implication: Proposition,
     pub(super) conclusion: Proposition,
 }

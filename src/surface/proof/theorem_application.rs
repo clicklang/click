@@ -951,8 +951,9 @@ fn instantiate_population_member_count_zero(
         let surface = empty_population_premise(resource);
         crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
             ClickError::new("population theorem has a premise obligation")
-                .with_spelled_requirement(
+                .with_instantiated_requirement(
                     guard.as_ref().clone(),
+                    None,
                     surface,
                     "empty population".into(),
                 ),

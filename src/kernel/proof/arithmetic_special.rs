@@ -1153,6 +1153,34 @@ pub(super) fn normalizes_selected(goal: &Proposition, premises: &[Proposition]) 
     false
 }
 
+/// The scalar-pointer translation laws name this address. Keep the
+/// base's complete pointer and the index's written width. Constructing
+/// the term neither proves a relation nor authorizes an access.
+pub fn translated_scalar_pointer(
+    base: &Pointer,
+    index: &crate::kernel::StoredMachineTerm,
+) -> Option<Pointer> {
+    use crate::kernel::eval::operators::PointerIndex;
+    let element = base.program_type().pointee()?;
+    if !element.is_numeric_scalar() {
+        return None;
+    }
+    let root = index.operand_root().clone();
+    let offset = match index.format() {
+        MachineIntegerType::Int32 => PointerIndex::Int32(root),
+        MachineIntegerType::UInt64 => PointerIndex::Wide(root, true),
+        _ => return None,
+    };
+    if matches!(index.operand_view().written_literal_bits(), Some((_, 0))) {
+        return Some(base.clone());
+    }
+    if base.is_null() {
+        return None;
+    }
+    let address = offset.offset_address(base.address(), element.byte_width());
+    Some(base.clone().with_address(address))
+}
+
 fn pointer_translation(
     relation: &Proposition,
     bound_propositions: &[&Proposition],
