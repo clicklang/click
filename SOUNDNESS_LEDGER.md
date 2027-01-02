@@ -5453,3 +5453,4 @@ generated in resource bodies. Speed not measured.
 - 01-02 09:45 (real): row 432 d7d26b14b3 + master ea18f5a78f (p-432 40b543d394): 704 files no difference, 3 new mdtests pass that master refuses, fact-stability 0, raise-lower 72 (all on master); Clippy fails only on master's own test lines, fixed in p-m (3 lines; PR text pr-clippy-tests). READY, waits for the user's yes.
 - 01-02 10:10 (real): #8379 merged (three Clippy lines in tests).
 - 01-02 (real, ~13:30): USER: "yes to both" (432 and the integer rule 601). 432's PR opened from 93f36f12d4, auto-merge. 20 builds 601 on claude/soundness-20-integer-rule; 14 and 23 attack before it lands.
+- 01-02 16:57 (real): #8387 merged: row 432 CLOSED. (The user's yes above came at about 16:30.) 23 has the 601 attack ready (530 clause programs, 1,508 comparisons, 99 C programs of which GCC gets 90 wrong and older master accepts 32 of those); 20 builds.
