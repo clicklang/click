@@ -3,7 +3,7 @@ use super::driver::branching::{
     Selected, SelectedGoal, SelectedOperations, Selection, SequenceStack, interpret_arms,
 };
 use super::proof_object::{ProofCheckpoint, ReturnEdge};
-use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
+use super::smart_closures::{CitedPremise, ReturnInterface, ReturnJoinFacts};
 use super::*;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
@@ -525,8 +525,13 @@ pub(in crate::surface::proof) struct ReturnCoverage {
     pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<ReturnEdge>)>>,
     pub(in crate::surface::proof) disjunctions:
         BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
-    pub(in crate::surface::proof) partitions:
-        BTreeMap<usize, Arc<crate::kernel::proof::CheckedProofCasePartition>>,
+    pub(in crate::surface::proof) partitions: BTreeMap<
+        usize,
+        (
+            Arc<crate::kernel::proof::CheckedProofCasePartition>,
+            Proposition,
+        ),
+    >,
     pub(in crate::surface::proof) matches: BTreeMap<usize, super::proof_object::OutcomeMatchCases>,
 }
 
@@ -592,7 +597,7 @@ struct ReturnGoal<'r, 'a> {
     root: &'r Proof<'a>,
     name: &'r str,
     assertions: Option<&'r [ProofAssertion]>,
-    case: Option<&'r SyntaxProposition>,
+    case: Option<&'r CitedPremise>,
     fact: Option<&'r SyntaxProposition>,
 }
 
@@ -658,7 +663,7 @@ fn interpret_return_arm<'a>(
     steps: &[DeferredPostExecutionTactic],
     name: &str,
     assertions: Option<&[ProofAssertion]>,
-    case: Option<&SyntaxProposition>,
+    case: Option<&CitedPremise>,
     paths: &mut [&mut ReturnCursor<'_>],
     routing: ReturnRouting<'_, 'a>,
 ) -> Result<ArmResult<ReturnJoinFacts, bool>, ClickError> {
@@ -970,7 +975,7 @@ fn interpret_return_split<'a>(
                 source.ensuring.clone().map(Arc::from),
                 arms.iter().collect(),
                 entered,
-                partition.spellings(source),
+                partition.assumptions(source),
             )
         }
         PostExecutionTactic::If {
@@ -987,14 +992,6 @@ fn interpret_return_split<'a>(
             });
             let written = written_return_arms(*disjunction, [then_tactics, else_tactics]);
             let width = written.len();
-            let cases = if *disjunction {
-                root.case_conditions(condition, width)?
-            } else {
-                vec![
-                    condition.clone(),
-                    SyntaxProposition::Not(Box::new(condition.clone())),
-                ]
-            };
             // Coverage was checked on this occurrence before partitioning. Reuse its
             // conclusion and emit its evidence before the fork, with no second search.
             let root = if let Some(receipt) = coverage.disjunctions.get(&step.source_index) {
@@ -1007,15 +1004,36 @@ fn interpret_return_split<'a>(
             };
             // A flattened disjunction spans several binary occurrences.
             // Earlier proof steps can also have extended the outcome root.
-            let arms = match coverage.partitions.get(&step.source_index) {
-                Some(partition) if width == 2 && partition.is_rooted_at(root.facts()) => {
+            let (partition, kernel) = match coverage.partitions.get(&step.source_index) {
+                Some((partition, kernel)) if width == 2 && partition.is_rooted_at(root.facts()) => {
                     #[cfg(test)]
                     RETURN_PARTITIONS_REUSED.with(|n| n.set(n.get() + 1));
-                    root.enter_return_partition(partition, width)?
+                    (Arc::clone(partition), kernel.clone())
                 }
                 _ => root
-                    .return_split_arms(condition, *disjunction, width)?
+                    .prepare_return_partition(condition, *disjunction, width)?
                     .ok_or_else(|| root.step_error("missing outcome join partition"))?,
+            };
+            let arms = root.enter_return_partition(&partition, width)?;
+            let cases = if *disjunction {
+                root.case_conditions(condition, width)?
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, spelling)| CitedPremise {
+                        kernel: partition
+                            .case_fact(index)
+                            .expect("entered return case")
+                            .clone(),
+                        spelling,
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                CitedPremise {
+                    kernel,
+                    spelling: condition.clone(),
+                }
+                .complementary()
+                .into()
             };
 
             (
@@ -1305,9 +1323,7 @@ fn check_return_routes<'a>(
         let end = match joined.continuation {
             Some(end) => end,
             None if joined.departures.refuted => {
-                let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
-                let fact = root.lower_proposition_spelling(&falsehood)?;
-                root.publish_restored_return_facts([(fact, falsehood)])?
+                root.publish_restored_return_facts([ReturnJoinFacts::contradiction()])?
             }
             None => return Err(root.step_error("return join lost a participating arm")),
         };

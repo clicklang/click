@@ -261,6 +261,36 @@ impl<'a> Proof<'a> {
                 None => error.with_path_case_split(),
             });
         }
+        // Both paths read the condition at this exact statement entry.
+        // Resolve its names there once. Each path still instantiates the
+        // clause with its own resources, assumptions and recorded effects.
+        let mut entry_points = execution.presentation.recorded_states.clone();
+        record_statement_program_state(
+            &mut entry_points,
+            context.function_block,
+            statement_index,
+            ProgramPointKind::Entry,
+            current_state.clone(),
+        );
+        let condition_clause =
+            crate::surface::lowering::StatementClause::at_site(surface_condition, |source| {
+                Some(crate::surface::lowering::elaborate_proof_clause(
+                    source,
+                    context.parsed_function,
+                    context
+                        .constants
+                        .source_layout
+                        .site(statement_index)
+                        .and_then(|site| site.scope()),
+                    &Default::default(),
+                    &Default::default(),
+                    &Default::default(),
+                    false,
+                    Some(&entry_points),
+                    Some(&current_state),
+                    context.spec_definitions,
+                ))
+            });
         let mut arms: [Option<PreparedExecutionArm>; 2] = [None, None];
         for transition in transitions {
             let take_then = transition.is_true;
@@ -292,13 +322,7 @@ impl<'a> Proof<'a> {
                         )
                     ))
                 })?;
-            record_statement_program_state(
-                &mut arm_execution.presentation.recorded_states,
-                context.function_block,
-                statement_index,
-                ProgramPointKind::Entry,
-                current_state.clone(),
-            );
+            arm_execution.presentation.recorded_states = entry_points.clone();
             // Condition certification already resolved pending allocation
             // outcomes and retained that exact successor. Recomputing it
             // here creates an equal resource context with different mutation
@@ -350,15 +374,17 @@ impl<'a> Proof<'a> {
                 context.tactic_index,
                 "branch",
             )?;
-            let surface_path_fact = if take_then {
-                surface_condition.clone()
+            let negated;
+            let path = if take_then {
+                &condition_clause
             } else {
-                negate_click_proposition(&surface_condition)
+                negated = condition_clause.negated();
+                &negated
             };
             let pre_state = context
                 .old_reference_state(&arm_execution.core.frontier, &arm_execution.core.state);
             let kernel_path_fact = lower_fixed_state_proposition_with_assumptions(
-                &surface_path_fact,
+                path.as_clause(),
                 transition.pure_facts.assumptions(),
                 context.parameter_binding(),
                 FixedStateFrame::new(
@@ -377,7 +403,7 @@ impl<'a> Proof<'a> {
             arm_execution
                 .presentation
                 .surface_propositions
-                .record_lowering(&surface_path_fact, &kernel_path_fact)?;
+                .record_lowering(path.source(), &kernel_path_fact)?;
             arm_execution
                 .presentation
                 .branch_surface_facts
@@ -388,7 +414,7 @@ impl<'a> Proof<'a> {
                 .push(ExecutionBranchDecision {
                     disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
-                    condition: surface_condition.clone(),
+                    condition: condition_clause.source().clone(),
                     value: take_then,
                 });
             arm_execution.core.has_structured_branch_history = true;

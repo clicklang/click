@@ -2398,6 +2398,42 @@ impl StatementClause {
         &self.source
     }
 
+    /// A C branch's other reading has the very same names and operand
+    /// types. Change just the outer connective, following the written
+    /// comparison convention. If elaboration expanded a comparison (for
+    /// example into a conjunction of fields), its root is no longer the
+    /// written operator and the other clause needs its own elaboration.
+    pub(in crate::surface) fn negated(&self) -> Self {
+        Self::at_site(
+            crate::surface::negate_click_proposition(&self.source),
+            |_| {
+                let mut bound = self.typed.get()?.clone();
+                bound.surface = match (&self.source, bound.surface) {
+                    (
+                        SyntaxProposition::Comparison { operator, .. },
+                        SurfaceProposition::Comparison {
+                            kind,
+                            left,
+                            operator: typed,
+                            right,
+                        },
+                    ) if typed == *operator => SurfaceProposition::Comparison {
+                        kind,
+                        left,
+                        operator: operator.complement()?,
+                        right,
+                    },
+                    (SyntaxProposition::Not(_), SurfaceProposition::Not(body)) => *body,
+                    (SyntaxProposition::Not(_) | SyntaxProposition::Comparison { .. }, _) => {
+                        return None;
+                    }
+                    (_, body) => SurfaceProposition::Not(Box::new(body)),
+                };
+                Some(bound)
+            },
+        )
+    }
+
     pub(in crate::surface) fn as_clause(&self) -> ClauseRef<'_> {
         ClauseRef {
             source: &self.source,

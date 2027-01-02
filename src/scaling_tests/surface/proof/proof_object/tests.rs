@@ -3414,6 +3414,11 @@ fn written_splits_read_the_condition_once_at_any_ambient_size() {
     for size in [0, 8, 64] {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.push(kernel.clone());
+        let third = SyntaxProposition::Not(Box::new(cases.clone()));
+        facts.push(Proposition::Or(
+            Box::new(kernel.clone()),
+            Box::new(Proposition::Not(Box::new(kernel.clone()))),
+        ));
         let root = Proof::for_pure_goal(
             crate::surface::ClaimId::test("written split"),
             &facts,
@@ -3433,7 +3438,7 @@ fn written_splits_read_the_condition_once_at_any_ambient_size() {
                     "expected else arm",
                 )
                 .unwrap();
-            let ((split, _, ids), reads) =
+            let ((split, _, ids, _), reads) =
                 count_lowerings(|| root.split_focused_if(guard).unwrap());
             assert_eq!(reads, 1);
             assert!(
@@ -3449,6 +3454,34 @@ fn written_splits_read_the_condition_once_at_any_ambient_size() {
             prepared.split_focused_cases(&cases, disjunction).unwrap()
         });
         assert_eq!(reads, 1);
+
+        let conditional = ProofTactic::If(crate::surface::ProofIf {
+            condition: condition.clone(),
+            ensuring: Some(vec![ProofAssertion::Fact(cases.clone())]),
+            then_tactics: vec![ProofTactic::Close],
+            else_tactics: vec![ProofTactic::Close],
+        });
+        let (joined, reads) = count_lowerings(|| {
+            root.driver()
+                .try_authoritative_linear_script(&[conditional, ProofTactic::Close])
+        });
+        assert!(joined.unwrap().unwrap().is_complete());
+        assert_eq!(reads, 2, "one condition and one shared interface");
+
+        let split = ProofTactic::Cases(crate::surface::ProofCases::new(
+            [
+                condition.clone(),
+                SyntaxProposition::Not(Box::new(condition.clone())),
+                third,
+            ]
+            .into_iter()
+            .map(|case| crate::surface::ProofCaseArm::new(case, vec![ProofTactic::Close]))
+            .collect(),
+        ));
+        let (joined, reads) =
+            count_lowerings(|| root.driver().try_authoritative_linear_script(&[split]));
+        assert!(joined.unwrap().unwrap().is_complete());
+        assert_eq!(reads, 1, "one reading supplies the entire case tree");
     }
 }
 

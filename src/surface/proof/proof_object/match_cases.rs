@@ -8,6 +8,7 @@
 use super::*;
 use crate::kernel::proof::CheckedProofCasePartition;
 use crate::kernel::{AlgebraicTermNode, AlgebraicValue, Term};
+use crate::surface::proof::smart_closures::CitedPremise;
 
 pub(in crate::surface::proof) struct ExecutionMatchPlan {
     partition: Arc<CheckedProofCasePartition>,
@@ -224,21 +225,18 @@ struct OutcomeMatchArm {
 }
 
 impl OutcomeMatchCases {
-    pub(in crate::surface::proof) fn spellings(
+    pub(in crate::surface::proof) fn assumptions(
         &self,
         source: &ProofMatch,
-    ) -> Vec<Option<SyntaxProposition>> {
+    ) -> Vec<Option<CitedPremise>> {
         let mut guards = vec![None; source.arms.len()];
         for arm in &self.arms {
             let equation = self
                 .partition
                 .case_fact(arm.case)
                 .expect("checked constructor");
-            guards[arm.written] = Proof::nullary_match_case_spelling(
-                &source.scrutinee,
-                &source.arms[arm.written],
-                equation,
-            );
+            guards[arm.written] =
+                Proof::nullary_match_case(&source.scrutinee, &source.arms[arm.written], equation);
         }
         guards
     }
@@ -769,37 +767,36 @@ impl<'a> Proof<'a> {
     }
 
     /// Check coverage before granting any arm its hypothesis.
-    pub(in crate::surface::proof) fn return_split_arms(
+    pub(in crate::surface::proof) fn prepare_return_partition(
         &self,
         condition: &SyntaxProposition,
         disjunction: bool,
         width: usize,
-    ) -> Result<Option<Vec<Self>>, ClickError> {
+    ) -> Result<Option<(Arc<CheckedProofCasePartition>, Proposition)>, ClickError> {
         let lowered = self.lower_surface_proposition(condition, "return split")?;
         let partition = if width > 2 {
             crate::kernel::proof::CheckedProofCasePartition::from_disjunction(
                 self.facts(),
-                lowered,
+                lowered.clone(),
                 width,
             )
         } else {
             let [left, right] = if disjunction {
-                let Proposition::Or(left, right) = lowered else {
+                let Proposition::Or(left, right) = &lowered else {
                     return Err(self.step_error("expected a disjunction for cases"));
                 };
-                [*left, *right]
+                [left.as_ref().clone(), right.as_ref().clone()]
             } else {
                 [
                     crate::kernel::canonical_condition_fact(&lowered),
-                    crate::kernel::canonical_condition_fact(&Proposition::Not(Box::new(lowered))),
+                    crate::kernel::canonical_condition_fact(&Proposition::Not(Box::new(
+                        lowered.clone(),
+                    ))),
                 ]
             };
             crate::kernel::proof::CheckedProofCasePartition::check(self.facts(), left, right)
         };
-        let Some(partition) = partition else {
-            return Ok(None);
-        };
-        self.enter_return_partition(&partition, width).map(Some)
+        Ok(partition.map(|partition| (partition, lowered)))
     }
 
     pub(in crate::surface::proof) fn enter_return_partition(
@@ -1735,13 +1732,10 @@ impl<'a> Proof<'a> {
         &self,
         plan: &PureMatchPlan,
         root: &Self,
-        common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
+        common: crate::surface::proof::smart_closures::ReturnJoinFacts,
     ) -> Result<Self, ClickError> {
         let record = &plan.join;
-        let common = common
-            .into_iter()
-            .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
-            .collect::<Vec<_>>();
+        let common = root.joinable_facts(common);
         let mut state = self
             .state
             .join_proposition_match(
@@ -1883,11 +1877,11 @@ impl<'a> Proof<'a> {
 
     /// A nullary equation has no arm-local payload names and can be stated
     /// at the join when it is shared by the continuing arms.
-    pub(in crate::surface::proof) fn nullary_match_case_spelling(
+    pub(in crate::surface::proof) fn nullary_match_case(
         source: &SyntaxTerm,
         pattern: &ProofInductionArm,
         equation: &Proposition,
-    ) -> Option<SyntaxProposition> {
+    ) -> Option<CitedPremise> {
         if !pattern.bindings.is_empty() {
             return None;
         }
@@ -1895,16 +1889,19 @@ impl<'a> Proof<'a> {
             return None;
         };
         let constructor_type = &constructor.old_form().algebraic_type;
-        Some(SyntaxProposition::Comparison {
-            left: source.clone(),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::AlgebraicConstructor {
-                algebraic_type: AlgebraicTypeApplication {
-                    rigid: false,
-                    ..super::super::surface_synthesis::surface_algebraic_type(constructor_type)
+        Some(CitedPremise {
+            kernel: equation.clone(),
+            spelling: SyntaxProposition::Comparison {
+                left: source.clone(),
+                operator: ComparisonOperator::Equal,
+                right: SyntaxTerm::AlgebraicConstructor {
+                    algebraic_type: AlgebraicTypeApplication {
+                        rigid: false,
+                        ..super::super::surface_synthesis::surface_algebraic_type(constructor_type)
+                    },
+                    variant: pattern.variant.clone(),
+                    arguments: Vec::new(),
                 },
-                variant: pattern.variant.clone(),
-                arguments: Vec::new(),
             },
         })
     }

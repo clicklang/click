@@ -115,8 +115,8 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
 /// `Proof` keeps this context persistent and incrementally updated, so a
 /// local step does not rebuild it by scanning every unrelated fact. Legacy
 /// vector callers continue through `lower_fixed_state_proposition` above.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions(
-    proposition: &SyntaxProposition,
+pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions<'s>(
+    proposition: impl Into<ClauseRef<'s>>,
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,

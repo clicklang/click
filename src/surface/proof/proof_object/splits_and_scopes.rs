@@ -1,6 +1,7 @@
 //! Logical/execution/outcome splits, joins, and `have`/`with` scopes.
 
 use super::*;
+use crate::surface::proof::smart_closures::CitedPremise;
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,
@@ -318,9 +319,16 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_focused_if(
         &self,
         condition: SyntaxProposition,
-    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let then_fact = self.lower_surface_proposition(&condition, "proof `if` condition")?;
-        self.split_focused_if_kernel(then_fact)
+    ) -> Result<(Self, SplitId, [BranchId; 2], [CitedPremise; 2]), ClickError> {
+        let kernel = self.lower_surface_proposition(&condition, "proof `if` condition")?;
+        let arms = CitedPremise {
+            kernel,
+            spelling: condition,
+        }
+        .complementary();
+        let (proof, split, ids) =
+            self.split_proposition_if(arms[0].kernel.clone(), arms[1].kernel.clone())?;
+        Ok((proof, split, ids, arms))
     }
 
     /// Both written and synthesized splits start from one checked fact.
@@ -330,6 +338,14 @@ impl<'a> Proof<'a> {
         then_fact: Proposition,
     ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
         let else_fact = super::super::surface_lowering::lowered_negation(then_fact.clone());
+        self.split_proposition_if(then_fact, else_fact)
+    }
+
+    fn split_proposition_if(
+        &self,
+        then_fact: Proposition,
+        else_fact: Proposition,
+    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
         let traced_arms = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| [vec![then_fact.clone()], vec![else_fact.clone()]]);
         let (state, split, ids) = self
@@ -644,13 +660,10 @@ impl<'a> Proof<'a> {
         marker: &ProofCheckpoint<'a>,
         split: SplitId,
         ids: [BranchId; 2],
-        common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
+        common: crate::surface::proof::smart_closures::ReturnJoinFacts,
         step: impl FnOnce(ProofCertificate, ProofCertificate) -> ProofStep,
     ) -> Result<Self, ClickError> {
-        let common = common
-            .into_iter()
-            .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
-            .collect::<Vec<_>>();
+        let common = root.joinable_facts(common);
         let state = self
             .state
             .join_proposition_split(
@@ -672,18 +685,62 @@ impl<'a> Proof<'a> {
         Ok(joined)
     }
 
-    pub(super) fn join_fact_in_scope(
+    /// A pure arm cannot change the theorem's program state. A checked
+    /// citation travels to its parent exactly when its free names keep
+    /// their bindings. Inspect only the names in that citation, including
+    /// goal-local introductions that can shadow an enclosing proof local.
+    pub(in crate::surface::proof) fn join_spelling_has_parent_bindings(
         &self,
-        fact: &Proposition,
+        parent: &Self,
         surface: &SyntaxProposition,
     ) -> bool {
-        !self.facts().contains_top_level(fact)
-            && !fact.is_kernel_authority()
-            && self
-                .lower_proposition_spelling(surface)
-                .is_ok_and(|lowered| {
-                    crate::kernel::proof::propositions_are_alpha_equal(&lowered, fact)
-                })
+        if !matches!(parent.context.as_ref(), ProofContext::Pure(_)) {
+            return true;
+        }
+        if !Arc::ptr_eq(&self.context, &parent.context) {
+            return false;
+        }
+        let mut names = BinderSet::new();
+        collect_click_proposition_referenced_binders(surface, &mut names);
+        let arm = self.state.locals();
+        let root = parent.state.locals();
+        let intro = self.proposition_obligation();
+        let outer = parent.proposition_obligation();
+        names.into_iter().all(|name| {
+            intro.and_then(|goal| goal.surface_bindings.get(&name))
+                == outer.and_then(|goal| goal.surface_bindings.get(&name))
+                // A named fact can occur inside a connective, not just as the whole citation.
+                && arm.named_facts.get(&name).map(|fact| &fact.kernel)
+                    == root.named_facts.get(&name).map(|fact| &fact.kernel)
+                && arm.values.get(&name) == root.values.get(&name)
+                && arm.integer_values.get(&name) == root.integer_values.get(&name)
+                && arm.algebraic_values.get(&name) == root.algebraic_values.get(&name)
+                && self
+                    .structural_induction_setup()
+                    .and_then(|setup| setup.algebraic_values.get(&name))
+                    == parent
+                        .structural_induction_setup()
+                        .and_then(|setup| setup.algebraic_values.get(&name))
+        })
+    }
+
+    pub(super) fn joinable_facts(
+        &self,
+        common: crate::surface::proof::smart_closures::ReturnJoinFacts,
+    ) -> Vec<(Proposition, SyntaxProposition)> {
+        common
+            .into_common()
+            .filter(|(fact, surface)| {
+                !self.facts().contains_top_level(fact)
+                    && !fact.is_kernel_authority()
+                    && (matches!(self.context.as_ref(), ProofContext::Pure(_))
+                        || self
+                            .lower_proposition_spelling(surface)
+                            .is_ok_and(|lowered| {
+                                crate::kernel::proof::propositions_are_alpha_equal(&lowered, fact)
+                            }))
+            })
+            .collect()
     }
 
     /// Joins a completed in-`Proof` case split: both recorded sibling goals
