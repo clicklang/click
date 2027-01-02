@@ -26800,12 +26800,17 @@ fn ambiguous_view_bucket_search_expands_to_selected_transport() {
     );
     assert!(!expanded.contains("using {"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    without_implicit_solve(|| verify_click_theorems(&expanded))
-        .expect("the restriction must check without implicit search");
-    // The other covering view alone cannot supply this certificate.
+    // An explicit close can search for a different restriction if only
+    // implicit solving is disabled. Check this exact certificate.
+    let replay = |text: &str| {
+        crate::surface::without_proof_search(|| {
+            verify_click_theorems(text).map_err(|error| error.report())
+        })
+    };
+    replay(&expanded).expect("the restriction must check without search");
     let missing = expanded.replace(&format!("requires viewable({parent});"), "");
     assert_ne!(missing, expanded);
-    assert!(without_implicit_solve(|| verify_click_theorems(&missing)).is_err());
+    assert!(replay(&missing).is_err());
 }
 
 #[test]
