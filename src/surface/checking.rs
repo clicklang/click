@@ -21,7 +21,6 @@ pub(super) use predicates::*;
 pub(super) use segments::*;
 #[allow(unused_imports)]
 pub(super) use signed_arithmetic_planner::*;
-pub(super) use special_arithmetic_planner::*;
 
 /// Exact resource production evidence for one claim in one checked execution.
 /// Fields are private to the checker; presentation syntax cannot create it.

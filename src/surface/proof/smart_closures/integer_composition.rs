@@ -277,7 +277,7 @@ fn comparison_spelling(a: SyntaxTerm, op: Op, b: SyntaxTerm) -> SyntaxPropositio
 
 /// A plan carries its actual goals and evidence until the driver checks
 /// them. Only the driver's resulting ordinary proof uses surface steps.
-enum Step {
+pub(super) enum Step {
     Have(Box<CitedPremise>, Vec<Step>),
     Apply {
         law: &'static str,
@@ -1734,7 +1734,7 @@ pub(super) fn operand_domains(
     Ok(domains)
 }
 
-fn run_scope<'a>(
+pub(super) fn run_scope<'a>(
     proof: &Proof<'a>,
     step: Step,
     domains: &[CitedPremise],

@@ -2,6 +2,7 @@
 use super::float_intervals::FloatOperand;
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
+use crate::kernel::proof::arithmetic_special::SpecialArithmeticNode;
 use crate::kernel::search::copied_values::GoalRead;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -1672,27 +1673,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(Some(closed));
             }
         }
-        let observed = observed_native_surface_comparison(goal, surface_goal);
-        if matches!(
-            goal.written_integer_comparison().as_ref(),
-            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
-        ) && specialized::needs_distribution(&observed)
+        if let Some((Op::Equal, operands, true)) = goal.written_integer_comparison()
+            && specialized::needs_distribution(operands)
         {
-            let plan = SpecializedCompositionPlan {
-                premises: Vec::new(),
-                nodes: vec![SpecialArithmeticNode::IntegerPolynomialIdentity {
-                    bounds: Vec::new(),
-                    result: observed,
-                }],
-                conclusion: 0,
-            };
-            return Ok(
-                attempt::candidate_outcome(Self::apply_specialized_composition(
-                    search_input,
-                    &plan,
-                ))?
-                .flatten(),
-            );
+            return attempt::candidate_outcome(Self::try_integer_algebra(search_input))
+                .map(Option::flatten);
         }
         Ok(None)
     }
@@ -6813,10 +6798,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // alignment/relation fact directly. Use the selected pairs when
         // `deduce` supplied them; otherwise recover only typed Special
         // candidates from the recorded Surface map for generic `close()`.
-        let goal_spelling = search_input.goal_spelling();
-        if let Some(surface_goal) = goal_spelling.as_ref()
-            && let Some(goal) = search_input.goal()
-        {
+        if let Some(goal) = search_input.goal() {
             let special_pairs = if !anchored_pairs.is_empty() {
                 anchored_pairs.clone()
             } else {
@@ -6860,24 +6842,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if let Some(plan) = plan_arithmetic(ArithmeticEngine::Special, goal, &kernels)
                 .and_then(ArithmeticPlan::special)
             {
-                let certificate = special_plan_to_surface(&plan, &special_pairs, surface_goal);
-                let signed_width = certificate.nodes.iter().find_map(|n| {
-                    if let SpecialArithmeticNode::SignedDefined { width, .. } = n {
-                        Some(*width)
-                    } else {
-                        None
-                    }
-                });
-                if let Some(width) = signed_width {
+                if let [SpecialArithmeticNode::SignedDefined { width, .. }] = plan.nodes.as_slice()
+                {
                     if let Some(proof) = Self::try_signed_definedness_bounds(
                         search_input,
-                        width,
+                        *width,
                         special_pairs.iter().map(CitedPremise::from_pair).collect(),
                     )? {
                         return Ok(Some(proof));
                     }
                 } else if let Some(proof) =
-                    Self::apply_specialized_composition(search_input, &certificate)?
+                    Self::apply_specialized_composition(search_input, &plan, &special_pairs)?
                 {
                     return Ok(Some(proof));
                 }
@@ -15500,32 +15475,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A definedness goal is left to the typed candidates and the
         // `int32_defined` / `int64_defined` closer below, so an
         // operand-specific theorem application keeps its priority.
-        let goal_spelling = proof.goal_spelling();
-        if let Some(surface_goal) = goal_spelling.as_ref()
-            && !arithmetic_domain
+        if !arithmetic_domain
             && let Some(plan) = plan_arithmetic(ArithmeticEngine::Special, goal, &restricted)
                 .and_then(ArithmeticPlan::special)
         {
-            let certificate = special_plan_to_surface(&plan, &premise_pairs, surface_goal);
-            let signed_width = certificate.nodes.iter().find_map(|n| {
-                if let SpecialArithmeticNode::SignedDefined { width, .. } = n {
-                    Some(*width)
-                } else {
-                    None
-                }
-            });
-            if let Some(width) = signed_width {
+            if let [SpecialArithmeticNode::SignedDefined { width, .. }] = plan.nodes.as_slice() {
                 if let Ok(Some(closed)) =
-                    Self::try_signed_definedness_bounds(&proof, width, citations.to_vec())
+                    Self::try_signed_definedness_bounds(&proof, *width, citations.to_vec())
                 {
                     return Some(closed);
                 }
-            } else {
-                if let Ok(Some(closed)) = Self::apply_specialized_composition(&proof, &certificate)
-                    && closed.is_complete()
-                {
-                    return Some(closed);
-                }
+            } else if let Ok(Some(closed)) =
+                Self::apply_specialized_composition(&proof, &plan, &premise_pairs)
+                && closed.is_complete()
+            {
+                return Some(closed);
             }
         }
         // The selected context has not changed, so the ordinary derivation
@@ -16115,8 +16079,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .flatten()
                     }
                     ArithmeticPlan::Special(plan) => {
-                        let plan = special_plan_to_surface(&plan, &pairs, surface_goal);
-                        Self::apply_specialized_composition(&base, &plan)
+                        Self::apply_specialized_composition(&base, &plan, &pairs)
                             .ok()
                             .flatten()
                     }

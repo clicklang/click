@@ -94,14 +94,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         self.search_body(ProofSearch::try_integer_algebra)
     }
 
-    /// Emit local word laws in an owned have body.
-    pub(in crate::surface::proof) fn try_address_words_using(
-        &self,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_address_words_using(body, premises))
-    }
-
     /// Rewrite selected conditional arms inside an owned have body.
     pub(in crate::surface::proof) fn try_rewrite_conditional_arms_using(
         &self,
