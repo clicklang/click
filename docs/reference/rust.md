@@ -3673,6 +3673,8 @@ includes the caller's body and only the two helpers' signatures. The
 compiler omits `slots::at`, which only the getter calls. Checking
 `slots::element_mut` brings in that signature and still trusts its
 contract. To discharge both getter contracts, select both functions.
+To check `slots::at` alone while trusting the getter, add `slots::at`
+to the crate's `roots`, select it with `verify slots::at;` and recapture.
 
 ### Computed indices and midpoints
 

@@ -279,7 +279,10 @@ destructor, including when only the caller mentions that type.
 The [regression](../tests/examples.rs) `imported_discard_uses_the_selected_consuming_contracts`
 exercises both dependencies in a single call. Removing the caller's
 readiness requirement fails at the same child guard with a local,
-assumed or checked contract.
+assumed or checked contract. In
+`checking_discard_keeps_its_imported_destructor_dependency` the consuming
+operation comes from a second interface. Checking `discard` discharges
+the first assumption. The caller still trusts the second interface.
 
 ### What an assumption means
 

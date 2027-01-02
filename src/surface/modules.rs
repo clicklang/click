@@ -208,10 +208,17 @@ fn check_module(
         .difference(&combined.verify_interfaces)
         .next()
     {
-        return Err(ClickError::new(format!(
-            "`verify {missing};` requires an imported .interface.click function"
-        ))
-        .with_kind(ClickErrorKind::Type));
+        let mut message =
+            format!("`verify {missing};` requires an imported .interface.click function");
+        if local.source_language() == crate::languages::SourceLanguage::Rust
+            && !layouts.function_locals.is_empty()
+            && !layouts.function_locals.contains_key(missing)
+        {
+            message.push_str(
+                " with a signature in the Rust capture. If only an opaque helper calls it, also select the helper or add the function to the crate roots, then recapture.",
+            );
+        }
+        return Err(ClickError::new(message).with_kind(ClickErrorKind::Type));
     }
     validation::validate_module_definitions(&combined, &local).map_err(|error| {
         module_type_error(error.with_context(format!("while checking module `{identity}`")))
@@ -2008,6 +2015,7 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
 
     #[test]
     fn linking_rust_program_contracts_preserves_the_declaring_scope() {
+        use crate::languages::rust::names::path_name;
         let link = |api: &str, entry: &str| {
             let project = ClickProject::new(
                 "entry.click",
@@ -2025,6 +2033,10 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
                 "",
                 parser::ProgramLayouts {
                     language: Some(crate::languages::SourceLanguage::Rust),
+                    function_locals: BTreeMap::from([(
+                        path_name(&["ops", "helper"]),
+                        Default::default(),
+                    )]),
                     ..Default::default()
                 },
             )
@@ -2046,6 +2058,18 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
             );
             assert_eq!(helper.is_external(), external);
         }
+
+        // A function reached only through the opaque helper need not
+        // occur in this capture, even when its contract was imported.
+        let api = format!(
+            "{api} fn ops::inner(v: &Vec<u32>) -> &u32 {{ loan result from Vec::index(v, 0usize); }}"
+        );
+        assert_eq!(link(&api, "").unwrap().function_blocks().len(), 1);
+        let error = link(&api, "verify ops::inner;").unwrap_err().report();
+        assert!(
+            error.contains("signature in the Rust capture") && error.contains("crate roots"),
+            "{error}"
+        );
     }
 
     #[test]

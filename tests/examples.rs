@@ -3859,6 +3859,16 @@ fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
+fn reached_interfaces(summary: &click::surface::ProjectVerificationSummary) -> BTreeSet<&str> {
+    summary
+        .assumptions
+        .values()
+        .flatten()
+        .filter_map(|a| summary.interface_files.get(&a.name).map(String::as_str))
+        .collect()
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: imported consuming operations and the live payload precondition"]
@@ -3890,18 +3900,83 @@ fn imported_discard_uses_the_selected_consuming_contracts() {
                 (!guarded).then_some((caller, "Cleanup<T>::Pending")),
             );
             for (mode, summary) in summaries.iter().enumerate() {
-                let dependencies = summary.assumptions.values().flatten();
-                assert_eq!(
-                    dependencies.clone().any(|a| summary.interface_files.contains_key(&a.name)),
-                    mode == 1,
-                    "{summary:?}",
-                );
-                assert!(dependencies.into_iter().any(|a| {
+                let expected = if mode == 1 {
+                    BTreeSet::from(["api.interface.click"])
+                } else {
+                    BTreeSet::new()
+                };
+                assert_eq!(reached_interfaces(summary), expected, "{summary:?}");
+                assert!(summary.assumptions.values().flatten().any(|a| {
                     click::surface::display_source_names(&a.name).contains("Vec::drop")
                 }), "{summary:?}");
             }
         }
     }).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a sibling interface supplies the consuming operation"]
+fn checking_discard_keeps_its_imported_destructor_dependency() {
+    use click::surface::{ClickModuleSource, ClickProject, verify_project_with_summary};
+    limits::spawn(
+        "consuming contract dependencies",
+        "imported-glue".into(),
+        || {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("design/charon-trial/destructor-effects/values.click");
+            let source = fs::read_to_string(&path).unwrap();
+            let discard = simple_contract(&source, "fn destructor_effects::discard<");
+            // Keep Drop in the entry. Publish just the contract of the
+            // consuming operation, omitting its proof from the interface.
+            let (local, implementation) =
+                source.split_at(source.find("impl<T> Destruct for").unwrap());
+            let (head, _) = implementation.split_once("} by {").unwrap();
+            let glue = format!("{head}}}\n}}");
+            let ty = "Vec<Option<destructor_effects::Cleanup<T>>>";
+            let entry = format!(
+                r#"import "api.interface.click";
+import "glue.interface.click";
+{local}
+fn destructor_effects::clear<T>(v: {ty}) {{
+    requires Destruct::ready<{ty}>(v);
+}} by {{ step_until(function.exit); }}"#
+            );
+            for checked in [false, true] {
+                let mut caller = entry.clone();
+                if checked {
+                    caller.push_str("\nverify destructor_effects::discard;");
+                }
+                let project = ClickProject::new(
+                    "values.click",
+                    [
+                        ClickModuleSource::new("glue.interface.click", &glue, []),
+                        ClickModuleSource::new("api.interface.click", discard, []),
+                        ClickModuleSource::new(
+                            "values.click",
+                            &caller,
+                            [
+                                "api.interface.click".to_string(),
+                                "glue.interface.click".to_string(),
+                            ],
+                        ),
+                    ],
+                );
+                let inputs =
+                    read_verification_inputs_for_project(&path, &caller, &project).unwrap();
+                let (summary, proof) =
+                    verify_project_with_summary(&project, &inputs.program_inputs()).unwrap();
+                proof.unwrap();
+                assert_eq!(summary.selected_proof_count, 2 + usize::from(checked));
+                let mut expected = BTreeSet::from(["glue.interface.click"]);
+                if !checked {
+                    expected.insert("api.interface.click");
+                }
+                assert_eq!(reached_interfaces(&summary), expected, "{summary:?}");
+            }
+        },
+    )
+    .unwrap();
 }
 
 #[test]
@@ -3919,14 +3994,8 @@ fn an_opaque_getter_must_promise_readiness_of_a_boxed_payload() {
             verify_project_with_summary(&project, &inputs.program_inputs()).unwrap();
         proof.unwrap();
         assert_eq!(summary.selected_proof_count, 1);
-        let reached = summary
-            .assumptions
-            .values()
-            .flatten()
-            .filter_map(|a| summary.interface_files.get(&a.name).map(String::as_str))
-            .collect::<BTreeSet<_>>();
         assert_eq!(
-            reached,
+            reached_interfaces(&summary),
             BTreeSet::from(["discard.interface.click", "element.interface.click"])
         );
 
