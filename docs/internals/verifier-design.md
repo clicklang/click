@@ -404,10 +404,16 @@ counts even in a driver helper, whether the constructor appears in the call
 or in a simple local binding. The boundary also tracks submissions of
 linear scripts and transport sequences. Submitting a generated script
 counts even in a helper outside search. Constructing a step for printing
-is allowed. Remove entries from `build_support/search_lowering_edges.tsv`
-as their callers migrate. This source check does not follow arbitrary
-control flow or function results. Review helpers that assemble steps and
-keep generated proof plans typed until expansion.
+is allowed. There are no exemptions for lowering in search. The source
+check does not follow arbitrary control flow or function results. Review
+helpers that assemble steps and keep generated proof plans typed until
+expansion. In particular, keep the kernel-selected order of arithmetic
+premises. A printed comparison cannot identify a fact across states.
+
+When a range proof establishes the entire membership implication, retain
+that completed proof once and check its application to the range guard.
+The printed block can introduce the guard first because it only adds a
+hypothesis. The completed proof supplies no other facts to that block.
 
 When a search proves an intermediate claim, keep its checked citation.
 For a generated `have`, use `open_have_kernel` if the claim and all its

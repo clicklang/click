@@ -2112,6 +2112,62 @@ fn pure_have_presentation_root(surface: SyntaxProposition) -> Proof<'static> {
 }
 
 #[test]
+fn completed_range_implication_is_retained_once_and_replays_under_its_guard() {
+    let lit = |n| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_literal_value(n)));
+    let range = SyntaxProposition::RangeAll {
+        start: lit(0),
+        end: lit(5),
+        item: "i".into(),
+        written_item: None,
+        body: Box::new(SyntaxProposition::Comparison {
+            left: SyntaxTerm::Binding("i".into()),
+            operator: ComparisonOperator::LessThan,
+            right: lit(5),
+        }),
+    };
+    let parent = pure_have_presentation_root(range.clone());
+    let scope = parent.driver().open_have(range).unwrap();
+    let root = scope.body();
+    let binder = root.driver().apply_step(ProofStep::Intro).unwrap();
+    assert!(root.opens_scoped_range(&binder));
+    // A preliminary fact means the checked continuation proves the
+    // entire implication, not just the consequence below its guard.
+    let spelling = SyntaxProposition::Comparison {
+        left: lit(0),
+        operator: ComparisonOperator::Equal,
+        right: lit(0),
+    };
+    let kernel = pure_have_presentation_root(spelling.clone())
+        .goal()
+        .unwrap()
+        .clone();
+    let (known, _) = binder
+        .driver()
+        .have_by_fact(crate::surface::proof::smart_closures::CitedPremise { kernel, spelling })
+        .unwrap();
+    let guard = known.driver().apply_step(ProofStep::Intro).unwrap();
+    let done = guard.driver().apply_step(ProofStep::CloseByFact).unwrap();
+    let implication = known.finish_generated_intro(&guard, done).unwrap();
+    let (closed, count) = crate::surface::proof::surface_lowering::count_lowerings(|| {
+        root.finish_generated_intro(&binder, implication).unwrap()
+    });
+    assert_eq!(count, 0);
+    assert!(closed.is_complete());
+    let certificate = closed.certificate();
+    assert!(
+        matches!(certificate.steps(),[ProofStep::IntroBlock{body,..}]
+        if matches!(body.steps(),[ProofStep::Have{..},ProofStep::ApplyFact(_),..]))
+    );
+    let replayed = crate::surface::without_implicit_solve(|| {
+        root.driver()
+            .try_authoritative_linear_script(&certificate.to_proof_tactics())
+    })
+    .unwrap()
+    .unwrap();
+    assert!(replayed.is_complete());
+}
+
+#[test]
 fn have_scope_accepts_matching_reported_goal_and_records_introductions() {
     let binder = "written".to_string();
     let surface = SyntaxProposition::ForAll {
@@ -14827,7 +14883,12 @@ fn completed_application_retention_does_not_rerun_and_scales() {
             let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
             take_checked_have_operations();
             let before = fact_node_allocations();
-            let retained = root.retain_completed_goal(&completed, &[]).unwrap();
+            let ((retained, claim), lowerings) =
+                crate::surface::proof::surface_lowering::count_lowerings(|| {
+                    root.retain_completed_goal(&completed).unwrap()
+                });
+            assert_eq!(lowerings, 0);
+            assert_eq!(claim.kernel, goal);
             allocations.push(fact_node_allocations() - before);
             assert_eq!(
                 take_checked_have_operations(),
@@ -14858,8 +14919,8 @@ fn completed_application_retention_does_not_rerun_and_scales() {
             .driver()
             .apply_step(ProofStep::CloseByFact)
             .unwrap();
-            assert!(root.retain_completed_goal(&other, &[]).is_err());
-            assert!(root.retain_completed_goal(&root, &[]).is_err());
+            assert!(root.retain_completed_goal(&other).is_err());
+            assert!(root.retain_completed_goal(&root).is_err());
         }
     }
     for pair in allocations.windows(2) {

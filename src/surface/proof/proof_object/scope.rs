@@ -1,6 +1,7 @@
 //! `ProofScope`: scoped proof construction over a parent `Proof`.
 
 use super::*;
+use crate::surface::proof::smart_closures::CitedPremise;
 
 fn is_cases_join(step: &ProofStep) -> bool {
     matches!(
@@ -1064,30 +1065,24 @@ impl<'a> Proof<'a> {
             match continuation.steps() {
                 [ProofStep::Intro, body @ ..] => ProofCertificate::from_steps(body.to_vec())?,
                 [ProofStep::IntroBlock { binder: None, body }] => body.as_ref().clone(),
-                // If search proved the entire membership implication, retain
-                // that proof as a fact inside the scope opened by the guard.
-                // Recheck the shortened goal before publishing the replacement.
+                // The continuation proves the entire implication. Check its
+                // application to the guard, keeping that proof as a single
+                // fact. Opening a guard adds an assumption and binds no names,
+                // so the same fact can be written inside the range block.
                 _ => {
-                    let Some(proposition) = introduced.goal_spelling() else {
-                        return Ok(completed);
+                    let (retained, implication) = introduced.retain_completed_goal(&completed)?;
+                    let opened = retained.driver().apply_step(ProofStep::Intro)?;
+                    let applied = opened.driver().apply_cited_fact(&implication, None)?;
+                    let closed = if applied.focused_discharged() {
+                        applied
+                    } else {
+                        applied.driver().apply_step(ProofStep::CloseByFact)?
                     };
-                    let tactics = [
-                        ProofTactic::Have(ProofHave {
-                            name: None,
-                            proposition: proposition.clone(),
-                            proof: SourceProof::Script(continuation.to_proof_tactics()),
-                        }),
-                        ProofTactic::ApplyFact(proposition),
-                        ProofTactic::CloseByFact,
-                    ];
-                    let opened = introduced.driver().apply_step(ProofStep::Intro)?;
-                    let Some(Some(closed)) = attempt::candidate_outcome(
-                        opened.driver().try_generated_linear_script(&tactics),
-                    )?
-                    else {
-                        return Ok(completed);
-                    };
-                    return self.finish_scoped_intro(introduced, &opened, closed);
+                    let mut steps = retained
+                        .certificate_since(&introduced.checkpoint())?
+                        .into_steps();
+                    steps.extend(closed.certificate_since(&opened.checkpoint())?.into_steps());
+                    ProofCertificate::from_steps(steps)?
                 }
             }
         } else {
@@ -1133,23 +1128,12 @@ impl<'a> Proof<'a> {
         Ok(completed)
     }
 
-    /// Retain a completed descendant of this focused proposition goal as a `have`.
-    /// The checked descendant supplies the evidence; its certificate is only
-    /// serialized evidence and is never executed again.
-    ///
-    /// `conclusions` are the completed application's other guarantees as the
-    /// caller would write them, in the order the application produced them.
-    /// An application adds every guarantee of its theorem, so each one the
-    /// completed step actually added is retained beside the goal as its own
-    /// `have` over the same body. Nothing is checked again: a conclusion is
-    /// published only when it is one of the facts the checked step reported
-    /// adding, matched in one ordered pass.
-    #[cfg(test)]
-    pub(in crate::surface::proof) fn retain_completed_goal(
+    /// A closed descendant proves exactly this goal in its original
+    /// context. Its other local facts do not cross the scope boundary.
+    pub(super) fn retain_completed_goal(
         &self,
         completed: &Self,
-        conclusions: &[SyntaxProposition],
-    ) -> Result<Self, ClickError> {
+    ) -> Result<(Self, CitedPremise), ClickError> {
         if !Arc::ptr_eq(&self.context, &completed.context)
             || self.focused_branch_id() != completed.focused_branch_id()
             || !completed.focused_discharged()
@@ -1166,95 +1150,34 @@ impl<'a> Proof<'a> {
             .goal()
             .cloned()
             .ok_or_else(|| self.step_error("completed application has no kernel goal"))?;
-        let mut lowered = self.lower_surface_proposition(&proposition, "retained application")?;
-        if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, &kernel) {
-            // A bare spelling can still name a fact from an enclosing,
-            // earlier state. This goal belongs to the current fixed-state
-            // frontier; validate its actual source meaning before refusing
-            // the stale recorded spelling. The exact judgment check remains.
-            lowered = self.lower_surface_proposition(&proposition, "retained application")?;
-        }
-        if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, &kernel) {
-            return Err(
-                self.step_error("retained application source does not match its checked goal")
-            );
-        }
-        let branch = self
-            .focused_branch()
-            .ok_or_else(|| self.step_error("application parent has no open branch"))?;
-        let state = self
-            .state
-            .publish_checked_focused_transition(
-                self.focused_obligation().cloned().unwrap(),
-                self.facts().with_kernel_checked_fact(kernel.clone()),
-                branch.state.execution.clone(),
-                vec![kernel.clone()],
-                vec![kernel],
-            )
-            .map_err(|_| self.step_error("application parent has no open goal"))?;
-        let mut retained = Self {
-            site: self.site.clone(),
-            context: self.context.clone(),
+        let transition = self.checked_fact_transition(
+            self.state.locals().clone(),
+            self.facts().with_kernel_checked_have(kernel.clone()),
+            false,
+            vec![kernel.clone()],
+            vec![kernel.clone()],
+        );
+        let state = self.publish_checked_transition(transition)?;
+        let retained = Self {
             state,
             node: ProofNode::step_child(
                 &self.node,
                 self.focused_branch_id(),
                 Arc::new(ProofStep::Have {
                     name: None,
-                    proposition,
-                    proof: Box::new(body.clone()),
+                    proposition: proposition.clone(),
+                    proof: Box::new(body),
                 }),
             ),
+            ..self.clone()
         };
-
-        // The step reports its added facts in conclusion order, omitting any
-        // the context already held, so one forward pass pairs each written
-        // conclusion with the fact it produced.
-        let mut added = completed.state.added_facts().iter().peekable();
-        for conclusion in conclusions {
-            let Some(fact) = added.peek() else {
-                break;
-            };
-            let Ok(lowered) = self.lower_surface_proposition(conclusion, "retained application")
-            else {
-                continue;
-            };
-            if &lowered != *fact {
-                continue;
-            }
-            added.next();
-            if retained.facts().contains(&lowered) {
-                continue;
-            }
-            let branch = retained
-                .focused_branch()
-                .ok_or_else(|| self.step_error("application parent has no open branch"))?;
-            let state = retained
-                .state
-                .publish_checked_focused_transition(
-                    retained.focused_obligation().cloned().unwrap(),
-                    retained.facts().with_kernel_checked_fact(lowered.clone()),
-                    branch.state.execution.clone(),
-                    vec![lowered.clone()],
-                    vec![lowered],
-                )
-                .map_err(|_| self.step_error("application parent has no open goal"))?;
-            retained = Self {
-                site: retained.site.clone(),
-                context: retained.context.clone(),
-                state,
-                node: ProofNode::step_child(
-                    &retained.node,
-                    retained.focused_branch_id(),
-                    Arc::new(ProofStep::Have {
-                        name: None,
-                        proposition: conclusion.clone(),
-                        proof: Box::new(body.clone()),
-                    }),
-                ),
-            };
-        }
-        Ok(retained)
+        Ok((
+            retained,
+            CitedPremise {
+                kernel,
+                spelling: proposition,
+            },
+        ))
     }
 }
 

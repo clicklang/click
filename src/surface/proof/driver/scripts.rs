@@ -460,20 +460,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )
     }
 
-    /// Checks an explicit planner candidate without attributing its block
-    /// positions to a written source body, then restores the caller's site.
-    pub(in crate::surface::proof) fn try_generated_linear_script(
-        &self,
-        tactics: &[ProofTactic],
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        driver_proof
-            .at_source_tactic(usize::MAX)
-            .driver()
-            .try_authoritative_linear_script(tactics)
-            .map(|proof| proof.map(|proof| proof.at_site(driver_proof.site())))
-    }
-
     /// Each tactic keeps its written site. An arm runs its own block, then
     /// the enclosing script resumes once on the joined proof.
     pub(in crate::surface::proof) fn try_addressed_linear_script(
