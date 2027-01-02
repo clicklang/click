@@ -24,8 +24,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         let mut orders = Vec::new();
-        for source in premises.iter().map(|premise| &premise.spelling) {
-            let Some(canonical) = integer_composition::canonical_surface(source) else {
+        for source in premises {
+            let observed = observed_native_surface_comparison(&source.kernel, &source.spelling);
+            let Some(canonical) = integer_composition::canonical_surface(&observed) else {
                 continue;
             };
             let Some((a, ComparisonOperator::LessEqual, b)) =
@@ -33,19 +34,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 continue;
             };
-            let kernel =
-                input.lower_integer_surface_proposition(&canonical, "multiplication premise")?;
-            let readings = if kernel.machine_comparison_kind().is_some() {
-                crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
-                    &kernel,
-                )
-            } else {
-                vec![kernel]
-            };
-            for kernel in readings {
-                if let Some((Op::LessEqual, [x, y], true)) = kernel.written_integer_comparison() {
-                    orders.push((source, a.clone(), b.clone(), x, y));
-                }
+            for (x, y) in integer_composition::less_equal_readings(&source.kernel) {
+                orders.push((source, a.clone(), b.clone(), x, y));
             }
         }
         for (sign, sa, sb, x, y) in &orders {
@@ -86,21 +76,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             Box::new(source.clone()),
                         ),
                     };
-                    let scope = proof.driver().open_have(equality)?;
-                    let closed =
-                        scope
-                            .driver()
-                            .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
-                                application: TheoremApplication {
-                                    name: "click::integer::multiply_commutative".into(),
-                                    arguments: vec![source.clone(), written.clone()].into(),
-                                },
-                                premises: vec![],
-                            })?;
-                    proof = closed.join()?;
+                    let claim = CitedPremise::integer_relation(
+                        Op::Equal,
+                        canonical.clone(),
+                        actual.clone(),
+                    );
+                    let scope = proof.driver().open_have_kernel(claim, equality)?;
+                    let Some(joined) = Self::try_prove_by_theorem(
+                        scope,
+                        TheoremApplication {
+                            name: "click::integer::multiply_commutative".into(),
+                            arguments: vec![source.clone(), written.clone()].into(),
+                        },
+                        &[],
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    proof = joined;
                 }
-                let proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
+                let proof = proof.driver().apply_cited_planned_theorem(
+                    TheoremApplication {
                         name: format!(
                             "click::integer::multiply_order_{}",
                             if negative {
@@ -111,8 +107,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         ),
                         arguments: vec![a.clone(), b.clone(), written.clone()].into(),
                     },
-                    premises: vec![(*order).clone(), (*sign).clone()],
-                })?;
+                    &[(*order).clone(), (*sign).clone()],
+                )?;
                 return Ok(Some(if proof.focused_discharged() {
                     proof
                 } else {

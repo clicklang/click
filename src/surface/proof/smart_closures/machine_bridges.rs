@@ -2,6 +2,7 @@
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::StoredConditionTerm;
+use integer_composition::{integer_law, less_equal, literal, multiply, negate, relation};
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Decide only whether this local rule can consume the selected context.
@@ -106,15 +107,10 @@ fn le(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxProposition {
 fn eq(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxProposition {
     compare(left, ComparisonOperator::Equal, right)
 }
-fn mul(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Multiply(Box::new(left), Box::new(right))
-}
 fn add(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxTerm {
     SyntaxTerm::Add(Box::new(left), Box::new(right))
 }
-fn neg(value: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Negate(Box::new(value))
-}
+
 // Follow only the value explicitly named by this expression. Retained point
 // wrappers are put on its operand, never replaced by a different point.
 fn written_operands(
@@ -441,41 +437,29 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let observed = observed_native_surface_comparison(&kernel, &surface.spelling);
         let Some(SyntaxProposition::Comparison {
-            left: value,
+            left,
             operator: ComparisonOperator::LessEqual,
             ..
         }) = integer_composition::canonical_surface(&observed)
         else {
             return Ok(None);
         };
-        let zero = number(0);
-        let upper = le(value.clone(), zero.clone());
-        let lower = le(zero.clone(), value.clone());
-        let equation = eq(value.clone(), zero.clone());
-        attempt::candidate_outcome(
-            input
-                .driver()
-                .apply_step(have(upper.clone(), vec![ProofStep::CloseByFact]))
-                .and_then(|proof| {
-                    proof
-                        .driver()
-                        .apply_step(have(lower.clone(), vec![ProofStep::CloseByFact]))
-                })
-                .and_then(|proof| {
-                    proof.driver().apply_step(have(
-                        equation,
-                        vec![
-                            integer_application(
-                                "le_antisymmetric",
-                                vec![value, zero],
-                                vec![upper, lower],
-                            ),
-                            ProofStep::CloseByFact,
-                        ],
-                    ))
-                })
-                .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact)),
-        )
+        let Some(term) = value.observe(MachineIntegerType::UInt64) else {
+            return Ok(None);
+        };
+        let value = Operand {
+            term: term.into(),
+            surface: left,
+        };
+        let zero = literal(&BigInt::zero());
+        attempt::candidate_outcome((|| {
+            let (proof, upper) = prove_integer_claim(input, less_equal(&value, &zero), None)?;
+            let (proof, lower) = prove_integer_claim(&proof, less_equal(&zero, &value), None)?;
+            let equation = relation(&value, Op::Equal, &zero);
+            let law = integer_law("le_antisymmetric", vec![value, zero], vec![upper, lower]);
+            let (proof, _) = prove_integer_claim(&proof, equation, Some(law))?;
+            proof.driver().apply_step(ProofStep::CloseByFact)
+        })())
     }
 
     /// Prove one explicitly bounded shift or mask through local observation
@@ -509,13 +493,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if roots.is_empty() {
             roots.push(goal.clone());
         }
-        if !roots
+        let Some([ka, kb]) = roots
             .iter()
             .filter_map(integer_parts)
-            .any(|operands| operands.iter().any(has_root))
-        {
+            .find(|operands| operands.iter().any(has_root))
+        else {
             return Ok(None);
-        }
+        };
         let goal_spelling = input.goal_spelling();
         let Some(written_goal) = goal_spelling.as_ref() else {
             return Ok(None);
@@ -529,22 +513,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             operator,
             right,
         } = canonical
-        else {
-            return Ok(None);
-        };
-        let lowered = input.lower_integer_surface_proposition(
-            &compare(left.clone(), operator, right.clone()),
-            "machine bridge goal",
-        )?;
-        let mut readings =
-            crate::kernel::machine_integer::comparison::integer_readings_with_promotions(&lowered);
-        if readings.is_empty() {
-            readings.push(lowered);
-        }
-        let Some([ka, kb]) = readings
-            .iter()
-            .filter_map(integer_parts)
-            .find(|operands| operands.iter().any(has_root))
         else {
             return Ok(None);
         };
@@ -588,38 +556,53 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some((left, right)) = written_operands(input, surface) else {
                 continue;
             };
-            let source = if commuted { right } else { left };
-            let source = observe(SyntaxTerm::CUnary {
-                operand: Box::new(source),
-                op: CUnaryOp::Cast(CastShape::new(
-                    format.program_type(),
-                    crate::kernel::IntegerCastMode::CConversion,
-                )),
-            });
-            let observed = surface.clone();
+            let (source, spelling) = if commuted { (rhs, right) } else { (lhs, left) };
+            let Some(source) = source.observe(format) else {
+                continue;
+            };
+            let source = Operand {
+                term: source.into(),
+                surface: observe(SyntaxTerm::CUnary {
+                    operand: Box::new(spelling),
+                    op: CUnaryOp::Cast(CastShape::new(
+                        format.program_type(),
+                        crate::kernel::IntegerCastMode::CConversion,
+                    )),
+                }),
+            };
+            let observed = Operand {
+                term: term.clone(),
+                surface: surface.clone(),
+            };
             let mut proof = input.clone();
             let mut cited = premises.to_vec();
-            // Every new fact is retained by the ordinary have driver.
+            let zero = literal(&BigInt::zero());
             let known = |proof: &mut Proof<'a>,
                          cited: &mut Vec<CitedPremise>,
-                         claim: SyntaxProposition|
+                         claim|
              -> Result<(), ClickError> {
-                *proof = proof
-                    .driver()
-                    .apply_step(have(claim.clone(), vec![ProofStep::CloseByFact]))?;
-                cited.push(proof.cite_premise(claim, "selected premise")?);
+                let (next, fact) = prove_integer_claim(proof, claim, None)?;
+                *proof = next;
+                cited.push(fact);
                 Ok(())
             };
             match op {
                 MachineBinaryOp::BitwiseAnd if amount >= BigInt::zero() => {
-                    known(&mut proof, &mut cited, le(number(0), observed.clone()))?;
-                    known(&mut proof, &mut cited, le(observed.clone(), number(amount)))?;
-                    let nonnegative = le(number(0), source.clone());
-                    let scope = proof.driver().open_have(nonnegative.clone())?;
+                    known(&mut proof, &mut cited, less_equal(&zero, &observed))?;
+                    known(
+                        &mut proof,
+                        &mut cited,
+                        less_equal(&observed, &literal(&amount)),
+                    )?;
+                    let guard = less_equal(&zero, &source);
+                    let scope = proof
+                        .driver()
+                        .open_have_kernel(guard.kernel, guard.spelling)?;
                     if let Some(closed) = scope.driver().try_integer_composition_using(&cited)? {
-                        proof = closed.join()?;
-                        cited.push(proof.cite_premise(nonnegative, "selected premise")?);
-                        known(&mut proof, &mut cited, le(observed.clone(), source))?;
+                        let (next, guard) = closed.join_cited()?;
+                        proof = next;
+                        cited.push(guard);
+                        known(&mut proof, &mut cited, less_equal(&observed, &source))?;
                     }
                 }
                 MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
@@ -627,224 +610,175 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         continue;
                     };
                     let scale = BigInt::one() << count;
+                    let factor = literal(&scale);
+                    let lower = term == &kb;
+                    let endpoint = if lower {
+                        ka.as_constant()
+                    } else {
+                        kb.as_constant()
+                    };
+                    let endpoint = endpoint.map(|endpoint| match (operator, lower) {
+                        (ComparisonOperator::LessThan, true) => endpoint + BigInt::one(),
+                        (ComparisonOperator::LessThan, false) => endpoint - BigInt::one(),
+                        _ => endpoint.clone(),
+                    });
                     if op == MachineBinaryOp::ShiftLeft {
-                        let (source_min, source_max) = format.bounds();
-                        known(
-                            &mut proof,
-                            &mut cited,
-                            le(number(source_min), source.clone()),
-                        )?;
-                        known(
-                            &mut proof,
-                            &mut cited,
-                            le(source.clone(), number(source_max)),
-                        )?;
-                        let factor_bound = le(number(scale.clone()), number(scale.clone()));
-                        known(&mut proof, &mut cited, factor_bound)?;
-                        let exact = mul(number(scale.clone()), source.clone());
                         let (min, max) = format.bounds();
-                        let mut bounds = Vec::new();
+                        known(&mut proof, &mut cited, less_equal(&literal(&min), &source))?;
+                        known(&mut proof, &mut cited, less_equal(&source, &literal(&max)))?;
+                        known(&mut proof, &mut cited, less_equal(&factor, &factor))?;
+                        let exact = multiply(factor.clone(), source.clone());
                         if format.is_signed() {
-                            bounds.push(le(number(0), source.clone()));
-                            bounds.push(le(source.clone(), number(format.bounds().1 >> count)));
+                            for bound in [
+                                less_equal(&zero, &source),
+                                less_equal(&source, &literal(&(&max >> count))),
+                            ] {
+                                let scope = proof
+                                    .driver()
+                                    .open_have_kernel(bound.kernel, bound.spelling)?;
+                                let Some(closed) =
+                                    scope.driver().try_integer_composition_using(&cited)?
+                                else {
+                                    return Ok(None);
+                                };
+                                let (next, bound) = closed.join_cited()?;
+                                proof = next;
+                                cited.push(bound);
+                            }
                         }
-                        bounds.extend([
-                            le(number(min), exact.clone()),
-                            le(exact.clone(), number(max)),
-                        ]);
-                        for bound in bounds {
-                            let scope = proof.driver().open_have(bound.clone())?;
-                            let closed = if matches!(bound, SyntaxProposition::Comparison { ref left, ref right, .. } if matches!(left,SyntaxTerm::Multiply(..)) || matches!(right, SyntaxTerm::Multiply(..)))
-                            {
-                                scope.driver().try_product_bound_using(&cited)?
-                            } else {
-                                scope.driver().try_integer_composition_using(&cited)?
-                            };
-                            let Some(closed) = closed else {
-                                return Ok(None);
-                            };
-                            proof = closed.join()?;
-                            cited.push(proof.cite_premise(bound, "selected premise")?);
-                        }
-                        let identity = eq(observed.clone(), exact.clone());
-                        proof = proof
-                            .driver()
-                            .apply_step(have(identity.clone(), vec![ProofStep::CloseByFact]))?;
-                        let lower = term == &kb;
-                        let endpoint = if lower {
-                            ka.as_constant()
-                        } else {
-                            kb.as_constant()
-                        };
-                        if let Some(endpoint) = endpoint {
-                            let endpoint = if operator == ComparisonOperator::LessThan {
-                                if lower {
-                                    endpoint + BigInt::one()
-                                } else {
-                                    endpoint - BigInt::one()
-                                }
-                            } else {
-                                endpoint.clone()
-                            };
-                            let product_bound = if lower {
-                                le(number(endpoint), exact.clone())
-                            } else {
-                                le(exact.clone(), number(endpoint))
-                            };
-                            let scope = proof.driver().open_have(product_bound.clone())?;
+                        for bound in [
+                            less_equal(&literal(&min), &exact),
+                            less_equal(&exact, &literal(&max)),
+                        ] {
+                            let scope = proof
+                                .driver()
+                                .open_have_kernel(bound.kernel, bound.spelling)?;
                             let Some(closed) = scope.driver().try_product_bound_using(&cited)?
                             else {
                                 return Ok(None);
                             };
-                            proof = closed.join()?;
-                            proof = proof.driver().apply_step(ProofStep::Rewrite(identity))?;
+                            let (next, bound) = closed.join_cited()?;
+                            proof = next;
+                            cited.push(bound);
+                        }
+                        let identity = relation(&observed, Op::Equal, &exact);
+                        let (next, identity) = prove_integer_claim(&proof, identity, None)?;
+                        proof = next;
+                        if let Some(endpoint) = endpoint {
+                            let endpoint = literal(&endpoint);
+                            let product_bound = if lower {
+                                less_equal(&endpoint, &exact)
+                            } else {
+                                less_equal(&exact, &endpoint)
+                            };
+                            let scope = proof
+                                .driver()
+                                .open_have_kernel(product_bound.kernel, product_bound.spelling)?;
+                            let Some(closed) = scope.driver().try_product_bound_using(&cited)?
+                            else {
+                                return Ok(None);
+                            };
+                            let (next, product_bound) = closed.join_cited()?;
+                            proof = next.driver().apply_cited_rewrite(&identity)?;
                             if proof.focused_discharged() {
                                 return Ok(Some(proof));
                             }
                             if let Ok(closed) = proof.driver().apply_step(ProofStep::CloseByFact) {
                                 return Ok(Some(closed));
                             }
-                            cited = vec![proof.cite_premise(product_bound, "selected premise")?];
+                            cited = vec![product_bound];
                         } else {
-                            cited.push(proof.cite_premise(identity, "selected premise")?);
+                            cited.push(identity);
                         }
                     } else {
-                        let slack: BigInt = &scale - 1;
-                        let scaled = mul(number(scale.clone()), observed.clone());
-                        known(&mut proof, &mut cited, le(scaled.clone(), source.clone()))?;
-                        known(
-                            &mut proof,
-                            &mut cited,
-                            le(source, add(scaled, number(slack.clone()))),
-                        )?;
-                        // Integer rounding is explicit. For a lower bound,
-                        // negate the quotient and the requested endpoint.
-                        let lower = term == &kb;
-                        let endpoint = if lower {
-                            ka.as_constant()
-                        } else {
-                            kb.as_constant()
-                        };
                         let Some(endpoint) = endpoint else {
                             return Ok(None);
                         };
-                        let endpoint = if operator == ComparisonOperator::LessThan {
-                            if lower {
-                                endpoint + BigInt::one()
-                            } else {
-                                endpoint - BigInt::one()
-                            }
+                        let slack: BigInt = &scale - 1;
+                        let scaled = multiply(factor.clone(), observed.clone());
+                        let limit = integer_composition::add(scaled.clone(), literal(&slack));
+                        known(&mut proof, &mut cited, less_equal(&scaled, &source))?;
+                        known(&mut proof, &mut cited, less_equal(&source, &limit))?;
+                        // Negate both sides for a lower bound. Keep both
+                        // orientations of the product for the rounding law.
+                        let (q, bound, raw_scaled) = if lower {
+                            (negate(observed.clone()), -endpoint, negate(scaled))
                         } else {
-                            endpoint.clone()
-                        };
-                        let q = if lower {
-                            neg(observed.clone())
-                        } else {
-                            observed.clone()
-                        };
-                        let bound = if lower { -&endpoint } else { endpoint.clone() };
-                        let threshold = add(
-                            mul(number(bound.clone()), number(scale.clone())),
-                            number(slack.clone()),
-                        );
-                        let raw_scaled = if lower {
-                            neg(mul(number(scale.clone()), observed.clone()))
-                        } else {
-                            mul(number(scale.clone()), observed.clone())
+                            (observed.clone(), endpoint, scaled)
                         };
                         if crate::instrumentation::deadline_exceeded_with_work(
                             (bound.bits() as usize + 1).saturating_mul(scale.bits() as usize + 1),
                         ) {
                             return Ok(None);
                         }
-                        let threshold_value = number(&bound * &scale + &slack);
-                        let threshold_equality = eq(threshold.clone(), threshold_value.clone());
-                        proof = proof.driver().apply_step(have(
-                            threshold_equality.clone(),
-                            vec![ProofStep::CloseByFact],
-                        ))?;
-                        let raw_bound = le(raw_scaled.clone(), threshold_value);
-                        let scope = proof.driver().open_have(raw_bound.clone())?;
+                        let threshold = integer_composition::add(
+                            multiply(literal(&bound), factor.clone()),
+                            literal(&slack),
+                        );
+                        let value = literal(&(&bound * &scale + &slack));
+                        let (next, threshold_equality) = prove_integer_claim(
+                            &proof,
+                            relation(&threshold, Op::Equal, &value),
+                            None,
+                        )?;
+                        let raw_bound = less_equal(&raw_scaled, &value);
+                        let scope = next
+                            .driver()
+                            .open_have_kernel(raw_bound.kernel, raw_bound.spelling)?;
                         let Some(closed) = scope.driver().try_integer_composition_using(&cited)?
                         else {
                             return Ok(None);
                         };
-                        proof = closed.join()?;
-                        let commuted = eq(
-                            mul(q.clone(), number(scale.clone())),
-                            mul(number(scale.clone()), q.clone()),
+                        let product = multiply(q.clone(), factor.clone());
+                        let reverse = multiply(factor.clone(), q.clone());
+                        let commuted = relation(&product, Op::Equal, &reverse);
+                        let law = integer_law(
+                            "multiply_commutative",
+                            vec![q.clone(), factor.clone()],
+                            vec![],
                         );
-                        proof = proof.driver().apply_step(have(
-                            commuted.clone(),
-                            vec![
-                                integer_application(
-                                    "multiply_commutative",
-                                    vec![q.clone(), number(scale.clone())],
-                                    vec![],
-                                ),
-                                ProofStep::CloseByFact,
-                            ],
-                        ))?;
+                        (proof, _) = prove_integer_claim(&closed.join()?, commuted, Some(law))?;
                         if lower {
-                            let negated =
-                                eq(mul(number(scale.clone()), q.clone()), raw_scaled.clone());
-                            proof = proof.driver().apply_step(have(
-                                negated,
-                                vec![
-                                    integer_application(
-                                        "multiply_negate",
-                                        vec![number(scale.clone()), observed],
-                                        vec![],
-                                    ),
-                                    ProofStep::CloseByFact,
-                                ],
-                            ))?;
+                            let negated = relation(&reverse, Op::Equal, &raw_scaled);
+                            let law = integer_law(
+                                "multiply_negate",
+                                vec![factor.clone(), observed],
+                                vec![],
+                            );
+                            (proof, _) = prove_integer_claim(&proof, negated, Some(law))?;
                         }
-                        let scaled_bound = le(mul(q.clone(), number(scale.clone())), threshold);
-                        // Congruence combines the two named equations when the
-                        // quotient was negated; then one rewrite exposes raw_bound.
-                        let equality = eq(mul(q.clone(), number(scale.clone())), raw_scaled);
-                        proof = proof
+                        // Congruence combines the two named equations when
+                        // the quotient is negated.
+                        let (next, equality) = prove_integer_claim(
+                            &proof,
+                            relation(&product, Op::Equal, &raw_scaled),
+                            None,
+                        )?;
+                        let scaled_bound = less_equal(&product, &threshold);
+                        let (next, scaled_bound) = next
                             .driver()
-                            .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))?;
-                        proof = proof.driver().apply_step(have(
-                            scaled_bound.clone(),
-                            vec![
-                                ProofStep::Rewrite(equality),
-                                ProofStep::Rewrite(threshold_equality),
-                                ProofStep::CloseByFact,
-                            ],
-                        ))?;
-                        let rounded = le(q.clone(), number(bound.clone()));
-                        proof = proof.driver().apply_step(have(
-                            rounded.clone(),
-                            vec![
-                                integer_application(
-                                    "round_down_le",
-                                    vec![
-                                        q,
-                                        number(bound),
-                                        number(scale.clone()),
-                                        number(slack.clone()),
-                                    ],
-                                    vec![
-                                        compare(
-                                            number(0),
-                                            ComparisonOperator::LessThan,
-                                            number(scale.clone()),
-                                        ),
-                                        compare(
-                                            number(slack),
-                                            ComparisonOperator::LessThan,
-                                            number(scale),
-                                        ),
-                                        scaled_bound,
-                                    ],
-                                ),
-                                ProofStep::CloseByFact,
-                            ],
-                        ))?;
-                        cited.push(proof.cite_premise(rounded, "selected premise")?);
+                            .open_have_kernel(scaled_bound.kernel, scaled_bound.spelling)?
+                            .driver()
+                            .apply_cited_rewrite(&equality)?
+                            .driver()
+                            .apply_cited_rewrite(&threshold_equality)?
+                            .driver()
+                            .apply_step(ProofStep::CloseByFact)?
+                            .join_cited()?;
+                        let rounded = less_equal(&q, &literal(&bound));
+                        let guards = vec![
+                            relation(&zero, Op::LessThan, &factor),
+                            relation(&literal(&slack), Op::LessThan, &factor),
+                            scaled_bound,
+                        ];
+                        let law = integer_law(
+                            "round_down_le",
+                            vec![q, literal(&bound), factor, literal(&slack)],
+                            guards,
+                        );
+                        let (next, rounded) = prove_integer_claim(&next, rounded, Some(law))?;
+                        proof = next;
+                        cited.push(rounded);
                     }
                 }
                 _ => continue,

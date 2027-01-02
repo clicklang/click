@@ -716,11 +716,12 @@ src/surface/proof/smart_closures/integer_composition.rs	mixed	::run_scope	driver
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	driver	5
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	try_integer_algebra	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_solve_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_product_bound_using	driver	3
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_product_bound_using	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_product_bound_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::prove_product_bound_from_ranges	try_product_bound_using	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_product_bound_using	try_product_bound_using	1
-src/surface/proof/smart_closures/multiplication.rs	search	ProofSearch::try_multiply_order_using	driver	4
+src/surface/proof/smart_closures/multiplication.rs	search	ProofSearch::try_multiply_order_using	driver	3
+src/surface/proof/smart_closures/multiplication.rs	search	ProofSearch::try_multiply_order_using	try_prove_by_theorem	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_multiply_order_using	1
 src/surface/proof/smart_closures/division.rs	search	ProofSearch::apply_division_steps	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_division_bound_using	1
@@ -731,8 +732,8 @@ src/surface/proof/smart_closures/division.rs	search	ProofSearch::apply_division_
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	known_bridge_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_machine_bridge_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	try_uint64_zero_equality_using	1
-src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_uint64_zero_equality_using	driver	4
-src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	driver	19
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_uint64_zero_equality_using	driver	1
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	driver	16
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_machine_bridge_using	try_integer_composition_using	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_conditional_bridge_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	driver	4
@@ -754,6 +755,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arithmetic	try_quotient_shift_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_quotient_shift_using	1
 src/surface/proof/smart_closures/quotient_shifts.rs	search	ProofSearch::try_quotient_shift_using	driver	13
+src/surface/proof/smart_closures/quotient_shifts.rs	search	ProofSearch::try_quotient_shift_using	try_prove_by_theorem	1
 src/surface/proof/smart_closures/quotient_shifts.rs	search	ProofSearch::try_quotient_shift_using	try_integer_composition_using	1
 src/surface/proof/smart_closures/quotient_shifts.rs	search	ProofSearch::try_quotient_shift_using	try_integer_algebra	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_integer_algebra	1

@@ -96,7 +96,7 @@ fn literal_spelling(value: &BigInt) -> SyntaxTerm {
     }
     surface_signed_integer_literal(value)
 }
-fn literal(value: &BigInt) -> Operand {
+pub(super) fn literal(value: &BigInt) -> Operand {
     Operand {
         term: IntegerTerm::constant(value.clone()).into(),
         surface: literal_spelling(value),
@@ -121,14 +121,14 @@ pub(super) fn subtract(a: Operand, b: Operand) -> Operand {
     }
 }
 
-fn multiply(a: Operand, b: Operand) -> Operand {
+pub(super) fn multiply(a: Operand, b: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Multiply(a.term, b.term).into(),
         surface: SyntaxTerm::Multiply(Box::new(a.surface), Box::new(b.surface)),
     }
 }
 
-fn negate(value: Operand) -> Operand {
+pub(super) fn negate(value: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Negate(value.term).into(),
         surface: SyntaxTerm::Negate(Box::new(value.surface)),
@@ -148,13 +148,11 @@ impl Comparison {
     }
 
     fn kernel(&self) -> Proposition {
-        let (condition, truth) =
-            crate::kernel::machine_integer::comparison::retained_integer_comparison(
-                self.operator,
-                self.left.term.clone(),
-                self.right.term.clone(),
-            );
-        Proposition::condition_is(condition, truth)
+        CitedPremise::integer_relation(
+            self.operator,
+            self.left.term.clone(),
+            self.right.term.clone(),
+        )
     }
 
     fn spelling(&self) -> SyntaxProposition {
@@ -181,8 +179,33 @@ fn compare(left: Operand, equal: bool, right: Operand) -> Comparison {
     }
 }
 
+pub(super) fn integer_law(
+    name: &str,
+    arguments: Vec<Operand>,
+    premises: Vec<CitedPremise>,
+) -> (TheoremApplication, Vec<CitedPremise>) {
+    (
+        TheoremApplication {
+            name: format!("click::integer::{name}"),
+            arguments: arguments
+                .into_iter()
+                .map(|arg| arg.surface)
+                .collect::<Vec<_>>()
+                .into(),
+        },
+        premises,
+    )
+}
+
+pub(super) fn relation(left: &Operand, operator: Op, right: &Operand) -> CitedPremise {
+    CitedPremise {
+        kernel: CitedPremise::integer_relation(operator, left.term.clone(), right.term.clone()),
+        spelling: comparison_spelling(left.surface.clone(), operator, right.surface.clone()),
+    }
+}
+
 pub(super) fn less_equal(left: &Operand, right: &Operand) -> CitedPremise {
-    compare(left.clone(), false, right.clone()).cited()
+    relation(left, Op::LessEqual, right)
 }
 
 fn comparison_spelling(a: SyntaxTerm, op: Op, b: SyntaxTerm) -> SyntaxProposition {
@@ -511,9 +534,10 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
     }
 }
 
-/// Native equalities and promoted comparisons can have more than one exact
-/// Integer reading. Use the carrier selected by the plan's named result.
-fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Option<Reading> {
+/// Enumerate the kernel's Integer carriers for a cited fact, including
+/// native comparisons under negation. Keep the original comparison when
+/// it already has an Integer carrier.
+fn integer_readings(proposition: &Proposition) -> Vec<Proposition> {
     let mut source = proposition;
     let mut negative = false;
     while let Proposition::Not(inner) = source {
@@ -529,15 +553,31 @@ fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Op
     let readings =
         crate::kernel::machine_integer::comparison::integer_readings_with_promotions(&native);
     if readings.is_empty() {
-        return (integer_affine_claim(proposition).as_ref() == Some(claim))
-            .then(|| reading(proposition))
-            .flatten();
+        vec![proposition.clone()]
+    } else {
+        readings
     }
+}
+
+/// Native equalities and promoted comparisons can have more than one exact
+/// Integer reading. Use the carrier selected by the plan's named result.
+fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Option<Reading> {
+    let readings = integer_readings(proposition);
     readings.iter().find_map(|proposition| {
         (integer_affine_claim(proposition).as_ref() == Some(claim))
             .then(|| reading(proposition))
             .flatten()
     })
+}
+
+/// Order planners use kernel operands for matching. The citation's
+/// original spelling is kept separately for the theorem application.
+pub(super) fn less_equal_readings(
+    proposition: &Proposition,
+) -> impl Iterator<Item = (SharedIntegerTerm, SharedIntegerTerm)> {
+    integer_readings(proposition)
+        .into_iter()
+        .filter_map(|p| integer_less_equal_parts(&p))
 }
 
 /// The operands `(a, b)` of an Integer order goal read as `a <= b`: a
