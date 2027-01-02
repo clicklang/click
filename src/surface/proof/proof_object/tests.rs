@@ -3616,7 +3616,7 @@ fn proof_if_fork_and_join_work_is_logarithmic_in_unrelated_facts() {
             &theorem_environment,
         );
         let before = fact_node_allocations();
-        let (split_proof, split, ids) = root
+        let (split_proof, split, ids, _) = root
             .split_focused_if(condition.clone())
             .expect("proof if should open both sibling case goals");
         let branch_allocations = fact_node_allocations() - before;
@@ -9628,7 +9628,7 @@ fn surface_structural_solve_retains_recursive_child_proofs_and_scales() {
                 .surface
                 .as_ref()
                 .expect("the root should own its exact Surface goal");
-            let (split_proof, _, ids) = root
+            let (split_proof, _, ids, _) = root
                 .split_focused_if(branch_condition.clone())
                 .expect("an unrelated condition should fork the structural goal");
             for id in ids {

@@ -784,6 +784,35 @@ pub(super) fn denied_equality(proposition: &Proposition) -> Option<Proposition> 
 }
 
 impl CitedPremise {
+    /// The two readings of a written split. In particular a negated
+    /// condition has the opposite polarity, even when a partition keeps
+    /// an explicit Not node for its coverage evidence.
+    pub(in crate::surface::proof) fn complementary(self) -> [Self; 2] {
+        let negative = Self {
+            kernel: super::surface_lowering::lowered_negation(self.kernel.clone()),
+            spelling: SyntaxProposition::Not(Box::new(self.spelling.clone())),
+        };
+        [self, negative]
+    }
+
+    pub(in crate::surface::proof) fn alternatives(&self) -> Option<[Self; 2]> {
+        let (Proposition::Or(a, b), SyntaxProposition::Or(left, right)) =
+            (&self.kernel, &self.spelling)
+        else {
+            return None;
+        };
+        Some([
+            Self {
+                kernel: a.as_ref().clone(),
+                spelling: left.as_ref().clone(),
+            },
+            Self {
+                kernel: b.as_ref().clone(),
+                spelling: right.as_ref().clone(),
+            },
+        ])
+    }
+
     fn both(self, other: Self) -> Self {
         Self {
             kernel: Proposition::And(Box::new(self.kernel), Box::new(other.kernel)),

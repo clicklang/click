@@ -862,6 +862,7 @@ fn partition_outcome_if(
         query,
         facts,
         &mut outcome_evidence,
+        &lowered,
         &cases,
     )?;
     let query = coverage.proved_query.as_ref().unwrap_or(query);
@@ -918,6 +919,7 @@ fn prepare_outcome_coverage(
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
     outcome_evidence: &mut OutcomeEvidence,
+    lowered: &Proposition,
     cases: &[Proposition; 2],
 ) -> Result<Box<BinaryCoverage>, ClickError> {
     // Prove exhaustiveness before introducing either arm's assumption.
@@ -970,7 +972,7 @@ fn prepare_outcome_coverage(
         partitioner
             .coverage
             .partitions
-            .insert(node.occurrence, Arc::clone(&partition));
+            .insert(node.occurrence, (Arc::clone(&partition), lowered.clone()));
     }
     Ok(Box::new(BinaryCoverage {
         partition,

@@ -3433,7 +3433,7 @@ fn written_splits_read_the_condition_once_at_any_ambient_size() {
                     "expected else arm",
                 )
                 .unwrap();
-            let ((split, _, ids), reads) =
+            let ((split, _, ids, _), reads) =
                 count_lowerings(|| root.split_focused_if(guard).unwrap());
             assert_eq!(reads, 1);
             assert!(

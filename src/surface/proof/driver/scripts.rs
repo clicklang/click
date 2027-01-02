@@ -61,7 +61,7 @@ type PropositionResult<'a> = ArmResult<(), Proof<'a>>;
 fn retain_proposition_arm<'a>(
     root: &Proof<'a>,
     cursor: &mut Proof<'a>,
-    assumption: Option<&SyntaxProposition>,
+    assumption: Option<&CitedPremise>,
     arm: PropositionResult<'a>,
 ) -> Result<ArmResult<ReturnJoinFacts, ()>, ClickError> {
     let result = arm.map(|proof| *cursor = proof);
@@ -94,6 +94,13 @@ fn join_proposition_arms<'a, E>(
 }
 
 impl ReturnJoinFacts {
+    pub(in crate::surface::proof) fn contradiction() -> (Proposition, SyntaxProposition) {
+        (
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
+            SyntaxProposition::Value(crate::surface::bool_literal(false)),
+        )
+    }
+
     // Walk the incoming delta, never the inherited context.
     pub(in crate::surface::proof) fn join(self, next: Self) -> Result<Self, ClickError> {
         let (Some(current), Some(mut delta)) = (self.0, next.0) else {
@@ -124,7 +131,7 @@ impl ReturnJoinFacts {
         &mut self,
         entry: &Proof<'_>,
         end: &Proof<'_>,
-        case: Option<&SyntaxProposition>,
+        case: Option<&CitedPremise>,
     ) -> Result<(), ClickError> {
         if end.facts().holds_false() {
             return Ok(());
@@ -133,16 +140,13 @@ impl ReturnJoinFacts {
             .facts()
             .introduced_since(entry.facts())
             .ok_or_else(|| entry.step_error("return join arm has a different fact lineage"))?;
-        let case = case.and_then(|surface| {
-            entry
-                .lower_proposition_spelling(surface)
-                .ok()
-                .map(|fact| (surface, fact))
-        });
         // The kernel may retain Not(P) while lowering the source
         // negation produces a complemented comparison. Export that
         // spelling only if the arm independently establishes it.
-        if let Some((SyntaxProposition::Not(_), lowered)) = &case
+        if let Some(CitedPremise {
+            spelling: SyntaxProposition::Not(_),
+            kernel: lowered,
+        }) = case
             && !entry.facts().contains_top_level(lowered)
             && !delta.contains(lowered)
             && crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
@@ -158,8 +162,8 @@ impl ReturnJoinFacts {
                 .or_else(|| end.local_surface_facts().recorded_surface(fact))
                 .cloned()
                 .or_else(|| {
-                    let (surface, lowered) = case.as_ref()?;
-                    propositions_are_alpha_equal(lowered, fact).then(|| (*surface).clone())
+                    let case = case?;
+                    propositions_are_alpha_equal(&case.kernel, fact).then(|| case.spelling.clone())
                 })
         };
         self.intersect(delta, spelling);
@@ -659,8 +663,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // Only a checked contradiction covering the entire arm can cross
         // this scope as false, including a refutation by exhaustive cases.
         if end.refuted {
-            let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
-            shared.push((entry.lower_proposition_spelling(&falsehood)?, falsehood));
+            shared.push(ReturnJoinFacts::contradiction());
         }
         let resumed = scope.join_proposition_interface_arm(completed, shared)?;
         Ok((resumed, checked))
@@ -669,26 +672,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     fn run_joining_proposition_cases(
         &self,
         arms: &[ProofCaseArm],
+        disjunction: CitedPremise,
         site: &ProofStepSite,
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
     ) -> Result<PropositionResult<'a>, ClickError> {
-        let (last, leading) = arms
+        let (_, leading) = arms
             .split_last()
             .expect("a case split has at least two arms");
-        let leading_case = crate::surface::case_arms_disjunction(leading);
-        let disjunction = SyntaxProposition::Or(
-            Box::new(leading_case.clone()),
-            Box::new(last.assumption().clone()),
-        );
-        let (prepared, kernel) = self.prove_cases_disjunction(&disjunction)?;
-        let (split_proof, split, ids) = prepared.split_focused_cases(&disjunction, kernel)?;
+        let prepared = self.proof;
+        let guards = disjunction
+            .alternatives()
+            .ok_or_else(|| prepared.step_error("a case list must lower to a disjunction"))?;
+        let (split_proof, split, ids) =
+            prepared.split_focused_cases(&disjunction.spelling, disjunction.kernel)?;
         let marker = split_proof.checkpoint();
         let mut entered = split_proof.clone();
         let result = interpret_arms(
-            [(ids[0], &leading_case), (ids[1], last.assumption())]
-                .into_iter()
-                .enumerate(),
+            ids.into_iter().zip(guards).enumerate(),
             |(side, (branch, guard))| {
                 let arm = entered
                     .focus_branch(branch)?
@@ -698,6 +699,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     // one binary split at a time.
                     arm.driver().run_joining_proposition_cases(
                         leading,
+                        guard.clone(),
                         site,
                         implicit_tail,
                         interface,
@@ -716,19 +718,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     arm.driver()
                         .run_proposition_arm(body, &locations, implicit_tail, interface)?
                 };
-                retain_proposition_arm(&prepared, &mut entered, Some(guard), checked)
+                retain_proposition_arm(prepared, &mut entered, Some(&guard), checked)
             },
             ReturnJoinFacts::join,
         )?;
         join_proposition_arms(result, |facts, _| {
             entered.join_proposition_branch(
-                &prepared,
+                prepared,
                 &marker,
                 split,
                 ids,
                 facts.into_common(),
                 |left, right| ProofStep::Cases {
-                    disjunction,
+                    disjunction: disjunction.spelling,
                     ensuring: interface.map(|interface| interface.assertions.to_vec()),
                     left_proof: Box::new(left),
                     right_proof: Box::new(right),
@@ -762,7 +764,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .map(|slot| site.in_arm(index, "case", slot))
                     .collect::<Vec<_>>();
                 let case = equation.as_ref().and_then(|equation| {
-                    Proof::nullary_match_case_spelling(&source.scrutinee, pattern, equation)
+                    Proof::nullary_match_case(&source.scrutinee, pattern, equation)
                 });
                 let checked = arm.driver().run_proposition_arm(
                     &pattern.tactics,
@@ -1252,15 +1254,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .as_deref()
                         .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
                         .transpose()?;
-                    let (split_proof, split, ids) =
+                    let (split_proof, split, ids, guards) =
                         proof.split_focused_if(proof_if.condition.clone())?;
                     let marker = split_proof.checkpoint();
                     let mut entered = split_proof.clone();
-                    let negated = SyntaxProposition::Not(Box::new(proof_if.condition.clone()));
                     let arms = interpret_arms(
                         [
-                            ("then", &proof_if.then_tactics, &proof_if.condition),
-                            ("else", &proof_if.else_tactics, &negated),
+                            ("then", &proof_if.then_tactics, &guards[0]),
+                            ("else", &proof_if.else_tactics, &guards[1]),
                         ]
                         .into_iter()
                         .enumerate(),
@@ -1385,8 +1386,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .as_deref()
                         .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
                         .transpose()?;
-                    let joined = proof.driver().run_joining_proposition_cases(
+                    // Check coverage once. Each binary split grants its
+                    // left child the corresponding checked sub-disjunction.
+                    let spelling = crate::surface::case_arms_disjunction(proof_cases.arms());
+                    let (prepared, kernel) = proof.driver().prove_cases_disjunction(&spelling)?;
+                    let joined = prepared.driver().run_joining_proposition_cases(
                         proof_cases.arms(),
+                        CitedPremise { kernel, spelling },
                         &sites[index],
                         implicit_tail,
                         interface.as_ref(),

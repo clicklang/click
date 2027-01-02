@@ -1,6 +1,7 @@
 //! Logical/execution/outcome splits, joins, and `have`/`with` scopes.
 
 use super::*;
+use crate::surface::proof::smart_closures::CitedPremise;
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,
@@ -318,9 +319,16 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_focused_if(
         &self,
         condition: SyntaxProposition,
-    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let then_fact = self.lower_surface_proposition(&condition, "proof `if` condition")?;
-        self.split_focused_if_kernel(then_fact)
+    ) -> Result<(Self, SplitId, [BranchId; 2], [CitedPremise; 2]), ClickError> {
+        let kernel = self.lower_surface_proposition(&condition, "proof `if` condition")?;
+        let arms = CitedPremise {
+            kernel,
+            spelling: condition,
+        }
+        .complementary();
+        let (proof, split, ids) =
+            self.split_proposition_if(arms[0].kernel.clone(), arms[1].kernel.clone())?;
+        Ok((proof, split, ids, arms))
     }
 
     /// Both written and synthesized splits start from one checked fact.
@@ -330,6 +338,14 @@ impl<'a> Proof<'a> {
         then_fact: Proposition,
     ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
         let else_fact = super::super::surface_lowering::lowered_negation(then_fact.clone());
+        self.split_proposition_if(then_fact, else_fact)
+    }
+
+    fn split_proposition_if(
+        &self,
+        then_fact: Proposition,
+        else_fact: Proposition,
+    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
         let traced_arms = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| [vec![then_fact.clone()], vec![else_fact.clone()]]);
         let (state, split, ids) = self
