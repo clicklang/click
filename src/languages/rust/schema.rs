@@ -522,6 +522,18 @@ pub struct Variant {
     pub field_names: Vec<String>,
     pub fields: Vec<Type>,
 }
+
+impl Variant {
+    /// Positions and field names always follow the source constructor.
+    pub fn declared_field_names(&self) -> Vec<String> {
+        crate::instrumentation::record_deterministic_work(self.fields.len());
+        if self.field_names.is_empty() {
+            (0..self.fields.len()).map(|i| i.to_string()).collect()
+        } else {
+            self.field_names.clone()
+        }
+    }
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {

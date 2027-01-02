@@ -1825,10 +1825,6 @@ struct Parser {
     /// of an abstract type, `value: &T` or `p: *mut T`: `*value` is that
     /// value's whole object, `sizeof(T)` bytes.
     abstract_pointer_params: BTreeMap<String, crate::kernel::TypeParameterName>,
-    /// Indexed parameters and results, with implicit dereference on
-    /// references. The registered owner supplies both projections.
-    rust_indexed_params:
-        BTreeMap<String, (bool, crate::languages::rust::standard_library::IndexedOwner)>,
     /// The Rust types the signature being parsed gives its parameters, and
     /// `result`, as written: `==` on a value of a type that owns a cell
     /// through itself compares that cell's value too.
@@ -1934,9 +1930,8 @@ struct Parser {
     matching_parentheses: Vec<Option<usize>>,
     position: usize,
     struct_layouts: BTreeMap<String, crate::languages::interface::RecordLayout>,
-    /// The value type of each struct a contract reads as a value, `*p`: a
-    /// datatype of one constructor whose fields are the struct's
-    /// (`struct_value_type`).
+    /// Private snapshot datatypes by type name, for records with no
+    /// imported product that a contract reads as a value (`*p`).
     struct_value_types: BTreeMap<String, AlgebraicTypeDefinition>,
     /// See [`ProgramLayouts::rust_enum_types`].
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
@@ -2203,8 +2198,9 @@ impl NameTable {
 struct ParsedFunctionSignature {
     signature: FunctionSignature,
     reference_params: BTreeSet<String>,
-    /// A Rust `&T` result, before erasing the reference to a pointer.
-    rust_shared_result: bool,
+    /// A Rust `&T` or `&mut T`, before erasing the reference to a pointer.
+    /// A box can have the same pointer type without being a reference.
+    rust_reference_result: Option<ParsedType>,
 }
 
 impl ProgramLayouts {
@@ -2422,21 +2418,57 @@ pub(super) fn symbolic_field_segment(
     name: &str,
     field: &crate::languages::interface::RecordField,
 ) -> ContractSegment {
-    Parser::field_segment_from_metadata(
-        base,
-        Some(surface_base),
-        name,
-        &ResolvedField {
+    Parser::field_segment_from_metadata(base, Some(surface_base), name, &ResolvedField::load(field))
+}
+
+/// Build a named field read from its declared type and physical offset.
+/// Both the parser and late-bound proof names use this path.
+pub(super) fn record_field_read(
+    place: &SyntaxTerm,
+    name: &str,
+    field: &crate::languages::interface::RecordField,
+) -> Result<SyntaxTerm, String> {
+    let base = match place {
+        SyntaxTerm::Old(inner)
+        | SyntaxTerm::Exact(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } => contract_expression_as_program_expression(inner),
+        _ => contract_expression_as_program_expression(place),
+    }
+    .ok_or("reading a record value requires an addressable place")?;
+    let field = ResolvedField::load(field);
+    Ok(SyntaxTerm::Field {
+        base: Box::new(place.clone()),
+        field: name.to_owned(),
+        field_type: field.value_type(),
+        lowered: lowered_field_expression(field.member_field_pointer(base), &field),
+        offset_bytes: field.offset,
+    })
+}
+
+impl ResolvedField {
+    fn load(field: &crate::languages::interface::RecordField) -> Self {
+        Self {
             interface_type: field.interface_type(),
             pointee_constant: field.pointee_is_constant(),
             offset: field.offset(),
             byte_width: field.byte_width(),
             slot_end_bytes: 0,
-        },
-    )
-}
+        }
+    }
 
-impl ResolvedField {
+    fn member_field_pointer(&self, base: ProgramExpression) -> ProgramExpression {
+        let pointer = crate::kernel::program_expression::pointer_offset_bytes(base, self.offset);
+        if self.byte_width == 0 {
+            return pointer;
+        }
+        ProgramExpression::Subobject {
+            pointer: Box::new(pointer),
+            width: self.byte_width,
+        }
+    }
+
     /// Whether the field's slot is counted in cells of its own width from
     /// the start of the struct. A scalar's is, being aligned to its size; a
     /// datatype value's need not be.
@@ -2604,19 +2636,17 @@ impl Parser {
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
         let mut layout_names = BTreeMap::new();
-        for (name, &ty) in &parser.rust_enum_types {
+        // A program type names a place in a Rust signature. Its logical
+        // type, when used inline, also names the value read from that place.
+        let products = layouts.rust_enums.keys().filter_map(|name| {
+            let product = parser.struct_layouts.get(name)?.product()?;
+            Some((name, product.value_type))
+        });
+        let carriers = parser.rust_enum_types.iter().map(|(name, &ty)| (name, ty));
+        for (name, ty) in carriers.chain(products) {
             layout_names
                 .entry(ty.term_name())
                 .or_insert_with(|| name.clone());
-        }
-        // A record's product is a possible value of a logical expression
-        // even though its name in a signature denotes a place.
-        let products = layouts
-            .rust_enums
-            .iter()
-            .filter(|(name, _)| parser.struct_layouts.contains_key(*name))
-            .map(|(_, instance)| instance.value_type);
-        for ty in parser.rust_enum_types.values().copied().chain(products) {
             if let Some(application) =
                 AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
             {
@@ -3087,7 +3117,6 @@ impl Parser {
             int64_t_rank: LongRank::Long,
             exact_long_rank: false,
             abstract_pointer_params: BTreeMap::new(),
-            rust_indexed_params: BTreeMap::new(),
             rust_declared_values: BTreeMap::new(),
             rust_loop_iterators: Vec::new(),
             loop_block_depth: 0,
@@ -3677,11 +3706,13 @@ impl Parser {
             }
         }
 
-        for (struct_name, definition) in std::mem::take(&mut self.struct_value_types) {
+        for definition in std::mem::take(&mut self.struct_value_types).into_values() {
             if algebraic_type_definitions
                 .iter()
                 .any(|declared: &AlgebraicTypeDefinition| declared.name == definition.name)
             {
+                let struct_name = super::struct_values::record_name(&definition.name)
+                    .expect("private struct datatype");
                 return Err(self.error(format!(
                     "a specification datatype is named `{}`, the name of struct `{struct_name}`'s value",
                     definition.name
@@ -6329,7 +6360,7 @@ impl Parser {
         let ParsedFunctionSignature {
             signature,
             mut reference_params,
-            rust_shared_result,
+            rust_reference_result,
         } = {
             let previous = std::mem::replace(&mut self.exact_long_rank, true);
             let signature = self.parse_function_signature();
@@ -7277,6 +7308,34 @@ impl Parser {
         }
         let body_close = self.here();
         self.expect(Token::RBrace)?;
+        // A returned safe reference designates a live object. State the
+        // same alignment that a complete-object input requires. This is
+        // part of the contract, so a forwarding body proves it too.
+        if let Some(reference) = &rust_reference_result
+            && let Some(name) = reference
+                .interface_type
+                .pointee()
+                .and_then(InterfaceType::struct_name)
+            && let Some(layout) = self.struct_layouts.get(name)
+            && let Some(fact) = live_object_alignment(
+                ProgramExpression::Variable("result".into()),
+                layout.alignment_bytes(),
+            )
+        {
+            ensure_kinds.push(ClaimClauseKind::Ensures);
+            clause_positions.push(name_position.clone());
+            ensures.push(EnsureClause {
+                refinement: None,
+                proof_bindings: Vec::new(),
+                proof_goal: None,
+                name: None,
+                ensure: Ensure::Proposition(fact),
+                proof: SourceProof::Default,
+                borrowed: false,
+                view_source: None,
+                condition: None,
+            });
+        }
         let named_string_literals = std::mem::take(&mut self.named_string_literals);
         let grouped_proof_position = self.here();
         let grouped_proof = if self.peek_ident() == Some("by") {
@@ -7486,7 +7545,9 @@ impl Parser {
                 // `views *b` does. The projection holds the view inside its
                 // composite, so no separate memory clause names the byte.
                 Ensure::Resource(_)
-                    if rust_shared_result
+                    if rust_reference_result
+                        .as_ref()
+                        .is_some_and(|ty| ty.pointee_constant)
                         && boolean_referent(Some(signature.return_type())).is_some()
                         && matches!(
                             ensures[index].view_source,
@@ -7792,10 +7853,9 @@ impl Parser {
                     rust_spelling: Default::default(),
                 },
                 reference_params: parsed_parameters.reference_params,
-                rust_shared_result: false,
+                rust_reference_result: None,
             });
         }
-        self.rust_indexed_params.clear();
         self.rust_declared_values.clear();
         if self.peek_ident() == Some("fn") {
             return self.parse_rust_function_signature();
@@ -7991,7 +8051,7 @@ impl Parser {
                 rust_spelling: Default::default(),
             },
             reference_params,
-            rust_shared_result: false,
+            rust_reference_result: None,
         };
         if self.verifies_rust() && !self.in_contract_definition {
             let replacement = rust_signature_hint(&parsed)
@@ -12031,6 +12091,13 @@ impl Parser {
             self.expect(Token::RBracket)?;
             self.expect(Token::RParen)?;
             vec![base, lo, hi]
+        } else if self.verifies_rust() && !self.program_selections.nodes.contains_key(&name) {
+            // A logical call takes the record's value. An operation selected
+            // on a program receiver can instead require its place below.
+            self.parse_call_argument_list()?
+                .into_iter()
+                .map(|argument| self.by_value_struct_value(argument))
+                .collect::<Result<Vec<_>, _>>()?
         } else {
             self.parse_call_argument_list()?
         };
@@ -15923,7 +15990,7 @@ impl Parser {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
                 dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
-                let pointer = self.member_field_pointer(base, &field);
+                let pointer = field.member_field_pointer(base);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
                     && matches!(
@@ -15956,7 +16023,7 @@ impl Parser {
                 )?;
                 dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
-                let pointer = self.member_field_pointer(base, &field);
+                let pointer = field.member_field_pointer(base);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
                     && matches!(
@@ -16527,7 +16594,7 @@ impl Parser {
         // Keep the aggregate member's checked bounds while expanding its
         // ownership into leaf slots. The C member selector needs those bounds
         // before it can select a leaf through the enclosing aggregate.
-        let base = self.member_field_pointer(base, field);
+        let base = field.member_field_pointer(base);
         let retain_surface_base = |mut segments: Vec<ContractSegment>| {
             for segment in &mut segments {
                 if let ContractSegmentSurface::Field { base, .. } = &mut segment.surface {
@@ -16833,7 +16900,7 @@ impl Parser {
             return Ok(ProgramExpression::Load(Box::new(base)));
         };
         Ok(ProgramExpression::TypedLoad {
-            pointer: Box::new(self.member_field_pointer(base, &field)),
+            pointer: Box::new(field.member_field_pointer(base)),
             value_type: field.interface_type.to_kernel_type(),
             volatile: false,
             pointee_constant: field.pointee_constant,
@@ -17002,19 +17069,30 @@ impl Parser {
         }
     }
 
-    /// The name of the datatype whose one constructor is a value of struct
-    /// `struct_name`: its fields are the struct's, each the value its field
-    /// holds, an embedded struct's its own struct value. A struct with an
-    /// array, union or bit field has no value here.
-    fn cached_struct_value(&self, name: &str) -> &super::struct_values::StructValue {
-        self.struct_value_types[name]
-            .struct_value()
-            .expect("struct value type records its fields")
+    /// Use the declared product when a record also occurs inline. Only
+    /// records without such a declaration need a private snapshot datatype.
+    fn record_values(
+        &mut self,
+        name: &str,
+    ) -> Result<super::struct_values::RecordValues<'_>, ClickError> {
+        if self
+            .struct_layouts
+            .get(name)
+            .and_then(|layout| layout.product())
+            .is_none()
+        {
+            self.struct_value_type(name)?;
+        }
+        Ok(super::struct_values::RecordValues {
+            layouts: &self.struct_layouts,
+            types: &self.struct_value_types,
+        })
     }
 
     fn struct_value_type(&mut self, struct_name: &str) -> Result<String, ClickError> {
-        if let Some(definition) = self.struct_value_types.get(struct_name) {
-            return Ok(definition.name.clone());
+        let name = super::struct_values::type_name(struct_name);
+        if self.struct_value_types.contains_key(&name) {
+            return Ok(name);
         }
         let Some(layout) = self.struct_layouts.get(struct_name).cloned() else {
             return Err(self.error(format!("unknown struct declaration `{struct_name}`")));
@@ -17050,9 +17128,8 @@ impl Parser {
                 "struct `{struct_name}` has no value in a contract: it has bit fields"
             )));
         }
-        let name = super::struct_values::type_name(struct_name);
         self.struct_value_types.insert(
-            struct_name.to_string(),
+            name.clone(),
             AlgebraicTypeDefinition {
                 name: name.clone(),
                 type_parameters: Vec::new(),
@@ -17171,23 +17248,37 @@ impl Parser {
                     break;
                 }
             }
-            // Expansion spells a fieldless record as `crate_name::Marker {}`.
-            // The layout below still requires every declared field.
-            if segments.len() < 2
-                || self.tokens.get(index) != Some(&Token::LBrace)
+            // A Rust path can already be resolved to one token when
+            // the record is also a logical datatype. Check the literal
+            // delimiters before reading its type arguments, so a normal
+            // comparison does not start a speculative type parse.
+            if segments.len() == 1 && !crate::languages::rust::names::is_rust_name(&segments[0]) {
+                return Ok(None);
+            }
+            let brace = if self.tokens.get(index) == Some(&Token::LessThan) {
+                let Some(end) = self.after_type_arguments_at(index) else {
+                    return Ok(None);
+                };
+                end
+            } else {
+                index
+            };
+            if self.tokens.get(brace) != Some(&Token::LBrace)
                 || !matches!(
-                    self.tokens.get(index + 1..),
+                    self.tokens.get(brace + 1..),
                     Some([Token::RBrace, ..] | [Token::Ident(_), Token::Colon, ..])
                 )
             {
                 return Ok(None);
             }
-            let name =
-                crate::languages::rust::names::qualified_name(segments.iter().map(String::as_str));
+            self.position = index;
+            let arguments = self.parse_rust_type_arguments()?;
+            let name = rust_syntax::rust_type_instance_name(&segments, &arguments);
             if !self.struct_layouts.contains_key(&name) {
+                self.position = start;
                 return Ok(None);
             }
-            self.position = index + 1;
+            self.expect(Token::LBrace)?;
             (name, true)
         } else {
             return Ok(None);
@@ -17195,7 +17286,10 @@ impl Parser {
         if !self.struct_layouts.contains_key(&struct_name) {
             return Err(self.error(format!("unknown struct declaration `{struct_name}`")));
         }
-        let type_name = self.struct_value_type(&struct_name)?;
+        let constructor = self
+            .record_values(&struct_name)?
+            .constructor(&struct_name)
+            .map_err(|msg| self.error(msg))?;
         let mut values = BTreeMap::new();
         while self.peek() != Some(&Token::RBrace) {
             if !rust {
@@ -17219,7 +17313,7 @@ impl Parser {
         }
         self.expect(Token::RBrace)?;
         let mut arguments = Vec::new();
-        for field in self.cached_struct_value(&struct_name).fields() {
+        for field in constructor.fields.iter() {
             let Some(value) = values.remove(field) else {
                 return Err(self.error(format!("the struct value has no field `{field}`")));
             };
@@ -17228,11 +17322,7 @@ impl Parser {
         if let Some(field) = values.keys().next() {
             return Err(self.error(format!("struct `{struct_name}` has no field `{field}`")));
         }
-        Ok(Some(SyntaxTerm::AlgebraicConstructor {
-            algebraic_type: AlgebraicTypeApplication::concrete(type_name.clone()),
-            variant: type_name,
-            arguments,
-        }))
+        Ok(Some(constructor.apply(arguments)))
     }
 
     /// The struct a member place `s->t` holds by value, at any point.
@@ -17325,39 +17415,9 @@ impl Parser {
         place: SyntaxTerm,
         struct_name: &str,
     ) -> Result<SyntaxTerm, ClickError> {
-        let type_name = self.struct_value_type(struct_name)?;
-        let value = self.cached_struct_value(struct_name).clone();
-        let base = match &place {
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            } => contract_expression_as_program_expression(inner),
-            _ => contract_expression_as_program_expression(&place),
-        }
-        .ok_or_else(|| self.error("a struct value requires a C pointer expression"))?;
-        let mut arguments = Vec::new();
-        for field_name in value.fields() {
-            let field =
-                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Load)?;
-            let pointer = self.member_field_pointer(base.clone(), &field);
-            let access = SyntaxTerm::Field {
-                base: Box::new(place.clone()),
-                field: field_name.clone(),
-                field_type: field.value_type(),
-                lowered: lowered_field_expression(pointer, &field),
-                offset_bytes: field.offset,
-            };
-            arguments.push(match field.interface_type.struct_name() {
-                Some(nested) => self.struct_value_expression(access, nested)?,
-                _ => access,
-            });
-        }
-        Ok(SyntaxTerm::AlgebraicConstructor {
-            algebraic_type: AlgebraicTypeApplication::concrete(type_name.clone()),
-            variant: type_name,
-            arguments,
-        })
+        self.record_values(struct_name)?
+            .read(place, struct_name)
+            .map_err(|message| self.error(message))
     }
 
     /// Only storage with an array declaration is an array here. In
@@ -17678,11 +17738,8 @@ impl Parser {
             _ => 0,
         };
         Ok(ResolvedField {
-            interface_type: field.interface_type(),
-            pointee_constant: field.pointee_is_constant(),
-            offset: field.offset(),
-            byte_width: field.byte_width(),
             slot_end_bytes,
+            ..ResolvedField::load(field)
         })
     }
 
@@ -17814,21 +17871,6 @@ impl Parser {
         }
         addressed.extend(named.difference(&declared).cloned());
         self.addressed_names.extend(addressed);
-    }
-
-    fn member_field_pointer(
-        &self,
-        base: ProgramExpression,
-        field: &ResolvedField,
-    ) -> ProgramExpression {
-        let pointer = crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
-        if field.byte_width == 0 {
-            return pointer;
-        }
-        ProgramExpression::Subobject {
-            pointer: Box::new(pointer),
-            width: field.byte_width,
-        }
     }
 
     /// Recognizes `( [const] struct name [const] * )` at the cursor without
@@ -19188,7 +19230,7 @@ impl Parser {
                     {
                         let field =
                             self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                        let pointer = self.member_field_pointer(base, &field);
+                        let pointer = field.member_field_pointer(base);
                         place_type = Some(field.interface_type);
                         struct_array_element_width = None;
                         struct_array_type = None;
@@ -19207,7 +19249,7 @@ impl Parser {
                             &field_name,
                             FieldUse::Load,
                         )?;
-                        let pointer = self.member_field_pointer(base, &field);
+                        let pointer = field.member_field_pointer(base);
                         place_type = Some(field.interface_type);
                         struct_array_element_width = field.array_element_width();
                         struct_array_type = field.indexed_type();
@@ -20922,11 +20964,15 @@ self.parse_tuple_components(|parser| {
         if self.peek_next() != Some(&Token::LessThan) {
             return None;
         }
+        self.after_type_arguments_at(self.position + 1)
+    }
+
+    fn after_type_arguments_at(&self, open: usize) -> Option<usize> {
         // A type argument list ends before anything that ends the
         // proposition around it, so the scan stops there: an ordinary
         // comparison `x < y` reads only to the end of its own conjunct, not
         // to the end of the file.
-        let mut index = self.position + 2;
+        let mut index = open + 1;
         let mut nested = 1usize;
         let mut enclosed = 0usize;
         while let Some(token) = self.tokens.get(index) {
@@ -22434,8 +22480,8 @@ fn aligned_proposition(pointer: ProgramExpression, alignment: u64) -> SyntaxProp
 /// object of a struct type is placed at that type's alignment, so a
 /// required `*p` (but not `uninitialized(*p)`, which is storage and no live
 /// object) states `aligned(p, alignof(struct))`, which the
-/// caller proves and the function relies on. A produced object and a
-/// resource body state alignment explicitly (`ensures aligned(result, n)`,
+/// caller proves and the function relies on. Outside a safe Rust reference
+/// result, a produced object and a resource body state alignment explicitly (`ensures aligned(result, n)`,
 /// `fact aligned(p, n)`): a function may return an object it received
 /// inside a resource without knowing its alignment, and a generated body
 /// fact would make a counted population require a positive witness.
@@ -22453,8 +22499,11 @@ fn object_alignment_fact(clause: &ResourceClause) -> Option<SyntaxProposition> {
         | ContractSegmentSurface::ObjectPlace { layout, .. } => layout.layout.alignment_bytes(),
         _ => return None,
     };
-    let alignment = u64::from(alignment);
-    (alignment >= 2).then(|| aligned_proposition(segment.base.clone(), alignment))
+    live_object_alignment(segment.base.clone(), alignment)
+}
+
+fn live_object_alignment(base: ProgramExpression, alignment: u32) -> Option<SyntaxProposition> {
+    (alignment >= 2).then(|| aligned_proposition(base, u64::from(alignment)))
 }
 
 fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<SyntaxProposition>) {

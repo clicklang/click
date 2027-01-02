@@ -166,7 +166,7 @@ fn pointee_name(value: &StoredProgramValue) -> Option<&'static str> {
 struct Emitter<'a> {
     proof: Proof<'a>,
     pointee: &'static str,
-    sources: Vec<SyntaxProposition>,
+    sources: Vec<CitedPremise>,
     steps: usize,
 }
 impl<'a> Emitter<'a> {
@@ -185,14 +185,22 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
     fn known(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
-        self.apply(have(proposition.clone(), vec![ProofStep::CloseByFact]))?;
-        self.sources.push(proposition);
+        self.charge()?;
+        let (proof, cited) = self
+            .proof
+            .driver()
+            .open_have(proposition)?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)?
+            .join_cited()?;
+        self.proof = proof;
+        self.sources.push(cited);
         Ok(())
     }
     fn arithmetic(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
         self.charge()?;
         let scope = self.proof.driver().open_have(proposition.clone())?;
-        self.proof = if matches!(proposition, SyntaxProposition::Defined { .. })
+        let closed = if matches!(proposition, SyntaxProposition::Defined { .. })
             && let Some(closed) =
                 attempt::candidate_outcome(scope.driver().try_signed_definedness_bounds(
                     crate::kernel::SignedDefinedWidth::Int32,
@@ -200,14 +208,13 @@ impl<'a> Emitter<'a> {
                 ))?
                 .flatten()
         {
-            closed.join()?
+            closed
         } else {
-            scope
-                .driver()
-                .apply_step(ProofStep::ArithmeticUsing(self.sources.clone()))?
-                .join()?
+            scope.driver().apply_cited_arithmetic(&self.sources)?
         };
-        self.sources.push(proposition);
+        let (proof, cited) = closed.join_cited()?;
+        self.proof = proof;
+        self.sources.push(cited);
         Ok(())
     }
     fn index_sum(
@@ -235,10 +242,16 @@ impl<'a> Emitter<'a> {
             vec![left.clone(), right.clone()],
             vec![guard.clone()],
         ))?;
-        self.sources.push(equality(
-            observe(sum.clone()),
-            add(observe(left), observe(right)),
-        ));
+        // The observation law has one conclusion, even if already known.
+        let [identity] = self.proof.checked_facts() else {
+            return Err(self
+                .proof
+                .step_error("pointer addition requires the checked sum identity"));
+        };
+        self.sources.push(CitedPremise {
+            kernel: identity.clone(),
+            spelling: equality(observe(sum.clone()), add(observe(left), observe(right))),
+        });
         Ok((sum, guard))
     }
     fn prepare_index(&mut self, index: &E, kind: Index, depth: usize) -> Result<(), ClickError> {
@@ -371,15 +384,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let sources = pairs
-            .into_iter()
-            .map(|(_, surface)| surface)
+            .iter()
+            .map(CitedPremise::from_pair)
             .collect::<Vec<_>>();
         Self::try_pointer_translation_using(input, &sources)
     }
 
     pub(in crate::surface::proof) fn try_pointer_translation_using(
         input: &Proof<'a>,
-        sources: &[SyntaxProposition],
+        sources: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_pointer_translation_using");
@@ -427,8 +440,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 right: surface_signed_integer_literal(&BigInt::from(i32::MAX)),
             };
             let scope = input.driver().open_have(bound)?;
-            let cited = scope.body().cite_premises(sources, "pointer premise")?;
-            if let Some(closed) = scope.driver().try_integer_composition_using(&cited)? {
+            if let Some(closed) = scope.driver().try_integer_composition_using(sources)? {
                 let proof = closed.join()?.driver().apply_step(ProofStep::CloseByFact)?;
                 return Ok(proof.focused_discharged().then_some(proof));
             }
@@ -440,10 +452,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         let mut relations = Vec::new();
-        for source in sources {
-            let kernel =
-                input.lower_cited_surface_proposition(source, "pointer translation source")?;
-            if !input.facts().listed_premise_available(&kernel, &[], false) {
+        for CitedPremise {
+            kernel,
+            spelling: source,
+        } in sources
+        {
+            if !input.facts().listed_premise_available(kernel, &[], false) {
                 return Ok(None);
             }
             if let SyntaxProposition::Comparison {
@@ -549,7 +563,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     );
                     emitter.arithmetic(delta.clone())?;
                     let mut premises = vec![relation, delta];
-                    premises.extend(emitter.sources.clone());
+                    premises.extend(CitedPremise::spellings(&emitter.sources));
                     emitter.apply(integer_application(
                         &format!("{}_pointer_translate_{}", emitter.pointee, kind.name()),
                         vec![

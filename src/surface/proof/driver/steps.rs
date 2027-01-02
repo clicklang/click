@@ -422,7 +422,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
             driver_proof.driver().apply_planned_theorem_step(
                 step,
-                crate::surface::proof::smart_closures::SelectedTheoremPremises::Cited(premises),
+                crate::surface::proof::smart_closures::SelectedPremises::Cited(premises),
             )
         })
     }
@@ -467,9 +467,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         if let ProofStep::ArithmeticUsing(premises) = &step {
-            return crate::surface::proof::ProofSearch::apply_arithmetic_using(
+            if crate::surface::proof::implicit_solve_scope::checked_only() {
+                return Err(driver_proof.step_error("checked-only verification forbids arithmetic search; write its proof steps explicitly"));
+            }
+            let cited = driver_proof.cite_premises(premises, "arithmetic premise")?;
+            return crate::surface::proof::ProofSearch::apply_cited_arithmetic(
                 driver_proof,
-                premises,
+                &cited,
             );
         }
         driver_proof
@@ -564,7 +568,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let premises = premises.clone();
             return driver_proof.driver().apply_planned_theorem_step(
                 step,
-                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(&premises),
+                crate::surface::proof::smart_closures::SelectedPremises::Written(&premises),
             );
         }
         let mut transition = match &step {
@@ -710,7 +714,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     fn apply_planned_theorem_step(
         &self,
         step: ProofStep,
-        premises: crate::surface::proof::smart_closures::SelectedTheoremPremises<'_>,
+        premises: crate::surface::proof::smart_closures::SelectedPremises<'_>,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         let ProofStep::ApplyPlannedTheorem { application, .. } = step else {

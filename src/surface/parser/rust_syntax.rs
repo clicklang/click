@@ -327,7 +327,7 @@ impl Parser {
             let type_start = self.position;
             let parsed_type = self.parse_rust_type()?;
             self.record_rust_declared_value(&parameter_name, type_start);
-            self.record_rust_indexed_param(&parameter_name, parsed_type.interface_type);
+            self.register_indexed_owner(parsed_type.interface_type);
             let parsed = self.parse_parameter_array_suffix(parameter_name, parsed_type)?;
             parameters.push(parsed.parameter);
             if self.peek() != Some(&Token::Comma) {
@@ -336,6 +336,8 @@ impl Parser {
             self.position += 1;
         }
         self.expect(Token::RParen)?;
+        let returns_reference =
+            self.peek() == Some(&Token::Arrow) && self.peek_next() == Some(&Token::Amp);
         let parsed_return_type = if self.peek() == Some(&Token::Arrow) {
             self.position += 1;
             // `-> &[T]` is one slice, as a slice parameter is
@@ -358,7 +360,7 @@ impl Parser {
                     );
                 let parsed = self.parse_rust_type_with_products(product)?;
                 self.record_rust_declared_value("result", type_start);
-                self.record_rust_indexed_param("result", parsed.interface_type);
+                self.register_indexed_owner(parsed.interface_type);
                 parsed
             }
         } else {
@@ -401,7 +403,7 @@ impl Parser {
                 ),
             },
             reference_params: BTreeSet::new(),
-            rust_shared_result: parsed_return_type.pointee_constant,
+            rust_reference_result: returns_reference.then_some(parsed_return_type),
         })
     }
 
@@ -1608,7 +1610,7 @@ impl Parser {
         right: &SyntaxTerm,
         cells: &mut Vec<(DeclaredRustType, SyntaxTerm, SyntaxTerm)>,
     ) {
-        fn parts(value: &SyntaxTerm) -> Option<(&str, &[SyntaxTerm])> {
+        fn parts(value: &SyntaxTerm) -> Option<(&AlgebraicTypeApplication, &[SyntaxTerm])> {
             let inner = match value {
                 SyntaxTerm::Old(inner)
                 | SyntaxTerm::At {
@@ -1624,15 +1626,33 @@ impl Parser {
             else {
                 return None;
             };
-            let record = crate::surface::struct_values::record_name(&algebraic_type.name)?;
-            Some((record, arguments))
+            Some((algebraic_type, arguments))
         }
         let (Some((name, lhs)), Some((other, rhs))) = (parts(left), parts(right)) else {
             return;
         };
-        if name != other || !self.struct_value_types.contains_key(name) {
+        if name != other {
             return;
         }
+        let (name, fields) = if let Some(record) =
+            crate::surface::struct_values::record_name(&name.name)
+            && let Some(value) = self
+                .struct_value_types
+                .get(&name.name)
+                .and_then(|ty| ty.struct_value())
+        {
+            (record, value.fields())
+        } else if let Some(&Some(carrier)) = self.rust_load_types.get(name)
+            && let Some(record) = self.rust_layout_names.get(carrier.term_name())
+            && let Some(product) = self
+                .struct_layouts
+                .get(record)
+                .and_then(|layout| layout.product())
+        {
+            (record.as_str(), product.fields.as_ref())
+        } else {
+            return;
+        };
         let field_at = |record: &SyntaxTerm, field: &SyntaxTerm| match record {
             SyntaxTerm::Old(_) => SyntaxTerm::Old(Box::new(field.clone())),
             SyntaxTerm::At { selector, .. } => SyntaxTerm::At {
@@ -1642,13 +1662,7 @@ impl Parser {
             _ => field.clone(),
         };
         let layout = &self.struct_layouts[name];
-        for ((field, a), b) in self
-            .cached_struct_value(name)
-            .fields()
-            .iter()
-            .zip(lhs)
-            .zip(rhs)
-        {
+        for ((field, a), b) in fields.iter().zip(lhs).zip(rhs) {
             let Some(ty) = layout.field(field).and_then(|field| field.rust_type()) else {
                 continue;
             };
@@ -1669,31 +1683,34 @@ impl Parser {
         }
     }
 
-    fn record_rust_indexed_param(&mut self, name: &str, interface_type: InterfaceType) {
-        let (InterfaceType::Parameter(value_type)
-        | InterfaceType::Pointer(interned!(InterfaceType::Parameter(value_type)))) =
-            &interface_type
-        else {
-            return;
+    /// Signature types imply their library even when the proof uses no
+    /// shorthand. A local declaration can introduce another indexed type.
+    fn register_indexed_owner(
+        &mut self,
+        ty: InterfaceType,
+    ) -> Option<(bool, standard_library::IndexedOwner)> {
+        let reference = ty.is_thin_pointer();
+        let InterfaceType::Parameter(value_type) = ty.pointee().unwrap_or(ty) else {
+            return None;
         };
-        let Some(owner) = value_type
-            .primitive_instance()
-            .and_then(|app| standard_library::indexed_owner(app.name()))
-        else {
-            return;
-        };
-        let reference = matches!(interface_type, InterfaceType::Pointer(_));
-        self.rust_indexed_params
-            .insert(name.to_string(), (reference, owner));
+        let owner = standard_library::indexed_owner(value_type.primitive_instance()?.name())?;
         self.implied_library_modules.insert(owner.module);
+        Some((reference, owner))
     }
 
-    /// Resolve the Rust shorthands against the nominal receiver type.
+    /// Use the declaration in scope at the read, including a local that
+    /// shadows a parameter. The indexed owner supplies both projections.
     pub(super) fn take_rust_indexed_method(
         &mut self,
         name: &str,
     ) -> Result<Option<SyntaxTerm>, ClickError> {
-        let Some(&(reference, owner)) = self.rust_indexed_params.get(name) else {
+        if !self.verifies_rust() || !matches!(self.peek(), Some(Token::Dot | Token::LBracket)) {
+            return Ok(None);
+        }
+        let Some((reference, owner)) = self
+            .named_operand_type(name)
+            .and_then(|ty| self.register_indexed_owner(ty))
+        else {
             return Ok(None);
         };
         let receiver = if reference {

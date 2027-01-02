@@ -877,7 +877,7 @@ mod tests {
                         loops += 1;
                         pending.push(body);
                     }
-                    ProgramStatement::Assign { name, .. } if name.is_named("marker") => {
+                    ProgramStatement::Assign { name, .. } if name.source_name() == "marker" => {
                         assignments += 1
                     }
                     _ => {}

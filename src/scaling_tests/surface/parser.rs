@@ -826,3 +826,146 @@ fn contested_steps_are_read_once_for_each_meaning() {
         assert!(pair[1] <= 4 * pair[0], "{work:?}");
     }
 }
+
+/// A whole-record read pays for the fields of the selected constructor.
+/// Physical order, generic arguments and unrelated records vary independently.
+#[test]
+fn record_value_reads_follow_the_constructor_and_index_the_layout() {
+    use crate::kernel::{
+        AlgebraicType, AlgebraicValueType, AlgebraicVariantType, TypeParameterName,
+    };
+    use crate::languages::interface::RecordLayout;
+    let sample = |width: u32, unrelated: usize| {
+        let word = AlgebraicValueType::Program(ProgramType::UInt32);
+        let ty = AlgebraicType::with_imports(
+            "Row".into(),
+            vec![word.clone()],
+            vec![AlgebraicVariantType {
+                name: "Row".into(),
+                fields: vec![word; width as usize],
+            }]
+            .into(),
+            [],
+        )
+        .unwrap();
+        let carrier = TypeParameterName::of(&ty);
+        let keys = (0..width).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        let mut layout = RecordLayout::from_explicit_fields(
+            keys.iter()
+                .rev()
+                .zip(0u32..)
+                .map(|(name, index)| (name.clone(), InterfaceType::UInt32, 4 * index, 4))
+                .collect(),
+            width * 4,
+            4,
+        )
+        .unwrap();
+        layout.bind_product(carrier, keys.clone()).unwrap();
+        let mut parser = Parser::new("").unwrap();
+        for i in 0..unrelated {
+            parser
+                .struct_layouts
+                .insert(format!("Other{i}"), layout.clone());
+        }
+        parser.struct_layouts.insert("selected".into(), layout);
+        let place = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into()));
+        let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.struct_value_expression(place, "selected").unwrap()
+        });
+        let SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            arguments,
+            ..
+        } = term
+        else {
+            panic!("expected a product");
+        };
+        assert_eq!(
+            Some(algebraic_type),
+            AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(carrier))
+        );
+        assert!(parser.struct_value_types.is_empty());
+        assert_eq!(arguments.len(), keys.len());
+        for ((expected, offset), value) in keys.iter().zip((0..width).rev()).zip(arguments) {
+            let SyntaxTerm::Field {
+                field,
+                offset_bytes,
+                ..
+            } = value
+            else {
+                panic!("expected a field read");
+            };
+            assert_eq!(expected, &field);
+            assert_eq!(offset_bytes.bytes(), Some(4 * offset));
+        }
+        work
+    };
+    let fixed = sample(4, 0);
+    let samples = [16, 32, 64, 128].map(|size| {
+        assert_eq!(sample(4, size as usize), fixed);
+        let work = sample(size, 0);
+        assert!(work >= size as usize);
+        work
+    });
+    assert_linear(&samples);
+}
+
+/// The spelling `v` can name different owners. An entry read sees the
+/// parameter by reference. A read after shadowing sees a by-value local.
+#[test]
+fn indexed_projections_use_the_receiver_in_scope() {
+    use crate::kernel::{AlgebraicValueType, TypeParameterName};
+    use crate::languages::rust::standard_library::indexed_owner;
+    let instance = |name| {
+        InterfaceType::Parameter(TypeParameterName::of(
+            &crate::program_types::primitive_instance_type(
+                name,
+                &[AlgebraicValueType::Program(ProgramType::UInt32)],
+            ),
+        ))
+    };
+    let outer = instance("Vec").ptr();
+    let inner = instance("VecDeque");
+    for (expression, length) in [("v.len()", true), ("v[0u64]", false)] {
+        for (shadowed, owner) in [(false, "Vec"), (true, "VecDeque")] {
+            let owner = indexed_owner(owner).unwrap();
+            let work = [1, 16, 256].map(|count| {
+                let mut parser = Parser::new(expression).unwrap();
+                parser.language = SourceLanguage::Rust;
+                parser.reference_binding_function = Some("f".into());
+                parser.names.program_parameter_types.insert("v", outer);
+                let mut types = BTreeMap::from([("v".into(), inner)]);
+                types.extend((0..count).map(|n| (format!("other{n}"), inner)));
+                parser.locals_by_function.insert(
+                    "f".into(),
+                    FunctionLocals {
+                        types: types.into(),
+                        declared: BTreeMap::from([("v".into(), Some(inner))]).into(),
+                        ..Default::default()
+                    },
+                );
+                if shadowed {
+                    parser.name_scope.set(ReadScope::StepReading);
+                    parser.step_meanings.insert("v".into(), inner);
+                }
+                let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    parser.parse_contract_expression().unwrap()
+                });
+                let SyntaxTerm::Call { name, arguments } = term else {
+                    panic!("expected an indexed projection");
+                };
+                assert_eq!(name, if length { owner.length } else { owner.element });
+                assert_eq!(
+                    matches!(
+                        &arguments[0],
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Load(_))
+                    ),
+                    !shadowed
+                );
+                work
+            });
+            assert!(work[0] > 0);
+            assert_eq!(work, [work[0]; 3]);
+        }
+    }
+}

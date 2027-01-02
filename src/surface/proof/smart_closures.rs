@@ -51,6 +51,31 @@ fn integer_application(
     }
 }
 
+/// Prove the generated claim using the ordinary theorem and fact checks.
+/// Return the citation from the checked join, including for a known claim.
+fn prove_integer_claim<'a>(
+    proof: &Proof<'a>,
+    claim: CitedPremise,
+    law: Option<(TheoremApplication, Vec<CitedPremise>)>,
+) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+    let mut scope = proof
+        .driver()
+        .open_have_kernel(claim.kernel, claim.spelling)?;
+    if let Some((application, premises)) = law
+        && !scope.is_complete()
+    {
+        let body = scope
+            .body()
+            .driver()
+            .apply_cited_planned_theorem(application, &premises)?;
+        scope = scope.driver().with_checked_body(body);
+    }
+    if !scope.is_complete() {
+        scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
+    }
+    scope.join_cited()
+}
+
 const MAX_SOLVE_SOURCE_PREMISES: usize = 64;
 
 /// Lowered declared bundle-member surfaces cached across one bundle closure
@@ -863,11 +888,11 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
-/// A plan’s selected theorem premises: spellings, which the
+/// The premises of a deduction or theorem application: spellings, which the
 /// application lowers where it is checked, or facts the caller already holds,
 /// cited with their spellings and never lowered again.
 #[derive(Clone, Copy)]
-pub(in crate::surface::proof) enum SelectedTheoremPremises<'p> {
+pub(in crate::surface::proof) enum SelectedPremises<'p> {
     Written(&'p [SyntaxProposition]),
     Cited(&'p [CitedPremise]),
 }
@@ -925,6 +950,17 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// Reverse both halves together. A spelling alone cannot tell whether
+    /// the equality has a second, replayable kernel orientation.
+    pub(in crate::surface::proof) fn reversed_equality(&self) -> Option<Self> {
+        Some(Self {
+            kernel: crate::kernel::proof::equality_rewrite::reverse_equality(&self.kernel)?,
+            spelling: crate::surface::proof::fixed_state_proofs::reverse_surface_equality(
+                &self.spelling,
+            )?,
+        })
+    }
+
     fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
         Self {
             kernel: kernel.clone(),
@@ -5508,6 +5544,74 @@ mod native_observation_tests {
             theorem_requirement_propositions(theorem).unwrap(),
         );
         test(&root, &premises);
+    }
+
+    #[test]
+    fn single_rewrite_uses_the_selected_equality_without_lowering() {
+        with_goal(
+            "theorem one(x: int32, y: int32) { requires x == y; ensures x <= y; }",
+            |root, premises| {
+                let (closed, count) = count_lowerings(|| {
+                    ProofSearch::try_single_rewrite_closure(
+                        root,
+                        std::slice::from_ref(&premises[0].kernel),
+                    )
+                });
+                let proof = closed
+                    .unwrap()
+                    .expect("rewrite leaves a reflexive comparison");
+                assert!(proof.is_complete());
+                assert_eq!(count, 0);
+                assert!(matches!(
+                    proof.certificate().steps(),
+                    [ProofStep::Rewrite(_), ProofStep::CloseByFact]
+                ));
+            },
+        );
+    }
+
+    #[test]
+    fn deduce_only_elaborates_written_premises_at_dispatch() {
+        with_goal(
+            "theorem direct(x: int32, y: int32) { requires x <= y; ensures x <= y; }",
+            |root, premises| {
+                let (typed, typed_count) = count_lowerings(|| {
+                    ProofSearch::try_deduce(root, SelectedPremises::Cited(premises))
+                });
+                let (written, written_count) = count_lowerings(|| {
+                    root.driver()
+                        .try_deduce(std::slice::from_ref(&premises[0].spelling))
+                });
+                assert_eq!((typed_count, written_count), (0, 1));
+                assert!(typed.unwrap().is_complete());
+                assert!(written.unwrap().is_complete());
+            },
+        );
+    }
+
+    #[test]
+    fn upper_bound_split_does_not_read_the_introduced_bound_again() {
+        with_goal(
+            "theorem bounded(x: int32, y: int32) {
+                requires x <= y;
+                requires x < y;
+                ensures x != y;
+            }",
+            |root, premises| {
+                // A split on x < y cannot help here. Discover this from the
+                // recorded bound and the branch fact, without a spelling probe.
+                let bound = &premises[0];
+                assert!(kernel_upper_bound_split_candidate(&bound.kernel).is_some());
+                let (result, count) = count_lowerings(|| {
+                    ProofSearch::try_upper_bound_split_closure(
+                        root,
+                        std::slice::from_ref(&bound.spelling),
+                    )
+                });
+                assert!(result.unwrap().is_none());
+                assert_eq!(count, 0);
+            },
+        );
     }
 
     #[test]

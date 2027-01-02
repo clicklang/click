@@ -134,7 +134,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         if matches!(node, PointerTranslation { .. }) {
-            return Self::try_pointer_translation_using(proof, &CitedPremise::spellings(&premises));
+            return Self::try_pointer_translation_using(proof, &premises);
         }
         if matches!(node, UnsignedSumBound { .. }) {
             return Self::try_widened_unsigned_sum_using(proof, &premises);
@@ -223,6 +223,34 @@ mod tests {
         without_implicit_solve(|| verify_c_sources(source, &[]))
             .unwrap_or_else(|e| panic!("{}", e.message()));
     }
+    #[test]
+    fn address_word_replay_preserves_a_pointer_read_from_a_word() {
+        let c = [(
+            "tag.c",
+            r#"struct node { unsigned long word; };
+            void tag(struct node *parent) {
+                struct node *p = (struct node *)parent->word;
+                if (p) parent->word = (unsigned long)p | 1;
+            }"#,
+        )];
+        let source = r#"verifying "tag.c";
+            void tag(struct node* parent) {
+                owns parent->word;
+                requires aligned((parent->word as (struct node*)), 8);
+            } by {
+                step();
+                step();
+                have aligned(p, 8) by close();
+                have (address(p) | 1) == address(p) + 1 by {
+                    deduce(aligned(p, 8));
+                }
+            }"#;
+        let expanded = crate::surface::claim_labels::expand_claim(source, &c, "} ‸by {");
+        assert!(expanded.contains("uint64_or_disjoint("), "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &c))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    }
+
     #[test]
     fn an_opaque_record_address_expands_without_a_layout() {
         let source = r#"

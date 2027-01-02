@@ -1142,14 +1142,18 @@ mod tests {
         let memory = SymbolicMemory::new()
             .with_block(pointer.base.clone(), if owned { 4 } else { 0 })
             .store(pointer.clone(), int32(4));
+        let function = functions[0].to_kernel_function();
+        let [parent, other] = function.parameters() else {
+            panic!("expected parent and other");
+        };
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_local(
-                "parent",
+                parent.binding_name(),
                 ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
             )
             .with_local(
-                "other",
+                other.binding_name(),
                 ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
             );
         let state = if owned {
@@ -1161,7 +1165,7 @@ mod tests {
         } else {
             state
         };
-        let body = functions[0].to_kernel_function().body().clone();
+        let body = function.body().clone();
         fn fragment(body: &ProgramStatement, remove_declarations: bool) -> ProgramStatement {
             match body {
                 ProgramStatement::Seq(statements) => {
