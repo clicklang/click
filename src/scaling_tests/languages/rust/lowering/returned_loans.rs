@@ -49,7 +49,7 @@ fn published_loans_look_up_only_their_own_result_fields() {
             };
             assert_eq!(fields.len(), 2 * n);
             assert_eq!(index.companions.len(), 4);
-            for (i, pair) in fields.chunks_exact(2).enumerate() {
+            for (i, pair) in fields.as_chunks::<2>().0.iter().enumerate() {
                 assert_eq!(pair[0].loan.projection.first_field(), Some(3 * i));
                 assert_eq!(pair[0].loan.arguments, [LoanInput::Usize(i as u64)]);
                 let group = pair[1].loan.projection.product().unwrap();

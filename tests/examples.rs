@@ -4201,8 +4201,7 @@ fn check_returned_elements(header_only: bool) {
     let [local, hidden, checked] = call_interfaces(&entry, &wrong, &names);
     prepare(&hidden).unwrap();
     let stale = click::surface::verify_project_with_summary(&hidden, &assumed.program_inputs())
-        .err()
-        .expect("an old prepared signature cannot replace the written loan");
+        .expect_err("an old prepared signature cannot replace the written loan");
     assert!(
         stale.report().contains("returned loan declaration differs"),
         "{stale}"
