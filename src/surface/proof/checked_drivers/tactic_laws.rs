@@ -474,22 +474,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     for rule in verified_loop_rules {
         execution.core.frontier_loop_rules.push(rule);
     }
-    let loop_exit_condition = match &current_loop {
-        ProgramStatement::Loop {
-            test: loop_test, ..
-        } => loop_test
-            .entry_condition()
-            .map(|condition| {
-                surface_program_condition(
-                    condition,
-                    &execution.core.state,
-                    Some(&execution.presentation.recorded_states),
-                )
-                .map(|condition| SyntaxProposition::Not(Box::new(condition)))
-            })
-            .transpose()?,
-        _ => None,
-    };
     let certificates = loop_certificates.borrow().clone();
     execution.presentation.loop_return_proofs.insert(
         loop_index,
@@ -581,41 +565,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             .map_err(|message| {
                 ClickError::new(format!("`{claim_label}` tactic {tactic_index}: {message}"))
             })?;
-    }
-    let state: &mut ExecutionState = &mut execution.core.state;
-    if let Some(exit_condition) = loop_exit_condition.filter(|_| {
-        execution
-            .presentation
-            .recorded_states
-            .get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Loop(loop_index),
-                kind: ProgramPointKind::Exit,
-            }))
-            .is_some()
-    }) {
-        let exit_point = ProgramPointRef {
-            region: CodeRegionRef::Loop(loop_index),
-            kind: ProgramPointKind::Exit,
-        };
-        let exit_surface = surface_at_program_point(&exit_condition, &exit_point)?;
-        let lowered_exit_condition = lower_fixed_state_proposition(
-            &exit_surface,
-            available_pure_facts,
-            proof_context.parameter_binding(),
-            FixedStateFrame::new(&initial_state, state, None, &execution.presentation.recorded_states),
-            proof_context.spec_definitions.without_termination(),
-        )
-        .map_err(|message| {
-            ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: could not lower loop({loop_index}) exit condition: {message}"
-            ))
-        })?;
-        if available_pure_facts.contains(&lowered_exit_condition) {
-            execution
-                .presentation
-                .surface_propositions
-                .record_lowering(&exit_surface, &lowered_exit_condition)?;
-        }
     }
     execution
         .presentation

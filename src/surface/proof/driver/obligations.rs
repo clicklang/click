@@ -928,25 +928,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             bundle.ranking_measures.clear();
             bundle.ranking_surfaces.clear();
         }
-        // The C branches this path took, recorded when it took them. They are
-        // read here, before the bundle scope opens, so the closer names this
-        // path's decisions and no sibling arm's.
-        //
-        // Each is named twice, exactly as a declared invariant is: once
-        // re-read at iteration entry, where it shares the invariants' own
-        // spelling so one arithmetic step can pair the two, and once
-        // at the statement that branched, which is the spelling that still
-        // holds when the body has since written the cells the condition read.
-        // The closer keeps whichever lowers exactly and cites the fact once.
-        let mut path_branch_premises = Vec::new();
-        for recorded in execution.presentation.path_branch_premises.iter() {
-            if let Some(selector) = bundle.iteration_entry_selector.as_ref()
-                && let Ok(at_iteration_entry) = surface_at_program_point(recorded, selector)
-            {
-                path_branch_premises.push(at_iteration_entry);
-            }
-            path_branch_premises.push(recorded.clone());
-        }
         let prepare_timing = crate::instrumentation::OperationTiming::new(
             "surface",
             "close invariants",

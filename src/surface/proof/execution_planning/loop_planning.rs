@@ -1381,43 +1381,15 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         loop_body_statement_index,
         preservation,
     );
-    // The invariants are available at the body entry as kernel facts. A
-    // pre-tested loop also has its condition there; a do-while does not, so
-    // it must not be recorded as an available premise for the first body.
-    let loop_condition = condition
-        .map(|condition| {
-            surface_program_condition(condition, preservation.state(), Some(&recorded_states))
-        })
-        .transpose()?;
+    // The condition has already run. Its paths can select different
+    // atoms of a short-circuit test. Let a citation name the selected
+    // kernel fact at its recorded point.
     record_loop_entry_invariants(
         &mut surface_propositions,
         &invariant_surfaces,
         preservation,
         loop_body_statement_index,
     )?;
-    if let Some(loop_condition) = loop_condition
-        && let Ok(lowered) = lower_fixed_state_proposition(
-            &loop_condition,
-            pure_facts,
-            environment.parameter_binding(),
-            FixedStateFrame::new(
-                environment.initial_state,
-                preservation.state(),
-                None,
-                &recorded_states,
-            ),
-            environment.spec_definitions,
-        )
-    {
-        let surface = surface_at_program_point(
-            &loop_condition,
-            &ProgramPointRef {
-                region: CodeRegionRef::Region(loop_body_statement_index),
-                kind: ProgramPointKind::Entry,
-            },
-        )?;
-        surface_propositions.record_lowering(&surface, &lowered)?;
-    }
     let proof_site_for_driver = constants.proof_site.clone();
     let owning_source_index = if environment
         .frontier_loop_source
