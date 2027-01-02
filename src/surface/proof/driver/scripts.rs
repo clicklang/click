@@ -499,6 +499,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// the semantic authority. Explicit operation failures propagate instead
     /// of being converted into a compatibility miss; recursive scopes and
     /// branch arms inherit the same rule.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn try_authoritative_linear_script(
         &self,
         tactics: &[ProofTactic],

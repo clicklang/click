@@ -136,7 +136,6 @@ src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_linear_script	apply_
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_linear_script	try_solve_closure	3
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_conjunct_proofs	driver	3
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_addressed_linear_script	driver	1
-src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear_script	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear_script_leaving_open	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear_script_reporting	driver	1
 src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_inner	driver	1
