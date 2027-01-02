@@ -272,31 +272,6 @@ fn explicit_native_rewrite_equality(
     }
 }
 
-/// `l == r` for an equality spelled `at(S, l) == at(S, r)` or `at(S, l == r)`.
-fn unanchored_equality(surface: &SyntaxProposition) -> Option<SyntaxProposition> {
-    match surface {
-        SyntaxProposition::At { proposition, .. } => Some(proposition.as_ref().clone()),
-        SyntaxProposition::Comparison {
-            left:
-                SyntaxTerm::At {
-                    selector: left_selector,
-                    expression: left,
-                },
-            operator,
-            right:
-                SyntaxTerm::At {
-                    selector: right_selector,
-                    expression: right,
-                },
-        } if left_selector == right_selector => Some(SyntaxProposition::Comparison {
-            left: left.as_ref().clone(),
-            operator: *operator,
-            right: right.as_ref().clone(),
-        }),
-        _ => None,
-    }
-}
-
 /// The two sides of an algebraic equality fact.
 fn is_constructor(term: &crate::kernel::AlgebraicTerm) -> bool {
     matches!(
@@ -319,7 +294,7 @@ impl<'a> Proof<'a> {
 /// The proof `if`s `close()` writes through a definition, and their ends.
 enum DefinitionPlan {
     Split {
-        condition: SyntaxProposition,
+        condition: crate::surface::proof::smart_closures::CitedPremise,
         then_plan: Box<DefinitionPlan>,
         else_plan: Box<DefinitionPlan>,
     },
@@ -327,34 +302,11 @@ enum DefinitionPlan {
     /// followed into their definitions, each unfolded after the fact's own.
     End {
         unfolds: Vec<ClickFunctionApplication>,
-        value: SyntaxTerm,
     },
 }
 
 /// What each end of a [`DefinitionPlan`] refutes: the fact `f(args) == k`,
 /// by `f(args) != k` read from the definition with the goal false.
-/// The goal a definition's conditions are compared with: as written, and
-/// as lowered here.
-struct DefinitionGoal<'g> {
-    text: String,
-    surface: &'g SyntaxProposition,
-    kernel: &'g Proposition,
-}
-
-/// Whether two propositions are comparisons with the same operator, or
-/// otherwise of the same kind: a lowered comparison is tried only then.
-fn same_shape(left: &SyntaxProposition, right: &SyntaxProposition) -> bool {
-    match (left, right) {
-        (
-            SyntaxProposition::Comparison { operator: left, .. },
-            SyntaxProposition::Comparison {
-                operator: right, ..
-            },
-        ) => left == right,
-        _ => std::mem::discriminant(left) == std::mem::discriminant(right),
-    }
-}
-
 struct DefinitionRefutation {
     application: ClickFunctionApplication,
 

@@ -29,24 +29,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 continue;
             }
-            let Some((surface_guard, surface_consequent)) =
-                search_input.guarded_implication_surfaces(guard, consequent)
+            let Some((guard, conclusion)) =
+                search_input.guarded_implication_claims(guard, consequent)
             else {
                 continue;
             };
-            let Some((with_guard, evidence)) = crate::surface::proof::ProofSearch::prove_guard(
-                search_input,
-                guard,
-                &surface_guard,
-            )?
-            else {
+            let Some((with_guard, evidence)) = Self::prove_guard(search_input, &guard)? else {
                 continue;
             };
             let fact = CitedPremise {
                 kernel: implication.clone(),
                 spelling: SyntaxProposition::Implies(
-                    Box::new(surface_guard),
-                    Box::new(surface_consequent.clone()),
+                    Box::new(guard.spelling),
+                    Box::new(conclusion.spelling.clone()),
                 ),
             };
             let Some(extracted) = attempt::candidate_outcome(
@@ -66,12 +61,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if crate::kernel::machine_integer::comparison::comparison_field_view(condition.producer_view(), *truth)
                     .is_some_and(|v| v.relation == crate::kernel::machine_integer::Relation::Equal
                         && matches!(v.format, MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64)))
-                && let Some(rewritten) = attempt::candidate_outcome(
-                    extracted.driver().apply_cited_rewrite(&CitedPremise {
-                        kernel: consequent.as_ref().clone(),
-                        spelling: surface_consequent,
-                    }),
-                )?
+                && let Some(rewritten) =
+                    attempt::candidate_outcome(extracted.driver().apply_cited_rewrite(&conclusion))?
             {
                 if rewritten.focused_discharged() {
                     return Ok(Some(rewritten));
@@ -187,19 +178,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         false
     }
 
-    /// `have <guard> by { close(); }`, or the proof unchanged when the guard
-    /// is already available.
+    /// Establish the selected guard and keep its checked citation for application.
     pub(in crate::surface::proof) fn prove_guard(
         search_input: &Proof<'a>,
-        guard: &Proposition,
-        surface_guard: &SyntaxProposition,
+        guard: &CitedPremise,
     ) -> Result<Option<(Proof<'a>, CitedPremise)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prove_guard");
         let Some(scope) = attempt::candidate_outcome(
             search_input
                 .driver()
-                .open_have_kernel(guard.clone(), surface_guard.clone()),
+                .open_have_kernel(guard.kernel.clone(), guard.spelling.clone()),
         )?
         else {
             return Ok(None);

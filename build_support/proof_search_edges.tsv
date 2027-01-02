@@ -201,8 +201,8 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated_fact	try_arithmetic_fact_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	refute_definition_ends	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	driver	8
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	close_refuted_fact	2
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	driver	6
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	close_refuted_fact	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	refute_definition_ends	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	rewrite_search	1
@@ -604,7 +604,8 @@ src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_fixed_state_
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execution_proposition_read_preservation	try_indexed_read_preservation	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execution_proposition_read_preservation	try_recorded_footprint_preservation	1
 src/surface/proof/wide_arithmetic/search.rs	search	ProofSearch::try_wide_arithmetic_using	wide_arithmetic_with	5
-src/surface/proof/wide_arithmetic/search.rs	search	ProofSearch::wide_arithmetic_with	driver	13
+src/surface/proof/wide_arithmetic/search.rs	search	ProofSearch::wide_arithmetic_with	apply_cited_arithmetic	3
+src/surface/proof/wide_arithmetic/search.rs	search	ProofSearch::wide_arithmetic_with	driver	14
 src/surface/proof/wide_arithmetic/search.rs	search	ProofSearch::wide_arithmetic_with	try_direct_logical_closure	1
 src/surface/validation/definition_validation.rs	operation	::symbolic_segment_covers	proves	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_descriptor_rewrite_closure	driver	1

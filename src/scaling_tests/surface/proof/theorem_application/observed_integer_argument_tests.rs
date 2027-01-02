@@ -169,3 +169,49 @@ fn theorem_clauses_are_elaborated_once_but_evidence_is_checked_at_every_use() {
         );
     }
 }
+
+#[test]
+fn resource_arguments_are_captured_without_elaborating_containment_propositions() {
+    use crate::surface::lowering::count_clause_elaborations;
+
+    let parsed = crate::surface::parser::parse_file_items(
+        "theorem self_contains(r: Resource) { ensures contains(r, r) by close(); }",
+    )
+    .unwrap();
+    let theorem = &parsed.theorem_definitions()[0];
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let state = ExecutionState::new();
+    let context = TheoremApplicationContext {
+        parameters: ParameterBinding::default(),
+        values: &ProgramValueBindings::new(),
+        array_refs: &BTreeMap::new(),
+        algebraic_values: &Default::default(),
+        pre_state: &state,
+        post_state: &state,
+        result: None,
+        recorded_states: &RecordedStates::new(),
+        integer_values: &Default::default(),
+    };
+    let application = TheoremApplication {
+        name: "self_contains".into(),
+        arguments: vec![SyntaxTerm::Resource(Box::new(ResourceSubject::Emp))].into(),
+    };
+    for uses in [1, 8, 64] {
+        let ((), elaborations) = count_clause_elaborations(|| {
+            for _ in 0..uses {
+                let bindings = theorem_resource_argument_bindings(
+                    theorem,
+                    &application,
+                    &context,
+                    &PureFactContext::new(),
+                    definitions,
+                )
+                .unwrap();
+                assert_eq!(bindings.get("r"), Some(&crate::kernel::Resource::Emp));
+            }
+        });
+        assert_eq!(elaborations, 0);
+    }
+}

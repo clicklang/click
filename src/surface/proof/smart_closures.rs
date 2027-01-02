@@ -776,7 +776,7 @@ impl CitedPremise {
 
     /// Build a generated Integer comparison from the planner's operands.
     /// Preserve the same native observation that a written comparison uses.
-    fn integer_relation(
+    pub(in crate::surface::proof) fn integer_relation(
         operator: crate::kernel::IntegerComparisonOperator,
         left: crate::kernel::SharedIntegerTerm,
         right: crate::kernel::SharedIntegerTerm,

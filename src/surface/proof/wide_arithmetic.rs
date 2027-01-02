@@ -11,6 +11,7 @@
 //! laws, and `close()` concludes the goal. It checks intrinsic type ranges
 //! and the exact operation identities from their two stated bounds. The
 //! checked steps are retained directly for expansion.
+use super::smart_closures::CitedPremise;
 use super::*;
 use crate::kernel::CompareRelation;
 
@@ -437,18 +438,55 @@ pub(super) fn have(proposition: SyntaxProposition, proof: Vec<ProofStep>) -> Pro
     }
 }
 
-/// Check the observed machine value's intrinsic type range.
-pub(super) fn type_range(_bound: SyntaxProposition) -> ProofStep {
-    ProofStep::CloseByFact
+/// A comparison carried across the bridge. Select both readings from
+/// the original operands. Equality shares a machine representation, so
+/// the selected carrier also fixes how its words are observed.
+struct BridgeComparison {
+    forward: CitedPremise,
+    observation: CitedPremise,
 }
 
-/// Check the machine identity after its two exact-result bounds were proved.
-pub(super) fn operation_identity(
-    _lower: SyntaxProposition,
-    _upper: SyntaxProposition,
-    _identity: SyntaxProposition,
-) -> ProofStep {
-    ProofStep::CloseByFact
+impl BridgeComparison {
+    fn new(
+        kernel: &Proposition,
+        carrier: Carrier,
+        lower: &SyntaxTerm,
+        upper: &SyntaxTerm,
+        relation: Relation,
+    ) -> Option<Self> {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        use crate::kernel::machine_integer::comparison::{
+            directed_machine_comparison, logical_condition_for_operand_views,
+        };
+        let Proposition::ConditionIs(condition, truth) = kernel else {
+            return None;
+        };
+        let (format, op, operands) = condition.producer_view().comparison()?;
+        let (order, [left, right]) = directed_machine_comparison(op, operands, *truth);
+        use crate::kernel::machine_integer::Relation as Order;
+        let (op, observed) = match (order, relation) {
+            (Order::Less, Relation::Less) => (CompareRelation::LessThan, Op::LessThan),
+            (Order::LessEqual, Relation::LessEqual) => (CompareRelation::LessEqual, Op::LessEqual),
+            (Order::Equal, Relation::Equal) => (CompareRelation::Equal, Op::Equal),
+            _ => return None,
+        };
+        let native = logical_condition_for_operand_views(format, op, [left, right]);
+        let ty = carrier.machine_type();
+        Some(Self {
+            forward: CitedPremise {
+                kernel: Proposition::condition_is(native, true),
+                spelling: relate(lower.clone(), upper.clone(), relation),
+            },
+            observation: CitedPremise {
+                kernel: CitedPremise::integer_relation(
+                    observed,
+                    left.observe(ty)?.into(),
+                    right.observe(ty)?.into(),
+                ),
+                spelling: relate(to_integer(lower), to_integer(upper), relation),
+            },
+        })
+    }
 }
 
 thread_local! {

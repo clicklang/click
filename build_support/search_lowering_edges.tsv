@@ -1,19 +1,12 @@
 src/surface/proof/execution_planning/forward_planning.rs	search-lowering	::advance_execution_proof_statement	lower_fixed_state_proposition	1
 src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::verify_one_loop_preservation_proof	lower_fixed_state_proposition	1
 src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::verify_one_loop_preservation_proof	open_have	1
-src/surface/proof/guarded_consequents.rs	search-lowering	Proof::guarded_implication_surfaces	surface_lowers_to	2
-src/surface/proof/guarded_consequents.rs	search-lowering	Proof::raised_comparison_surface	surface_lowers_to	1
-src/surface/proof/guarded_consequents.rs	search-lowering	Proof::surface_lowers_to	lower_surface_proposition	1
 src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::definition_condition_plan	lower_surface_proposition	1
 src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::prove_stated_fact	open_have	1
-src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::refute_definition_ends	lower_surface_proposition	1
-src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::refute_definition_ends	open_have	1
 src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::try_definedness_by_bounds	lower_cited_surface_proposition	1
-src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::try_definition_condition_closure	lower_surface_proposition	1
 src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::try_definition_condition_closure	open_have	1
 src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::try_disequality_by_selected_refutation	open_have	1
 src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::try_rewrite_differing_equality_side	open_have	1
-src/surface/proof/selected_arithmetic/search.rs	search-lowering	ProofSearch::try_single_rewrite_closure	lower_surface_proposition	1
 src/surface/proof/signed_definedness/search.rs	search-lowering	ProofSearch::try_signed_definedness_after_operand_substitution	apply_step(Rewrite)	1
 src/surface/proof/signed_definedness/search.rs	search-lowering	ProofSearch::try_signed_definedness_after_operand_substitution	open_have	2
 src/surface/proof/signed_definedness/search.rs	search-lowering	ProofSearch::try_signed_definedness_with_operand_definedness	open_have	1
@@ -107,5 +100,5 @@ src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSea
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_step(Rewrite)	2
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_memory_footprint_separation	open_have	1
-src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	apply_step(Have)	11
-src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	lower_surface_proposition	1
+src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	apply_step(Have)	4
+src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	open_have	1

@@ -2679,7 +2679,7 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Lower an elaborated resource subject.
-    fn lower_surface_resource(
+    pub(super) fn lower_surface_resource(
         &mut self,
         resource: &crate::surface::SurfaceResource,
         environment: &SpecElaborationContext,
@@ -6305,7 +6305,7 @@ impl Elaborator<'_> {
     /// The reason lowering refuses a resource elaboration does not type,
     /// where elaboration knows it: saved memory whose base has a known
     /// type that is no pointer.
-    fn surface_resource_refusal(
+    pub(super) fn surface_resource_refusal(
         &self,
         subject: &ResourceSubject,
         typing: &TypingEnvironment<'_>,

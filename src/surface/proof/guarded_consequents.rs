@@ -15,6 +15,7 @@
 //! direct logical closure applies one only when its antecedent is already
 //! exactly available (`try_discharged_consequent_closure`).
 
+use super::smart_closures::CitedPremise;
 use super::*;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::{
@@ -54,49 +55,39 @@ impl Drop for GuardedConsequentScope {
 }
 
 impl<'a> Proof<'a> {
-    /// Raise the guard and the consequent of one selected guarded equality
-    /// so each lowers back to exactly its kernel form. Terms read from the
-    /// model fields the goal names are raised through those fields at the
-    /// current state, the function entry, or a recorded state; other terms
-    /// take the ordinary bounded synthesis. A candidate that does not lower
-    /// back to its kernel form is not offered.
-    fn guarded_implication_surfaces(
+    /// Choose names for a checked implication. Model fields are matched
+    /// against the selected machine operands at the exact state the
+    /// certificate will name. The two claims retain their original identity.
+    fn guarded_implication_claims(
         &self,
         guard: &Proposition,
         consequent: &Proposition,
-    ) -> Option<(SyntaxProposition, SyntaxProposition)> {
-        let (surface_guard, surface_consequent) = self.with_guarded_term_raiser(|raiser| {
-            Some((raiser.guard(guard)?, raiser.comparison(consequent)?))
-        })?;
-        let surface_consequent =
-            super::smart_closures::observed_native_arithmetic(consequent, &surface_consequent);
-        (self.surface_lowers_to(&surface_guard, guard)
-            && self.surface_lowers_to(&surface_consequent, consequent))
-        .then_some((surface_guard, surface_consequent))
+    ) -> Option<(CitedPremise, CitedPremise)> {
+        self.with_guarded_term_raiser(|raiser| {
+            let comparison = raiser.comparison(consequent)?;
+            Some((
+                CitedPremise {
+                    kernel: guard.clone(),
+                    spelling: raiser.guard(guard)?,
+                },
+                CitedPremise {
+                    kernel: consequent.clone(),
+                    spelling: super::smart_closures::observed_native_arithmetic(
+                        consequent,
+                        &comparison,
+                    ),
+                },
+            ))
+        })
     }
 
-    /// Raise one order or equality comparison from the current state's
-    /// names, accepted only when the Surface form lowers back to `kernel`. Solve
-    /// uses it for a selected bound that has no recorded Surface form of its
-    /// own: a leaf conjunct of a written fact, whose recorded Surface form is the
-    /// whole conjunction, or a branch condition's negation.
+    /// Name an order or equality with no standalone source spelling,
+    /// such as a conjunct of a recorded fact or a negated branch condition.
     pub(super) fn raised_comparison_surface(
         &self,
         kernel: &Proposition,
     ) -> Option<SyntaxProposition> {
-        let surface = self.with_guarded_term_raiser(|raiser| raiser.comparison(kernel))?;
-        self.surface_lowers_to(&surface, kernel).then_some(surface)
-    }
-
-    fn surface_lowers_to(&self, surface: &SyntaxProposition, kernel: &Proposition) -> bool {
-        self.lower_surface_proposition(surface, "guarded solve premise")
-            .is_ok_and(|lowered| {
-                lowered == *kernel
-                    || condition_polarity_equivalent(&lowered, kernel)
-                    || super::smart_closures::propositions_match_after_canonical_loads(
-                        &lowered, kernel,
-                    )
-            })
+        self.with_guarded_term_raiser(|raiser| raiser.comparison(kernel))
     }
 
     fn with_guarded_term_raiser<R>(
@@ -229,7 +220,7 @@ impl GuardedTermRaiser<'_, '_> {
     fn guard(&self, guard: &Proposition) -> Option<SyntaxProposition> {
         // Complete ordinary range guards name the same operation as the
         // former private overflow query. Keep model-field state names on
-        // its operands; the caller checks the full domain's round trip.
+        // its operands for the emitted proof.
         let query = crate::kernel::machine_integer::definedness::interval_query_form(guard);
         let guard = query.as_ref().unwrap_or(guard);
         match guard {
