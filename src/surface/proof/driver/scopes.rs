@@ -549,6 +549,25 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         .map(Some)
     }
 
+    /// Reuse the selected descriptor. Check its span at this site before
+    /// asking the caller to establish the permission.
+    pub(in crate::surface::proof) fn open_memory_view(
+        &self,
+        descriptor: &crate::surface::proof::smart_closures::CitedResource,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        let (Resource::Memory(range), ResourceSubject::Memory(segment)) =
+            (&descriptor.kernel, &descriptor.spelling)
+        else {
+            return Err(self.proof.step_error("memory view requires a range"));
+        };
+        let spelling = SyntaxProposition::Loadable {
+            segment: segment.clone(),
+        };
+        self.open_have_with_requirements(&spelling, |proof| {
+            proof.begin_memory_view(range, segment.state, &spelling)
+        })
+    }
+
     /// Open a generated have, preserving its native arithmetic presentation.
     pub(in crate::surface::proof) fn open_have(
         &self,

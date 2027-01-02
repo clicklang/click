@@ -642,6 +642,41 @@ pub(in crate::surface::proof) fn capture_resource_argument(
     Ok(value)
 }
 
+/// Viewing a captured range still owes its ordered endpoints and exact
+/// byte count. Ask for those at the selected memory, with no expression
+/// left to evaluate. A descriptor alone grants no view.
+pub(in crate::surface::proof) fn checked_range_view(
+    range: &crate::kernel::MemoryRange,
+    point: ContractSegmentState,
+    spelling: &SyntaxProposition,
+    frame: FixedStateFrame<'_>,
+    values: &ProgramValueBindings,
+    assumptions: &PureFactContext,
+) -> Result<Proposition, String> {
+    let claim = SpecProposition::ResourceViewable {
+        point: match point {
+            ContractSegmentState::Current => SpecPoint::Current,
+            ContractSegmentState::Old => SpecPoint::FunctionEntry,
+        },
+        resource: SpecResource::Value(crate::kernel::Resource::Memory(range.clone())),
+    };
+    let (kernel, _, obligations, _) = crate::kernel::lower_checked_proof_proposition(
+        frame.state,
+        &claim,
+        Some(frame.pre_state),
+        assumptions,
+        assumptions,
+        crate::kernel::ProofPropositionUse::Stated,
+    )
+    .map_err(|refusal| refusal.message)?;
+    refuse_unproved_conversion_bounds(
+        &obligations,
+        assumptions,
+        &StatedSite::new(StatedForm::Proposition(spelling), frame.state, values),
+    )?;
+    Ok(kernel)
+}
+
 /// A fold retains the obligations of the compiled body fact. Check them
 /// at the same point as a written requirement, with the earlier proofs in
 /// scope. The syntax only supplies names for a refusal.

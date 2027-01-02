@@ -2538,16 +2538,8 @@ impl<'a> Proof<'a> {
         })?;
         // Capture the descriptor just as a Resource theorem argument does.
         // The evidence is for current access even when the operands are saved.
-        let descriptor = SyntaxProposition::Contains {
-            parent: resource.clone(),
-            child: ResourceSubject::Emp,
-        };
-        let Proposition::ResourceContains { parent, .. } =
-            self.lower_surface_proposition(&descriptor, "observation operand")?
-        else {
-            return Err(self.step_error("observation operand has unresolved span requirements"));
-        };
-        match parent.as_ref() {
+        let descriptor = self.capture_memory_range(resource, view)?;
+        match &descriptor {
             crate::kernel::Resource::Memory(range) => self.record_memory_observation(
                 view.fixed_state.state,
                 range,

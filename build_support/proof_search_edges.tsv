@@ -616,7 +616,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_logica
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_logical_leaf	try_indexed_read_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	requirement_kernel_atoms_for_search	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	try_selected_viewability_containment	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	try_restrict_view	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_ordinary_viewability_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_selected_viewability_containment	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	try_ordinary_viewability_restriction_closure	1
@@ -859,14 +859,11 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_computed_view
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rebased_view_containment	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rebased_view_containment	try_view_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rebased_view_containment	try_prove_by_theorem	2
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	driver	9
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_rebased_view_containment	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_computed_view_bounds	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	apply_discovered_theorem	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_local_viewability_preservation	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_prove_by_theorem	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	driver	5
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_restrict_view	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	apply_discovered_theorem	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	try_prove_by_theorem	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_by_theorem	apply_discovered_theorem	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_by_theorem	driver	1
@@ -1058,3 +1055,8 @@ src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::close	driver	
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::law	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_equality_from_opposite_bounds	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	apply_cited_arithmetic	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restrict_view	apply_discovered_theorem	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restrict_view	driver	6
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restrict_view	try_computed_view_bounds	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restrict_view	try_prove_by_theorem	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restrict_view	try_rebased_view_containment	1

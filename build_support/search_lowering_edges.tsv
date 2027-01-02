@@ -9,6 +9,3 @@ src/surface/proof/smart_closures.rs	search-lowering	Proof::written_states_requir
 src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_if_lowered	lower_surface_goal	1
 src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_observed	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	2
