@@ -34,8 +34,15 @@ struct BoundLoan<'a> {
     inputs: Vec<ProgramExpression>,
     slot: Option<ProgramExpression>,
     before: Option<u32>,
-    descriptor: Option<u32>,
+    descriptor: Option<BoundDescriptor>,
     children: Vec<ProgramStatement>,
+}
+
+/// A hidden handle is described at entry. Its arguments need not
+/// survive until the parent expires.
+struct BoundDescriptor {
+    step: u32,
+    inputs: Vec<ProgramExpression>,
 }
 
 #[derive(Default)]
@@ -209,7 +216,7 @@ impl<'a> Loan<'a> {
                     observe_operand(operand(step))
                 }
             };
-            let descriptor = loan
+            let descriptor_step = loan
                 .projection
                 .product()
                 .and_then(|group| group.snapshot.as_ref())
@@ -220,13 +227,23 @@ impl<'a> Loan<'a> {
                     .or_insert_with(&mut next),
                 None => *captures[position].get_or_insert_with(&mut next),
             };
-            let mut inputs = Vec::new();
-            if !loan.detached() {
-                for argument in loan.inputs().rev() {
-                    inputs.push(expiry_input(&argument, &mut |i, obs| {
-                        read(capture(i, obs))
+            let descriptor = if let Some(step) = descriptor_step {
+                let mut inputs = Vec::new();
+                for arg in &loan.arguments {
+                    inputs.push(expiry_input(arg, &mut |i, obs| {
+                        observe_operand(operand(capture(i, obs)))
                     })?);
                 }
+                Some(BoundDescriptor { step, inputs })
+            } else {
+                None
+            };
+            let mut inputs = Vec::new();
+            if !loan.detached() {
+                for arg in loan.arguments[..loan.expiry.arguments].iter().rev() {
+                    inputs.push(expiry_input(arg, &mut |i, obs| read(capture(i, obs)))?);
+                }
+                inputs.push(read(capture(loan.receiver, None)));
                 inputs.reverse();
             }
             let (slot, children) = match &loan.projection {
@@ -235,7 +252,7 @@ impl<'a> Loan<'a> {
                         group,
                         loan.receiver,
                         slot,
-                        descriptor,
+                        descriptor_step,
                         &mut read,
                         &mut capture,
                     )?;
@@ -414,21 +431,15 @@ impl<'a> Loans<'a> {
         let mut rebuilt = None;
         if let Some(resolution) = cx.returned_loans.get(cx.function) {
             rebuilt = Some(&resolution.rebuilt);
-            match &resolution.result {
-                LoanResult::Choice { arms, .. } if arms[0].block != arms[1].block => {
-                    branches = arms.as_slice();
+            match &resolution.escapes {
+                Some(returned_loans::Escapes::Alternatives(arms)) => branches = arms.as_slice(),
+                Some(returned_loans::Escapes::Together(blocks)) => {
+                    plan.returned.extend_from_slice(blocks)
                 }
-                result => {
-                    plan.returned
-                        .extend(result.members().iter().filter_map(|origin| origin.block));
-                    // Forwarding either shape through one call keeps just
-                    // that call live. Independent fields can leave several.
-                    plan.returned.dedup();
-                    plan.returned.extend_from_slice(&resolution.children);
-                }
+                None => {}
             }
         }
-        let escapes = |block| branches.iter().any(|arm| arm.block == Some(block));
+        let escapes = |block| branches.contains(&block);
         let carries = |local: &MirLocalId| match local_types.get(local) {
             Some(Type::Reference { .. } | Type::Borrowed { .. }) => true,
             Some(ty @ Type::Tuple { .. }) => ty.loan_fields().is_some(),
@@ -870,7 +881,7 @@ impl<'a> Loans<'a> {
         // can be described at entry, before the opening moves the owner.
         // Describing it grants no rights to any of the elements.
         for bound in loan.result.members() {
-            let Some(step) = bound.descriptor else {
+            let Some(descriptor) = &bound.descriptor else {
                 continue;
             };
             let group = bound
@@ -891,17 +902,9 @@ impl<'a> Loans<'a> {
                 true,
             );
             let mut args = vec![shared];
-            for argument in &bound.loan.arguments {
-                args.push(expiry_input(argument, &mut |index, observer| {
-                    let step = match observer {
-                        Some(observer) => loan.observations[&(index, observer)],
-                        None => loan.captures[index].expect("captured descriptor input"),
-                    };
-                    observe_operand(operand(step))
-                })?);
-            }
+            args.extend_from_slice(&descriptor.inputs);
             let (call, result) = cx.call_value(function.clone(), args);
-            let (capture, _) = cx.capture_operand_at(step, result, &group.handles)?;
+            let (capture, _) = cx.capture_operand_at(descriptor.step, result, &group.handles)?;
             prefix = program_seq(prefix, program_seq(call, capture));
         }
         // A range expiry never needs the returned handle. Store it as

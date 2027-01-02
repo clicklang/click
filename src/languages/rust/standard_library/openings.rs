@@ -10,6 +10,46 @@ use super::{
 use crate::instrumentation::record_deterministic_work as work;
 use std::collections::BTreeMap;
 
+/// Binder positions for the resource clauses of a closing contract.
+/// Resolve only operations registered in the bundled effect catalog.
+#[derive(Clone, Copy, Debug)]
+pub struct LoanProtocol {
+    pub operation: &'static str,
+    pub receiver: &'static str,
+    pub library: &'static str,
+    pub parameters: &'static [String],
+    pub saved: usize,
+    pub with_result: bool,
+    pub mutable: bool,
+    pub inherited: bool,
+}
+
+/// Called once when indexing the bundled contracts. An item detached
+/// from a cursor cannot be described by just the cursor's receiver.
+pub fn loan_protocols() -> impl Iterator<Item = LoanProtocol> {
+    CATALOG.loans.iter().filter_map(|(&operation, loan)| {
+        if CATALOG.nested.contains(operation)
+            || matches!(loan.backing, Backing::Detached | Backing::DetachedMut)
+        {
+            return None;
+        }
+        let mut name = names::qualified_name(operation.split("::"));
+        let receiver = CATALOG.declaration(&name)?.receiver()?;
+        names::push_path_segment(&mut name, "on_expiry");
+        let close = CATALOG.declaration(&name)?;
+        Some(LoanProtocol {
+            operation,
+            receiver,
+            library: close.file,
+            parameters: &close.parameters,
+            saved: loan.saved,
+            with_result: loan.with_result,
+            mutable: loan.backing != Backing::Shared,
+            inherited: loan.backing == Backing::Inherited,
+        })
+    })
+}
+
 impl LoanCall {
     pub(in crate::languages::rust) fn element<'a>(
         &self,

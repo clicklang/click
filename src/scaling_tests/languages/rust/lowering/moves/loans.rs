@@ -114,10 +114,17 @@ fn sibling_loans_expire_before_their_shared_parent() {
 }
 
 /// Both a scalar and an observation can appear many times in a composed
-/// midpoint. Bind each occurrence but capture each value only once.
+/// index. Bind each occurrence but capture each value only once.
 #[test]
 fn expiry_binding_visits_the_composed_inputs_once() {
-    let method = tests::split_method();
+    let method = tests::vector_method(
+        "Vec::index_mut",
+        Type::Reference {
+            mutable: true,
+            pointee: Box::new(Type::U32),
+        },
+    );
+    let split = tests::split_method();
     for leaves in [4_usize, 32, 256] {
         let mut sum = LoanInput::binary(
             LoanOperator::Add,
@@ -132,7 +139,7 @@ fn expiry_binding_visits_the_composed_inputs_once() {
             sum = LoanInput::binary(LoanOperator::Add, sum.clone(), sum).unwrap();
         }
         let mut origin = returned_loans::Origin::library(&method).unwrap();
-        origin.loan.arguments[0] = sum;
+        origin.loan.arguments[0] = sum.clone();
         let result = LoanResult::Whole(origin);
         let mut allocated = 0;
         let (bound, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -145,6 +152,14 @@ fn expiry_binding_visits_the_composed_inputs_once() {
         assert_eq!(allocated, 4, "receiver, scalar, observation, snapshot");
         assert_eq!(bound.observations.len(), 1);
         assert_eq!(bound.snapshots.len(), 1);
+        let mut origin = returned_loans::Origin::library(&split).unwrap();
+        origin.loan.arguments[0] = sum;
+        let result = LoanResult::Whole(origin);
+        let (ordinary, unused) =
+            crate::instrumentation::measure_deterministic_work(|| opened(&split, &result, 0, None));
+        assert_eq!(ordinary.captures[1], None);
+        assert!(ordinary.observations.is_empty());
+        assert!(unused < 4, "an unused midpoint cost {unused}");
         assert!(
             work >= 2 * leaves && work <= 4 * leaves,
             "leaves={leaves}, work={work}"

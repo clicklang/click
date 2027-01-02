@@ -18,7 +18,7 @@ fn Vec::index<T>(v: &Vec<T>, i: usize) -> &T {
     ensures *result == click::rust::vec::get(old(*v), i);
 }
 
-fn Vec::index::on_expiry<T>(v: &Vec<T>, i: usize, slot: &T) {
+fn Vec::index::on_expiry<T>(v: &Vec<T>, slot: &T) {
     views *v;
     consumes element_view<Vec<T>, T>(slot, *v);
 }
@@ -62,7 +62,7 @@ fn VecDeque::index<T>(v: &VecDeque<T>, i: usize) -> &T {
     ensures *result == click::rust::deque::item(old(*v), i);
 }
 
-fn VecDeque::index::on_expiry<T>(v: &VecDeque<T>, i: usize, slot: &T) {
+fn VecDeque::index::on_expiry<T>(v: &VecDeque<T>, slot: &T) {
     views *v;
     consumes element_view<VecDeque<T>, T>(slot, *v);
 }

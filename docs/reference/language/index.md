@@ -2522,6 +2522,9 @@ consuming the composite releases the loan. An ordinary
 `produces S(result) from input;` still requires evidence of coverage.
 The [Rust indexing contracts](../library/index.md#vect-methods) use this
 rule to borrow an element without disclosing a vector's storage layout.
+A [Rust wrapper](../rust.md#publishing-a-returned-loan) can forward
+the projection with the same clause. Checking its definition requires
+proof that the returned resource still holds the named input view.
 
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click

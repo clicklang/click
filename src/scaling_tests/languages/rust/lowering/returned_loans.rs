@@ -48,6 +48,7 @@ fn published_loans_look_up_only_their_own_result_fields() {
                 panic!("independent fields")
             };
             assert_eq!(fields.len(), 2 * n);
+            assert!(index.returns["borrow"].escapes.is_none());
             assert_eq!(index.companions.len(), 4);
             for (i, pair) in fields.as_chunks::<2>().0.iter().enumerate() {
                 assert_eq!(pair[0].loan.projection.first_field(), Some(3 * i));
@@ -55,7 +56,6 @@ fn published_loans_look_up_only_their_own_result_fields() {
                 let group = pair[1].loan.projection.product().unwrap();
                 assert_eq!(group.components[0].field, 3 * i + 2);
                 assert_eq!(group.components[1].field, 3 * i + 1);
-                assert!(pair.iter().all(|field| field.block.is_none()));
             }
         });
         assert!((n..=100 * n).contains(&work), "n={n}, work={work}");
@@ -249,7 +249,13 @@ fn conditional_origins_follow_each_arm_once() {
         assert_eq!((yes.loan.receiver, no.loan.receiver), (1, 1));
         assert_eq!(yes.loan.arguments, [LoanInput::Parameter(2)]);
         assert_eq!(no.loan.arguments, [LoanInput::Usize(0)]);
-        assert_eq!((yes.block, no.block), (Some(0), Some(0)));
+        assert!(matches!(
+            &index.returns["pick"].escapes,
+            Some(Escapes::Alternatives(_))
+        ));
+        assert!(
+            matches!(&index.returns["relay"].escapes, Some(Escapes::Together(blocks)) if blocks.as_slice() == [0])
+        );
         assert!(work >= n && work <= 16 * n, "n={n}, work={work}");
     }
 }
@@ -362,7 +368,9 @@ fn returned_split_paths_visit_each_projection_once() {
         let LoanResult::Whole(origin) = &result.result else {
             panic!("forwarded slice")
         };
-        assert_eq!(origin.block, Some(0));
+        assert!(
+            matches!(&result.escapes, Some(Escapes::Together(blocks)) if blocks.as_slice() == [0])
+        );
         assert_eq!(origin.loan.receiver, 0);
     }
 }

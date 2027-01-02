@@ -157,7 +157,7 @@ fn Vec::get<T>(v: &Vec<T>, i: usize) -> Option<&T> {
     }) == click::rust::vec::get(old(*v), i);
 }
 
-fn Vec::get::on_expiry<T>(v: &Vec<T>, i: usize, slot: Option<&T>) {
+fn Vec::get::on_expiry<T>(v: &Vec<T>, slot: Option<&T>) {
     views *v;
     consumes read_item<T>(slot);
 }
@@ -291,7 +291,7 @@ fn Vec::last_mut::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: Vec
 // keep a projection of the source until both are finished.
 abstract resource half_read<T>(s: SliceRef<T>);
 resource half_hold<T>(s: SliceRef<T>) { views half_read<T>(s); }
-resource half_slot<T>(p: *const T) { views *p; views T(*p); }
+resource half_slot<T>(s: SliceRef<T>, p: *const T) { views *p; views T(*p); }
 
 fn Vec::split_at<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
     views *v;
@@ -319,7 +319,7 @@ fn Vec::split_at::snapshot<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<
     ensures click::rust::vec::offset<T>(result.1) == mid;
 }
 
-fn Vec::split_at::on_expiry<T>(v: &Vec<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+fn Vec::split_at::on_expiry<T>(v: &Vec<T>, slot: (SliceRef<T>, SliceRef<T>)) {
     views *v;
     consumes half_hold<T>(slot.0);
     consumes half_hold<T>(slot.1);
@@ -328,12 +328,12 @@ fn Vec::split_at::on_expiry<T>(v: &Vec<T>, mid: usize, slot: (SliceRef<T>, Slice
 fn SliceRef::index<T>(s: SliceRef<T>, i: usize) -> &T {
     views half_read<T>(s) as backing;
     requires i < click::rust::vec::width<T>(s);
-    projects half_slot<T>(result) from backing;
+    projects half_slot<T>(s, result) from backing;
     ensures *result == click::rust::vec::get(click::rust::vec::read_elements<T>(s), click::rust::vec::offset<T>(s) + i);
 }
 
-fn SliceRef::index::on_expiry<T>(s: SliceRef<T>, i: usize, slot: &T) {
-    consumes half_slot<T>(slot);
+fn SliceRef::index::on_expiry<T>(s: SliceRef<T>, slot: &T) {
+    consumes half_slot<T>(s, slot);
 }
 
 // A half can lend one slot at a time. The parent needs both permissions
@@ -367,7 +367,7 @@ fn Vec::split_at_mut::snapshot<T>(v: &Vec<T>, mid: usize) -> (SliceMut<T>, Slice
     ensures click::rust::vec::offset_mut<T>(result.1) == mid;
 }
 
-fn Vec::split_at_mut::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: (SliceMut<T>, SliceMut<T>), before: Vec<T>) {
+fn Vec::split_at_mut::on_expiry<T>(v: &mut Vec<T>, slot: (SliceMut<T>, SliceMut<T>), before: Vec<T>) {
     owns *v;
     consumes part<T>(v, slot.0);
     consumes part<T>(v, slot.1);
@@ -411,13 +411,13 @@ fn SliceRef::split_at<T>(s: SliceRef<T>, mid: usize) -> (SliceRef<T>, SliceRef<T
     ensures click::rust::vec::width<T>(result.1) == click::rust::vec::width<T>(s) - mid;
 }
 
-fn SliceRef::split_at::on_expiry<T>(s: SliceRef<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
+fn SliceRef::split_at::on_expiry<T>(s: SliceRef<T>, slot: (SliceRef<T>, SliceRef<T>)) {
     consumes half_hold<T>(slot.0);
     consumes half_hold<T>(slot.1);
 }
 
 // Only the selected projection crosses the boundary.
-fn Vec::split_at::end_half<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+fn Vec::split_at::end_half<T>(v: &Vec<T>, slot: SliceRef<T>) {
     views *v;
     consumes half_hold<T>(slot);
 }
@@ -429,7 +429,7 @@ fn Vec::split_at::half<T>(v: &Vec<T>, mid: usize) -> SliceRef<T> {
     projects half_hold<T>(result) from backing;
 }
 
-fn Vec::split_at::half::on_expiry<T>(v: &Vec<T>, mid: usize, slot: SliceRef<T>) {
+fn Vec::split_at::half::on_expiry<T>(v: &Vec<T>, slot: SliceRef<T>) {
     views *v;
     consumes half_hold<T>(slot);
 }
@@ -446,19 +446,19 @@ fn SliceMut::split_at_mut<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>) -> (Sli
     ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::width_mut<T>(s) - mid;
 }
 
-fn SliceMut::split_at_mut::on_expiry<T>(s: SliceMut<T>, mid: usize, v: &mut Vec<T>, slot: (SliceMut<T>, SliceMut<T>)) {
+fn SliceMut::split_at_mut::on_expiry<T>(s: SliceMut<T>, v: &mut Vec<T>, slot: (SliceMut<T>, SliceMut<T>)) {
     consumes part<T>(v, slot.0);
     consumes part<T>(v, slot.1);
     produces part<T>(v, s);
 }
 
 // Account for the discarded permission until the returned half expires.
-abstract resource retired_half<T>(v: *mut Vec<T>, mid: usize);
+abstract resource retired_half<T>(v: *mut Vec<T>);
 
-fn Vec::split_at_mut::end_half<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>) {
+fn Vec::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
     owns *v;
     consumes part<T>(v, slot);
-    produces retired_half<T>(v, mid);
+    produces retired_half<T>(v);
     ensures *v == old(*v);
 }
 
@@ -467,14 +467,14 @@ fn Vec::split_at_mut::half<T>(v: &mut Vec<T>, mid: usize) -> SliceMut<T> {
     consumes Vec<T>(*v);
     requires mid <= click::rust::vec::len(*v);
     produces part<T>(v, result);
-    produces retired_half<T>(v, mid);
+    produces retired_half<T>(v);
     ensures *v == old(*v);
 }
 
-fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: SliceMut<T>, before: Vec<T>) {
+fn Vec::split_at_mut::half::on_expiry<T>(v: &mut Vec<T>, slot: SliceMut<T>, before: Vec<T>) {
     owns *v;
     consumes part<T>(v, slot);
-    consumes retired_half<T>(v, mid);
+    consumes retired_half<T>(v);
     produces Vec<T>(*v);
     ensures *v == old(*v);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(before);

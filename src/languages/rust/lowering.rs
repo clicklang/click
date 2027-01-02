@@ -984,8 +984,7 @@ pub(super) fn lower_with_types(
                 .returns
                 .into_iter()
                 .filter(|(name, resolution)| {
-                    resolution.result.members()[0].block.is_some()
-                        || declarations.contains_key(name)
+                    resolution.escapes.is_some() || declarations.contains_key(name)
                 })
                 .map(|(name, resolution)| (name, resolution.result.map(|origin| origin.loan)))
                 .collect(),

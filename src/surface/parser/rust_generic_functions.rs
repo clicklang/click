@@ -261,31 +261,34 @@ pub(super) fn write_returned_loans(
         output.extend_from_slice(&source[next..=body]);
         next = body + 1;
         let position = &source[body].1;
+        let end = matching(&source, body)
+            .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
+        let written = declarations::read(&source, open, close, body, end)?;
+        if prepared != written.as_ref() {
+            return Err(error_at(
+                position,
+                "returned borrow permissions differ from the prepared Rust import",
+            ));
+        }
+        if written.is_some() {
+            // All authority is already in the user's contract.
+            continue;
+        }
+        if position
+            .origin
+            .as_ref()
+            .is_some_and(|o| o.filename.ends_with(".interface.click"))
+        {
+            return Err(error_at(
+                position,
+                "missing returned borrow permissions in the interface",
+            ));
+        }
         let parameters: Arc<[String]> = parameter_names(&source, open, close)
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| error_at(position, "name the parameters of a returned loan"))?
             .into();
-        let end = matching(&source, body)
-            .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
-        let (written, spans) = declarations::read(&source, body, end, &parameters)?;
-        if prepared != written.as_ref() {
-            return Err(error_at(
-                position,
-                "returned loan declaration differs from the prepared Rust import",
-            ));
-        }
-        if written.is_none()
-            && position
-                .origin
-                .as_ref()
-                .is_some_and(|o| o.filename.ends_with(".interface.click"))
-        {
-            return Err(error_at(
-                position,
-                "missing returned loan declaration in the interface (expected `loan result from ...;`)",
-            ));
-        }
         let clauses = split_clauses(&source[body + 1..end]);
         let stated = rust_reference_authority::StatedAuthority::read(&clauses);
         // Sibling projections share the exact input view, including
@@ -331,10 +334,6 @@ pub(super) fn write_returned_loans(
                 }
                 output.push((Token::Semicolon, position.clone()));
             }
-        }
-        for span in spans {
-            output.extend_from_slice(&source[next..span.start]);
-            next = span.end;
         }
     }
     output.extend_from_slice(&source[next..]);

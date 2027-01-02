@@ -77,7 +77,7 @@ A Rust contract may depend on other operations. For example,
 `Destruct::ready<T>(x)` uses the consuming contract selected for the
 caller's type argument. The implementation of that operation may be
 checked or assumed independently of the generic helper. For a helper
-returning a borrow, [publish its opening](../reference/rust.md#publishing-a-returned-loan)
+returning a borrow, [publish the returned permissions](../reference/rust.md#publishing-a-returned-loan)
 in the contract. Both the permissions required at the call and the rule
 applied at expiry must be available from the declarations alone.
 
@@ -191,10 +191,10 @@ Ordinary sidecar functions use the language parser as before.
   of the default on `Ok` and the error on `Err`. The ordinary call
   checks these clauses.
 - `loan` selects a backing and whether the expiry contract needs the result.
-  The companion receives the saved inputs and, for a mutable owner, the
-  receiver's entry value. An inherited loan also carries the parent's
-  pointer. A detached iterator item can outlive the cursor. Its expiry
-  uses no pointer to that cursor.
+  The companion's signature selects the inputs to save. A mutable
+  owner's entry value also goes to the companion. An inherited loan
+  carries the parent's pointer. A detached iterator item can outlive
+  the cursor. Its expiry uses no pointer to that cursor.
 - `range` and `cursor` connect opaque handles to their owner. `forwards`
   moves a handle while preserving a loan. `receiver` identifies a checked
   coercion. `split` relates a root operation to its counterpart on a

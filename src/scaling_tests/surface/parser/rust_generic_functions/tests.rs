@@ -8,8 +8,12 @@ fn each_declared_loan_binds_only_its_own_parameters() {
         for i in 0..n {
             writeln!(
                 source,
-                "fn helper{i}<T>(xs: &Vec<T>, i: usize) -> &T {{
-                loan result from Vec::index(xs, Vec::len(xs) / 2usize + i);
+                "fn helper{i}<T>(xs: &mut Vec<T>, i: usize) -> &mut T {{
+                owns *xs;
+                consumes Vec<T>(*xs);
+                produces element_loan<Vec<T>, T>(xs, old(xs.len()) / 2usize + i, result, old(*xs));
+                produces *result;
+                produces T(*result);
             }}"
             )
             .unwrap();
@@ -59,7 +63,11 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
                         }
                     }],
                     backing: LoanBacking::Shared,
-                    expiry: LoanExpiry::WithResult("release".into()),
+                    expiry: LoanExpiry {
+                        name: "release".into(),
+                        with_result: true,
+                        arguments: 1,
+                    },
                     transparent: true,
                 }),
             );
@@ -350,5 +358,40 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                 tokens.len(),
             );
         }
+    }
+}
+
+#[test]
+fn returned_projections_share_one_view_index_across_many_fields() {
+    use crate::languages::rust::{LoanResult, LoanTarget};
+    use std::fmt::Write;
+    for n in [8, 64, 512] {
+        let mut source = String::from("verifying \"src.rs\";\nfn many<T>(xs: &Vec<T>) -> (");
+        source.push_str(&"&T,".repeat(n));
+        source.push_str(") { views *xs; views Vec<T>(*xs) as source;\n");
+        for i in 0..n {
+            writeln!(
+                source,
+                "projects element_view<Vec<T>, T>(result.{i}, old(*xs)) from source;"
+            )
+            .unwrap();
+        }
+        source.push('}');
+        let project = ClickProject::new(
+            "entry.click",
+            [ClickModuleSource::new("entry.click", source, [])],
+        );
+        let (loans, work) = crate::instrumentation::measure_deterministic_work(|| {
+            project.rust_loan_declarations().unwrap()
+        });
+        let Some(LoanResult::Fields(fields)) = &loans["many"] else {
+            panic!("expected fields")
+        };
+        assert_eq!(fields.len(), n);
+        for (i, field) in fields.iter().enumerate() {
+            assert_eq!(field.target, LoanTarget::Field(i));
+            assert_eq!(field.call.inputs, [LoanInput::Parameter(0)]);
+        }
+        assert!((n..=70 * n).contains(&work), "n={n}, work={work}");
     }
 }

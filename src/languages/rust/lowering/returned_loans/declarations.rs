@@ -6,7 +6,7 @@ use crate::instrumentation::record_deterministic_work as work;
 use crate::languages::rust::{LoanOpening, LoanProduct, LoanTarget, standard_library::handle};
 
 const INVALID: &str = "returned loan does not match the function signature or opening contract";
-const DIFFERENT: &str = "the implementation returns a different loan from the declared origin";
+const DIFFERENT: &str = "the returned borrow uses a different backing from its contract";
 
 impl<'a> FunctionIndex<'a> {
     pub(super) fn declare(
@@ -89,6 +89,19 @@ impl<'a> FunctionIndex<'a> {
                                 outputs
                                     .push(products::component(f, ty, fields, part.field, child)?);
                             }
+                            // A contract giving back the original tuple
+                            // also permits projecting just one of its halves
+                            // through a further wrapper.
+                            if openings.len() == 1
+                                && handles == &f.return_type
+                                && outputs
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(i, c)| c.field == i && c.child.is_none())
+                            {
+                                self.project(f, &mut origin, &f.return_type)?;
+                                return Ok(Resolution::new(LoanResult::Whole(origin)));
+                            }
                             origin.loan.projection =
                                 LoanProjection::Product(Box::new(LoanProduct {
                                     arity: fields.len(),
@@ -136,7 +149,8 @@ impl<'a> FunctionIndex<'a> {
             .ok_or(INVALID)?;
         let library = *self.functions.get(name.as_str()).ok_or(INVALID)?;
         let mut origin = Origin::library(library).ok_or(INVALID)?;
-        if call.inputs.len() != library.parameters.len()
+        if call.inputs.len() > library.parameters.len()
+            || call.inputs.len() <= origin.loan.expiry.arguments
             || !call
                 .inputs
                 .iter()
@@ -145,6 +159,7 @@ impl<'a> FunctionIndex<'a> {
         {
             return Err(INVALID.into());
         }
+        origin.loan.arguments.truncate(call.inputs.len() - 1);
         origin.loan.rebind(&call.inputs)?;
         // A published origin alone makes no claim that the returned
         // payload is intact. The definition must prove its outputs.
@@ -188,34 +203,83 @@ impl<'a> FunctionIndex<'a> {
         self.forward(f, origin, None, result, &mut BTreeMap::new())
     }
 
+    /// Check the local escape sites without inferring another contract.
+    /// Only the storage that escapes needs to be recovered in MIR. The
+    /// proof of the resource clauses relates the actual slot, its value
+    /// and the saved inputs to the published contract.
     pub(super) fn check_definition(&mut self, f: &'a Function) -> Result<(), String> {
-        let mut contract = self.returns.remove(&f.name).expect("published loan");
-        self.resolve(f)?;
-        let local = self.returns.get_mut(&f.name).expect("resolved body");
-        match (&contract.result, &local.result) {
-            (LoanResult::Whole(_), LoanResult::Whole(_)) => {}
-            (LoanResult::Fields(a), LoanResult::Fields(b)) if a.len() == b.len() => {}
-            (LoanResult::Choice { guard: a, .. }, LoanResult::Choice { guard: b, .. })
-                if a == b => {}
-            _ => return Err(DIFFERENT.into()),
-        }
-        for (claim, body) in contract
-            .result
-            .members_mut()
-            .iter_mut()
-            .zip(local.result.members())
-        {
-            let (a, b) = (&claim.loan, &body.loan);
-            if a.operation != b.operation
-                || a.receiver != b.receiver
-                || a.arguments != b.arguments
-                || a.projection != b.projection
-            {
-                return Err(DIFFERENT.into());
+        let Trace { paths, mut inputs } = trace_calls(f, &self.functions, &self.shapes)?;
+        let conditional = paths.first().ok_or(NO_ORIGIN)?.0.guard.is_some();
+        let mut roots = Vec::new();
+        let mut children = Vec::new();
+        let mut retired = BTreeMap::new();
+        let mut rebuilt = BTreeSet::new();
+        let mut actual = BTreeSet::new();
+        let mut partial = Vec::new();
+        for mut group in products::by_opening(paths) {
+            let (mut call, target) = group.pop().ok_or(NO_ORIGIN)?;
+            if target == f.name {
+                return Err(NO_ORIGIN.into());
             }
-            claim.block = body.block;
+            let source = &self.returns.get(target).ok_or(NO_ORIGIN)?.result;
+            let args = arguments(f, call.block)?;
+            roots.push(call.root());
+            if !group.is_empty() {
+                // Both halves reach the result, directly or through a
+                // child. No sibling gets retired in this definition.
+                for path in std::iter::once(&call).chain(group.iter().map(|(p, _)| p)) {
+                    if let Some((block, _)) = path.child {
+                        children.push(block);
+                    }
+                }
+                call.projection = None;
+            } else if call.child.is_some() {
+                return Err(NO_ORIGIN.into());
+            }
+            rebuilt.append(&mut call.rebuilt);
+            let mut backing = None;
+            for origin in source.members() {
+                work(1);
+                let loan = &origin.loan;
+                if !loan.forwardable() {
+                    return Err(NO_ORIGIN.into());
+                }
+                let owner = inputs.owner(args.get(loan.receiver).ok_or(NO_ORIGIN)?)?;
+                actual.insert((owner, loan.snapshot().is_some()));
+                backing = Some((origin.library, owner));
+            }
+            if call.projection.is_some() || !call.nested.is_empty() {
+                if !matches!(source, LoanResult::Whole(_)) {
+                    return Err(NO_ORIGIN.into());
+                }
+                let (library, receiver) = backing.ok_or(NO_ORIGIN)?;
+                partial.push((call, library, receiver));
+            }
         }
-        local.result = contract.result;
+        let promised = self.returns[&f.name]
+            .result
+            .members()
+            .iter()
+            .map(|origin| {
+                work(1);
+                (origin.loan.receiver, origin.loan.snapshot().is_some())
+            })
+            .collect::<BTreeSet<_>>();
+        if actual != promised {
+            return Err(DIFFERENT.into());
+        }
+        for (call, library, receiver) in partial {
+            let result = match (&f.return_type, call.field) {
+                (Type::Tuple { components }, Some(i)) => components.get(i).ok_or(NO_ORIGIN)?,
+                (ty, None) => ty,
+                _ => return Err(NO_ORIGIN.into()),
+            };
+            self.retire(f, &call, library, receiver, result, &mut retired)?;
+        }
+        let local = self.returns.get_mut(&f.name).expect("published loan");
+        local.escapes = Some(Escapes::from_paths(conditional, roots, children));
+        local.rebuilt = rebuilt;
+        local.retired = retired;
         Ok(())
     }
 }

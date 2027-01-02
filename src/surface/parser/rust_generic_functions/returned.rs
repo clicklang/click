@@ -39,13 +39,20 @@ impl LoanContracts<'_> {
         })
     }
 
-    fn clauses(&self, operation: &str, inputs: &[Vec<Token>]) -> Result<Vec<Clause>, ClickError> {
+    fn clauses(
+        &self,
+        operation: &str,
+        inputs: &[Vec<Token>],
+        authority_only: bool,
+    ) -> Result<Vec<Clause>, ClickError> {
         let (generic, arguments) = names::split_type_arguments(operation);
         let block = self
             .library
             .get(&generic)
             .ok_or_else(|| error_at(self.position, "missing returned loan interface"))?;
-        if block.parameters_named.len() != inputs.len()
+        if block.parameters_named.len() < inputs.len()
+            || (block.parameters_named.len() > inputs.len()
+                && (!authority_only || !authority_bound(block, inputs.len())))
             || block.names.len() != arguments.len()
             || block.parameters_named.iter().any(Option::is_none)
         {
@@ -73,7 +80,7 @@ impl LoanContracts<'_> {
         transparent: bool,
     ) -> Result<Vec<Clause>, ClickError> {
         let mut output = Vec::new();
-        for mut clause in self.clauses(operation, inputs)? {
+        for mut clause in self.clauses(operation, inputs, true)? {
             let Some(Token::Ident(access)) = clause.first_mut() else {
                 continue;
             };
@@ -143,7 +150,7 @@ impl LoanContracts<'_> {
     ) -> Result<Vec<Clause>, ClickError> {
         let mut handles = vec![None; group.components.len()];
         if let Some(snapshot) = &group.snapshot {
-            for clause in self.clauses(snapshot, inputs)? {
+            for clause in self.clauses(snapshot, inputs, false)? {
                 match &clause[..] {
                     [Token::Ident(kind), Token::Star, receiver]
                         if kind == "views" && inputs[0] == [receiver.clone()] => {}
@@ -296,4 +303,32 @@ fn replace_result(clauses: &mut [Clause], path: &LoanPath) {
             *token = Token::RustLoanResult(result.clone());
         }
     }
+}
+
+/// An opening can take a scalar used only by its preconditions or value
+/// guarantees. A forwarding definition instantiates just the resources.
+/// Never leave a formal free in those clauses, even if the surrounding
+/// function happens to have a parameter with that name.
+fn authority_bound(block: &Block<'_>, supplied: usize) -> bool {
+    let mut depth = 0usize;
+    let mut start = false;
+    let mut resource = false;
+    for ((token, _), binding) in block.contract.iter().zip(&block.bindings) {
+        crate::instrumentation::record_deterministic_work(1);
+        if start {
+            resource = !matches!(token,Token::Ident(name) if name=="requires" || name=="ensures");
+            start = false;
+        }
+        match token {
+            Token::LBrace => {
+                depth += 1;
+                start = depth == 1;
+            }
+            Token::RBrace => depth = depth.saturating_sub(1),
+            Token::Semicolon if depth == 1 => start = true,
+            _ if resource && matches!(binding,Binding::Value(n) if *n>=supplied) => return false,
+            _ => {}
+        }
+    }
+    true
 }

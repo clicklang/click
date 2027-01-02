@@ -4039,12 +4039,19 @@ fn imported_loans_reconstruct_the_opening_at_expiry() {
             &[
                 (
                     "slots::pair",
-                    "loan result.0 from Vec::index(v, i); loan result.2 from Vec::index(v, j);",
+                    "views *v;
+                    views Vec<T>(*v) as backing;
+                    projects element_view<Vec<T>, T>(result.0, old(*v)) from backing;
+                    projects element_view<Vec<T>, T>(result.2, old(*v)) from backing;",
                 ),
                 (
                     "slots::mix_mut",
-                    "loan (a, b) from Vec::split_at_mut(v, mid);
-                    loan result.1 from a; loan result.0 from SliceMut::index_mut(b, j);",
+                    "owns *v;
+                    consumes Vec<T>(*v);
+                    produces part<T>(v, result.1);
+                    produces part_loan<T>(v, vec::partition_mut(old(*v), mid, 1u64), j, result.0);
+                    produces *result.0;
+                    produces T(*result.0);",
                 ),
             ],
             &["slots::both", "slots::consume"],
@@ -4062,7 +4069,14 @@ fn imported_loans_save_the_callers_observed_index() {
             "observed-origins/ranges.click",
             &[(
                 "ranges::at_length",
-                "loan result from Vec::index_mut(v, Vec::len(other));",
+                "owns *other;
+                consumes Vec<u32>(*other);
+                produces Vec<u32>(*other);
+                owns *v;
+                consumes Vec<T>(*v);
+                produces element_loan<Vec<T>, T>(v, old(other.len()), result, old(*v));
+                produces *result;
+                produces T(*result);",
             )],
             &["ranges::forward", "ranges::take_saved"],
         );
@@ -4142,11 +4156,18 @@ fn check_returned_elements(header_only: bool) {
         "returned_elements::element_mut",
     ];
     let mut contracts = String::new();
-    for (callee, method) in names.iter().zip(["Vec::index", "Vec::index_mut"]) {
+    let permissions = [
+        "views *v; views Vec<T>(*v) as backing;
+         projects element_view<Vec<T>, T>(result, old(*v)) from backing;",
+        "owns *v; consumes Vec<T>(*v);
+         produces element_loan<Vec<T>, T>(v, i, result, old(*v));
+         produces *result; produces T(*result);",
+    ];
+    for (callee, resources) in names.iter().zip(permissions) {
         contracts.push_str(
             &simple_contract(&source, &format!("fn {callee}<")).replacen(
                 '{',
-                &format!("{{ loan result from {method}(v, i);"),
+                &format!("{{ {resources}"),
                 1,
             ),
         );
@@ -4197,21 +4218,30 @@ fn check_returned_elements(header_only: bool) {
 
     // Changing the origin of only the mutable getter is a change of
     // contract. A cached import for the previous contract cannot supply it.
-    let wrong = contracts.replace("index_mut(v, i);", "index_mut(v, 0usize);");
+    let wrong = contracts.replace("(v, i, result, old(*v))", "(v, 0usize, result, old(*v))");
     let [local, hidden, checked] = call_interfaces(&entry, &wrong, &names);
     prepare(&hidden).unwrap();
     let stale = click::surface::verify_project_with_summary(&hidden, &assumed.program_inputs())
         .expect_err("an old prepared signature cannot replace the written loan");
     assert!(
-        stale.report().contains("returned loan declaration differs"),
+        stale
+            .report()
+            .contains("returned borrow permissions differ"),
         "{stale}"
     );
     for project in [local, checked] {
-        let error = prepare(&project).err().expect("mismatched loan");
+        // It is an ordinary permission claim. Import can bind it, but
+        // the implementation must actually return the promised slot.
+        let inputs = prepare(&project).unwrap();
+        let helper =
+            click::languages::rust::names::path_name(&["returned_elements", "element_mut"]);
+        let error =
+            click::surface::verify_project_functions(&project, &inputs.program_inputs(), [helper])
+                .err()
+                .expect("mismatched loan")
+                .report();
         assert!(
-            error.contains(
-                "in returned_elements::element_mut: the implementation returns a different loan"
-            ),
+            error.contains("(in returned_elements::element_mut)") && error.contains("element_loan"),
             "{error}"
         );
     }
