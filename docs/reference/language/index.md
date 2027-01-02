@@ -2703,8 +2703,10 @@ A folded share grants no direct read access. Each opening forgets the
 previous contents of every range the invariant may now expose. If the
 caller owns or holds a [stable view](https://github.com/clicklang/click/blob/master/mdtests/shared_view_exclusion.md)
 of a byte required by every unit of a payload, the invariant must hold
-zero units of that payload. An empty range or a view of the next byte
-gives no such evidence. Click also checks the storage returned by a
+zero units of that payload. A nonempty direct range must include its
+first element, so a folded owner covering that element also forces the
+range to be empty. An empty range or a view of the next byte gives no
+such evidence. Click also checks the storage returned by a
 helper against the caller's retained permissions.
 
 The [linked stack](https://github.com/clicklang/click/blob/master/mdtests/shared_stack.md)
@@ -3055,7 +3057,9 @@ An owner's own read access does not count as a separate view. Two
 [views may overlap](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_view_only.md).
 An explicit `separate(bag(p, n), memory(*p))` also suffices. Even
 [one overlapping element](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_partial.md)
-of a required range rules out a positive count. The proof can
+of a required range rules out a positive count. Separation from a
+[folded cell](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_folded.md)
+with the same required bytes supplies the bound at entry. The proof can
 [establish separation after entry](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_later.md).
 Storage that the cell [may omit](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_empty.md)
 cannot justify this deduction.

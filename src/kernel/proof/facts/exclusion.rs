@@ -1,6 +1,8 @@
 //! Selected contraposition of separate_restrict. No ownership is produced.
 use super::*;
-use crate::kernel::functions::quantity_exclusion::{parts_overlap, separated_peer};
+use crate::kernel::functions::quantity_exclusion::{
+    excluded_by_separation, required_ranges, separated_peer,
+};
 
 impl PureFactStore {
     fn guarded_part(&self, guard: &Proposition) -> Option<(&Resource, &Resource)> {
@@ -27,25 +29,16 @@ impl PureFactStore {
         else {
             return None;
         };
-        let (zero, count) = if b.word32_constant() == Some(0) {
-            (b, a)
+        let count = if b.word32_constant() == Some(0) {
+            a
         } else if a.word32_constant() == Some(0) {
-            (a, b)
+            b
         } else {
             return None;
         };
-        let compare = |relation| {
-            Proposition::condition_is(
-                StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                    MachineIntegerType::Int32,
-                    relation,
-                    [zero, count],
-                ),
-                true,
-            )
-        };
-        self.contains(&compare(CompareRelation::LessEqual))
-            .then(|| compare(CompareRelation::LessThan))
+        let guard = |relation| crate::kernel::functions::quantity_guard(count, relation);
+        self.contains(&guard(CompareRelation::LessEqual))
+            .then(|| guard(CompareRelation::LessThan))
     }
 
     /// Check the contrapositive of separate_restrict for the selected
@@ -105,7 +98,14 @@ impl PureFactStore {
         };
         (self.contains(&Proposition::Not(Box::new(separate(x, y))))
             || self.contains(&Proposition::Not(Box::new(separate(y, x))))
-            || parts_overlap(x, y, definitions, state, self.assumptions()))
+            || excluded_by_separation(
+                &required_ranges(x, definitions, state, self.assumptions())?,
+                a,
+                y,
+                definitions,
+                state,
+                self.assumptions(),
+            ))
         .then_some(())
     }
 }
