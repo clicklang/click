@@ -22,8 +22,9 @@ pub struct CopiedValue {
     pub copy_is_left: bool,
     /// How many bytes into each range the value starts.
     pub offset: u64,
-    /// The read at the original snapshot, including the selected byte offset.
-    pub source: GoalRead,
+    /// Address of the scalar within the source byte range.
+    source_address: Address,
+    pub value_type: ProgramType,
 }
 
 /// One typed read a goal is about: where, at which address and as what type.
@@ -37,12 +38,14 @@ impl CopiedValue {
     /// Propose the same obligation at the source of this copy. A comparison
     /// retains its other operand verbatim. The caller still has to prove the
     /// proposed statement before applying the byte representation laws.
-    pub fn source_goal(&self, goal: &Proposition, side: Option<usize>) -> Option<Proposition> {
-        let GoalRead {
-            point,
-            address,
-            value_type,
-        } = &self.source;
+    /// Use the point selected for the scalar read. A byte snapshot can
+    /// name an earlier version of just this allocation.
+    pub fn source_goal(
+        &self,
+        goal: &Proposition,
+        side: Option<usize>,
+        point: &ProgramPoint,
+    ) -> Option<Proposition> {
         let Some(side) = side else {
             let Proposition::MemoryReadDefined { .. } = goal else {
                 return None;
@@ -51,18 +54,19 @@ impl CopiedValue {
                 at: point.id(),
                 memory: point.seen_memory().memory().clone(),
                 point: point.path_link().clone(),
-                pointer: address.clone(),
-                value_type: *value_type,
+                pointer: self.source_address.clone(),
+                value_type: self.value_type,
             });
         };
         let (format, relation, [a, b], true) = goal.machine_comparison_operands()? else {
             return None;
         };
-        let kind = LoadKind::of_type(*value_type)?;
+        let kind = LoadKind::of_type(self.value_type)?;
         if LoadKind::of_type(format.program_type()) != Some(kind) {
             return None;
         }
-        let source = crate::kernel::canonical_read_at(point, address, kind).producer(format);
+        let source =
+            crate::kernel::canonical_read_at(point, &self.source_address, kind).producer(format);
         let read = MachineOperandView::Shared(&source);
         let words = match side {
             0 => [read, b],
@@ -174,11 +178,8 @@ pub fn copied_value(
                     equality: fact.clone(),
                     copy_is_left,
                     offset,
-                    source: GoalRead {
-                        point: source.point.clone(),
-                        address,
-                        value_type: read.value_type,
-                    },
+                    source_address: address,
+                    value_type: read.value_type,
                 })
             })
         })

@@ -4492,7 +4492,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         check_verification_deadline()?;
-        let law = match copied.source.value_type {
+        let law = match copied.value_type {
             ProgramType::Number(crate::kernel::NumericType::Integer(format))
                 if format.is_signed() =>
             {
@@ -4526,7 +4526,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             surface_synthesis::synthesize_value_in_bytes(
                 bytes.clone(),
                 copied.offset,
-                copied.source.value_type,
+                copied.value_type,
             )
         };
         let (Some((copy_address, _)), Some((source_address, source_value))) =
@@ -4566,7 +4566,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             }
         };
-        let Some(kernel) = copied.source_goal(goal, side) else {
+        // The equality identifies a version of the byte array. Definedness
+        // and scalar reads belong to the execution point naming that version.
+        let Some(view) = search_input.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let frame = view.fixed_state;
+        let site = match &source_point {
+            None => frame.state,
+            Some(selector) if selector.is_function_entry() => frame.pre_state,
+            Some(selector) => {
+                let Some(state) = frame.recorded_states.get(selector) else {
+                    return Ok(None);
+                };
+                state
+            }
+        };
+        let Some(kernel) = copied.source_goal(goal, side, &site.program_point()) else {
             return Ok(None);
         };
         let Some(scope) =
@@ -4580,7 +4596,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(mut proof) = attempt::candidate_outcome(closed.join())? else {
             return Ok(None);
         };
-        let width = u64::from(copied.source.value_type.byte_width());
+        let width = u64::from(copied.value_type.byte_width());
         let whole = copied.offset == 0
             && matches!(bytes, SyntaxTerm::ProgramExpression(end) if *end
                 == crate::kernel::program_expression::uint64_literal(width));

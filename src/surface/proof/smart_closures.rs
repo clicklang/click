@@ -2565,7 +2565,26 @@ impl<'a> Proof<'a> {
         };
         Ok(synthesized.map(|surface| {
             let surface = self.anchor_entry_separation_ranges(surface, requirement);
-            RequirementSpelling::from_requirement(self, surface, requirement)
+            // A read query from execution can omit its observation ID. A
+            // bare defined(load(...)) at this frontier names the current
+            // observation. Keep its address and type and only name the read
+            // when this is the same memory. An anchored read keeps its site.
+            let mut goal = requirement.proposition.clone();
+            if let Proposition::MemoryReadDefined {
+                at, memory, point, ..
+            } = &mut goal
+                && at.is_none()
+                && matches!(surface, SyntaxProposition::Defined { .. })
+                && entered.memory() == memory
+            {
+                *at = entered.observation_point_id();
+                *point = entered.memory_point();
+            }
+            RequirementSpelling::from_lowered(
+                self,
+                surface,
+                (goal, requirement.introductions.clone()),
+            )
         }))
     }
 
