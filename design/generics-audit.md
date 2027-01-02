@@ -67,9 +67,9 @@ separates the shared rules from the source-specific decisions.
 | Question | Result | Decisive observation |
 | --- | --- | --- |
 | Does a type have one account of value, storage and ownership? | Partial | The same record can be read through a place or a constructor. Several consumers still reconstruct the connection. |
-| Can callers rely on contracts alone? | Partial | Hiding a Rust helper preserved move, swap and vector push proofs. Borrow origins and some cleanup selections were unavailable. |
+| Can callers rely on contracts alone? | Yes for the tested calls | Hiding a Rust helper preserves move, swap and vector push proofs. Imported [cleanup contracts](#what-survives-moving-a-destructor-contract) and [declared loan origins](#publishing-the-origin) now preserve the caller's obligations too. |
 | Do all memory changes expose usable effects? | Partial | Ordinary call and statement footprints work. The final retirement of private storage can fall outside the endpoints used for equality. |
-| Can a generic body use just its declared capabilities? | Strong within the supported fragments | Missing bounds, laws and cleanup requirements fail. A concrete instance can still appear as an external assumption. |
+| Can a generic body use just its declared capabilities? | Strong within the supported fragments | Missing bounds, laws and cleanup requirements fail. [Trust follows the declaration](#what-an-assumption-means) and the operations selected for the instance. |
 | Can a new generic library type use existing rules? | Depends on its protocol | A type can reuse the indexed collection protocol. A new kind of operation still needs an expressible contract and a source binding. |
 
 ## What already composes
