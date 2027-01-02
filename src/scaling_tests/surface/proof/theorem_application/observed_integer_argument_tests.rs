@@ -158,7 +158,7 @@ fn theorem_clauses_are_elaborated_once_but_evidence_is_checked_at_every_use() {
                 let premise = expected(id);
                 assert_eq!(
                     apply(id, std::slice::from_ref(&premise)).unwrap(),
-                    [premise.clone()]
+                    std::slice::from_ref(&premise)
                 );
                 assert!(apply(id + 1, &[premise]).is_err());
             }
