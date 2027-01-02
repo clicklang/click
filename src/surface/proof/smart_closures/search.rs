@@ -2555,15 +2555,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let reading = crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(goal)
                 .into_iter()
                 .next();
-            let Some(surface) =
-                ArithmeticOperands::new(search_input).comparison(reading.as_ref().unwrap_or(goal))
+            let Some(raised) = ArithmeticOperands::new(search_input)
+                .observed_reading(reading.as_ref().unwrap_or(goal))
             else {
                 return Ok(None);
             };
             let Some(scope) = attempt::candidate_outcome(
                 search_input
                     .driver()
-                    .open_have_kernel(reading.unwrap_or_else(|| goal.clone()), surface),
+                    .open_have_kernel(raised.kernel, raised.spelling),
             )?
             else {
                 return Ok(None);
@@ -2614,10 +2614,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let mut operands = ArithmeticOperands::new(search_input);
         for reading in readings {
-            let Some(spelled) = operands.comparison(&reading) else {
+            let Some(raised) = operands.observed_reading(&reading) else {
                 continue;
             };
-            let Ok(scope) = search_input.driver().open_have_kernel(reading, spelled) else {
+            let Ok(scope) = search_input
+                .driver()
+                .open_have_kernel(raised.kernel, raised.spelling)
+            else {
                 continue;
             };
             let Some(closed) = (scope).driver().try_selected_arithmetic()? else {

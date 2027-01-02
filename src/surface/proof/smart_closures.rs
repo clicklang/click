@@ -2581,10 +2581,10 @@ impl<'a> Proof<'a> {
         let mut operands = ArithmeticOperands::new(self);
         for (premise, pair) in premises.iter().zip(pairs.iter_mut()) {
             if pair.is_none() {
-                let Some(surface) = operands.comparison(premise) else {
+                let Some(raised) = operands.observed_reading(premise) else {
                     return Spelling::UnspelledReading(premise.clone());
                 };
-                *pair = Some((premise.clone(), surface));
+                *pair = Some((premise.clone(), raised.spelling));
             }
         }
         let pairs: Vec<(Proposition, SyntaxProposition)> = pairs.into_iter().flatten().collect();
@@ -2615,28 +2615,40 @@ pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[
             .find_map(equality)
     })?;
     let mut operands = ArithmeticOperands::new(proof);
-    let mut bound = |a, b| {
-        let kernel = Proposition::condition_is(Op::LessEqual.written(a, b), true);
-        let spelling = operands.comparison(&kernel)?;
-        Some(CitedPremise { kernel, spelling })
-    };
+    let mut bound = |a, b| operands.observed_claim(Op::LessEqual, [a, b], true);
     Some([bound(left.clone(), right.clone())?, bound(right, left)?])
 }
 
 impl ArithmeticOperands<'_, '_> {
-    fn comparison(&mut self, proposition: &Proposition) -> Option<SyntaxProposition> {
+    /// An Integer reading is the planner's input. Its explicit claim can
+    /// have a native comparison as its kernel proposition. Construct that
+    /// claim by the same operand rule a written observation uses.
+    fn observed_claim(
+        &mut self,
+        operator: crate::kernel::IntegerComparisonOperator,
+        [left, right]: [crate::kernel::SharedIntegerTerm; 2],
+        truth: bool,
+    ) -> Option<CitedPremise> {
         use crate::kernel::IntegerComparisonOperator as Op;
-        let (operator, [left, right], truth) = proposition.written_integer_comparison()?;
         let operator = match (operator, truth) {
-            (Op::Equal, false) => ComparisonOperator::NotEqual,
+            (Op::Equal, false) => Op::NotEqual,
             (Op::NotEqual, _) | (_, false) => return None,
-            (operator, true) => operator.into(),
+            (operator, true) => operator,
         };
-        Some(SyntaxProposition::Comparison {
+        let spelling = SyntaxProposition::Comparison {
             left: self.spelling(&left)?,
-            operator,
+            operator: operator.into(),
             right: self.spelling(&right)?,
+        };
+        Some(CitedPremise {
+            kernel: CitedPremise::integer_relation(operator, left, right),
+            spelling,
         })
+    }
+
+    fn observed_reading(&mut self, reading: &Proposition) -> Option<CitedPremise> {
+        let (operator, terms, truth) = reading.written_integer_comparison()?;
+        self.observed_claim(operator, terms, truth)
     }
 
     /// Spell the type range of each machine observation a `TypeRange` node
@@ -5722,8 +5734,14 @@ mod native_observation_tests {
                         count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
                     let [forward, reverse] = orders.unwrap();
                     assert_eq!(count, 0);
-                    let (_, [a, b], _) = forward.kernel.written_integer_comparison().unwrap();
-                    let (_, [c, d], _) = reverse.kernel.written_integer_comparison().unwrap();
+                    let operands = |order: &Proposition| {
+                        order.written_integer_comparison().or_else(||
+                            crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(order)
+                            .first()?.written_integer_comparison()
+                        ).unwrap().1
+                    };
+                    let [a, b] = operands(&forward.kernel);
+                    let [c, d] = operands(&reverse.kernel);
                     assert_eq!([a, b], [d, c]);
                     for order in [forward, reverse] {
                         let replay = root
