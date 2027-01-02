@@ -36,6 +36,48 @@ fn disjunction_proof(
     Ok((surface.clone(), vec![ProofTactic::CloseByFact]))
 }
 
+/// Split the kernel implication in lockstep with its spelling. The spelling
+/// carries any point selector through each generated premise.
+fn cited_antecedents(implication: &CitedPremise) -> Option<Vec<CitedPremise>> {
+    let (written, _) = crate::surface::proof::driver::fact_application_parts(&implication.spelling);
+    let mut rest = &implication.kernel;
+    let mut premises = Vec::with_capacity(written.len());
+    for spelling in written {
+        let Proposition::Implies(guard, next) = rest else {
+            return None;
+        };
+        premises.push(CitedPremise {
+            kernel: guard.as_ref().clone(),
+            spelling,
+        });
+        rest = next;
+    }
+    (!matches!(rest, Proposition::Implies(..))).then_some(premises)
+}
+
+fn project_implication<'a>(
+    scope: &ProofScope<'a>,
+    implication: &CitedPremise,
+    premises: &[CitedPremise],
+    introduce: bool,
+) -> Result<ProofScope<'a>, ClickError> {
+    let mut body = scope.body().clone();
+    let mut openings = Vec::new();
+    while introduce && matches!(body.goal(), Some(Proposition::Implies(..))) {
+        let introduced = body.driver().apply_step(ProofStep::Intro)?;
+        openings.push((body, introduced.clone()));
+        body = introduced;
+    }
+    body = body
+        .driver()
+        .apply_cited_fact(implication, Some(premises))?;
+    body = body.driver().apply_step(ProofStep::CloseByFact)?;
+    for (parent, introduced) in openings.into_iter().rev() {
+        body = parent.finish_generated_intro(&introduced, body)?;
+    }
+    Ok(scope.driver().with_checked_body(body))
+}
+
 /// A selected target in this proof, or a new expression whose interpretation
 /// is still open (in particular, a goal moved to a past program point).
 pub(in crate::surface::proof) enum SelectedFact<'p> {
@@ -83,6 +125,25 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // the implication and disjunction queries use its exact kernel goal,
         // including any program-point selection made while opening it.
         let (scope, surface) = super::super::without_implicit_solve(|| target.open(search_input))?;
+        let finish = |closed: Option<ProofScope<'a>>| -> Result<Option<Proof<'a>>, ClickError> {
+            let Some(closed) = closed else {
+                return Ok(None);
+            };
+            let Some(added) = attempt::candidate_outcome(closed.join())? else {
+                return Ok(None);
+            };
+            // Close an outer goal established by the selected fact.
+            // Retain an ordinary explicit closer for that case.
+            if added
+                .goal()
+                .is_some_and(|goal| added.facts().contains(goal))
+                && let Some(closed) =
+                    attempt::candidate_outcome(added.driver().apply_step(ProofStep::CloseByFact))?
+            {
+                return Ok(Some(closed));
+            }
+            Ok(Some(added))
+        };
         let publish = |body: Vec<ProofTactic>| -> Result<Option<Proof<'a>>, ClickError> {
             // A candidate never nests a solve: neither for the selected
             // fact's own lowering requirements, which must already be
@@ -102,23 +163,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .flatten())
                 }
             })?;
-            let Some(closed) = closed else {
-                return Ok(None);
-            };
-            let Some(added) = attempt::candidate_outcome(closed.join())? else {
-                return Ok(None);
-            };
-            // Close an outer goal established by the selected fact.
-            // Retain an ordinary explicit closer for that case.
-            if added
-                .goal()
-                .is_some_and(|goal| added.facts().contains(goal))
-                && let Some(closed) =
-                    attempt::candidate_outcome(added.driver().apply_step(ProofStep::CloseByFact))?
-            {
-                return Ok(Some(closed));
-            }
-            Ok(Some(added))
+            finish(closed)
         };
         if let Some(proof) = publish(vec![ProofTactic::CloseByFact])? {
             return Ok(proof);
@@ -147,22 +192,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .ok_or_else(|| {
                     search_input.step_error("selected implication has no retained Surface spelling")
                 })?;
-            let (premises, _) = crate::surface::proof::driver::fact_application_parts(&fact);
-            let application = ProofTactic::ApplyFactUsing { fact, premises };
-            if let Some(proof) = publish(vec![application.clone(), ProofTactic::CloseByFact])? {
+            let implication = CitedPremise {
+                kernel: source,
+                spelling: fact,
+            };
+            let Some(premises) = cited_antecedents(&implication) else {
+                continue;
+            };
+            // First check the application in this scope. A partial conclusion
+            // can also be proved by introducing its remaining antecedents.
+            let apply = |introduce: bool| {
+                let closed = super::super::without_implicit_solve(|| {
+                    attempt::candidate_outcome(project_implication(
+                        &scope,
+                        &implication,
+                        &premises,
+                        introduce,
+                    ))
+                })?;
+                finish(closed)
+            };
+            if let Some(proof) = apply(false)? {
                 return Ok(proof);
             }
-            // A partial implication conclusion is proved by introducing its
-            // remaining antecedents before applying the complete source chain.
-            let (remaining, _) = crate::surface::proof::driver::fact_application_parts(surface);
-            if !remaining.is_empty() {
-                let mut body = vec![application, ProofTactic::CloseByFact];
-                for _ in remaining {
-                    body = vec![ProofTactic::IntroBlock { binder: None, body }];
-                }
-                if let Some(proof) = publish(body)? {
-                    return Ok(proof);
-                }
+            if matches!(goal, Proposition::Implies(..))
+                && let Some(proof) = apply(true)?
+            {
+                return Ok(proof);
             }
         }
         for source in crate::kernel::search::connected_disjunction_candidates(
@@ -228,4 +284,70 @@ fn selected_fact_uses_the_open_goal_for_all_attempts() {
         assert_eq!(lowerings, expected);
         assert!(root.certificate().steps().is_empty());
     }
+}
+
+#[test]
+fn projecting_an_implication_does_not_reinterpret_its_guard_or_source() {
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let state = ExecutionState::new();
+    let states = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let guard = SyntaxProposition::Value(crate::surface::bool_literal(true));
+    let target = SyntaxProposition::Value(crate::surface::bool_literal(false));
+    let source = SyntaxProposition::Implies(Box::new(guard.clone()), Box::new(target.clone()));
+    let fact = Proposition::Implies(
+        Box::new(Proposition::condition_is(
+            StoredConditionTerm::constant(true),
+            true,
+        )),
+        Box::new(Proposition::condition_is(
+            StoredConditionTerm::constant(false),
+            true,
+        )),
+    );
+    let Proposition::Implies(antecedent, conclusion) = &fact else {
+        unreachable!()
+    };
+    let mut surfaces = SurfacePropositionMap::default();
+    surfaces.record_lowering(&source, &fact).unwrap();
+    let facts = [fact.clone(), antecedent.as_ref().clone()];
+    let root = Proof::for_fixed_state_goal(
+        crate::surface::ClaimId::test("selected implication"),
+        0,
+        &facts,
+        conclusion.as_ref().clone(),
+        ParameterBinding::default(),
+        &state,
+        &state,
+        &states,
+        &surfaces,
+        SpecDefinitions::new(&predicates, &functions),
+        &theorems,
+        &[],
+    );
+    let (result, lowerings) = count_lowerings(|| {
+        ProofSearch::publish_selected_fact(&root, SelectedFact::Kernel(conclusion, &target))
+    });
+    let checked = result.unwrap();
+    assert_eq!(lowerings, 0);
+    assert!(checked.is_complete());
+    let steps = checked.certificate();
+    let [ProofStep::Have { proof, .. }, ProofStep::CloseByFact] = steps.steps() else {
+        panic!(
+            "expected a selected implication projection: {:?}",
+            steps.steps()
+        );
+    };
+    assert!(matches!(
+        proof.steps(),
+        [ProofStep::ApplyFactUsing { fact, premises }, ProofStep::CloseByFact]
+        if fact == &source && premises.as_slice() == [guard]
+    ));
+    let mut replay = root;
+    for step in steps.steps() {
+        replay = replay.driver().apply_step(step.clone()).unwrap();
+    }
+    assert!(replay.is_complete());
 }

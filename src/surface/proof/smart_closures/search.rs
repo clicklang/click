@@ -2098,10 +2098,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(Some(closed));
         }
-        if let Some(surfaces) = search_input.wide_conjunction_surfaces() {
+        if let Some(leaves) = search_input.wide_conjunction_leaves() {
             let mut proof = search_input.clone();
-            for surface in surfaces {
-                let scope = proof.driver().open_have(surface)?;
+            for (leaf, surface) in leaves {
+                let scope = proof.driver().open_have_kernel(leaf.clone(), surface)?;
                 let Some(closed) = (scope)
                     .driver()
                     .try_direct_structural_closure_with_quantified(quantified)?
@@ -2541,7 +2541,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 return Ok(None);
             };
-            let Some(scope) = attempt::candidate_outcome(search_input.driver().open_have(surface))?
+            let Some(scope) = attempt::candidate_outcome(
+                search_input
+                    .driver()
+                    .open_have_kernel(reading.unwrap_or_else(|| goal.clone()), surface),
+            )?
             else {
                 return Ok(None);
             };
@@ -2594,7 +2598,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(spelled) = operands.comparison(&reading) else {
                 continue;
             };
-            let Ok(scope) = search_input.driver().open_have(spelled) else {
+            let Ok(scope) = search_input.driver().open_have_kernel(reading, spelled) else {
                 continue;
             };
             let Some(closed) = (scope).driver().try_selected_arithmetic()? else {
@@ -3396,12 +3400,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_flat_solve_conjunction");
-        let Some(surfaces) = search_input.wide_conjunction_surfaces() else {
+        let Some(leaves) = search_input.wide_conjunction_leaves() else {
             return Ok(None);
         };
         let mut proof = search_input.clone();
-        for surface in surfaces {
-            let scope = proof.driver().open_have(surface)?;
+        for (leaf, surface) in leaves {
+            let scope = proof.driver().open_have_kernel(leaf.clone(), surface)?;
             let Some(closed) = (scope)
                 .driver()
                 .try_solve_closure_with_surfaces(introduced_surfaces)?
@@ -4090,8 +4094,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 continue;
             };
-            let Some(scope) =
-                attempt::candidate_outcome(equal_arm.driver().open_have(spelling.surface))?
+            let Some(scope) = attempt::candidate_outcome(spelling.open_observed(&requirement).1)?
             else {
                 continue;
             };
@@ -4550,7 +4553,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let observed = observed_reordered_indicator_sum(&surface);
-        let Some(scope) = attempt::candidate_outcome(search_input.driver().open_have(surface))?
+        let Some(scope) =
+            attempt::candidate_outcome(search_input.driver().open_have_kernel(resolved, surface))?
         else {
             return Ok(None);
         };
@@ -4838,7 +4842,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(surface) = input.structural_proposition_candidate(&bound) else {
             return Ok(None);
         };
-        let Some(scope) = attempt::candidate_outcome(input.driver().open_have(surface))? else {
+        let Some(scope) =
+            attempt::candidate_outcome(input.driver().open_have_kernel(bound, surface))?
+        else {
             return Ok(None);
         };
         let Some(closed) = scope.driver().try_solve_closure_with_surfaces(&[])? else {
@@ -4891,8 +4897,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(None);
             };
             if !proof.facts().listed_premise_available(required, &[], false) {
-                let Some(scope) =
-                    attempt::candidate_outcome(proof.driver().open_have(surface.clone()))?
+                let Some(scope) = attempt::candidate_outcome(
+                    proof
+                        .driver()
+                        .open_have_kernel(required.clone(), surface.clone()),
+                )?
                 else {
                     return Ok(None);
                 };
@@ -5661,8 +5670,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(surface) = proof.structural_proposition_candidate(bound) else {
                 return Ok(None);
             };
-            let Some(scope) =
-                attempt::candidate_outcome(proof.driver().open_have(surface.clone()))?
+            let Some(scope) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_have_kernel(bound.clone(), surface.clone()),
+            )?
             else {
                 return Ok(None);
             };
@@ -5750,7 +5762,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Some(surface) = proof.structural_proposition_candidate(leaf) else {
                     return Ok(None);
                 };
-                let Some(scope) = attempt::candidate_outcome(proof.driver().open_have(surface))?
+                let Some(scope) = attempt::candidate_outcome(
+                    proof
+                        .driver()
+                        .open_have_kernel(leaf.as_ref().clone(), surface),
+                )?
                 else {
                     return Ok(None);
                 };
@@ -10572,23 +10588,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 introduced_surfaces,
             );
         }
-        let disjuncts = if matches!(goal, Proposition::Or(..)) {
-            surface_logical_children(surface_goal, false)
-        } else {
-            // A retained membership goal exposes the same checked choices as
-            // its old disjunction. The singleton has just one candidate.
-            crate::kernel::sequence_membership_view(goal)
-                .and_then(|view| search_input.structural_proposition_candidate(&view))
-                .map(|surface| {
-                    surface_logical_children(&surface, false)
-                        .unwrap_or_else(|| (surface.clone(), surface))
-                })
-        };
-        if let Some((surface_left, surface_right)) = disjuncts {
-            return crate::surface::proof::ProofSearch::try_structural_or_solve_closure(
+        if matches!(
+            goal,
+            Proposition::Or(..) | Proposition::SequenceMembership { .. }
+        ) {
+            return Self::try_structural_or_solve_closure(
                 search_input,
-                &surface_left,
-                &surface_right,
+                goal,
+                surface_goal,
                 introduced_surfaces,
             );
         }
@@ -10922,11 +10929,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(None);
             };
             let proof = closed.join()?;
-            let Some(applied) = attempt::candidate_outcome(
-                proof
-                    .driver()
-                    .apply_step(ProofStep::ApplyFact(implication.as_ref().clone())),
-            )?
+            let Some(applied) = attempt::candidate_outcome(proof.driver().apply_cited_fact(
+                &CitedPremise {
+                    kernel: reverse.as_ref().clone(),
+                    spelling: implication.as_ref().clone(),
+                },
+                None,
+            ))?
             else {
                 return Ok(None);
             };
@@ -10965,16 +10974,40 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     #[inline(never)]
     pub(in crate::surface::proof) fn try_structural_or_solve_closure(
         search_input: &Proof<'a>,
-        surface_left: &SyntaxProposition,
-        surface_right: &SyntaxProposition,
+        goal: &Proposition,
+        surface: &SyntaxProposition,
         introduced_surfaces: &[SyntaxProposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_structural_or_solve_closure");
-        for surface in [surface_left, surface_right] {
+        // The membership rule exposes a checked disjunction, or a
+        // single comparison for a singleton. Keep each arm with its name.
+        let membership = crate::kernel::sequence_membership_view(goal);
+        let raised;
+        let (view, surface) = if let Some(view) = &membership {
+            let Some(spelling) = search_input.structural_proposition_candidate(view) else {
+                return Ok(None);
+            };
+            raised = spelling;
+            (view, &raised)
+        } else {
+            (goal, surface)
+        };
+        let choices = if let Proposition::Or(left, right) = view {
+            let Some((l, r)) = surface_logical_children(surface, false) else {
+                return Ok(None);
+            };
+            [Some((left.as_ref(), l)), Some((right.as_ref(), r))]
+        } else {
+            [Some((view, surface.clone())), None]
+        };
+        for (kernel, surface) in choices.into_iter().flatten() {
             let selected = (|| {
-                let Some(scope) =
-                    attempt::candidate_outcome(search_input.driver().open_have(surface.clone()))?
+                let Some(scope) = attempt::candidate_outcome(
+                    search_input
+                        .driver()
+                        .open_have_kernel(kernel.clone(), surface),
+                )?
                 else {
                     return Ok(None);
                 };
@@ -11112,16 +11145,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // An instance whose guard is constant true is stated as its
             // conclusion: that is the fact a later instance's proof cites, and
             // `enumerate()` reads the table through the same normalization.
-            let surface_instance = match (&instance, &surface_instance) {
-                (Proposition::Implies(guard, _), SyntaxProposition::Implies(_, conclusion))
-                    if matches!(normalize_proposition(guard), NormalizedProposition::True) =>
+            let (instance, surface_instance) = match (instance, surface_instance) {
+                (Proposition::Implies(guard, body), SyntaxProposition::Implies(_, conclusion))
+                    if matches!(normalize_proposition(&guard), NormalizedProposition::True) =>
                 {
-                    conclusion.as_ref().clone()
+                    (*body, *conclusion)
                 }
-                _ => surface_instance,
+                pair => pair,
             };
-            let Some(scope) =
-                attempt::candidate_outcome(proof.driver().open_have(surface_instance))?
+            let Some(scope) = attempt::candidate_outcome(
+                proof.driver().open_have_kernel(instance, surface_instance),
+            )?
             else {
                 return Ok(None);
             };
@@ -12580,7 +12614,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     (upper_kernel.clone(), upper_surface.clone()),
                 ];
                 let spelled = spell_signed_goal(goal, &pairs)?;
-                let scope = joined.driver().open_have(spelled).ok()?;
+                let scope = joined
+                    .driver()
+                    .open_have_kernel(goal.clone(), spelled)
+                    .ok()?;
                 let listed = pairs.each_ref().map(CitedPremise::from_pair);
                 let Some(body) = scope
                     .driver()
@@ -12794,6 +12831,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     break;
                 };
                 let assumed = if index == 0 { left } else { right };
+                let case = CitedPremise {
+                    kernel: assumed.as_ref().clone(),
+                    spelling: assumed_surface.clone(),
+                };
                 let branch = if focused_branch.goal().is_some_and(|goal| {
                     crate::kernel::proof::arithmetic_special::word_order_excludes_literal(
                         goal, assumed,
@@ -12801,7 +12842,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }) {
                     Self::try_word_order_exclusion_case(&focused_branch, assumed_surface)
                 } else {
-                    Self::close_refuted_fact(&focused_branch, assumed_surface).ok()
+                    Self::close_refuted_fact(
+                        &focused_branch,
+                        SelectedFact::Kernel(assumed, assumed_surface),
+                    )
+                    .ok()
                 };
                 let selected = branch
                     .or_else(|| {
@@ -12816,10 +12861,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         ) {
                             return None;
                         }
-                        let rewritten = focused_branch
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(assumed_surface.clone()))
-                            .ok()?;
+                        let rewritten = focused_branch.driver().apply_cited_rewrite(&case).ok()?;
                         rewritten.driver().apply_step(ProofStep::CloseByFact).ok()
                     })
                     .or_else(|| {
@@ -12831,12 +12873,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         let goal_spelling = focused_branch.goal_spelling();
                         let (goal_left, goal_right) =
                             surface_logical_children(goal_spelling.as_ref()?, false)?;
-                        let selected_goal = if index == 0 { goal_left } else { goal_right };
-                        let scope = focused_branch.driver().open_have(selected_goal).ok()?;
-                        let rewritten = scope
+                        let Proposition::Or(left, right) = focused_branch.goal()? else {
+                            return None;
+                        };
+                        let (kernel, surface) = if index == 0 {
+                            (left, goal_left)
+                        } else {
+                            (right, goal_right)
+                        };
+                        let scope = focused_branch
                             .driver()
-                            .apply_step(ProofStep::Rewrite(assumed_surface.clone()))
+                            .open_have_kernel(kernel.as_ref().clone(), surface)
                             .ok()?;
+                        let rewritten = scope.driver().apply_cited_rewrite(&case).ok()?;
                         let closed = (rewritten)
                             .driver()
                             .try_direct_logical_closure()
@@ -15010,22 +15059,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A listed implication and its listed antecedent justify extracting
         // the consequent. Keep this route explicitly tied to `using`, rather
         // than allowing an unrelated ambient implication to discharge it.
-        for (premise, fact) in &premise_pairs {
-            let Proposition::Implies(antecedent, consequent) = premise else {
+        for implication in citations {
+            let Proposition::Implies(antecedent, consequent) = &implication.kernel else {
                 continue;
             };
-            if consequent.as_ref() != goal
-                || !premise_pairs
-                    .iter()
-                    .any(|(selected, _)| selected == antecedent.as_ref())
-            {
+            if consequent.as_ref() != goal {
                 continue;
             }
-            let (premises, _) = crate::surface::proof::driver::fact_application_parts(fact);
-            if let Ok(applied) = proof.driver().apply_step(ProofStep::ApplyFactUsing {
-                fact: fact.clone(),
-                premises,
-            }) {
+            let Some(selected) = citations
+                .iter()
+                .find(|fact| &fact.kernel == antecedent.as_ref())
+            else {
+                continue;
+            };
+            if let Ok(applied) = proof
+                .driver()
+                .apply_cited_fact(implication, Some(std::slice::from_ref(selected)))
+            {
                 if applied.is_complete() {
                     return Some(applied);
                 }

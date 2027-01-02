@@ -4578,6 +4578,33 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
                 .is_complete()
         );
 
+        use crate::surface::proof::smart_closures::CitedPremise;
+        let implication = CitedPremise {
+            kernel: selected_implication.clone(),
+            spelling: implication_surface.clone(),
+        };
+        let evidence = [CitedPremise {
+            kernel: required_antecedent.clone(),
+            spelling: antecedent_surface.clone(),
+        }];
+        let (applied, lowerings) = crate::surface::proof::surface_lowering::count_lowerings(|| {
+            root.driver()
+                .apply_cited_fact(&implication, Some(&evidence))
+        });
+        let applied = applied.unwrap();
+        assert_eq!(lowerings, 0);
+        assert_eq!(
+            applied.certificate().steps(),
+            extracted.certificate().steps()
+        );
+        assert!(applied.facts().contains(&target));
+        assert!(
+            root.driver()
+                .apply_cited_fact(&implication, Some(&[]))
+                .is_err(),
+            "an empty selection must not consult the ambient antecedent",
+        );
+
         let missing_antecedent = Proof::for_pure_goal(
             crate::surface::ClaimId::test("missing implication antecedent"),
             std::slice::from_ref(&selected_implication),
@@ -4595,6 +4622,12 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
                 })
                 .is_err(),
             "an indexed consequent does not bypass its antecedent"
+        );
+        assert!(
+            missing_antecedent
+                .driver()
+                .apply_cited_fact(&implication, Some(&evidence))
+                .is_err()
         );
         assert!(missing_antecedent.certificate().steps().is_empty());
     }

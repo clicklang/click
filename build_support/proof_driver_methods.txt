@@ -19,6 +19,9 @@ search_body
 apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
+apply_cited_fact
+ensure_focused_goal
+record_checked_step
 apply_cited_rewrite
 apply_cited_uintn
 apply_unsigned_comparison

@@ -878,10 +878,9 @@ type SpellingCache = std::cell::RefCell<
     std::collections::BTreeMap<Proposition, Option<(Proposition, SyntaxProposition)>>,
 >;
 
-/// A premise cited by an arithmetic step: the checked fact the proof holds
-/// and the spelling a certificate writes for it. A written `deduce(...)`
-/// lowers its spelling once; a closer that holds the fact pairs it with its
-/// spelling directly, and nothing lowers that spelling again.
+/// A premise paired with the source spelling used in a certificate.
+/// Resolve a written citation once. A search already holding the kernel
+/// proposition supplies it directly. The consumer checks its availability.
 #[derive(Clone, Debug)]
 pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) kernel: Proposition,
@@ -2323,10 +2322,10 @@ impl<'a> Proof<'a> {
     /// Sequential checked `have` steps and `close()` keep the certificate
     /// shallow without changing the kernel goal or its grouping. Reification
     /// is presentation only: every leaf must lower back to the exact goal.
-    pub(in crate::surface::proof) fn wide_conjunction_surfaces(
+    pub(in crate::surface::proof) fn wide_conjunction_leaves(
         &self,
-    ) -> Option<Vec<SyntaxProposition>> {
-        self.conjunction_leaf_surfaces(9)
+    ) -> Option<Vec<(&Proposition, SyntaxProposition)>> {
+        self.conjunction_leaves(9)
     }
 
     pub(in crate::surface::proof) fn bundle_written_forms(
@@ -2368,18 +2367,18 @@ impl<'a> Proof<'a> {
     /// least `min_leaves` leaves and every leaf is spelled so that it lowers
     /// back to that leaf. A loop's invariant bundle is closed member by
     /// member through these at any width, as a function's `ensures` are.
-    pub(in crate::surface::proof) fn conjunction_leaf_surfaces(
+    pub(in crate::surface::proof) fn conjunction_leaves(
         &self,
         min_leaves: usize,
-    ) -> Option<Vec<SyntaxProposition>> {
-        self.conjunction_leaf_surfaces_with_written(min_leaves, &mut None)
+    ) -> Option<Vec<(&Proposition, SyntaxProposition)>> {
+        self.conjunction_leaves_with_written(min_leaves, &mut None)
     }
 
-    pub(in crate::surface::proof) fn conjunction_leaf_surfaces_with_written(
+    pub(in crate::surface::proof) fn conjunction_leaves_with_written(
         &self,
         min_leaves: usize,
         cached_written: &mut Option<BundleWrittenForms>,
-    ) -> Option<Vec<SyntaxProposition>> {
+    ) -> Option<Vec<(&Proposition, SyntaxProposition)>> {
         let mut pending = vec![self.goal()?];
         let mut leaves = Vec::new();
         while let Some(goal) = pending.pop() {
@@ -2481,16 +2480,14 @@ impl<'a> Proof<'a> {
             form
         }
         let mut matched = BTreeMap::new();
-        let mut surfaces = vec![None; leaves.len()];
-        for (position, goal) in leaves.iter().enumerate().rev() {
-            let member = written_form(self, goal, need_ranking, cached_written, &mut matched);
-            surfaces[position] = Some(match member {
-                Some(surface) => surface,
-                None => self.synthesized_bundle_member_surface(goal)?,
-            });
+        let mut members = Vec::with_capacity(leaves.len());
+        for goal in leaves.into_iter().rev() {
+            let surface = written_form(self, goal, need_ranking, cached_written, &mut matched)
+                .or_else(|| self.synthesized_bundle_member_surface(goal))?;
+            members.push((goal, surface));
         }
-        let surfaces = surfaces.into_iter().collect::<Option<Vec<_>>>()?;
-        Some(surfaces)
+        members.reverse();
+        Some(members)
     }
 
     /// Spell a refutation's cited premises and type ranges. A cited fact
@@ -2579,6 +2576,29 @@ impl<'a> Proof<'a> {
         }
         Spelling::Spelled(pairs, ranges)
     }
+}
+
+/// Form both orders from *one* Integer reading. The observation format
+/// determines the terms and their casts, even for an equality whose
+/// native carrier admits both signed and unsigned readings.
+pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[CitedPremise; 2]> {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let equality = |claim: &Proposition| match claim.written_integer_comparison()? {
+        (Op::Equal, operands, true) => Some(operands),
+        _ => None,
+    };
+    let [left, right] = equality(goal).or_else(|| {
+        crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
+            .iter()
+            .find_map(equality)
+    })?;
+    let mut operands = ArithmeticOperands::new(proof);
+    let mut bound = |a, b| {
+        let kernel = Proposition::condition_is(Op::LessEqual.written(a, b), true);
+        let spelling = operands.comparison(&kernel)?;
+        Some(CitedPremise { kernel, spelling })
+    };
+    Some([bound(left.clone(), right.clone())?, bound(right, left)?])
 }
 
 impl ArithmeticOperands<'_, '_> {
@@ -5639,6 +5659,30 @@ mod native_observation_tests {
                 ));
             },
         );
+    }
+
+    #[test]
+    fn opposite_orders_share_one_reading_and_replay_without_changing_width() {
+        for ty in ["Integer", "int32", "uint32", "int64", "uint64"] {
+            with_goal(
+                &format!("theorem sides(x: {ty}, y: {ty}) {{ ensures x == y; }}"),
+                |root, _| {
+                    let (orders, count) =
+                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    let [forward, reverse] = orders.unwrap();
+                    assert_eq!(count, 0);
+                    let (_, [a, b], _) = forward.kernel.written_integer_comparison().unwrap();
+                    let (_, [c, d], _) = reverse.kernel.written_integer_comparison().unwrap();
+                    assert_eq!([a, b], [d, c]);
+                    for order in [forward, reverse] {
+                        let replay = root
+                            .lower_surface_proposition(&order.spelling, "replay order")
+                            .unwrap();
+                        assert_eq!(order.kernel, replay, "{ty}");
+                    }
+                },
+            );
+        }
     }
 
     #[test]
