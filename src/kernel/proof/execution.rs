@@ -2965,6 +2965,11 @@ impl CheckedResourceObservation {
                 && observed.is_own()
                 && observed.has_proven_positive_quantity(before_facts.assumptions());
             if population.as_ref().and_then(|p| p.bound.as_ref()).is_none() && !shows_body {
+                if observed.is_own() && population.is_none() {
+                    return Err(
+                        "cannot observe the total because count(...) requires owning authority for that population",
+                    );
+                }
                 return Err("count observation lacks member ownership or count authority");
             }
             // An alias in the written application must name the same
