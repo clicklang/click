@@ -235,3 +235,46 @@ fn held_folded_resource_separation_visits_no_other_owner_or_definition() {
         "a folded resource's separation visited unrelated inputs: {samples:?}"
     );
 }
+
+/// The two guards select their parts directly. Extra implications and
+/// separations involving the very same parent must not cause a pair search.
+#[test]
+fn exclusion_looks_up_the_selected_guards_and_root_pair() {
+    let samples = [4_u64, 16, 64, 256].map(|size| {
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new();
+        let root = |i| Resource::Parameter(Variable(i));
+        let guard = |i| separation(cell(1000 + i), cell(2000 + i));
+        let guarded = |i, parent| {
+            Proposition::Implies(
+                Box::new(guard(i)),
+                Box::new(Proposition::ResourceContains {
+                    parent: Box::new(parent),
+                    child: Box::new(cell(0)),
+                }),
+            )
+        };
+        let goal = Proposition::Not(Box::new(Proposition::And(
+            Box::new(guard(0)),
+            Box::new(guard(1)),
+        )));
+        let mut facts = PureFactStore::default()
+            .with_fact(guarded(0, root(0)))
+            .with_fact(guarded(1, root(1)));
+        for i in 2..size {
+            facts = facts
+                .with_fact(guarded(i, root(0)))
+                .with_fact(separation(root(0), root(i)));
+        }
+        let separate = facts.with_fact(separation(root(0), root(1)));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(!facts.proves_exclusion(&goal, Some(&state), &[]));
+            assert!(separate.proves_exclusion(&goal, Some(&state), &[]));
+        });
+        work
+    });
+    assert!(
+        samples[0] > 0 && samples[3] <= 3 * samples[0] + 64,
+        "{samples:?}"
+    );
+}

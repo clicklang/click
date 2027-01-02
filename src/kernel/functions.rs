@@ -19781,7 +19781,7 @@ pub(super) fn exchange_member_instance(
     )
 }
 
-mod quantity_exclusion;
+pub(in crate::kernel) mod quantity_exclusion;
 mod shared_invariants;
 pub(in crate::kernel) use shared_invariants::{
     SharedOpening, close_shared_instance, open_shared_instance,
@@ -25756,12 +25756,19 @@ fn evaluate_declared_quantity(
 }
 
 fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposition {
-    // Use the same orientation as the exact witness checked by `observe`.
-    // Preserve the original read, including its program point.
+    quantity_guard(quantity, CompareRelation::LessEqual)
+}
+
+/// Containment and exclusion must use the same orientation and read version
+/// as the quantity bound published by the resource.
+pub(in crate::kernel) fn quantity_guard(
+    quantity: MachineOperandView<'_>,
+    relation: CompareRelation,
+) -> Proposition {
     Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
-            CompareRelation::LessEqual,
+            relation,
             [
                 MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
                 quantity,

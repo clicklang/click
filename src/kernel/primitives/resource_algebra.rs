@@ -6,6 +6,61 @@ mod observable;
 mod ownership_admission;
 pub(crate) use ownership_admission::FlatBodyAdmission;
 
+/// Index the ranges named by containment facts, independently of which
+/// parents a particular frame still holds. The interval tree uses local
+/// occurrence numbers, just as it does for the flat ownership partition.
+#[derive(Clone, Debug, Default)]
+pub(in crate::kernel) struct FoldedContainments {
+    intervals: memory_equality_index::ConstantOwnershipIntervals,
+    sources: crate::persistent::PersistentMap<u64, std::sync::Arc<Proposition>>,
+}
+
+impl FoldedContainments {
+    pub(in crate::kernel) fn insert(
+        &mut self,
+        range: &MemoryRange,
+        source: &std::sync::Arc<Proposition>,
+    ) {
+        let Some((base, start, end)) = constant_memory_coordinates(range) else {
+            return;
+        };
+        if start < end {
+            let id = self.sources.len() as u64;
+            self.intervals.update(&base, start, end, id, true);
+            self.sources.insert(id, source.clone());
+        }
+    }
+
+    fn overlapping(&self, range: &MemoryRange) -> Option<&Proposition> {
+        let (base, start, end) = constant_memory_coordinates(range)?;
+        let id = self.intervals.overlap(&base, start, end)?;
+        Some(self.sources.get(&id)?.as_ref())
+    }
+}
+
+impl PureFactContext {
+    /// A containment fact alone grants no ownership. Demand an independent
+    /// unit in this frame and record the exact premise used by the proof.
+    /// A miss (including a parent that has moved) proves no separation.
+    pub(in crate::kernel) fn held_container_overlaps(
+        &self,
+        frame: &ResourceContext,
+        range: &MemoryRange,
+    ) -> bool {
+        let Some(source @ Proposition::ResourceContains { parent, child }) =
+            self.folded_containments.overlapping(range)
+        else {
+            return false;
+        };
+        let Resource::Memory(held) = child.as_ref() else {
+            return false;
+        };
+        frame.holds_member_quantity(&ResourceFact::own(parent.as_ref().clone()), self)
+            && self.contains_assumed_exact(source)
+            && contract_entry_memory_overlap(held, range, self)
+    }
+}
+
 /// A temporarily detached observation. A live borrow is attached to this
 /// occurrence, independently of any equal observations in the same context.
 struct SupportedProjection {

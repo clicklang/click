@@ -1,5 +1,6 @@
 //! Persistent semantic fact state for checked proofs.
 
+mod exclusion;
 mod presentation;
 use presentation::FactPresentation;
 mod selected_atoms;
@@ -272,6 +273,8 @@ pub struct PureFactStore {
     /// equalities that could rewrite the goal from these buckets alone.
     guarded_implications_by_atom:
         PersistentMap<BitvectorEqualityAtomKey, PersistentSequence<Arc<Proposition>>>,
+    /// One exact witness per guard. A miss never proves absence.
+    guarded_parts: PersistentMap<Arc<Proposition>, Arc<Proposition>>,
     /// True finite-float classifications retain their shared fact identity so
     /// a reflexive comparison does not publish the same premise twice.
     finite_classifications_by_key:
@@ -1201,6 +1204,14 @@ impl PureFactStore {
 
     fn index_fact_or_conjunct(&mut self, fact: Arc<Proposition>) {
         use std::mem::take;
+        if let Proposition::Implies(guard, part) = fact.as_ref()
+            && matches!(part.as_ref(), Proposition::ResourceContains { .. })
+        {
+            self.guarded_parts = self.guarded_parts.with_inserted(
+                Arc::new(crate::kernel::clone_proposition_iteratively(guard)),
+                fact.clone(),
+            );
+        }
         // The atomic conjuncts already arrive in left-to-right order.
         if is_implicit_fact_transport_context(&fact) {
             self.implicit_transport_assumptions = take(&mut self.implicit_transport_assumptions)

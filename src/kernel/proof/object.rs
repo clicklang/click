@@ -1139,10 +1139,21 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         &self,
         context: PropositionKnownContext,
     ) -> Result<Self, PropositionCloseError> {
+        self.apply_close_by_fact_in(context, None, &[])
+    }
+
+    /// An execution proof can also cite the current ownership partition.
+    /// A pure theorem has only its explicit separation premises.
+    pub fn apply_close_by_fact_in(
+        &self,
+        context: PropositionKnownContext,
+        state: Option<&crate::kernel::ExecutionState>,
+        definitions: &[crate::kernel::CompositeResourceDefinition],
+    ) -> Result<Self, PropositionCloseError> {
         let (goal, facts) = self
             .focused_proposition()
             .ok_or(PropositionCloseError::NotProposition)?;
-        if facts.holds_false() {
+        if facts.holds_false() || facts.proves_exclusion(goal.proposition(), state, definitions) {
             return Ok(self.closed_focused());
         }
         let proposition = goal.proposition();

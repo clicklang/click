@@ -199,3 +199,51 @@ fn read_validity_state_buckets_keep_exact_hits_and_bounded_misses() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn folded_overlap_selects_one_containment_by_byte_range() {
+    use crate::kernel::test_terms::{int32_literal_range, int32_pointer};
+    for same_block in [true, false] {
+        let samples = [8u32, 32, 128].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = Address::symbolic(Variable(891_000));
+            let mut context = PureFactContext::new();
+            let mut frame = ResourceContext::new();
+            for index in 0..size {
+                let address = if same_block {
+                    base.clone()
+                } else {
+                    Address::symbolic(Variable(891_000 + u64::from(index)))
+                };
+                let parent = Resource::Composite {
+                    name: format!("part{index}"),
+                    arguments: vec![crate::kernel::AlgebraicValue::Program(int32_pointer(
+                        address.clone(),
+                    ))]
+                    .into(),
+                };
+                frame = frame.unchecked_with_fact(ResourceFact::own(parent.clone()));
+                context = context.assume_proposition(Proposition::ResourceContains {
+                    parent: Box::new(parent),
+                    child: Box::new(Resource::Memory(int32_literal_range(
+                        address,
+                        2 * index,
+                        2 * index + 2,
+                    ))),
+                });
+            }
+            let hit = int32_literal_range(base.clone(), 1, 2);
+            let miss = int32_literal_range(base, 2 * size, 2 * size + 1);
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert!(context.held_container_overlaps(&frame, &hit));
+                assert!(!context.held_container_overlaps(&frame, &miss));
+                assert!(!context.held_container_overlaps(&ResourceContext::new(), &hit));
+            });
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 32),
+            "{samples:?}"
+        );
+    }
+}

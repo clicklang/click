@@ -6,6 +6,19 @@ theorem separate_restrict(A: Resource, B: Resource, a: Resource, b: Resource) {
     ensures separate(a, b);
 }
 
+// Two overlapping parts cannot both occur inside separate regions.
+// Introduce the guards on the two containments before applying this law.
+theorem separate_exclude(A: Resource, B: Resource, X: Resource, Y: Resource) {
+    requires separate(A, B);
+    requires not separate(X, Y);
+    ensures (contains(A, X) and contains(B, Y)) implies false by {
+        intro() {
+            apply(separation::separate_restrict(A, B, X, Y));
+            close();
+        }
+    }
+}
+
 // Unequal indices describe disjoint complete elements, including padding.
 // Addresses repeat after 2^64 bytes, so both elements must lie within that
 // span. It holds for every int32 index and for the elements of any owned or
