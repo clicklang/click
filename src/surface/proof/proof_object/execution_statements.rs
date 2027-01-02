@@ -248,13 +248,23 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    /// Restores presentation metadata for one generated bundle leaf from the
-    /// two program points the loop rule itself owns. The candidate must lower
-    /// alpha-equivalently to the focused kernel goal; attaching it changes no
-    /// facts, proof topology, or checked proposition.
-    /// The focused bundle member as a refusal names it: its source spelling,
-    /// else the lowered member spelled over the back-edge locals.
+    /// The checked declaration at this back edge. The same boundary stops
+    /// the planner introducing guards and selects the member to diagnose.
+    pub(super) fn declared_bundle_member(&self) -> Option<&SyntaxProposition> {
+        self.execution_context()?
+            .constants
+            .invariant_body_context
+            .as_deref()?
+            .written_forms
+            .spelling(self.goal()?)
+    }
+
     pub(super) fn bundle_member_spelling(&self) -> Option<String> {
+        // A synthesized form can expose a field as a byte-offset load or
+        // insert a pointer cast. Prefer the user's checked declaration.
+        if let Some(member) = self.declared_bundle_member() {
+            return Some(crate::surface::printing::source_click_proposition(member));
+        }
         let presented = self.with_synthesized_bundle_member_surface();
         if let Some(written) = presented.written_goal() {
             let spelled = written.source_text();

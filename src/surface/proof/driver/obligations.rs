@@ -170,24 +170,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let proof = self.proof;
         let result = self.plan_invariant_bundle_member_closure();
-        // A search refusal must retain the member it was checking, too. Keep
-        // the innermost member: enclosing implication/quantifier scopes must
-        // not replace it with the entire guarded bundle.
-        if result.is_err() && !matches!(proof.goal(), Some(Proposition::And(_, _))) {
-            UNCLOSED_BUNDLE_MEMBER.with(|member| {
-                if member.borrow().is_none() {
-                    *member.borrow_mut() = proof.bundle_member_spelling();
-                }
-            });
+        // Pass a child's failure through the conjunction and the guards
+        // inserted for earlier members. A written implication is a member
+        // in its own right. On a budget refusal keep the innermost goal.
+        if !matches!(result, Ok(Some(_))) && !matches!(proof.goal(), Some(Proposition::And(_, _))) {
+            let guard = matches!(proof.goal(), Some(Proposition::Implies(_, _)))
+                && proof.declared_bundle_member().is_none();
+            if (result.is_ok() && !guard)
+                || UNCLOSED_BUNDLE_MEMBER.with(|member| member.borrow().is_none())
+            {
+                record_unclosed_bundle_member(proof.bundle_member_spelling());
+            }
         }
-        let result = result?;
-        // A conjunction passes its open child's record up unchanged; any
-        // other member that stays open is the one a refusal names, replacing
-        // whatever leaf inside it was recorded first.
-        if result.is_none() && !matches!(proof.goal(), Some(Proposition::And(_, _))) {
-            record_unclosed_bundle_member(proof.bundle_member_spelling());
-        }
-        Ok(result)
+        result
     }
 
     /// One bundle member, closed by `close()` as the member is spelled: a
@@ -1208,14 +1203,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // Introduce the guard prefix before spelling a leaf's `have` so a
         // guarded member does not re-lower all earlier invariants inside
         // `open_have(g1 implies ... implies body)` only to strip them again.
-        let is_declared_member = |proof: &Proof<'a>| {
-            proof
-                .execution_context()
-                .and_then(|context| context.constants.invariant_body_context.as_deref())
-                .and_then(|bundle| bundle.written_forms.spelling(proof.goal()?))
-                .is_some()
-        };
-        if matches!(goal, Proposition::Implies(_, _)) && !is_declared_member(driver_proof) {
+        if matches!(goal, Proposition::Implies(_, _))
+            && driver_proof.declared_bundle_member().is_none()
+        {
             // Later invariant declarations can have a long prefix of guards
             // from earlier declarations. Introduce that spine iteratively;
             // one native planner frame per guard overflows before a bounded
@@ -1223,7 +1213,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut introduced = driver_proof.clone();
             let mut openings = Vec::new();
             while matches!(introduced.goal(), Some(Proposition::Implies(_, _)))
-                && !is_declared_member(&introduced)
+                && introduced.declared_bundle_member().is_none()
             {
                 let Some(next) =
                     attempt::candidate_outcome(introduced.driver().apply_step(ProofStep::Intro))?
