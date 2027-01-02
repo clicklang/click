@@ -3993,17 +3993,8 @@ fn bound_function_body(
         for ((binding, field), field_type) in arm.bindings.iter().zip(fields).zip(field_types) {
             let fresh = SurfaceBinder::fresh();
             arm_renames.insert(binding.clone(), fresh.reference());
-            // A literal `0` for a pointer field is that pointer type's null.
-            let value = match field_type.interface_type() {
-                Some(ty)
-                    if crate::surface::lowering::argument_is_null_pointer_constant(field, ty) =>
-                {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        ProgramValue::typed_pointer(Address::null(), ty.to_kernel_type()),
-                    ))
-                }
-                _ => field.clone(),
-            };
+            let value = crate::surface::lowering::definition_argument_value(field, &field_type)
+                .into_owned();
             arm_lets.push((fresh, Some(field_type), value));
         }
         let body = substitute_contract_expression(&arm.body, &arm_renames)?;

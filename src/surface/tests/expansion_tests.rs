@@ -28511,6 +28511,28 @@ fn aliased_element_viewability_expands_with_containment() {
 }
 
 #[test]
+fn revealing_a_constructor_keeps_the_pointer_type_for_null_and_named_fields() {
+    let source = r#"
+        spec enum BoxPtr { Item(int32*) }
+        function unbox(value: BoxPtr) -> int32* {
+            match value { BoxPtr::Item(p) => p, }
+        }
+        theorem rebind(p: int32*) {
+            ensures unbox(BoxPtr::Item(0)) == 0 by {
+                reveal(unbox(BoxPtr::Item(0)));
+                close();
+            }
+            ensures unbox(BoxPtr::Item(p)) == p by {
+                reveal(unbox(BoxPtr::Item(p)));
+                close();
+            }
+        }
+    "#;
+    crate::surface::without_implicit_solve(|| crate::surface::verify_c_sources(source, &[]))
+        .unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn entry_existential_view_expands_with_preservation() {

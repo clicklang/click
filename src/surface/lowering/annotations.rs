@@ -19,6 +19,22 @@ fn pointee_less_step_refusal(
     }
 }
 
+/// Constructor fields, like function parameters, have a declared type.
+/// Bind a null literal at that type when the field becomes a local slot.
+pub(in crate::surface) fn definition_argument_value<'a>(
+    argument: &'a SyntaxTerm,
+    declared: &ClickType,
+) -> std::borrow::Cow<'a, SyntaxTerm> {
+    if let Some(ty) = declared.interface_type()
+        && crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
+    {
+        return std::borrow::Cow::Owned(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::typed_pointer(crate::kernel::Address::null(), ty.to_kernel_type()),
+        )));
+    }
+    std::borrow::Cow::Borrowed(argument)
+}
+
 pub(super) fn typed_let_program_value(
     value: SpecExpression,
     click_type: Option<&ClickType>,

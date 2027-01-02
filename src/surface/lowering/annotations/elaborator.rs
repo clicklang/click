@@ -2359,8 +2359,9 @@ impl<'a> ClauseRef<'a> {
         // from any written or generated name in the arguments.
         let mut body = context.clone();
         for ((name, ty), value) in instance.clause.parameters.iter().zip(&instance.arguments) {
+            let value = super::definition_argument_value(value, ty);
             let (binding, _) = lowerer
-                .with_elaborator(|e| e.native_let_value(value, Some(ty), &typing))
+                .with_elaborator(|e| e.native_let_value(&value, Some(ty), &typing))
                 .ok_or("could not type the argument of a defining equation")?;
             body = lowerer.let_body_environment(name, &binding, &body)?;
         }
