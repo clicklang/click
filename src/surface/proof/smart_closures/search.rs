@@ -13621,6 +13621,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let Some(plan) = UniversalInstance::plan(
                         quantified,
                         &surface,
+                        value,
                         &argument,
                         &instantiated,
                         guard_facts.iter().map(CitedPremise::from_pair).collect(),
