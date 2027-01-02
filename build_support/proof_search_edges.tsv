@@ -101,7 +101,6 @@ src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_bare_statement_
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_bare_statement_step	selected_call_supplier_unfold	1
 src/surface/proof/driver/outcome_cases.rs	driver	ProofDriver::split_outcome_paths	driver	2
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_step	driver	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_step_then_close	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_nested_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	Proof::close_return_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_scope	driver	1
