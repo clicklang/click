@@ -1904,14 +1904,13 @@ Validation outside a call cannot defer a goal.
 
 A direct `VerifiedFunctionRule` travels through call preparation as typed
 proof evidence, separately from concrete storage identity and description-only
-interfaces. Its Hoare frame rule constructs the joint returned partition beside
-the checked input reservation's caller frame. When a contract can acquire
-ownership from an independently changing invariant, the rule still certifies
-the joint output, but new storage needs the caller boundary check above.
-For a local rule, arbitrary-shaped owned outputs,
-including post-state pointer fields without an equality postcondition, need no
-second geometry proof in this path. Normal and exceptional returns retain the
-same rule, and entry escrow recovery uses the resulting partition token.
+interfaces. Its Hoare frame rule constructs and certifies the joint returned
+partition. A caller still checks any newly described storage against
+its own retained frame. This applies equally when a verified wrapper calls an
+external function that returns new storage. Outputs transferred from consumed
+inputs or fresh allocations carry their own evidence. Normal and exceptional
+returns retain the same rule, and entry escrow recovery uses the resulting
+partition token.
 Targeted verification and expansion use the same Hoare frame rule under a
 scoped source-contract hypothesis. That capability remains conditional, is
 retired with the verification selection, and never certifies the unselected

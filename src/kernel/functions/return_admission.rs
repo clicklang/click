@@ -7,8 +7,6 @@ const CONFLICT: &str = "a call cannot produce memory still held by its caller";
 enum Evidence {
     // No application site at which a goal can be discharged.
     Validation,
-    // The rule already places the entire partition beside the frame.
-    LocalRule,
     // Siblings are certified, but the call can import new storage.
     JointOutputs,
     // Only explicit transfers carry evidence.
@@ -36,12 +34,7 @@ impl<'a> ReturnAdmission<'a> {
             assumptions,
             evidence: match composition {
                 ReturnResourceComposition::ApplyTransfers(_) => Evidence::Description,
-                ReturnResourceComposition::FramedTransfers { .. }
-                    if interface.resource_transfer_rule.may_acquire =>
-                {
-                    Evidence::JointOutputs
-                }
-                ReturnResourceComposition::FramedTransfers { .. } => Evidence::LocalRule,
+                ReturnResourceComposition::FramedTransfers { .. } => Evidence::JointOutputs,
                 _ => Evidence::Validation,
             },
             goals: Vec::new(),
@@ -49,8 +42,9 @@ impl<'a> ReturnAdmission<'a> {
     }
 
     /// Entry borrows, consumed cells and fresh allocations carry their own
-    /// receipts. Only new descriptions reach here. A local Hoare rule also
-    /// certifies the entire return beside the caller's frame in one step.
+    /// receipts. Only new descriptions reach here. A verified callee certifies
+    /// its joint outputs, but a wrapper can import storage on behalf of
+    /// its caller. Its proof never saw this particular retained frame.
     pub(super) fn produced(
         &mut self,
         fact: &ResourceFact,
@@ -58,7 +52,7 @@ impl<'a> ReturnAdmission<'a> {
         state: &ExecutionState,
     ) -> Result<(), RuntimeError> {
         let joint = match self.evidence {
-            Evidence::LocalRule | Evidence::Validation => return Ok(()),
+            Evidence::Validation => return Ok(()),
             Evidence::JointOutputs => true,
             Evidence::Description => false,
         };
