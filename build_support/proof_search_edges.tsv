@@ -119,7 +119,8 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_clo
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_closure	try_disequality_by_selected_refutation	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_closure	try_execution_signed_arithmetic	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_closure	try_pure_signed_arithmetic	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce	try_deduce	2
+src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce	try_deduce	1
+src/surface/proof/driver/scopes.rs	driver	ProofDriver::select_deduction	try_deduce	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_selected_arithmetic	try_selected_arithmetic	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_selected_arithmetic_without_identities	selected_arithmetic	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_signed_definedness_closure	try_signed_definedness_closure	1
@@ -128,12 +129,12 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_solve_closure	try_sol
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_solve_closure_after_logical_miss	try_solve_closure_after_logical_miss	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_solve_closure_with_facts	try_solve_closure_with_facts	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::apply_close	try_solve_closure	1
-src/surface/proof/driver/scripts.rs	driver	ProofDriver::close_with_unsigned_lemma	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::close_with_unsigned_lemma	try_direct_logical_closure	1
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::have_by_integer_arithmetic	apply_cited_arithmetic	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::have_by_integer_arithmetic	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::apply_scoped_intro	driver	2
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_linear_script	driver	21
-src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_linear_script	try_deduce	1
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_linear_script	apply_cited_arithmetic	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_linear_script	try_solve_closure	3
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_conjunct_proofs	driver	3
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_addressed_linear_script	driver	1
@@ -412,6 +413,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_b
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_by_integer_reading	try_selected_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_operation_identity_closure	prove_operation_identities	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_operation_identity_closure	selected_arithmetic	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_increment_order/connect	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_increment_order	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_increment_order	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_order_transitivity	driver	1

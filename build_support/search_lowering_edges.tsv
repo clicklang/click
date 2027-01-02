@@ -54,7 +54,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_reso
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_star_separation_closure	apply_step(ApplyPlannedTheorem)	3
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_star_separation_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_reveal_function_for_goal	apply_step(Reveal)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_constant_bound_weakening	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	4
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Rewrite)	1
@@ -62,7 +61,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stor
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_equalities	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_store_bridge	apply_have_step	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unsigned_order_step_from	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_written_field_equalities	open_have	1
 src/surface/proof/smart_closures/signed_intervals.rs	search-lowering	ProofSearch::apply_signed_interval_composition	open_have	1
 src/surface/proof/smart_closures/specialized.rs	search-lowering	ProofSearch::apply_specialized_composition	open_have	1

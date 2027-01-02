@@ -533,21 +533,28 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
-    /// Read authored premises at the instruction boundary. An unresolved
-    /// list can still be interpreted by a written theorem application.
     pub(in crate::surface::proof) fn try_deduce(
         &self,
         surfaces: &[SyntaxProposition],
     ) -> Option<Proof<'a>> {
+        self.select_deduction(surfaces).ok()?.0
+    }
+
+    /// Read every authored premise at the instruction boundary. On a miss
+    /// the diagnostic arithmetic check needs the same citations. An invalid
+    /// citation is already a refusal, with its own diagnostic.
+    pub(in crate::surface::proof) fn select_deduction(
+        &self,
+        surfaces: &[SyntaxProposition],
+    ) -> Result<(Option<Proof<'a>>, Vec<CitedPremise>), ClickError> {
         if crate::surface::proof::implicit_solve_scope::checked_only() {
             crate::instrumentation::replay_forbids_discovery("deduce");
-            return None;
+            return Err(self
+                .proof
+                .step_error("checked-only verification forbids deduction search"));
         }
-        // Resolve every written premise at this proof site, including
-        // those a successful strategy may not need. A failed citation
-        // cannot be reinterpreted by a different search strategy.
-        let premises = self.proof.cite_premises(surfaces, "deduce premise").ok()?;
-        ProofSearch::try_deduce(self.proof, &premises)
+        let premises = self.proof.cite_premises(surfaces, "deduce premise")?;
+        Ok((ProofSearch::try_deduce(self.proof, &premises), premises))
     }
 
     /// Open a generated have, preserving its native arithmetic presentation.

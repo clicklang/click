@@ -4765,6 +4765,24 @@ mod native_observation_tests {
                 assert_eq!(count, 2, "an invalid citation is tried only at dispatch");
             },
         );
+        with_goal(
+            "theorem missing(x: int32, y: int32) { requires x <= y; ensures x < y; }",
+            |root, premises| {
+                let deduce = ProofTactic::Deduce(crate::surface::ProofDeduce {
+                    premises: vec![premises[0].spelling.clone()],
+                });
+                let (refusal, count) =
+                    count_lowerings(|| root.driver().try_authoritative_linear_script(&[deduce]));
+                let Err(error) = refusal else {
+                    panic!("weak order cannot prove strict order")
+                };
+                assert!(
+                    error.raw_summary().contains("`deduce` could not prove"),
+                    "{error:?}"
+                );
+                assert_eq!(count, 1, "diagnostics must reuse the resolved premise");
+            },
+        );
     }
 
     #[test]
