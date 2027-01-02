@@ -14,7 +14,7 @@ pub(in crate::surface::proof) struct CheckedFixedStateTheoremApplication {
 /// arguments; they cannot discharge an omitted theorem requirement.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
-    theorem_environment: &TheoremEnvironment,
+    theorems: &crate::surface::proof::TheoremScope<'_>,
     application: &TheoremApplication,
     premises: crate::surface::proof::smart_closures::SelectedPremises<'_>,
     claim_label: &str,
@@ -151,7 +151,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
         integer_values,
     };
     let conclusions = instantiate_theorem_application_with_assumptions(
-        theorem_environment,
+        theorems,
         application,
         claim_label,
         None,

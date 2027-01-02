@@ -69,7 +69,7 @@ impl<'a> Proof<'a> {
                 function_environment,
                 resource_environment,
                 spec_definitions,
-                theorem_environment,
+                theorems: Arc::new(TheoremScope::new(theorem_environment, spec_definitions)),
                 step_tactic_name: "step()",
                 constants: Arc::new(constants),
             })),

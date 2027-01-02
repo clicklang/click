@@ -3179,7 +3179,7 @@ pub(in crate::surface::proof) struct FixedStateOperationView<'p> {
     pub(in crate::surface::proof) fixed_state: FixedStateFrame<'p>,
     pub(in crate::surface::proof) surface_propositions: &'p SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'p>,
-    pub(in crate::surface::proof) theorem_environment: &'p TheoremEnvironment,
+    pub(in crate::surface::proof) theorems: &'p TheoremScope<'p>,
 }
 
 impl<'p> FixedStateOperationView<'p> {
@@ -3195,7 +3195,7 @@ impl<'p> FixedStateOperationView<'p> {
             fixed_state,
             surface_propositions: context.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
-            theorem_environment: context.theorem_environment,
+            theorems: &context.theorems,
         }
     }
 }

@@ -24,7 +24,7 @@ pub(in crate::surface::proof) struct PureProofContext<'a> {
     pub(in crate::surface::proof) struct_owners:
         Option<Arc<super::surface_synthesis::SynthesisStructOwners>>,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
-    pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
+    pub(in crate::surface::proof) theorems: Arc<TheoremScope<'a>>,
     pub(in crate::surface::proof) induction_setup: Option<Arc<PureInductionSetup>>,
 }
 
@@ -40,7 +40,7 @@ pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
     pub(in crate::surface::proof) premise_anchor: Option<ProgramPointRef>,
     pub(in crate::surface::proof) surface_propositions: &'a SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
-    pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
+    pub(in crate::surface::proof) theorems: Arc<TheoremScope<'a>>,
     pub(in crate::surface::proof) effect_facts: ExecutionFacts,
     /// The recorder for a selected expansion target written inside a `have`
     /// body this phase checks, as for an execution proof's constants.
@@ -253,7 +253,7 @@ pub(in crate::surface::proof) struct ExecutionProofContext<'a> {
     pub(in crate::surface::proof) function_environment: &'a ExecutionEnvironment,
     pub(in crate::surface::proof) resource_environment: &'a ResourceEnvironment,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
-    pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
+    pub(in crate::surface::proof) theorems: Arc<TheoremScope<'a>>,
     /// The source tactic a statement step runs on behalf of, as diagnostics
     /// name it: `step()`, for an explicit step and for each step the
     /// implicit tail takes.
@@ -343,6 +343,7 @@ impl<'a> ExecutionProofContext<'a> {
         Self {
             tactic_index,
             constants: self.constants.clone(),
+            theorems: self.theorems.clone(),
             ..*self
         }
     }
@@ -356,6 +357,7 @@ impl<'a> ExecutionProofContext<'a> {
         Self {
             step_tactic_name,
             constants: self.constants.clone(),
+            theorems: self.theorems.clone(),
             ..*self
         }
     }
@@ -375,6 +377,7 @@ impl<'a> ExecutionProofContext<'a> {
             function,
             function_environment,
             constants: self.constants.clone(),
+            theorems: self.theorems.clone(),
             ..*self
         }
     }

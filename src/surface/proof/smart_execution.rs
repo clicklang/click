@@ -12,9 +12,9 @@ impl<'a> Proof<'a> {
         application: &TheoremApplication,
     ) -> Vec<SyntaxProposition> {
         let environment = match self.context.as_ref() {
-            ProofContext::Pure(context) => context.theorem_environment,
-            ProofContext::FixedState(context) => context.theorem_environment,
-            ProofContext::Execution(context) => context.theorem_environment,
+            ProofContext::Pure(context) => context.theorems.environment,
+            ProofContext::FixedState(context) => context.theorems.environment,
+            ProofContext::Execution(context) => context.theorems.environment,
         };
         let Some(theorem) = environment.get(&application.name) else {
             return Vec::new();

@@ -14064,15 +14064,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let (environment, predicates) = match search_input.context.as_ref() {
             ProofContext::Pure(context) => (
-                context.theorem_environment,
+                context.theorems.environment,
                 context.spec_definitions.predicates,
             ),
             ProofContext::FixedState(context) => (
-                context.theorem_environment,
+                context.theorems.environment,
                 context.spec_definitions.predicates,
             ),
             ProofContext::Execution(context) => (
-                context.theorem_environment,
+                context.theorems.environment,
                 context.spec_definitions.predicates,
             ),
         };

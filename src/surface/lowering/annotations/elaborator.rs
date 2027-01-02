@@ -2206,6 +2206,116 @@ pub(in crate::surface) fn elaborate_proof_clause(
         entry: false,
         current_state,
     };
+    bind_clause(
+        proposition,
+        &TypingEnvironment::in_scope(&declared),
+        &declarations,
+        definitions,
+        retained_states,
+    )
+}
+
+/// The parameters of a reusable statement. Only declarations are stored
+/// here. No binding depends on an argument value, memory or proof facts.
+pub(in crate::surface) struct StatementParameters {
+    declarations: Declarations<'static>,
+    logical: Vec<(String, ClickType)>,
+}
+
+/// The syntax belongs to the declaration. Type it once, on first use in
+/// that declaration's scope. No state-specific result is retained here.
+pub(in crate::surface) struct StatementClause {
+    source: SyntaxProposition,
+    typed: std::sync::OnceLock<ElaboratedProofClause>,
+}
+
+impl StatementClause {
+    pub(in crate::surface) fn new(source: SyntaxProposition) -> Self {
+        Self {
+            source,
+            typed: std::sync::OnceLock::new(),
+        }
+    }
+    pub(in crate::surface) fn source(&self) -> &SyntaxProposition {
+        &self.source
+    }
+}
+
+impl StatementParameters {
+    pub(in crate::surface) fn new(
+        parameters: &[FunctionParameter],
+        native_types: BTreeMap<String, ClickType>,
+    ) -> Self {
+        let declarations = Declarations {
+            source_bindings: None,
+            entry_state: None,
+            result_type: ProgramType::Int32,
+            entry_values: Default::default(),
+            local_type_state: None,
+            global_declarations: None,
+            program_parameter_types: native_types
+                .iter()
+                .filter_map(|(name, ty)| {
+                    Some((name.clone(), ty.interface_type()?.to_kernel_type()))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            click_parameter_types: Arc::new(native_types),
+            local_types: Default::default(),
+            aggregate_parameters: Default::default(),
+            statement_declarations: None,
+        };
+        let logical = parameters
+            .iter()
+            .filter(|parameter| !matches!(parameter.click_type(), ClickType::Program(_)))
+            .map(|parameter| (parameter.name().to_owned(), parameter.click_type().clone()))
+            .collect();
+        Self {
+            declarations,
+            logical,
+        }
+    }
+
+    pub(in crate::surface) fn native_types(&self) -> &BTreeMap<String, ClickType> {
+        &self.declarations.click_parameter_types
+    }
+
+    /// Native formals supply pointer and array types. Logical binders
+    /// retain their types inside entry and recorded-point reads.
+    pub(in crate::surface) fn elaborate<'c>(
+        &self,
+        clause: &'c StatementClause,
+        definitions: SpecDefinitions<'_>,
+    ) -> &'c ElaboratedProofClause {
+        clause.typed.get_or_init(|| {
+            let context = SpecElaborationContext::default();
+            let declared = super::declared_scope::DeclaredScope::of_context(
+                &self.declarations,
+                &context,
+                None,
+            );
+            let mut typing = TypingEnvironment::in_scope(&declared);
+            for (name, ty) in &self.logical {
+                typing.declare(name.as_str(), ty.clone());
+            }
+            bind_clause(
+                &clause.source,
+                &typing,
+                &self.declarations,
+                definitions,
+                None,
+            )
+        })
+    }
+}
+
+fn bind_clause(
+    proposition: &SyntaxProposition,
+    typing: &TypingEnvironment<'_>,
+    declarations: &Declarations<'_>,
+    definitions: SpecDefinitions<'_>,
+    retained_states: Option<&RecordedStates>,
+) -> ElaboratedProofClause {
     let captures = ClauseCaptures::of(proposition);
     let elaborator = Elaborator {
         declarations: declarations.clone(),
@@ -2214,7 +2324,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
         capture_referenced_names: Some(Arc::clone(&captures.names)),
         type_inference_failure: std::cell::RefCell::new(None),
     };
-    let surface = elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&declared));
+    let surface = elaborator.elaborate_clause(proposition, typing);
     ElaboratedProofClause {
         surface,
         captures,

@@ -294,7 +294,9 @@ pub(in crate::surface) fn count_clause_elaborations<T>(
     (result, CLAUSE_ELABORATIONS.get() - before)
 }
 
-pub(in crate::surface) use elaborator::{ElaboratedProofClause, elaborate_proof_clause};
+pub(in crate::surface) use elaborator::{
+    ElaboratedProofClause, StatementClause, StatementParameters, elaborate_proof_clause,
+};
 use typing_environment::{PointInputs, TypingEnvironment};
 #[cfg(test)]
 mod elaboration_tests;

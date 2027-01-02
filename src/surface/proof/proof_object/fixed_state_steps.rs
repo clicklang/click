@@ -1266,7 +1266,7 @@ impl<'a> Proof<'a> {
                 assumptions_from_propositions(&explicit_premises)
             };
         let applied = instantiate_theorem_application_with_assumptions(
-            context.theorem_environment,
+            &context.theorems,
             application,
             context.claim_label.printed(),
             None,
@@ -1302,7 +1302,7 @@ impl<'a> Proof<'a> {
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
-            view.theorem_environment,
+            view.theorems,
             application,
             surface_premises,
             view.claim_label,
@@ -1340,7 +1340,7 @@ impl<'a> Proof<'a> {
         let entered = context.entered_state(&execution).into_owned();
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
-            context.theorem_environment,
+            &context.theorems,
             application,
             surface_premises,
             context.claim_label.printed(),
@@ -2864,7 +2864,7 @@ impl<'a> Proof<'a> {
             },
             surface_propositions: &execution.presentation.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
-            theorem_environment: context.theorem_environment,
+            theorems: &context.theorems,
         })
     }
 
@@ -3137,7 +3137,7 @@ impl<'a> Proof<'a> {
             fixed_state,
             surface_propositions: &data.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
-            theorem_environment: context.theorem_environment,
+            theorems: &context.theorems,
         })
     }
 
