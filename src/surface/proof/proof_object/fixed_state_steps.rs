@@ -10,8 +10,6 @@ use crate::surface::proof::driver::branching::{
 };
 use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
 
-const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
-
 /// The typed lexical bindings of a deferred proof node on one outcome.
 pub(in crate::surface::proof) struct OutcomeBindings<'a> {
     pub(in crate::surface::proof) values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
@@ -1379,6 +1377,16 @@ impl<'a> Proof<'a> {
         &self,
         binding: &ProofLetSatisfy,
     ) -> Result<PreparedOpening, ClickError> {
+        self.prepare_opening_with(binding, || {
+            self.lower_surface_proposition(&binding.proposition, "let-satisfy source")
+        })
+    }
+
+    pub(super) fn prepare_opening_with(
+        &self,
+        binding: &ProofLetSatisfy,
+        source: impl FnOnce() -> Result<Proposition, ClickError>,
+    ) -> Result<PreparedOpening, ClickError> {
         if binding.bindings.is_empty() {
             return Err(self.step_error("`obtain (...)` needs at least one binding"));
         }
@@ -1415,7 +1423,7 @@ impl<'a> Proof<'a> {
                 return Err(self.step_error(format!("`{name}` is already in scope")));
             }
         }
-        let source = self.lower_surface_proposition(&binding.proposition, "let-satisfy source")?;
+        let source = source()?;
         let (opened, opening) = self
             .state
             .open_exists_bindings(
@@ -1450,7 +1458,6 @@ impl<'a> Proof<'a> {
         let mut facts = self.facts().clone();
         let mut added = Vec::new();
         let mut checked = Vec::new();
-        let first_opened = opened.first().cloned();
         for ((name, click_type), (fact, variable, sort)) in
             binding.bindings.iter().zip(opened.iter().cloned())
         {
@@ -1604,133 +1611,7 @@ impl<'a> Proof<'a> {
                 .core
                 .record_return_opening(outcome.path_index, opening.clone());
         }
-        // Every machine-integer witness projects as `int32` does: a C string's
-        // `size_t` length is chosen the same way as an `int32` index.
-        if let Some((chosen_body, variable, sort)) = first_opened
-            && (sort.machine_integer_type().is_some() || matches!(sort, Sort::Pointer(_)))
-            && let Some(projection) =
-                self.build_existential_projection(binding, &chosen_body, variable, &sort)?
-            && let Some(branch) = transition.branch.as_mut()
-            && let Some(execution) = branch.state.execution.as_deref()
-        {
-            let mut execution = execution.clone();
-            execution.presentation.existential_projection = Some(projection);
-            branch.state.execution = Some(Arc::new(execution));
-        }
         Ok(transition)
-    }
-
-    fn build_existential_projection(
-        &self,
-        binding: &ProofLetSatisfy,
-        chosen_body: &Proposition,
-        chosen_variable: Variable,
-        sort: &Sort,
-    ) -> Result<Option<ExistentialProjection>, ClickError> {
-        let entry_selector = ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: CodeRegionRef::Function,
-            kind: ProgramPointKind::Entry,
-        });
-        if !matches!(self.fact_spelling(&binding.proposition), SyntaxProposition::At { selector, .. } if *selector == entry_selector)
-        {
-            return Ok(None);
-        }
-        let Some(context) = self.execution_context() else {
-            return Ok(None);
-        };
-        let Some(entry_state) = context.constants.function_entry_state.as_ref() else {
-            return Ok(None);
-        };
-        let Some(view) = self
-            .execution_proposition_fixed_state_view()
-            .or_else(|| self.execution_frontier_fixed_state_view())
-        else {
-            return Ok(None);
-        };
-        let (name, _) = &binding.bindings[0];
-        let chosen = match sort {
-            sort if sort.machine_integer_type().is_some() => sort
-                .machine_integer_type()
-                .unwrap()
-                .symbolic_value(chosen_variable),
-            sort if sort.pointer_type().is_some() => sort
-                .symbolic_pointer_value(chosen_variable)
-                .expect("pointer choice sort"),
-            _ => return Ok(None),
-        };
-        let bound_names = BTreeMap::from([(chosen_variable, SurfaceBinder::from(name))]);
-        let mut pending = vec![(chosen_body.clone(), Vec::new())];
-        let mut leaves = Vec::new();
-        let mut work = 0usize;
-        while let Some((proposition, path)) = pending.pop() {
-            check_verification_deadline()?;
-            work = work.saturating_add(1);
-            if work > MAX_EXISTENTIAL_PROJECTION_WORK {
-                return Err(self.step_error(
-                    "opened existential body is too large to retain a bounded source projection",
-                ));
-            }
-            match proposition {
-                Proposition::And(left, right) => {
-                    let mut right_path = path.clone();
-                    right_path.push(1);
-                    pending.push((*right, right_path));
-                    let mut left_path = path;
-                    left_path.push(0);
-                    pending.push((*left, left_path));
-                }
-                leaf => {
-                    let Some(surface) = crate::surface::proof::surface_synthesis::synthesize_source_projection_proposition_with_bound_variable_names(
-                        &leaf,
-                        view.parameter_binding,
-                        entry_state,
-                        &bound_names,
-                    ) else {
-                        continue;
-                    };
-                    let surface = surface_at_program_point(&surface, &entry_selector)?;
-                    let validation_surface = substitute_click_proposition(
-                        &surface,
-                        &BTreeMap::from([(
-                            name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
-                        )]),
-                    )
-                    .map_err(|message| self.step_error(message))?;
-                    let lowered = lower_fixed_state_proposition_with_assumptions(
-                        &validation_surface,
-                        self.facts().assumptions(),
-                        view.parameter_binding,
-                        FixedStateFrame::new(
-                            view.fixed_state.pre_state,
-                            view.fixed_state.pre_state,
-                            None,
-                            view.fixed_state.recorded_states,
-                        ),
-                        view.spec_definitions,
-                    )
-                    .map_err(|message| self.step_error(message))?;
-                    // A quantified leaf re-lowers with fresh binders, so it
-                    // is the same proposition up to alpha-renaming.
-                    if lowered == leaf
-                        || crate::kernel::proof::propositions_are_alpha_equal(&lowered, &leaf)
-                    {
-                        leaves.push(ExistentialProjectionLeaf {
-                            connective_path: path,
-                            surface,
-                            kernel: leaf,
-                        });
-                    }
-                }
-            }
-        }
-        Ok((!leaves.is_empty()).then_some(ExistentialProjection {
-            chosen_body: chosen_body.clone(),
-            chosen_name: name.clone(),
-            chosen_variable,
-            source_memory_state: crate::kernel::MemoryStateIdentity::of(entry_state.memory()),
-            leaves,
-        }))
     }
 
     pub(super) fn apply_fixed_state_witness(

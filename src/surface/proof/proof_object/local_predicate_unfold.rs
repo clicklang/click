@@ -1,17 +1,13 @@
 use super::*;
 
-impl Proof<'_> {
-    /// Reuse the exact spelling recorded by the checked unfold step.
-    pub(in crate::surface::proof) fn unfolded_predicate_equivalence(
-        &self,
-        equivalence: &Proposition,
-    ) -> Option<&SyntaxProposition> {
-        self.state()
-            .locals()
-            .checked_lowerings
-            .recorded_surface(equivalence)
-    }
+use crate::surface::proof::smart_closures::CitedPremise;
 
+pub(in crate::surface::proof) struct PredicateExpansion {
+    pub(in crate::surface::proof) body: CitedPremise,
+    pub(in crate::surface::proof) fold: CitedPremise,
+}
+
+impl Proof<'_> {
     /// One selected definition application. The resulting equivalence is an
     /// ordinary fact about these arguments at this state, never a policy for
     /// interpreting later propositions.
@@ -19,11 +15,7 @@ impl Proof<'_> {
         &self,
         target: &SyntaxProposition,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let definitions = match self.context.as_ref() {
-            ProofContext::Pure(context) => context.spec_definitions,
-            ProofContext::FixedState(context) => context.spec_definitions,
-            ProofContext::Execution(context) => context.spec_definitions,
-        };
+        let definitions = self.predicate_definitions();
         let (selector, operand) = match target {
             SyntaxProposition::At {
                 selector,
@@ -64,12 +56,37 @@ impl Proof<'_> {
                 selector,
             );
         }
-        let SyntaxProposition::PredicateCall { name, arguments } = operand else {
+        if !matches!(operand, SyntaxProposition::PredicateCall { .. }) {
             return Err(
                 self.step_error("reveal requires one defined function or predicate application")
             );
-        };
+        }
         let selected = self.lower_surface_proposition(target, "reveal application")?;
+        self.reveal_selected_predicate(target, &selected)
+            .map(|(transition, _)| transition)
+    }
+
+    fn predicate_definitions(&self) -> SpecDefinitions<'_> {
+        match self.context.as_ref() {
+            ProofContext::Pure(context) => context.spec_definitions,
+            ProofContext::FixedState(context) => context.spec_definitions,
+            ProofContext::Execution(context) => context.spec_definitions,
+        }
+    }
+
+    pub(super) fn reveal_selected_predicate(
+        &self,
+        target: &SyntaxProposition,
+        selected: &Proposition,
+    ) -> Result<(CheckedFocusedTransition, PredicateExpansion), ClickError> {
+        let definitions = self.predicate_definitions();
+        let operand = match target {
+            SyntaxProposition::At { proposition, .. } => proposition.as_ref(),
+            _ => target,
+        };
+        let SyntaxProposition::PredicateCall { name, arguments } = operand else {
+            return Err(self.step_error("expected a predicate application"));
+        };
         let body_surface = self
             .unfold_predicate_surface(definitions.predicates, target, std::slice::from_ref(name))
             .map_err(|message| self.step_error(message))?;
@@ -77,23 +94,27 @@ impl Proof<'_> {
             definitions,
             name,
             arguments,
-            &selected,
+            selected,
             self.facts().assumptions(),
         )
         .map_err(|message| self.step_error(message))?;
+        let fold = CitedPremise {
+            kernel: Proposition::Implies(Box::new(body.clone()), Box::new(selected.clone())),
+            spelling: SyntaxProposition::Implies(
+                Box::new(body_surface.clone()),
+                Box::new(target.clone()),
+            ),
+        };
         let equivalence = Proposition::And(
             Box::new(Proposition::Implies(
                 Box::new(selected.clone()),
                 Box::new(body.clone()),
             )),
-            Box::new(Proposition::Implies(
-                Box::new(body.clone()),
-                Box::new(selected.clone()),
-            )),
+            Box::new(fold.kernel.clone()),
         );
         let mut facts = self.facts().with_kernel_checked_fact(equivalence.clone());
         let mut added = vec![equivalence];
-        if self.facts().contains_quantified_identity(&selected) {
+        if self.facts().contains_quantified_identity(selected) {
             facts = facts.with_kernel_checked_fact(body.clone());
             added.push(body.clone());
         }
@@ -102,15 +123,10 @@ impl Proof<'_> {
                 Box::new(target.clone()),
                 Box::new(body_surface.clone()),
             )),
-            Box::new(SyntaxProposition::Implies(
-                Box::new(body_surface.clone()),
-                Box::new(target.clone()),
-            )),
+            Box::new(fold.spelling.clone()),
         );
         let mut locals = self.state().locals().clone();
-        locals
-            .checked_lowerings
-            .record_lowering(target, &selected)?;
+        locals.checked_lowerings.record_lowering(target, selected)?;
         locals
             .checked_lowerings
             .record_lowering(&body_surface, &body)?;
@@ -136,11 +152,21 @@ impl Proof<'_> {
             .focused_branch()
             .ok_or_else(|| self.step_error("reveal requires an open goal"))?
             .with_state(state);
-        Ok(CheckedFocusedTransition {
+        let transition = CheckedFocusedTransition {
             locals,
             branch: Some(branch),
             added_facts: added.clone(),
             checked_facts: added,
-        })
+        };
+        Ok((
+            transition,
+            PredicateExpansion {
+                body: CitedPremise {
+                    kernel: body,
+                    spelling: body_surface,
+                },
+                fold,
+            },
+        ))
     }
 }

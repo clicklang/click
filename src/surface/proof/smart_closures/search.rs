@@ -3526,21 +3526,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let SyntaxProposition::PredicateCall { .. } = &selection.source_proposition else {
                 continue;
             };
-            let Some(proof) = attempt::candidate_outcome(search_input.driver().apply_step(
-                ProofStep::Reveal(SyntaxProposition::At {
+            let source = CitedPremise {
+                kernel: selection.principal_fact.clone(),
+                spelling: SyntaxProposition::At {
                     selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                         region: CodeRegionRef::Function,
                         kind: ProgramPointKind::Entry,
                     }),
-                    proposition: Box::new(selection.source_proposition.clone()),
-                }),
-            ))?
+                    proposition: Box::new(selection.source_proposition),
+                },
+            };
+            let Some((proof, exposed)) =
+                attempt::candidate_outcome(search_input.driver().apply_cited_reveal(&source))?
             else {
                 continue;
             };
             if let Some(closed) =
                 crate::surface::proof::ProofSearch::try_selected_entry_existential_closure(
-                    &proof, &selection,
+                    &proof,
+                    exposed.body,
+                    selection.source_id.outer_ordinal,
                 )?
             {
                 return Ok(Some(closed));
@@ -3551,40 +3556,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     pub(in crate::surface::proof) fn try_selected_entry_existential_closure(
         search_input: &Proof<'a>,
-        selection: &CallerRequirementSelection,
+        exposed: CitedPremise,
+        ordinal: usize,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_entry_existential_closure");
         let ProofContext::Execution(context) = search_input.context.as_ref() else {
             return Ok(None);
         };
-        let unfolded = unfold_surface_predicates(
-            context.spec_definitions.predicates,
-            &selection.source_proposition,
-            &[match &selection.source_proposition {
-                SyntaxProposition::PredicateCall { name, .. } => name,
-                _ => return Ok(None),
-            }
-            .to_string()],
-        )
-        .map_err(|message| search_input.step_error(message))?;
+        let SyntaxProposition::At {
+            selector,
+            proposition,
+        } = exposed.spelling
+        else {
+            return Ok(None);
+        };
         let SyntaxProposition::Exists {
             click_type,
             name: source_name,
             body,
             ..
-        } = unfolded
+        } = *proposition
         else {
             return Ok(None);
         };
         let source_name = source_name.written().unwrap_or("value");
-        let candidate_names =
-            std::iter::once(source_name.to_owned()).chain((0..4096).map(|suffix| {
-                format!(
-                    "{}_witness_{}_{suffix}",
-                    source_name, selection.source_id.outer_ordinal
-                )
-            }));
+        let candidate_names = std::iter::once(source_name.to_owned())
+            .chain((0..4096).map(|suffix| format!("{}_witness_{}_{suffix}", source_name, ordinal)));
         let Some(choice_name) = candidate_names.into_iter().find(|candidate| {
             search_input.local_binding(candidate).is_none()
                 && !context
@@ -3613,44 +3611,41 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let body =
             substitute_click_proposition(&body, &BTreeMap::from([(source_name, replacement)]))
                 .map_err(|message| search_input.step_error(message))?;
-        let source = SyntaxProposition::At {
-            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Function,
-                kind: ProgramPointKind::Entry,
-            }),
-            proposition: Box::new(SyntaxProposition::Exists {
-                click_type: click_type.clone(),
-                name: choice_name.clone().into(),
-                written_name: None,
-                body: Box::new(body),
-            }),
+        // The proof step opens this exact entry existential. The chosen
+        // variable replaces its binder; no memory expression is read again.
+        let source = CitedPremise {
+            kernel: exposed.kernel,
+            spelling: SyntaxProposition::At {
+                selector: selector.clone(),
+                proposition: Box::new(SyntaxProposition::Exists {
+                    click_type: click_type.clone(),
+                    name: choice_name.clone().into(),
+                    written_name: None,
+                    body: Box::new(body.clone()),
+                }),
+            },
         };
-        let Some(chosen) = attempt::candidate_outcome(search_input.driver().apply_step(
-            ProofStep::LetSatisfy(ProofLetSatisfy {
-                bindings: vec![(choice_name.clone(), Some(click_type))],
-                proposition: source,
-            }),
-        ))?
-        else {
-            return Ok(None);
-        };
-        let Some(projection) = chosen
-            .execution()
-            .and_then(|execution| execution.presentation.existential_projection.as_ref())
+        let Some((chosen, kernel)) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .apply_cited_obtain(&source, choice_name.clone(), click_type),
+        )?
         else {
             return Ok(None);
         };
         if chosen.focused_discharged() {
             return Ok(Some(chosen));
         }
-        let source_leaves = projection
-            .leaves
-            .iter()
-            .map(|leaf| CitedPremise {
-                kernel: leaf.kernel.clone(),
-                spelling: leaf.surface.clone(),
-            })
-            .collect::<Vec<_>>();
+        let opened = CitedPremise {
+            kernel,
+            spelling: body,
+        };
+        let Some(mut source_leaves) = opened.written_conjuncts() else {
+            return Ok(None);
+        };
+        for leaf in &mut source_leaves {
+            leaf.spelling = surface_at_program_point(&leaf.spelling, &selector)?;
+        }
         let goal_spelling = chosen.goal_spelling();
         let Some(SyntaxProposition::Exists { .. }) = goal_spelling.as_ref() else {
             return Ok(None);
@@ -3696,8 +3691,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if proof.facts().pure_known_available(&conjunct.kernel) {
                 continue;
             }
-            let Some(carried) =
-                crate::surface::proof::ProofSearch::try_carry_entry_conjunct(&(proof), &conjunct)?
+            let Some(carried) = crate::surface::proof::ProofSearch::try_carry_entry_conjunct(
+                &proof,
+                &conjunct,
+                &source_leaves,
+            )?
             else {
                 return Ok(None);
             };
@@ -3711,6 +3709,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_carry_entry_conjunct(
         search_input: &Proof<'a>,
         fact: &CitedPremise,
+        sources: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_carry_entry_conjunct");
@@ -3766,7 +3765,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 scope = closed;
             } else if let Some(closed) = scope
                 .driver()
-                .try_preserve_selected_fact(conclusion, entry(conclusion))?
+                .try_preserve_selected_fact(conclusion, sources)?
             {
                 scope = closed;
             } else {
@@ -3782,24 +3781,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_preserve_selected_fact(
         body: &Proof<'a>,
         conclusion: &SyntaxProposition,
-        source: SyntaxProposition,
+        sources: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_preserve_selected_fact");
         if let Some(goal @ Proposition::MemoryLoadable { .. }) = body.goal() {
-            let Some(kernel) = attempt::candidate_outcome(
-                body.lower_cited_surface_proposition(&source, "preserved source fact"),
-            )?
-            else {
-                return Ok(None);
-            };
             return Ok(Self::try_local_viewability_preservation(
-                body,
-                goal,
-                &[CitedPremise {
-                    kernel,
-                    spelling: source,
-                }],
+                body, goal, sources,
             ));
         }
         if let Some(proof) = Self::try_indexed_read_preservation(
@@ -10902,37 +10890,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(_guard) = PredicateSearchGuard::enter(name) else {
             return Ok(None);
         };
-        let goal_spelling = search_input.goal_spelling();
-        let target = goal_spelling
-            .as_ref()
-            .expect("predicate goal has a Surface form")
-            .clone();
-        let Some(unfolded) = attempt::candidate_outcome(
-            search_input.driver().apply_step(ProofStep::Reveal(target)),
-        )?
+        let (Some(goal), Some(spelling)) = (search_input.goal(), search_input.goal_spelling())
         else {
             return Ok(None);
         };
-        let Some(equivalence @ Proposition::And(_, reverse)) = unfolded.added_facts().first()
+        let source = CitedPremise {
+            kernel: goal.clone(),
+            spelling,
+        };
+        let Some((unfolded, exposed)) =
+            attempt::candidate_outcome(search_input.driver().apply_cited_reveal(&source))?
         else {
-            return Ok(None);
-        };
-        let Proposition::Implies(body, _) = reverse.as_ref() else {
-            return Ok(None);
-        };
-        let Some(SyntaxProposition::And(_, implication)) =
-            unfolded.unfolded_predicate_equivalence(equivalence)
-        else {
-            return Ok(None);
-        };
-        let SyntaxProposition::Implies(body_surface, _) = implication.as_ref() else {
             return Ok(None);
         };
         let prove_body = |proof: &Proof<'a>| {
             let Some(scope) = attempt::candidate_outcome(
                 proof
                     .driver()
-                    .open_have_kernel(body.as_ref().clone(), body_surface.as_ref().clone()),
+                    .open_have_kernel(exposed.body.kernel.clone(), exposed.body.spelling.clone()),
             )?
             else {
                 return Ok(None);
@@ -10944,13 +10919,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(None);
             };
             let proof = closed.join()?;
-            let Some(applied) = attempt::candidate_outcome(proof.driver().apply_cited_fact(
-                &CitedPremise {
-                    kernel: reverse.as_ref().clone(),
-                    spelling: implication.as_ref().clone(),
-                },
-                None,
-            ))?
+            let Some(applied) =
+                attempt::candidate_outcome(proof.driver().apply_cited_fact(&exposed.fold, None))?
             else {
                 return Ok(None);
             };
@@ -10973,9 +10943,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     search_input
                         .step_error("selected predicate premise has no structural Surface spelling")
                 })?;
-            let Some(opened) = attempt::candidate_outcome(
-                unfolded.driver().apply_step(ProofStep::Reveal(surface)),
-            )?
+            let premise = CitedPremise {
+                kernel: source.clone(),
+                spelling: surface,
+            };
+            let Some((opened, _)) =
+                attempt::candidate_outcome(unfolded.driver().apply_cited_reveal(&premise))?
             else {
                 continue;
             };
@@ -13055,9 +13028,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
             {
                 proof = closed.join()?;
-            } else if let Some(closed) = scope
-                .driver()
-                .try_preserve_selected_fact(&equality, source.clone())?
+            } else if let Some(closed) =
+                scope.driver().try_preserve_selected_fact(&equality, &[])?
             {
                 proof = closed.join()?;
             } else {
@@ -15322,7 +15294,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             && crate::kernel::proof::arithmetic_special::signed_definedness_query(goal).is_some()
             && let Some(spelled) = spell_signed_goal(goal, premise_pairs)
         {
-            let scope = search_input.driver().open_have(spelled).ok()?;
+            let scope = search_input
+                .driver()
+                .open_have_kernel(goal.clone(), spelled)
+                .ok()?;
             // Opening a have no longer guarantees a spellable goal. Without
             // one, deduce would select this same detour indefinitely.
             scope.body().goal_spelling()?;
@@ -15657,8 +15632,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .collect::<Option<Vec<_>>>()?;
             let goal_spelling = base.goal_spelling();
             let Some(surface_goal) = goal_spelling.as_ref() else {
-                let spelled = spell_signed_goal(goal, &pairs)?;
-                let scope = base.driver().open_have(spelled).ok()?;
+                let current = base.goal()?;
+                let spelled = spell_signed_goal(current, &pairs)?;
+                let scope = base
+                    .driver()
+                    .open_have_kernel(current.clone(), spelled)
+                    .ok()?;
                 scope.body().goal_spelling()?;
                 let selected = pairs
                     .iter()

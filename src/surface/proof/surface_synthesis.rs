@@ -2035,37 +2035,6 @@ pub(in crate::surface) fn synthesize_surface_proposition_with_bound_variable_nam
     )
 }
 
-/// Reconstruct one checked chosen-body leaf. The exact external byte-range
-/// spelling is available only at this source-identified projection boundary;
-/// ordinary synthesis must not gain a new global search candidate from it.
-pub(in crate::surface::proof) fn synthesize_source_projection_proposition_with_bound_variable_names(
-    proposition: &Proposition,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<SyntaxProposition> {
-    let _scope = SurfaceSynthesisScope::enter();
-    if let Proposition::MemoryLoadable { base, bytes, .. } = proposition {
-        match synthesize_exact_external_zero_based_byte_range(
-            base,
-            bytes.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        ) {
-            Ok(Some(surface)) => return Some(surface),
-            Ok(None) => {}
-            Err(()) => return None,
-        }
-    }
-    synthesize_surface_proposition_with_bound_variables(
-        proposition,
-        parameter_binding,
-        state,
-        bound_variables,
-    )
-}
-
 /// The Surface spelling of `proposition` where each of `names` spells its
 /// variable: a proof binder's kernel value.
 pub(in crate::surface) fn synthesize_surface_proposition_with_names(
@@ -3477,78 +3446,6 @@ fn synthesize_loaded_base_viewable_segment(
     let base =
         synthesize_at_read_origin(&read.point, state, cast_base).or_else(|| cast_base(state))?;
     Some(range(base, start, end))
-}
-
-/// `loadable(bytes[0..n])` for one exact external byte-pointer parameter.
-///
-/// External argument pointers may carry a symbolic allocation offset, so the
-/// general pointer synthesizer cannot treat that offset as a range index. If
-/// the load starts at the exact pointer value supplied for a declared byte
-/// parameter, the byte count is already the written element count. Require a
-/// unique exact parameter match: an aliased parameter is not enough source
-/// information to choose one spelling over another.
-fn synthesize_exact_external_zero_based_byte_range(
-    base: &Address,
-    bytes: MachineOperandView<'_>,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Result<Option<SyntaxProposition>, ()> {
-    if base.base != AddressBase::ExternalArgument {
-        return Ok(None);
-    }
-    let mut matches = parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-        .filter_map(|(parameter, argument)| {
-            if parameter
-                .interface_type()
-                .pointee_type()?
-                .to_kernel_type()
-                .byte_width()
-                != 1
-            {
-                return None;
-            }
-            let pointer = match argument {
-                ProgramExpression::Value(literal_value)
-                    if let Some(pointer) = literal_value.value().pointer() =>
-                {
-                    pointer
-                }
-                ProgramExpression::Variable(name) => state.locals().get(name)?.pointer()?,
-                _ => return None,
-            };
-            (pointer.address() == base && pointer.program_type().pointee_width()? == 1)
-                .then(|| crate::surface::surface_parameter_binding(parameter.binding_name()))
-        });
-    let Some(name) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.next().is_some() {
-        return Err(());
-    }
-    let end = raise_written_word(bytes, parameter_binding, state, bound_variables)
-        .and_then(|end| contract_expression_to_program_expression(&end))
-        .ok_or(())?;
-    let named = ProgramExpression::Variable(name);
-    let start = ProgramExpression::value(int32(0));
-    Ok(Some(SyntaxProposition::Loadable {
-        segment: ContractSegment {
-            element_type: None,
-            uninitialized: false,
-            state: ContractSegmentState::Current,
-            base: named.clone(),
-            start: start.clone(),
-            end: end.clone(),
-            surface: ContractSegmentSurface::Range {
-                base: SyntaxTerm::ProgramExpression(named),
-                start: SyntaxTerm::ProgramExpression(start),
-                end: SyntaxTerm::ProgramExpression(end),
-            },
-        },
-    }))
 }
 
 /// Recover the element endpoints and width encoded by a loadability byte count.

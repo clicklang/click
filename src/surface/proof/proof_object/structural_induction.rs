@@ -315,13 +315,12 @@ impl<'a> Proof<'a> {
         {
             return Ok(self.clone());
         }
-        let mut transition = self.finish_rewrite(
+        let transition = self.finish_rewrite(
             Box::new(goal.clone()),
             Box::new(kernel_equality.clone()),
             &self.structural_case_equality(source, arm),
             || self.diagnostic_naming_tables(),
         )?;
-        transition.clear_existential_projection();
         let state = self.publish_checked_transition(transition)?;
         Ok(self.with_kernel_state(state))
     }

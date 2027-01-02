@@ -511,16 +511,6 @@ impl CheckedFocusedTransition {
             checked_facts,
         }
     }
-
-    fn clear_existential_projection(&mut self) {
-        if let Some(branch) = self.branch.as_mut()
-            && let Some(execution) = branch.state.execution.as_deref()
-        {
-            let mut execution = execution.clone();
-            execution.presentation.existential_projection = None;
-            branch.state.execution = Some(Arc::new(execution));
-        }
-    }
 }
 
 /// The kernel proposition fixes the meaning. The written form supplies
@@ -740,9 +730,6 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// function, with what it was made from, so the next `loop` lowers only
     /// its own loop when nothing else changed.
     pub(in crate::surface::proof) loop_annotation: Option<Arc<LoopAnnotationCache>>,
-    /// A surface-stated existential can retain spellings of its checked body
-    /// leaves without referring to a numbered contract requirement.
-    pub(in crate::surface::proof) existential_projection: Option<ExistentialProjection>,
     /// Index disequalities the implicit tail's store search spelled but could
     /// not prove before a store that then dropped a cached cell. Diagnostic
     /// only: a later refusal reading that cell names the fact to state. Never
@@ -768,24 +755,6 @@ pub(in crate::surface::proof) struct StoreSeparationMiss {
     /// That disequality as the store-time check reads it, so a later
     /// refusal can tell whether its own facts hold it.
     pub(in crate::surface::proof) indices_differ: Proposition,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::surface::proof) struct ExistentialProjection {
-    /// The checked body fact, not a numbered source clause, authorizes later
-    /// proper-conjunct extraction.
-    pub(in crate::surface::proof) chosen_body: Proposition,
-    pub(in crate::surface::proof) chosen_name: String,
-    pub(in crate::surface::proof) chosen_variable: crate::kernel::Variable,
-    pub(in crate::surface::proof) source_memory_state: crate::kernel::MemoryStateIdentity,
-    pub(in crate::surface::proof) leaves: Vec<ExistentialProjectionLeaf>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::surface::proof) struct ExistentialProjectionLeaf {
-    pub(in crate::surface::proof) connective_path: Vec<usize>,
-    pub(in crate::surface::proof) surface: SyntaxProposition,
-    pub(in crate::surface::proof) kernel: Proposition,
 }
 
 pub(in crate::surface::proof) type ExecutionProofState =
@@ -1049,7 +1018,6 @@ impl ExecutionProofStateExt for ExecutionProofState {
                 generated_load_binding_events: PersistentSequence::default(),
                 generated_load_source_resolutions: PersistentMap::default(),
                 generated_load_source_events: PersistentSequence::default(),
-                existential_projection: None,
                 store_separation_misses: PersistentSequence::default(),
                 loop_rule_environment: None,
                 loop_annotation: None,

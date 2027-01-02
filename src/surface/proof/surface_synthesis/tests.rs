@@ -2,10 +2,9 @@ use super::*;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::test_terms::{
     binary, binary_root, canonical_load, canonical_load_at, float32_value, float64_value,
-    folded_add, int32_literal, int32_literal_value, int32_value, int32_var, int64_literal,
-    integer_observation, read_word, retained_int64, retained_uint32, retained_uint64,
-    root_condition, scale_int32_root, scaled_int32_root, scaled_int64_root, shared_machine, stored,
-    uint32_literal, uint64_literal,
+    int32_literal, int32_literal_value, int32_value, int32_var, int64_literal, integer_observation,
+    read_word, retained_int64, retained_uint32, retained_uint64, root_condition, scale_int32_root,
+    scaled_int32_root, scaled_int64_root, shared_machine, stored, uint32_literal, uint64_literal,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 
@@ -1543,114 +1542,6 @@ fn external_byte_range_caller() -> (
         .with_local("bytes", pointer)
         .with_local("len", length);
     (parameters, arguments, state)
-}
-
-#[test]
-fn exact_external_zero_based_byte_range_round_trips_symbolic_end() {
-    let (parameters, arguments, state) = external_byte_range_caller();
-    let requirement = Proposition::MemoryLoadable {
-        point: Default::default(),
-        memory: state.memory().clone(),
-        base: match &arguments[0] {
-            ProgramExpression::Value(literal_value)
-                if let Some(pointer) = literal_value.value().pointer() =>
-            {
-                pointer.address().clone()
-            }
-            _ => unreachable!(),
-        },
-        bytes: stored(folded_add(int32_var(Variable(1)), int32_literal(1))),
-        wide: false,
-    };
-    let synthesized = synthesize_source_projection_proposition_with_bound_variable_names(
-        &requirement,
-        ParameterBinding::new(&parameters, &arguments),
-        &state,
-        &BTreeMap::new(),
-    )
-    .expect("the exact external byte range must be spellable");
-    let SyntaxProposition::Loadable { segment } = &synthesized else {
-        panic!("the requirement must remain one viewability: {synthesized:?}");
-    };
-    assert_eq!(segment.base, ProgramExpression::Variable("bytes".into()));
-    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
-    assert_eq!(
-        segment.end,
-        ProgramExpression::Add(
-            Box::new(ProgramExpression::Variable("len".into())),
-            Box::new(ProgramExpression::value(int32(1))),
-        )
-    );
-    assert_eq!(
-        relower_written_proposition(&synthesized, &state),
-        Ok(requirement)
-    );
-}
-
-#[test]
-fn exact_external_zero_based_byte_range_resolves_direct_variable_argument() {
-    let (parameters, mut arguments, state) = external_byte_range_caller();
-    let base = match &arguments[0] {
-        ProgramExpression::Value(literal_value)
-            if let Some(pointer) = literal_value.value().pointer() =>
-        {
-            pointer.address().clone()
-        }
-        _ => unreachable!(),
-    };
-    arguments[0] = ProgramExpression::Variable("bytes".into());
-    let requirement = Proposition::MemoryLoadable {
-        point: Default::default(),
-        memory: state.memory().clone(),
-        base,
-        bytes: stored(folded_add(int32_var(Variable(1)), int32_literal(1))),
-        wide: false,
-    };
-    let synthesized = synthesize_source_projection_proposition_with_bound_variable_names(
-        &requirement,
-        ParameterBinding::new(&parameters, &arguments),
-        &state,
-        &BTreeMap::new(),
-    )
-    .expect("the exact named local argument must resolve to its declared byte parameter");
-    let SyntaxProposition::Loadable { segment } = synthesized else {
-        panic!("the requirement must remain one viewability");
-    };
-    assert_eq!(segment.base, ProgramExpression::Variable("bytes".into()));
-}
-
-#[test]
-fn exact_external_zero_based_byte_range_rejects_ambiguous_alias() {
-    let (mut parameters, mut arguments, state) = external_byte_range_caller();
-    parameters.push(crate::languages::interface::ImportedParameter::new(
-        InterfaceType::UInt8.ptr(),
-        "alias".to_string(),
-    ));
-    arguments.push(arguments[0].clone());
-    let requirement = Proposition::MemoryLoadable {
-        point: Default::default(),
-        memory: state.memory().clone(),
-        base: match &arguments[0] {
-            ProgramExpression::Value(literal_value)
-                if let Some(pointer) = literal_value.value().pointer() =>
-            {
-                pointer.address().clone()
-            }
-            _ => unreachable!(),
-        },
-        bytes: crate::kernel::StoredMachineTerm::from(4),
-        wide: false,
-    };
-    assert!(
-        synthesize_source_projection_proposition_with_bound_variable_names(
-            &requirement,
-            ParameterBinding::new(&parameters, &arguments),
-            &state,
-            &BTreeMap::new(),
-        )
-        .is_none(),
-        "an exact aliased pointer must not select one source spelling by position"
-    );
 }
 
 // Keep the written difference even when both endpoints are concrete.

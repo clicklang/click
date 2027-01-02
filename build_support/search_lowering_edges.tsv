@@ -33,7 +33,6 @@ src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::kno
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::normalize	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch::try_pointer_translation_using	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch::try_pointer_translation_using	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::check_typed_atomic_solve_candidate	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::close_from_separated_range	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::close_from_separated_range	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prepare_float_bound	apply_step(Have)	1
@@ -49,7 +48,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_copi
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_distinct_constant_exclusion	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_distinct_constant_exclusion	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_element_law	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_entry_existential_closure	apply_step(Reveal)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_exact_float_bound_transfer	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_float_bound_weakening	apply_step(ApplyPlannedTheorem)	1
@@ -64,7 +62,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_loca
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_fact_transport	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have_as_written	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_preserve_selected_fact	lower_cited_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_contains_chain_closure	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_separation_restriction_closure	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_resource_separation_restriction_closure	open_have	1
@@ -73,7 +70,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_reso
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_restated_constant_upper_bound	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_reveal_function_for_goal	apply_step(Reveal)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_constant_bound_weakening	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_entry_existential_closure	apply_step(LetSatisfy)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_pointer_inequality_rewrite	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_predecessor_upper_bound	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_predecessor_upper_bound	open_have	1
@@ -83,7 +79,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_sign
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stored_value_goal	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_equalities	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_store_bridge	apply_have_step	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_structural_predicate_solve_closure	apply_step(Reveal)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unsigned_order_step_from	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_written_field_equalities	open_have	1

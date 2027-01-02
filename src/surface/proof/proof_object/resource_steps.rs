@@ -3275,15 +3275,13 @@ impl<'a> Proof<'a> {
             // outcome path interprets ordinary resource arguments.
             let source_resource = resource;
             let resource = &self.resolve_proof_resource_arguments(resource)?;
-            let mut transition = self.with_resource_value_names(|| {
+            self.with_resource_value_names(|| {
                 if at_outcome {
                     self.apply_outcome_resource_fold(resource)
                 } else {
                     self.apply_execution_resource_fold(resource, source_resource)
                 }
-            })?;
-            transition.clear_existential_projection();
-            transition
+            })?
         };
         let state = self.publish_checked_transition(transition)?;
         Ok(Self {
