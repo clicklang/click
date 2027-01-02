@@ -3,7 +3,7 @@ use super::local_predicate_unfold::PredicateExpansion;
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
 use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
-use crate::surface::proof::surface_certificates::InstanceWitness;
+use crate::surface::proof::surface_certificates::{InstanceWitness, IntroducedBinder};
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Resolve a written citation at the instruction's proof point. Search
@@ -459,6 +459,40 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// Return the kernel's actual witness with its local name. The witness
+    /// can specialize other universals without evaluating a name as source.
+    pub(in crate::surface::proof) fn introduce_variable(
+        &self,
+        rename: Option<SurfaceBinder>,
+    ) -> Result<(Proof<'a>, IntroducedBinder), ClickError> {
+        let step = rename
+            .clone()
+            .map_or(ProofStep::Intro, ProofStep::IntroBinder);
+        self.observe_step_result(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let Some(Proposition::ForAll { sort, .. }) = self.proof.goal() else {
+                return Err(self.proof.step_error("expected a universal goal"));
+            };
+            let intro = self.proof.apply_intro(rename)?;
+            let (name, variable) = intro.bound.ok_or_else(|| {
+                self.proof
+                    .step_error("the introduced variable has no proof name")
+            })?;
+            let evidence = intro
+                .replay_binder
+                .map(ProofStep::IntroBinder)
+                .unwrap_or(step);
+            Ok((
+                self.record_checked_step(evidence, intro.state),
+                IntroducedBinder {
+                    variable,
+                    name,
+                    sort: sort.clone(),
+                },
+            ))
+        })
+    }
+
     /// Replay names the universal. The planner has its kernel proposition.
     pub(in crate::surface::proof) fn apply_cited_instance(
         &self,
@@ -633,9 +667,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // unnamed binder needs an explicit name in the replay step.
         let mut replay_binder = None;
         let mut introduce = |rename| {
-            let (state, generated) = driver_proof.apply_intro(rename)?;
-            replay_binder = generated;
-            Ok(state)
+            let intro = driver_proof.apply_intro(rename)?;
+            replay_binder = intro.replay_binder;
+            Ok(intro.state)
         };
         let checked_proposition_successor = match &step {
             ProofStep::CheckTerminationLocal(function) => Some(

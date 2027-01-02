@@ -2449,10 +2449,7 @@ impl<'a> Proof<'a> {
         };
         let (spelling, argument) = match input {
             InstanceInput::Written(term) => (term, self.capture_instantiate_argument(term, sort)?),
-            InstanceInput::Selected(witness) => (
-                &witness.spelling,
-                InstanceArgument::Machine(witness.kernel.clone().into()),
-            ),
+            InstanceInput::Selected(witness) => (&witness.spelling, witness.kernel.clone()),
         };
         let source_instance = match surface {
             Some(SyntaxProposition::ForAll { name, body, .. })

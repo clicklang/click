@@ -21,6 +21,7 @@ apply_cited_fact
 cite_premise
 cite_premises
 apply_cited_instance
+introduce_variable
 apply_cited_obtain
 apply_cited_reveal
 ensure_focused_goal

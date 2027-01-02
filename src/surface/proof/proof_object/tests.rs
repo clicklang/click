@@ -4845,9 +4845,12 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
             };
             use crate::surface::proof::surface_certificates::InstanceWitness;
             let witness = InstanceWitness {
-                kernel: crate::kernel::StoredMachineTerm::new(
-                    crate::kernel::MachineIntegerType::Int32,
-                    KernelTerm::int32_literal(7),
+                kernel: crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(
+                    crate::kernel::StoredMachineTerm::new(
+                        crate::kernel::MachineIntegerType::Int32,
+                        KernelTerm::int32_literal(7),
+                    )
+                    .into(),
                 ),
                 spelling: value(7),
             };
@@ -4858,9 +4861,12 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 "a typed citation must still name an available universal"
             );
             let mismatched = InstanceWitness {
-                kernel: crate::kernel::StoredMachineTerm::variable(
-                    crate::kernel::MachineIntegerType::UInt64,
-                    Variable(8_700_001),
+                kernel: crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::UInt64,
+                        Variable(8_700_001),
+                    )
+                    .into(),
                 ),
                 spelling: value(7),
             };

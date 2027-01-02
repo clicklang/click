@@ -2088,12 +2088,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let goal_spelling = search_input.goal_spelling();
-        let binder = match goal_spelling.as_ref() {
-            Some(SyntaxProposition::ForAll { name, .. }) => name.clone(),
-            Some(SyntaxProposition::RangeAll { item, .. }) => item.clone(),
-            _ => return Ok(None),
-        };
         let source = source.clone();
         let mut guards = 0usize;
         let mut conclusion = body.as_ref();
@@ -2101,38 +2095,39 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             guards += 1;
             conclusion = consequent;
         }
-        let Some(quantified) = crate::surface::proof::ProofSearch::resolve_solve_premises(
-            search_input,
-            std::slice::from_ref(&source),
-            &[],
-        )
-        .and_then(|pairs| pairs.into_iter().next())
-        .map(|(_, surface)| surface) else {
-            return Ok(None);
-        };
-        let mut scope = attempt::search_scope("quantified conjunct projection");
-        let Some(introduced) =
-            attempt::candidate_outcome(search_input.driver().apply_step(ProofStep::Intro))?
+        let Some((kernel, spelling)) =
+            Self::resolve_solve_premises(search_input, std::slice::from_ref(&source), &[])
+                .and_then(|pairs| pairs.into_iter().next())
         else {
             return Ok(None);
         };
-        let steps = std::iter::repeat_n(ProofStep::Intro, guards).chain([ProofStep::Instantiate {
-            quantified,
-            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binder.into(),
-            ))],
-        }]);
+        let quantified = CitedPremise { kernel, spelling };
+        let mut scope = attempt::search_scope("quantified conjunct projection");
+        let Some((introduced, binder)) =
+            attempt::candidate_outcome(search_input.driver().introduce_variable(None))?
+        else {
+            return Ok(None);
+        };
+        let Some(argument) = binder.witness() else {
+            return Ok(None);
+        };
         let mut proof = introduced.clone();
         let mut openings = Vec::new();
-        for (index, step) in steps.enumerate() {
-            let Some(next) = attempt::candidate_outcome(proof.driver().apply_step(step))? else {
+        for _ in 0..guards {
+            let Some(next) =
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Intro))?
+            else {
                 return Ok(None);
             };
-            if index < guards {
-                openings.push((proof, next.clone()));
-            }
+            openings.push((proof, next.clone()));
             proof = next;
         }
+        let Some(mut proof) = attempt::candidate_outcome(
+            proof.driver().apply_cited_instance(&quantified, &argument),
+        )?
+        else {
+            return Ok(None);
+        };
         if !proof.focused_discharged() {
             let Some(closed) =
                 attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
@@ -3758,7 +3753,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         for leaf in &mut source_leaves {
-            leaf.spelling = surface_at_program_point(&leaf.spelling, &selector)?;
+            // Qualify a whole universal at entry. Its instantiation will
+            // supply a bound value that is independent of that state.
+            leaf.spelling = if matches!(leaf.kernel, Proposition::ForAll { .. }) {
+                SyntaxProposition::At {
+                    selector: selector.clone(),
+                    proposition: Box::new(leaf.spelling.clone()),
+                }
+            } else {
+                surface_at_program_point(&leaf.spelling, &selector)?
+            };
         }
         let goal_spelling = chosen.goal_spelling();
         let Some(SyntaxProposition::Exists { .. }) = goal_spelling.as_ref() else {
@@ -3800,7 +3804,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(conjuncts) = target.written_conjuncts() else {
             return Ok(None);
         };
-        for conjunct in conjuncts {
+        for (index, conjunct) in conjuncts.into_iter().enumerate() {
             check_verification_deadline()?;
             if proof.facts().pure_known_available(&conjunct.kernel) {
                 continue;
@@ -3808,6 +3812,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(carried) = crate::surface::proof::ProofSearch::try_carry_entry_conjunct(
                 &proof,
                 &conjunct,
+                source_leaves.get(index),
                 &source_leaves,
             )?
             else {
@@ -3823,18 +3828,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_carry_entry_conjunct(
         search_input: &Proof<'a>,
         fact: &CitedPremise,
+        entry: Option<&CitedPremise>,
         sources: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_carry_entry_conjunct");
         let conjunct = &fact.spelling;
-        let entry = |proposition: &SyntaxProposition| SyntaxProposition::At {
-            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Function,
-                kind: ProgramPointKind::Entry,
-            }),
-            proposition: Box::new(proposition.clone()),
-        };
         let Some(mut scope) = attempt::candidate_outcome(
             search_input
                 .driver()
@@ -3848,26 +3847,35 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let SyntaxProposition::Implies(_, consequent) = body.as_ref() else {
                 return Ok(None);
             };
-            for step in [
-                ProofStep::IntroBinder(name.clone()),
-                ProofStep::Intro,
-                ProofStep::Instantiate {
-                    quantified: entry(conjunct),
-                    arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                        (name.clone()).into(),
-                    ))],
-                },
-            ] {
-                let introduces = matches!(&step, ProofStep::Intro | ProofStep::IntroBinder(_));
-                let Some(next) = attempt::candidate_outcome(scope.driver().apply_step(step))?
-                else {
-                    return Ok(None);
-                };
-                if introduces {
-                    openings.push((scope.body().clone(), next.body().clone()));
-                }
-                scope = next;
-            }
+            // Follow this conjunct's slot in the opened existential.
+            // The kernel checks both the instance and its preservation.
+            let Some(entry) =
+                entry.filter(|entry| matches!(entry.kernel, Proposition::ForAll { .. }))
+            else {
+                return Ok(None);
+            };
+            let parent = scope.body();
+            let Some((introduced, binder)) =
+                attempt::candidate_outcome(parent.driver().introduce_variable(Some(name.clone())))?
+            else {
+                return Ok(None);
+            };
+            let Some(argument) = binder.witness() else {
+                return Ok(None);
+            };
+            let Some(guard) =
+                attempt::candidate_outcome(introduced.driver().apply_step(ProofStep::Intro))?
+            else {
+                return Ok(None);
+            };
+            let Some(instance) =
+                attempt::candidate_outcome(guard.driver().apply_cited_instance(entry, &argument))?
+            else {
+                return Ok(None);
+            };
+            openings.push((parent.clone(), introduced.clone()));
+            openings.push((introduced, guard));
+            scope = scope.driver().with_checked_body(instance);
             consequent.as_ref()
         } else {
             conjunct
@@ -13685,21 +13693,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             Proposition::ForAll {
                 sort: Sort::INT32, ..
             },
-            SyntaxProposition::ForAll { name, .. },
+            SyntaxProposition::ForAll { .. },
         ) = (goal, surface_goal)
         else {
             return None;
         };
-        let opened = search_input.driver().apply_step(ProofStep::Intro).ok()?;
-        let binding = opened
-            .proposition_obligation()?
-            .surface_bindings
-            .get(name)?;
-        let witness = *binding
-            .machine_word(MachineIntegerType::Int32)?
-            .variable()?;
-        let argument =
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
+        let (opened, binder) = search_input.driver().introduce_variable(None).ok()?;
+        let witness = binder.variable;
+        let argument = binder.argument();
         let antecedent = match (opened.goal()?, opened.goal_spelling()?) {
             (Proposition::Implies(guard, _), SyntaxProposition::Implies(spelling, _)) => {
                 Some(CitedPremise {

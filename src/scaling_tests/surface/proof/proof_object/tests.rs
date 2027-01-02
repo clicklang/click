@@ -2263,14 +2263,12 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
         );
-        let ((next, replay_binder), work) =
-            crate::instrumentation::measure_deterministic_work(|| {
-                root.apply_intro(Some("bound".into())).unwrap()
-            });
-        assert!(
-            replay_binder.is_none(),
-            "an explicit rename is already replayable"
-        );
+        let ((next,binder),work)=crate::instrumentation::measure_deterministic_work(|| {
+            root.driver().introduce_variable(Some("bound".into())).unwrap()
+        });
+        assert_eq!(binder.name,SurfaceBinder::from("bound"));
+        assert!(matches!(next.certificate().steps(),[ProofStep::IntroBinder(name)] if name == &binder.name));
+        let next=&next.state;
         // A `uint8` binder is a value of its own format: its range is the
         // format's, so intro adds no bound fact to spell.
         assert_eq!(next.state().added_facts().len(), 0);

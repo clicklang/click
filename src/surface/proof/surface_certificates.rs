@@ -1,6 +1,7 @@
 use super::smart_closures::CitedPremise;
 use super::*;
 use crate::kernel::StoredMachineTerm;
+use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -256,10 +257,50 @@ fn contract_expression_for_instantiation_value(value: &StoredMachineTerm) -> Opt
     )))
 }
 
+/// Both identities of a checked introduction, scoped to its continuation.
+pub(super) struct IntroducedBinder {
+    pub(super) variable: Variable,
+    pub(super) name: SurfaceBinder,
+    pub(super) sort: Sort,
+}
+
+impl IntroducedBinder {
+    pub(super) fn argument(&self) -> SyntaxTerm {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(self.name.clone().into()))
+    }
+
+    pub(super) fn witness(&self) -> Option<InstanceWitness> {
+        let variable = self.variable;
+        let kernel = match &self.sort {
+            Sort::ProgramInteger(format) => {
+                InstanceArgument::Machine(StoredMachineTerm::variable(*format, variable).into())
+            }
+            Sort::Integer => {
+                InstanceArgument::Integer(crate::kernel::IntegerTerm::var(variable).into())
+            }
+            Sort::Pointer(domain) => {
+                let ProgramValue::Pointer(pointer) = domain.symbolic_value(variable) else {
+                    return None;
+                };
+                InstanceArgument::Pointer(pointer)
+            }
+            Sort::Algebraic(ty) => InstanceArgument::Algebraic(crate::kernel::AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: crate::kernel::AlgebraicTermNode::Variable(variable),
+            }),
+            Sort::Condition | Sort::Bitvector32 => return None,
+        };
+        Some(InstanceWitness {
+            kernel,
+            spelling: self.argument(),
+        })
+    }
+}
+
 /// The value used to specialize a universal and its spelling for replay.
 /// A proof-local variable keeps the identity assigned by the introduction.
 pub(super) struct InstanceWitness {
-    pub(super) kernel: StoredMachineTerm,
+    pub(super) kernel: InstanceArgument,
     pub(super) spelling: SyntaxTerm,
 }
 
@@ -357,7 +398,7 @@ impl UniversalInstance {
                 spelling: spelling.clone(),
             },
             argument: InstanceWitness {
-                kernel: value.clone(),
+                kernel: InstanceArgument::Machine(value.clone().into()),
                 spelling: argument.clone(),
             },
             guards,
