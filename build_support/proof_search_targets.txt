@@ -226,6 +226,7 @@ try_view_bounds
 try_computed_view_bounds
 try_rebased_view_containment
 try_selected_viewability_containment
+try_restrict_view
 try_joined_viewability_ranges
 try_prove_by_theorem
 try_universal_steps_with_arithmetic

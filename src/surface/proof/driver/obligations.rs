@@ -354,15 +354,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     )));
                 };
                 let checkpoint = current.checkpoint();
-                let (surface, opened) = selected.open_if_lowered(requirement, HaveForm::Written);
-                let scope = opened
-                    .unwrap_or_else(|| current.driver().open_have_as_written(surface.clone()))?;
+                let (surface, opened) = selected.open(requirement, HaveForm::Written);
+                let scope = opened?;
                 current = prove(&current, scope, &surface, None)?;
                 StepProofCertificate::By(Box::new(retained_have_body(
                     &current.certificate_since(&checkpoint)?,
                 )?))
             }
             Some(entries) => {
+                let written_slot = requirements.written_matcher(driver_proof);
                 let mut claimed: Vec<Option<usize>> = vec![None; open.len()];
                 let mut proved = Vec::with_capacity(entries.len());
                 for (index, (label, proposition)) in entries.iter().enumerate() {
@@ -373,7 +373,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let lowered = scope
                         .goal()
                         .expect("a written requirement opens a proposition");
-                    let Some(slot) = requirements.written_slot(driver_proof, lowered) else {
+                    let Some(slot) = written_slot(lowered) else {
                         let written =
                             crate::surface::printing::source_click_proposition(proposition);
                         let open_now = if open.is_empty() {

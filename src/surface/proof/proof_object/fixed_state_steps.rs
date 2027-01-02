@@ -1744,6 +1744,74 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// A range can describe the same bytes before and after a write.
+    /// The view must still refer to the memory at this proof site.
+    pub(in crate::surface::proof) fn begin_memory_view(
+        &self,
+        range: &crate::kernel::MemoryRange,
+        point: ContractSegmentState,
+        spelling: &SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        let check = |frame: FixedStateFrame<'_>, values: &ProgramValueBindings| {
+            crate::surface::proof::fixed_state_proofs::checked_range_view(
+                range,
+                point,
+                spelling,
+                frame,
+                values,
+                self.facts().assumptions(),
+            )
+            .map_err(|message| self.step_error(message))
+        };
+        let kernel = if let ProofContext::Pure(context) = self.context.as_ref() {
+            let theorem = &context.theorem_context;
+            let state = ExecutionState::at_point(&theorem.point);
+            check(
+                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+                &theorem.values,
+            )?
+        } else {
+            let view = self.instantiate_operation_view()?;
+            let mut names = BTreeSet::new();
+            crate::surface::lowering::collect_click_proposition_referenced_names(
+                spelling, &mut names,
+            );
+            let (values, _) = contract_environment_for_names(
+                view.parameter_binding,
+                &names,
+                view.fixed_state.state,
+            )?;
+            check(view.fixed_state, &values)?
+        };
+        self.begin_have_kernel(kernel, spelling.clone())
+    }
+
+    /// A byte view forgets the endpoint operands and the element type.
+    /// Project the referenced range at this site when a resource law needs it.
+    pub(in crate::surface::proof) fn capture_view_range(
+        &self,
+        subject: &ResourceSubject,
+    ) -> Result<Resource, ClickError> {
+        let ProofContext::Pure(context) = self.context.as_ref() else {
+            return self.capture_memory_range(subject, self.instantiate_operation_view()?);
+        };
+        let expression = self.substitute_fixed_state_locals_in_expression(
+            &SyntaxTerm::Resource(Box::new(subject.clone())),
+        )?;
+        let names = contract_expression_referenced_names(&expression);
+        let state = ExecutionState::at_point(&context.theorem_context.point);
+        crate::surface::proof::fixed_state_proofs::capture_resource_argument(
+            &expression,
+            self.facts().assumptions(),
+            context.theorem_context.contract_environment(),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            context.spec_definitions,
+            &self.theorem_algebraic_values(names.clone()),
+            &self.theorem_integer_values(context, &names),
+        )
+        .map_err(|message| self.step_error(message))
+    }
+
     /// Bind a newly projected resource at the selected proof state. The
     /// resulting descriptor can name the cell in every separation against
     /// a recorded writer without evaluating the address at that writer.
@@ -2758,24 +2826,18 @@ impl<'a> Proof<'a> {
     pub(super) fn check_implication(
         &self,
         fact: &Proposition,
-        premises: Option<SelectedPremises<'_>>,
+        premises: Option<&[CitedPremise]>,
     ) -> Result<KernelProofHandle, ClickError> {
-        let selected = match premises {
-            None => {
-                return self
-                    .state
-                    .apply_fact_from_scope(fact)
-                    .map_err(|message| self.step_error(message));
-            }
-            Some(SelectedPremises::Cited(premises)) => premises
-                .iter()
-                .map(|cited| cited.kernel.clone())
-                .collect::<Vec<_>>(),
-            Some(SelectedPremises::Written(premises)) => premises
-                .iter()
-                .map(|premise| self.lower_cited_surface_proposition(premise, "`apply` premise"))
-                .collect::<Result<Vec<_>, _>>()?,
+        let Some(premises) = premises else {
+            return self
+                .state
+                .apply_fact_from_scope(fact)
+                .map_err(|message| self.step_error(message));
         };
+        let selected = premises
+            .iter()
+            .map(|cited| cited.kernel.clone())
+            .collect::<Vec<_>>();
         self.state
             .apply_fact(fact, &selected)
             .map_err(|message| self.step_error(message))

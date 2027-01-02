@@ -12864,16 +12864,13 @@ pub(in crate::surface) struct TheoremRequirementSource {
     bindings: std::sync::Arc<[(String, SyntaxTerm)]>,
 }
 
-/// A tactic can supply syntax to lower, or the presentation of a whole
-/// clause it has already instantiated. Only the latter can open a proof
-/// with the recorded proposition and its own introduction chain.
+/// Presentation of an instantiated tactic premise. The unresolved
+/// requirement owns its kernel proposition and introduction chain. An
+/// unfolded resource body may also owe checks before using this entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::surface) enum RequirementSurface {
-    ToLower(SyntaxProposition),
-    Instantiated {
-        syntax: SyntaxProposition,
-        evaluation: Vec<ProofObligation>,
-    },
+pub(in crate::surface) struct RequirementSurface {
+    pub(in crate::surface) syntax: SyntaxProposition,
+    pub(in crate::surface) evaluation: Vec<ProofObligation>,
 }
 
 /// A required kernel verification condition that a checked execution step
@@ -15915,19 +15912,22 @@ impl ClickError {
             .with_kind(ClickErrorKind::Internal)
     }
 
-    /// Records a simple tactic's requirement that no execution obligation
-    /// carries: the lowered `proposition`, its Surface spelling, and what
-    /// owes it.
-    pub(in crate::surface) fn with_spelled_requirement(
+    /// Preserve the judgment a tactic could not establish, including the
+    /// distinction between a generated premise and a written binder chain.
+    pub(in crate::surface) fn with_instantiated_requirement(
         self,
         proposition: Proposition,
-        surface: SyntaxProposition,
+        introductions: Option<crate::kernel::LoweringIntroductions>,
+        syntax: SyntaxProposition,
         context: String,
     ) -> Self {
         self.with_tactic_requirement(
             proposition,
-            Default::default(),
-            Some(RequirementSurface::ToLower(surface)),
+            introductions,
+            Some(RequirementSurface {
+                syntax,
+                evaluation: Vec::new(),
+            }),
             Some(context),
             None,
         )
@@ -15945,8 +15945,8 @@ impl ClickError {
     ) -> Self {
         self.with_tactic_requirement(
             proposition,
-            introductions,
-            Some(RequirementSurface::Instantiated {
+            Some(introductions),
+            Some(RequirementSurface {
                 syntax,
                 evaluation: Vec::new(),
             }),
@@ -15963,8 +15963,8 @@ impl ClickError {
     ) -> Self {
         self.with_tactic_requirement(
             clause.proposition.clone(),
-            clause.introductions.clone(),
-            syntax.map(|syntax| RequirementSurface::Instantiated {
+            Some(clause.introductions.clone()),
+            syntax.map(|syntax| RequirementSurface {
                 syntax,
                 evaluation: clause.evaluation.clone(),
             }),
@@ -15976,7 +15976,7 @@ impl ClickError {
     fn with_tactic_requirement(
         mut self,
         proposition: Proposition,
-        introductions: crate::kernel::LoweringIntroductions,
+        introductions: Option<crate::kernel::LoweringIntroductions>,
         surface: Option<RequirementSurface>,
         context: Option<String>,
         theorem_source: Option<TheoremRequirementSource>,
@@ -15984,7 +15984,7 @@ impl ClickError {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition,
             context,
-            introductions: Some(introductions),
+            introductions,
             call_site: None,
             assertion_condition: None,
             theorem_source: theorem_source.map(std::sync::Arc::new),

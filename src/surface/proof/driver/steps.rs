@@ -6,6 +6,32 @@ use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
 use crate::surface::proof::surface_certificates::InstanceWitness;
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    /// Resolve a written citation at the instruction's proof point. Search
+    /// and the explicit check use the same kernel premise from here on.
+    pub(in crate::surface::proof) fn cite_premise(
+        &self,
+        spelling: &SyntaxProposition,
+        description: &str,
+    ) -> Result<CitedPremise, ClickError> {
+        Ok(CitedPremise {
+            kernel: self
+                .proof
+                .lower_cited_surface_proposition(spelling, description)?,
+            spelling: spelling.clone(),
+        })
+    }
+
+    pub(in crate::surface::proof) fn cite_premises(
+        &self,
+        spellings: &[SyntaxProposition],
+        description: &str,
+    ) -> Result<Vec<CitedPremise>, ClickError> {
+        spellings
+            .iter()
+            .map(|p| self.cite_premise(p, description))
+            .collect()
+    }
+
     /// Checks one explicit proof step and atomically returns the checked
     /// successor with that exact step retained as evidence.
     ///
@@ -452,8 +478,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         self.observe_step(step, false, |step| {
             let proof = self.proof;
             self.ensure_focused_goal(&step)?;
-            let state =
-                proof.check_implication(&fact.kernel, selected.map(SelectedPremises::Cited))?;
+            let state = proof.check_implication(&fact.kernel, selected)?;
             Ok(self.record_checked_step(step, state))
         })
     }
@@ -555,7 +580,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             if crate::surface::proof::implicit_solve_scope::checked_only() {
                 return Err(driver_proof.step_error("checked-only verification forbids arithmetic search; write its proof steps explicitly"));
             }
-            let cited = driver_proof.cite_premises(premises, "arithmetic premise")?;
+            let cited = self.cite_premises(premises, "arithmetic premise")?;
             return crate::surface::proof::ProofSearch::apply_cited_arithmetic(
                 driver_proof,
                 &cited,
@@ -585,7 +610,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         }
 
         if let ProofStep::CheckUintn(surfaces) = &step {
-            let premises = driver_proof.cite_premises(surfaces, "check_uintn premise")?;
+            let premises = self.cite_premises(surfaces, "check_uintn premise")?;
             return self.apply_unsigned_comparison(step, &premises);
         }
         // Introduction already chooses the binder. Only an otherwise
@@ -615,11 +640,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let fact = driver_proof.lower_cited_surface_proposition(fact, "`apply` fact")?;
                 let selected = match &step {
                     ProofStep::ApplyFactUsing { premises, .. } => {
-                        Some(SelectedPremises::Written(premises))
+                        Some(self.cite_premises(premises, "`apply` premise")?)
                     }
                     _ => None,
                 };
-                Some(driver_proof.check_implication(&fact, selected))
+                Some(driver_proof.check_implication(&fact, selected.as_deref()))
             }
             ProofStep::CloseByFact => Some(driver_proof.apply_close_by_fact()),
             ProofStep::ArithmeticUsing(_) => {

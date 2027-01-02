@@ -478,6 +478,27 @@ impl ExecutionClause {
 }
 
 impl<'a> Proof<'a> {
+    /// A failed C assertion reports the impossible false branch. Read
+    /// the entire positive condition at the instruction's input. A single
+    /// true path could select only one arm of a disjunction.
+    pub(in crate::surface::proof) fn prepare_assertion(
+        &self,
+        condition: &ProgramExpression,
+    ) -> Option<(
+        SyntaxProposition,
+        crate::surface::proof::smart_closures::RequirementLowering,
+    )> {
+        let spelling =
+            crate::surface::proof::smart_closures::asserted_condition_proposition(condition);
+        // Reading the positive condition must not silently transfer its
+        // own access or arithmetic debts to an enclosing statement probe.
+        let goal = super::execution_planning::without_open_obligation_probe(|| {
+            self.lower_surface_goal_recording_introductions(&spelling, "asserted condition")
+        })
+        .ok()?;
+        Some((spelling, goal))
+    }
+
     pub(super) fn bind_loop_export(
         &self,
         surface: &SyntaxProposition,
