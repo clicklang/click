@@ -5,13 +5,11 @@ apply_all_source
 apply_close
 apply_close_invariants_body
 apply_execution_statement_step
-apply_have_step
 apply_named_have_step
 apply_prepared_theorem
 apply_range_fold_steps
 prove_application_obligation
 prove_theorem_obligations
-prove_theorem_premises
 apply_selected_theorem_application
 apply_step
 with_checked_body
@@ -51,6 +49,7 @@ have_by_integer_arithmetic
 open_contract_claim
 open_contract_claim_without_lowering_facts
 open_grouped_claim
+open_enumeration_case
 open_have
 open_have_as_written
 open_have_kernel

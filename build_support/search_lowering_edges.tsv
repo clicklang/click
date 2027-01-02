@@ -14,7 +14,6 @@ src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::kno
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::normalize	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch::try_pointer_translation_using	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch::try_pointer_translation_using	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1

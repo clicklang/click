@@ -11064,15 +11064,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             binder_types.push(ty);
             kernel_body = body;
         }
+        if binder_names.len() != binder_types.len() {
+            return Ok(None);
+        }
+        let mut table =
+            crate::surface::proof::surface_lowering::FiniteTable::new(binder_names, surface_body);
         let mut proof = search_input.clone();
         for (values, instance) in instances {
             check_verification_deadline()?;
             let Some(instance) = instance else {
                 return Ok(None);
             };
-            if values.len() != binder_names.len() {
-                return Ok(None);
-            }
             if matches!(
                 normalize_proposition(&instance),
                 NormalizedProposition::True
@@ -11082,7 +11084,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if values.len() != binder_types.len() {
                 return Ok(None);
             }
-            let Some(value_expressions) = values
+            let Some(arguments) = values
                 .iter()
                 .zip(&binder_types)
                 .map(|(value, &ty)| {
@@ -11091,47 +11093,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             ty,
                             (*value as u128) & ty.mask(),
                         ))?;
-                    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        value,
-                    )))
+                    Some(crate::kernel::StoredProgramValue::from(value))
                 })
                 .collect::<Option<Vec<_>>>()
             else {
                 return Ok(None);
             };
-            let substitutions = binder_names
-                .iter()
-                .cloned()
-                .zip(value_expressions)
-                .collect::<BTreeMap<_, _>>();
-            let Ok(surface_instance) = substitute_click_proposition(&surface_body, &substitutions)
+            let Some(Some(scope)) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_enumeration_case(&mut table, instance, &arguments),
+            )?
             else {
                 return Ok(None);
             };
-            // An instance whose guard is constant true is stated as its
-            // conclusion: that is the fact a later instance's proof cites, and
-            // `enumerate()` reads the table through the same normalization.
-            let (instance, surface_instance) = match (instance, surface_instance) {
-                (Proposition::Implies(guard, body), SyntaxProposition::Implies(_, conclusion))
-                    if matches!(normalize_proposition(&guard), NormalizedProposition::True) =>
-                {
-                    (*body, *conclusion)
-                }
-                pair => pair,
-            };
-            // In a theorem, substitution is the complete interpretation.
-            // In an execution state, a concrete index can select a different
-            // version point from the quantified read. Check that concrete
-            // statement as written, just as the emitted `have` will be.
-            let driver = proof.driver();
-            let opened = match proof.context.as_ref() {
-                ProofContext::Pure(_) => driver.open_have_kernel(instance, surface_instance),
-                _ => driver.open_have(surface_instance),
-            };
-            let Some(scope) = attempt::candidate_outcome(opened)? else {
-                return Ok(None);
-            };
-            let Some(scope) = (scope).driver().try_solve_closure()? else {
+            let Some(scope) = scope.driver().try_solve_closure()? else {
                 return Ok(None);
             };
             let Some(joined) = attempt::candidate_outcome(scope.join())? else {
