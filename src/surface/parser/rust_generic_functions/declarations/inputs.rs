@@ -259,7 +259,8 @@ impl<'a> Parameters<'a> {
             .ok_or("returned permission does not match its owner type")?;
         if resource.label.is_none() && !self.consumed.contains(&owner) {
             return Err(format!(
-                "a mutable returned borrow requires the `{ty}` owner"
+                "returning `{}` without a view requires the `{ty}` owner",
+                resource.name
             ));
         }
         Ok(products::Output {

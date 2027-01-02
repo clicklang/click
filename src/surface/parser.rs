@@ -6491,6 +6491,7 @@ impl Parser {
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut loan_inputs = BTreeMap::new();
+        let mut forwards_rust_loan = None;
         let mut shared_object_view = None;
         let mut iterated_views = Vec::new();
         let mut decreases = None;
@@ -7139,11 +7140,15 @@ impl Parser {
                     // A wrapper forwards an existing projection. Its
                     // proof must identify the hold on this exact view.
                     let forwarded_projection = projection
-                        && self.verifies_rust()
-                        && self.rust_returned_loans.contains_key(
-                            &crate::languages::rust::names::split_type_arguments(signature.name())
-                                .0,
-                        );
+                        && *forwards_rust_loan.get_or_insert_with(|| {
+                            self.verifies_rust()
+                                && self.rust_returned_loans.contains_key(
+                                    &crate::languages::rust::names::split_type_arguments(
+                                        signature.name(),
+                                    )
+                                    .0,
+                                )
+                        });
                     if projection
                         && ((!external && !forwarded_projection)
                             || self.in_contract_definition

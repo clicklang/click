@@ -22,10 +22,10 @@ fn declarations(params: &str, result: &str, body: &str) -> Result<LoanDeclaratio
 #[test]
 fn shared_view_binds_the_owner_without_an_index_or_value_claim() {
     let loans = declarations(
-        "xs: &VecDeque<T>, ys: &VecDeque<T>",
-        "&T",
-        "views *ys; views VecDeque<T>(*ys) as input;
-         projects element_view<VecDeque<T>,T>(result,old(*ys)) from input;",
+        "xs: &VecDeque<Option<Box<T>>>, ys: &VecDeque<Option<Box<T>>>",
+        "&Option<Box<T>>",
+        "views *ys; views VecDeque<Option<Box<T>>>(*ys) as input;
+         projects element_view<VecDeque<Option<Box<T>>>, Option<Box<T>>>(result, old(*ys)) from input;",
     )
     .unwrap();
     let Some(LoanResult::Whole(opening)) = &loans["helper"] else {
@@ -187,6 +187,10 @@ fn a_value_claim_cannot_supply_missing_or_ambiguous_permissions() {
         (
             "projects element_view<Vec<T>,T>(result,old(*a)) from missing;",
             "missing input view",
+        ),
+        (
+            "projects element_view<Vec<T>,T>(result,old(*a));",
+            "name its input view",
         ),
         ("produces part<T>(a,result.1);", "no matching expiry"),
         (

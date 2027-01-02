@@ -196,12 +196,15 @@ pub(super) fn read(
             continue;
         };
         let p = &clause[0].1;
+        if projected && resource.label.is_none() {
+            return Err(error_at(
+                p,
+                "a returned projection must name its input view with `from`",
+            ));
+        }
         let output = params
             .bind(&resource, pattern)
             .map_err(|msg| error_at(p, msg))?;
-        if projected && resource.label.is_none() {
-            return Err(error_at(p, "name the input view of a returned projection"));
-        }
         outputs
             .add(output, pattern)
             .map_err(|msg| error_at(p, msg))?;

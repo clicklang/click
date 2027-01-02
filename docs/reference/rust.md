@@ -3119,10 +3119,10 @@ record. Expansion spells the value of this fieldless record as
 `borrowed_vectors::Marker {}`. A record with fields still requires each
 field exactly once.
 
-The importer saves the evaluated arguments and result of the index
-call. It invokes the library's `on_expiry` contract
-after the last use of the reference or a reborrow on each path. A mutable
-receiver also supplies its original value as `before`. The companion's
+The importer saves the receiver and result of the index call. It
+invokes the library's `on_expiry` contract after the last use of the
+reference or a reborrow on each path. A mutable loan also saves the
+evaluated index and the receiver's original value as `before`. The companion's
 `old(*slot)` reads the element just before expiry. Reassigning the local
 used for the index does not redirect the write.
 
@@ -3325,8 +3325,8 @@ See the [split contracts](library/index.md#split-vector-loans) and
 ### Returning slices from independent vectors
 
 A tuple can return generic slices from distinct vector parameters.
-Each slice keeps its own element type, vector and midpoint, even when
-the order of the calls differs from the order of the fields. Integer
+Each slice keeps its own element type and vector, even when the
+order of the calls differs from the order of the fields. Integer
 and `bool` fields can appear between slices. For example, in
 `(&mut [T], usize, &mut [U], &mut [T])`, only fields 0, 2 and 3
 carry loans.
@@ -3589,10 +3589,10 @@ the borrowed vector or the result replaces the loan defaults. A clause
 for another parameter leaves them in place.
 
 The loan survives the getter's return. The caller can pass on the same
-reference, reborrow it or use it locally. Click saves the actual vector,
-index and pointer at the call and ends the loan on each path after its
-last use. For a mutable loan, the vector then contains the slot's final
-value at the saved index. A write to the caller's index variable cannot
+reference, reborrow it or use it locally. Click saves the vector and
+pointer at the call and ends the loan on each path after its last use.
+For a mutable loan it also saves the index. The vector then contains the
+slot's final value at that index. A write to the caller's index variable cannot
 redirect that write-back.
 
 In the fixture, `read` observes the box in a shared
@@ -3758,8 +3758,9 @@ pub fn tail_mut<T>(v: &mut Vec<T>) -> &mut [T] {
 The [shared and mutable proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/observed-origins/ranges.click)
 use `0u64 < v.len()` when selecting an element. The split itself allows an
 empty vector. The callee proves the loan's resource clauses using the
-entry length. A caller saves that length at the call, even when the
-observation and the borrow use different parameters. In `take_saved`,
+entry length. When expiry needs the length, a caller saves it at the
+call, even when the observation and the borrow use different parameters.
+In `take_saved`,
 the callee grows `other` before returning a reference to the selected
 `Option<Box<T>>` in `v`. The writeback index is still `old(other.len())`.
 
@@ -3768,10 +3769,14 @@ the helper call. To select the helper by name, `take_middle` uses
 `call(ranges::middle_mut<core::option::Option<Box<T>>>, 0).entry`.
 Its proof binds the returned slot with `let { result: slot } = step();`.
 
-Reassigned or mutably borrowed scalar inputs, multiple definitions,
-arbitrary loads and unregistered calls cannot supply an escaping index.
-For other calculations the caller can pass a computed `usize` to the
-helper, as in `take_stride`.
+When inferring a local contract, Click cannot recover an index from
+reassigned or mutably borrowed scalar inputs, multiple definitions,
+arbitrary loads or unregistered calls. The caller can pass a computed
+`usize` to the helper, as in `take_stride`. Alternatively, state the
+[returned permissions](#publishing-a-returned-loan) explicitly. For
+example, a getter that indexes with `choose(i)` can prove a mutable
+loan at `i` if the contract of `choose` guarantees `result == i`.
+The caller uses the index in the permission.
 
 ## Tuples
 

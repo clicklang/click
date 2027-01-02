@@ -1643,6 +1643,31 @@ mod tests {
         export
     }
 
+    #[test]
+    fn different_getters_can_establish_the_same_returned_permission() {
+        use crate::languages::rust::{LoanCall, LoanDeclarations, LoanOpening, LoanTarget};
+        // The body calls get(i) and repackages the optional reference.
+        // The public read permission has the same expiry as first().
+        let mut export = remapped(2);
+        let view = LoanOpening {
+            target: LoanTarget::Result,
+            call: LoanCall {
+                operation: "Vec::first".into(),
+                inputs: vec![LoanInput::Parameter(0)],
+            },
+        };
+        let declarations: LoanDeclarations =
+            BTreeMap::from([("reply".into(), Some(LoanResult::Whole(view)))]).into();
+        link_openings(&mut export, &declarations);
+        let index = FunctionIndex::with_declarations(&export, &declarations).unwrap();
+        let LoanResult::Whole(origin) = &index.returns["reply"].result else {
+            panic!("one projection")
+        };
+        assert_eq!(origin.library.core_method.as_deref(), Some("Vec::first"));
+        assert!(origin.loan.arguments.is_empty());
+        assert!(!index.returns["reply"].rebuilt.is_empty());
+    }
+
     // A reference from indexing is the whole result of the opening
     // call. Every alternative must supply it, even an alternative the
     // wrapper does not construct in its own body.
