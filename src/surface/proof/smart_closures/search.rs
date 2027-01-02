@@ -48,6 +48,7 @@ fn restrict_view(parent: ResourceSubject, child: ResourceSubject) -> TheoremAppl
 
 /// An explicit deduction uses its listed facts. During ordinary solve,
 /// the context may also close an endpoint before arithmetic search.
+#[derive(Clone, Copy)]
 enum ViewPremises<'p> {
     Selected(&'p [CitedPremise]),
     Recorded(&'p [CitedPremise]),
@@ -14641,62 +14642,28 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             let mut cited = evidence.to_vec();
             cited.push(view.clone());
-            let source = &view.spelling;
-            let premises = CitedPremise::spellings(&cited);
-            let goals = if *wide {
-                rebased_viewability_restriction_steps(source, target, &premises)
-            } else {
-                computed_viewability_restriction_steps(source, target, &premises)
-            };
-            let Some(goals) = goals else {
-                // Native subranges and selected containment are the same proof.
-                // Keep the current view and its evidence through the alias and bounds.
-                if let SyntaxProposition::Loadable { segment: parent } = source
-                    && source != target
-                    && has_direct_endpoints(parent)
-                    && has_direct_endpoints(target_segment)
-                    && let Some(done) = Self::try_selected_viewability_containment(
-                        &prepared,
-                        std::slice::from_ref(&view),
-                        if selected.is_none() {
-                            ViewPremises::Recorded(&cited)
-                        } else {
-                            ViewPremises::Selected(&cited)
-                        },
-                    )
-                {
-                    return Some(done);
-                }
+            let SyntaxProposition::Loadable { segment: parent } = &view.spelling else {
                 continue;
             };
-            let candidate = goals
-                .into_iter()
-                .try_fold(prepared, |proof, (proposition, steps)| {
-                    let candidate = (|| {
-                        let mut scope = proof.driver().open_have_as_written(proposition)?;
-                        for step in steps {
-                            // Endpoint arithmetic can already be decided by the checked
-                            // closer, even when the recorded candidates include past facts.
-                            let driver = scope.driver();
-                            scope = if selected.is_none()
-                                && matches!(step, ProofStep::ArithmeticUsing(_))
-                            {
-                                driver
-                                    .apply_step(ProofStep::CloseByFact)
-                                    .or_else(|_| driver.apply_step(step))?
-                            } else {
-                                driver.apply_step(step)?
-                            };
-                        }
-                        scope.join()
-                    })();
-                    candidate.ok()
-                })
-                .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact).ok());
-            if let Some(proof) = candidate
-                && (proof.is_complete() || proof.focused_discharged())
+            if view.spelling != *target
+                && ((has_direct_endpoints(parent) && has_direct_endpoints(target_segment))
+                    || (!*wide
+                        && matches!(
+                            &target_segment.end,
+                            ProgramExpression::Add(..) | ProgramExpression::Subtract(..)
+                        ))
+                    || (*wide && matches!(&target_segment.base, ProgramExpression::Add(..))))
+                && let Some(done) = Self::try_selected_viewability_containment(
+                    &prepared,
+                    std::slice::from_ref(&view),
+                    if selected.is_none() {
+                        ViewPremises::Recorded(&cited)
+                    } else {
+                        ViewPremises::Selected(&cited)
+                    },
+                )
             {
-                return Some(proof);
+                return Some(done);
             }
         }
         None
@@ -14715,6 +14682,233 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         attempt::candidate_outcome(scope.driver().with_checked_body(body).join_cited())
+    }
+
+    /// Check the proposed bounds in order. Each later arithmetic step may
+    /// use the earlier checks, including their original machine observations.
+    fn try_view_bounds(
+        input: &Proof<'a>,
+        premises: ViewPremises<'_>,
+        bounds: impl IntoIterator<Item = CitedPremise>,
+    ) -> Option<(Proof<'a>, Vec<CitedPremise>)> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_view_bounds");
+        let mut evidence = match premises {
+            ViewPremises::Selected(facts) | ViewPremises::Recorded(facts) => facts.to_vec(),
+        };
+        let mut proof = input.clone();
+        let mut checked = Vec::new();
+        for bound in bounds {
+            let scope = proof
+                .driver()
+                .open_have_kernel(bound.kernel, bound.spelling)
+                .ok()?;
+            let driver = scope.driver();
+            let closed = match premises {
+                ViewPremises::Recorded(_) => driver
+                    .apply_step(ProofStep::CloseByFact)
+                    .or_else(|_| driver.apply_cited_arithmetic(&evidence)),
+                ViewPremises::Selected(_) => driver.apply_cited_arithmetic(&evidence),
+            }
+            .ok()?;
+            let (next, fact) = closed.join_cited().ok()?;
+            proof = next;
+            evidence.push(fact.clone());
+            checked.push(fact);
+        }
+        Some((proof, checked))
+    }
+
+    /// A subrange ending at a signed sum needs bounds on its mathematical
+    /// value and the identity relating that value to the actual machine word.
+    fn try_computed_view_bounds(
+        input: &Proof<'a>,
+        premises: ViewPremises<'_>,
+        word: MachineOperandView<'_>,
+        written: &SyntaxTerm,
+        [low, start, end, high]: [&Operand; 4],
+    ) -> Option<(Proof<'a>, Vec<CitedPremise>)> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_computed_view_bounds");
+        use crate::kernel::MachineBinaryOp::{Add, Subtract};
+        use integer_composition::less_equal;
+        let (MachineIntegerType::Int32, op @ (Add | Subtract), [a, b]) = word.binary()? else {
+            return None;
+        };
+        let format = MachineIntegerType::Int32;
+        let [left, right] = integer_composition::written_arithmetic_operands(written, format, op)?;
+        let exact = Operand::observe(a, format, &left)?
+            .sum_or_difference(Operand::observe(b, format, &right)?, op == Subtract);
+        let [minimum, maximum] = exact.clone().range(format);
+        let (proof, checked) = Self::try_view_bounds(
+            input,
+            premises,
+            [
+                less_equal(low, start),
+                less_equal(start, &exact),
+                less_equal(&exact, high),
+                minimum,
+                maximum,
+            ],
+        )?;
+        let domain = CitedPremise::signed_sum_domain(word, written)?;
+        let (proof, domain) = proof.driver().have_by_fact(domain).ok()?;
+        let law = TheoremApplication {
+            name: if op == Add {
+                "click::integer::int32_add_to_integer"
+            } else {
+                "click::integer::int32_subtract_to_integer"
+            }
+            .into(),
+            arguments: vec![left, right].into(),
+        };
+        let (mut proof, identity) =
+            prove_integer_claim(&proof, end.equal_to(&exact), Some((law, vec![domain]))).ok()?;
+        let mut bounds = vec![checked.into_iter().next()?];
+        for bound in [less_equal(start, end), less_equal(end, high)] {
+            let scope = proof
+                .driver()
+                .open_have_kernel(bound.kernel, bound.spelling)
+                .ok()?;
+            let rewritten = scope.driver().apply_cited_rewrite(&identity).ok()?;
+            let closed = if rewritten.is_complete() {
+                rewritten
+            } else {
+                rewritten.driver().apply_step(ProofStep::CloseByFact).ok()?
+            };
+            let (next, fact) = closed.join_cited().ok()?;
+            proof = next;
+            bounds.push(fact);
+        }
+        Some((proof, bounds))
+    }
+
+    /// Restrict to a tail, rebase the tail and finally restrict its length.
+    /// Prove containment along that chain, leaving one view restriction to
+    /// the caller. The library checks all three links and both compositions.
+    fn try_rebased_view_containment(
+        input: &Proof<'a>,
+        premises: ViewPremises<'_>,
+        goal: &Proposition,
+        spelling: &SyntaxProposition,
+    ) -> Option<(Proof<'a>, CitedPremise)> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_rebased_view_containment");
+        use integer_composition::less_equal;
+        let SyntaxProposition::Contains { parent, child } = spelling else {
+            return None;
+        };
+        let (ResourceSubject::Memory(source), ResourceSubject::Memory(target)) = (parent, child)
+        else {
+            return None;
+        };
+        let (base, lo, hi) = source.surface_range()?;
+        let (pointer, zero, requested) = target.surface_range()?;
+        let RebasedView {
+            offset,
+            remaining,
+            tail,
+            rebased,
+        } = rebased_view(source, target)?;
+        let (outer, inner) = containment_ranges(goal)?;
+        let Resource::Memory(range) = outer else {
+            return None;
+        };
+        // The child stores the shifted address, not the original offset.
+        let index = input.capture_program_argument(&offset).ok()?;
+        let (_, word) = index.value().written_machine()?;
+        let [suffix, shifted] =
+            range.rebased_tail(&crate::kernel::StoredMachineTerm::from_operand(word)?)?;
+        let suffix = CitedResource {
+            kernel: Resource::Memory(suffix),
+            spelling: tail,
+        };
+        let shifted = CitedResource {
+            kernel: Resource::Memory(shifted),
+            spelling: rebased,
+        };
+        let root = CitedResource::new(outer, parent);
+        let target = CitedResource::new(inner, child);
+        let [low, high] = range_observations(outer, lo, hi)?;
+        let [at, _] = range_observations(&suffix.kernel, &offset, hi)?;
+        let [origin, length] = range_observations(&shifted.kernel, zero, &remaining)?;
+        let [_, count] = range_observations(inner, zero, requested)?;
+        let (mut proof, bounds) = Self::try_view_bounds(
+            input,
+            premises,
+            [
+                less_equal(&low, &at),
+                less_equal(&at, &high),
+                less_equal(&high, &high),
+                less_equal(&origin, &at),
+                less_equal(&origin, &origin),
+                less_equal(&origin, &count),
+                less_equal(&count, &length),
+            ],
+        )?;
+        let apply = |name: &str, arguments: Vec<&SyntaxTerm>| TheoremApplication {
+            name: format!("click::separation::{name}"),
+            arguments: separation_index_arguments(arguments.into_iter().cloned().collect()).into(),
+        };
+        let mut previous: Option<CitedPremise> = None;
+        let links = [
+            (
+                &root,
+                &suffix,
+                apply("contains_subrange", vec![base, lo, hi, &offset, hi]),
+            ),
+            (
+                &suffix,
+                &shifted,
+                apply("contains_rebase", vec![base, &offset, hi]),
+            ),
+            (
+                &shifted,
+                &target,
+                apply(
+                    "contains_subrange",
+                    vec![pointer, zero, &remaining, zero, requested],
+                ),
+            ),
+        ];
+        let mut links = links.into_iter().peekable();
+        while let Some((a, b, application)) = links.next() {
+            let claim = a.contains(b);
+            let scope = proof
+                .driver()
+                .open_have_kernel(claim.kernel, claim.spelling)
+                .ok()?;
+            let (current, link) =
+                Self::try_prove_by_theorem(scope, application, &bounds).ok()??;
+            let (next, fact) = if let Some(prior) = previous {
+                let claim = if links.peek().is_none() {
+                    CitedPremise {
+                        kernel: goal.clone(),
+                        spelling: spelling.clone(),
+                    }
+                } else {
+                    root.contains(b)
+                };
+                let scope = current
+                    .driver()
+                    .open_have_kernel(claim.kernel, claim.spelling)
+                    .ok()?;
+                Self::try_prove_by_theorem(
+                    scope,
+                    TheoremApplication {
+                        name: "click::separation::contains_trans".into(),
+                        arguments: vec![root.argument(), a.argument(), b.argument()].into(),
+                    },
+                    &[prior, link],
+                )
+                .ok()??
+            } else {
+                (current, link)
+            };
+            proof = next;
+            previous = Some(fact);
+        }
+        Some((proof, previous?))
     }
 
     /// Use only selected viewability and condition premises. Prove the
@@ -14807,6 +15001,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let (Resource::Memory(outer), Resource::Memory(inner)) = (parent, child) else {
                     return None;
                 };
+                if outer.has_wide_bounds()
+                    && let Some(done) = Self::try_rebased_view_containment(
+                        &view_proof,
+                        premises,
+                        &goal,
+                        &containment,
+                    )
+                {
+                    return Some(done);
+                }
                 let [low, high] = range_observations(parent, lo, hi)?;
                 let point = match contract_expression_as_program_expression(target_base) {
                     // A raised single-cell view uses (q + i)[0..1].
@@ -14837,6 +15041,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     }
                     _ => None,
                 };
+                let mut computed = None;
                 let (target_base, law, arguments, comparisons) =
                     if let Some((pointer, index)) = &point {
                         // The single-cell descriptor only retains the offset address,
@@ -14855,6 +15060,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         )
                     } else {
                         let [start, end] = range_observations(child, inner_lo, inner_hi)?;
+                        if base == target_base
+                            && matches!(
+                                &target_segment.end,
+                                ProgramExpression::Add(..) | ProgramExpression::Subtract(..)
+                            )
+                        {
+                            computed = Self::try_computed_view_bounds(
+                                &view_proof,
+                                premises,
+                                inner.stored_bounds()[1].operand_view(),
+                                inner_hi,
+                                [&low, &start, &end, &high],
+                            );
+                        }
                         (
                             target_base,
                             "click::separation::contains_subrange",
@@ -14896,14 +15115,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     None
                 };
                 let mut bounds = Vec::new();
-                for bound in comparisons {
-                    let scope = current
-                        .driver()
-                        .open_have_kernel(bound.kernel, bound.spelling)
-                        .ok()?;
-                    let (next, fact) = derive(scope)?;
+                if let Some((next, checked)) = computed {
                     current = next;
-                    bounds.push(fact);
+                    bounds = checked;
+                } else {
+                    for bound in comparisons {
+                        let scope = current
+                            .driver()
+                            .open_have_kernel(bound.kernel, bound.spelling)
+                            .ok()?;
+                        let (next, fact) = derive(scope)?;
+                        current = next;
+                        bounds.push(fact);
+                    }
                 }
                 // The intervening equality and bounds extend the same state.
                 let mut scope = current

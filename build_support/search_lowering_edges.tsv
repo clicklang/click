@@ -46,7 +46,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_inte
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_fact_transport	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have_as_written	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Rewrite)	1

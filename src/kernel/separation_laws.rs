@@ -292,6 +292,54 @@ pub fn prove_separation_adjacent_ranges(
     under_ordered_bounds(format, [(lo, mid), (mid, hi)], conclusion)
 }
 
+// The planner and the theorem use identical descriptors. Constructing
+// them alone grants no containment and consults no assumptions.
+fn rebased_intervals(
+    base: &Pointer,
+    width: u32,
+    format: MachineIntegerType,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
+) -> [MemoryRange; 2] {
+    let wide = format == MachineIntegerType::UInt64;
+    let zero = KernelTerm::machine_word(format, 0);
+    let length = TermRewrite::machine_binary_reading(
+        format,
+        MachineBinaryOp::Subtract,
+        hi.with_machine_observation_type(format),
+        lo.with_machine_observation_type(format),
+    );
+    let shifted = base
+        .clone()
+        .with_address(
+            base.address()
+                .offset_by_typed_elements(lo.into(), width, wide, wide),
+        );
+    [
+        interval(base, width, format, lo, hi),
+        interval(&shifted, width, format, &zero, &length),
+    ]
+}
+
+impl MemoryRange {
+    /// The two descriptors in a proposed rebase at a new lower endpoint.
+    /// The separate subrange and rebase theorems check all their premises.
+    pub fn rebased_tail(&self, start: &crate::kernel::StoredMachineTerm) -> Option<[Self; 2]> {
+        let format = self.kind().machine_format();
+        if self.has_holes() || self.element_width() == 0 || start.format() != format {
+            return None;
+        }
+        let [_, end] = self.stored_bounds();
+        Some(rebased_intervals(
+            &self.pointer_carrier(),
+            self.element_width(),
+            format,
+            start.operand_root(),
+            end.operand_root(),
+        ))
+    }
+}
+
 /// Rebase the same interval to its first element. The explicit nonnegative
 /// ordered bounds make the subtraction exact in both admitted formats.
 /// This constructs descriptors; it neither grants ownership nor reads facts.
@@ -308,25 +356,10 @@ pub fn prove_separation_rebase(
         MachineIntegerType::Int32 | MachineIntegerType::UInt64
     ));
     crate::instrumentation::record_deterministic_work(1);
-    let wide = format == MachineIntegerType::UInt64;
-    let zero = KernelTerm::machine_word(format, 0);
-    let length = TermRewrite::machine_binary_reading(
-        format,
-        MachineBinaryOp::Subtract,
-        hi.with_machine_observation_type(format),
-        lo.with_machine_observation_type(format),
-    );
-    let shifted = base
-        .clone()
-        .with_address(
-            base.address()
-                .offset_by_typed_elements(lo.into(), width, wide, wide),
-        );
+    let [parent, child] = rebased_intervals(&base, width, format, lo, hi);
     let conclusion = Proposition::ResourceContains {
-        parent: Box::new(Resource::Memory(interval(&base, width, format, lo, hi))),
-        child: Box::new(Resource::Memory(interval(
-            &shifted, width, format, &zero, &length,
-        ))),
+        parent: Box::new(Resource::Memory(parent)),
+        child: Box::new(Resource::Memory(child)),
     };
     let nonnegative = IntegerComparisonOperator::LessEqual.written_lookup(
         &IntegerTerm::constant_i64(0).into(),
@@ -598,12 +631,19 @@ fn rebasing_keeps_the_full_unsigned_length_and_the_shifted_base() {
     let Proposition::Implies(_, conclusion) = ordered.as_ref() else {
         panic!("ordered bounds")
     };
-    let Proposition::ResourceContains { child, .. } = conclusion.as_ref() else {
+    let Proposition::ResourceContains { parent, child } = conclusion.as_ref() else {
         panic!("expected containment")
     };
     let Resource::Memory(range) = child.as_ref() else {
         panic!("expected a rebased range")
     };
+    let source = MemoryRange::from_pointer_value_wide(&base, &t::uint64_literal(0), &hi, 4);
+    let start = crate::kernel::StoredMachineTerm::from_root(lo).unwrap();
+    let [tail, rebased] = source.rebased_tail(&start).unwrap();
+    assert_eq!(parent.as_ref(), &Resource::Memory(tail));
+    assert_eq!(&rebased, range);
+    let narrow = crate::kernel::StoredMachineTerm::from_root(t::int32_literal(3)).unwrap();
+    assert!(source.rebased_tail(&narrow).is_none());
     assert_eq!(range.base(), &base.address().offset_by_bytes(12));
     assert_eq!(range.kind(), RangeIndexKind::UInt64);
     let [start, end] = range.stored_bounds();

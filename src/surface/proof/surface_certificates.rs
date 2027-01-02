@@ -1236,25 +1236,24 @@ pub(super) fn separation_index_arguments(mut arguments: Vec<SyntaxTerm>) -> Vec<
     arguments
 }
 
-/// A displaced view is first restricted to the offset, then rebased, then
-/// restricted to its requested length. Every link is an ordinary library law.
-pub(super) fn rebased_viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<(SyntaxProposition, Vec<ProofStep>)>> {
-    let parent = viewability_resource(source)?;
-    let child = viewability_resource(target)?;
-    let (ResourceSubject::Memory(parent_segment), ResourceSubject::Memory(child_segment)) =
-        (&parent, &child)
-    else {
-        return None;
-    };
+/// The written names of the offset and the two intermediate resources
+/// in a displaced interval. Their endpoints are supplied by the kernel.
+pub(super) struct RebasedView {
+    pub(super) offset: SyntaxTerm,
+    pub(super) remaining: SyntaxTerm,
+    pub(super) tail: ResourceSubject,
+    pub(super) rebased: ResourceSubject,
+}
+
+pub(super) fn rebased_view(
+    parent_segment: &ContractSegment,
+    child_segment: &ContractSegment,
+) -> Option<RebasedView> {
     if parent_segment.state != child_segment.state {
         return None;
     }
-    let (base, lo, hi) = parent_segment.surface_range()?;
-    let (child_base, zero, requested) = child_segment.surface_range()?;
+    let (base, _, hi) = parent_segment.surface_range()?;
+    let (child_base, zero, _) = child_segment.surface_range()?;
     let ProgramExpression::Add(pointer, offset) =
         contract_expression_as_program_expression(child_base)?
     else {
@@ -1295,274 +1294,12 @@ pub(super) fn rebased_viewability_restriction_steps(
     };
     let tail = range(parent_segment, &offset, hi)?;
     let rebased = range(child_segment, zero, &remaining)?;
-    let contains = |a: &ResourceSubject, b: &ResourceSubject| SyntaxProposition::Contains {
-        parent: a.clone(),
-        child: b.clone(),
-    };
-    let viewable = |a: &ResourceSubject| {
-        let ResourceSubject::Memory(segment) = a else {
-            unreachable!()
-        };
-        SyntaxProposition::Loadable {
-            segment: segment.clone(),
-        }
-    };
-    // Keep computed machine endpoints inside an explicit observation. A bare
-    // subtraction in a comparison parses as mathematical integer arithmetic.
-    let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
-        name: "to_integer".into(),
-        arguments: vec![value.clone()].into(),
-    };
-    let bound = |left: &SyntaxTerm, right: &SyntaxTerm| SyntaxProposition::Comparison {
-        left: observe(left),
-        operator: ComparisonOperator::LessEqual,
-        right: observe(right),
-    };
-    let apply = |name: &str, arguments, premises| {
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: format!("click::separation::{name}"),
-                    arguments,
-                },
-                premises,
-            },
-            ProofStep::CloseByFact,
-        ]
-    };
-    let arg = |resource: &ResourceSubject| SyntaxTerm::Resource(Box::new(resource.clone()));
-    let mut cited = premises.to_vec();
-    let mut goals = Vec::new();
-    for goal in [
-        bound(lo, &offset),
-        bound(&offset, hi),
-        bound(hi, hi),
-        bound(zero, &offset),
-        bound(zero, zero),
-        bound(zero, requested),
-        bound(requested, &remaining),
-    ] {
-        if !cited.contains(&goal) {
-            goals.push((
-                goal.clone(),
-                vec![ProofStep::ArithmeticUsing(cited.clone())],
-            ));
-            cited.push(goal);
-        }
-    }
-    for (a, b, steps) in [
-        (
-            &parent,
-            &tail,
-            apply(
-                "contains_subrange",
-                separation_index_arguments(vec![
-                    base.clone(),
-                    lo.clone(),
-                    hi.clone(),
-                    offset.clone(),
-                    hi.clone(),
-                ])
-                .into(),
-                cited.clone(),
-            ),
-        ),
-        (
-            &tail,
-            &rebased,
-            apply(
-                "contains_rebase",
-                separation_index_arguments(vec![base.clone(), offset, hi.clone()]).into(),
-                cited.clone(),
-            ),
-        ),
-        (
-            &rebased,
-            &child,
-            apply(
-                "contains_subrange",
-                separation_index_arguments(vec![
-                    child_base.clone(),
-                    zero.clone(),
-                    remaining,
-                    zero.clone(),
-                    requested.clone(),
-                ])
-                .into(),
-                cited.clone(),
-            ),
-        ),
-    ] {
-        let containment = contains(a, b);
-        goals.push((containment.clone(), steps));
-        goals.push((
-            viewable(b),
-            apply(
-                "viewable_restrict",
-                vec![arg(a), arg(b)].into(),
-                vec![viewable(a), containment],
-            ),
-        ));
-    }
-    Some(goals)
-}
-
-/// Plan a narrow range with one computed upper endpoint through the explicit
-/// signed operation identity. Search applies these steps under its budget;
-/// replay retains the resulting arithmetic steps and library steps.
-pub(super) fn computed_viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<(SyntaxProposition, Vec<ProofStep>)>> {
-    let parent = viewability_resource(source)?;
-    let child = viewability_resource(target)?;
-    let (ResourceSubject::Memory(parent_segment), ResourceSubject::Memory(child_segment)) =
-        (&parent, &child)
-    else {
-        return None;
-    };
-    let (
-        ContractSegmentSurface::Range {
-            base,
-            start: lo,
-            end: hi,
-        },
-        ContractSegmentSurface::Range {
-            base: child_base,
-            start: inner_lo,
-            end: inner_hi,
-        },
-    ) = (&parent_segment.surface, &child_segment.surface)
-    else {
-        return None;
-    };
-    if base != child_base || parent_segment.state != child_segment.state {
-        return None;
-    }
-    let expression = contract_expression_as_program_expression(inner_hi)?;
-    let (left, right, law) = match expression {
-        ProgramExpression::Add(left, right) => {
-            (left, right, "click::integer::int32_add_to_integer")
-        }
-        ProgramExpression::Subtract(left, right) => {
-            (left, right, "click::integer::int32_subtract_to_integer")
-        }
-        _ => return None,
-    };
-    let observe = |value: SyntaxTerm| SyntaxTerm::Call {
-        name: "to_integer".into(),
-        arguments: vec![value].into(),
-    };
-    let exact_left = Box::new(observe(SyntaxTerm::ProgramExpression((*left).clone())));
-    let exact_right = Box::new(observe(SyntaxTerm::ProgramExpression((*right).clone())));
-    let exact = if law == "click::integer::int32_add_to_integer" {
-        SyntaxTerm::Add(exact_left, exact_right)
-    } else {
-        SyntaxTerm::Subtract(exact_left, exact_right)
-    };
-    let compare = |left, operator, right| SyntaxProposition::Comparison {
-        left,
-        operator,
-        right,
-    };
-    let have = |proposition, steps| (proposition, steps);
-    let mut cited = premises.to_vec();
-    let mut steps = Vec::new();
-    for (left, right) in [
-        (observe(lo.clone()), observe(inner_lo.clone())),
-        (observe(inner_lo.clone()), exact.clone()),
-        (exact.clone(), observe(hi.clone())),
-        (
-            SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral("2147483648".into()))),
-            exact.clone(),
-        ),
-        (
-            exact.clone(),
-            SyntaxTerm::IntegerLiteral("2147483647".into()),
-        ),
-    ] {
-        let bound = compare(left.clone(), ComparisonOperator::LessEqual, right.clone());
-        steps.push(have(
-            bound.clone(),
-            vec![ProofStep::ArithmeticUsing(cited.clone())],
-        ));
-        cited.push(bound);
-    }
-    let defined = SyntaxProposition::Defined {
-        expression: inner_hi.clone(),
-    };
-    steps.push(have(defined.clone(), vec![ProofStep::CloseByFact]));
-    cited.push(defined.clone());
-    let identity = compare(observe(inner_hi.clone()), ComparisonOperator::Equal, exact);
-    steps.push(have(
-        identity.clone(),
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: law.into(),
-                    arguments: vec![
-                        SyntaxTerm::ProgramExpression(*left),
-                        SyntaxTerm::ProgramExpression(*right),
-                    ]
-                    .into(),
-                },
-                premises: vec![defined],
-            },
-            ProofStep::CloseByFact,
-        ],
-    ));
-    cited.push(identity.clone());
-    for (left, right) in [
-        (observe(inner_lo.clone()), observe(inner_hi.clone())),
-        (observe(inner_hi.clone()), observe(hi.clone())),
-    ] {
-        let bound = compare(left, ComparisonOperator::LessEqual, right);
-        steps.push(have(
-            bound.clone(),
-            vec![ProofStep::Rewrite(identity.clone()), ProofStep::CloseByFact],
-        ));
-        cited.push(bound);
-    }
-    let containment = SyntaxProposition::Contains {
-        parent: parent.clone(),
-        child: child.clone(),
-    };
-    steps.push(have(
-        containment.clone(),
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: "click::separation::contains_subrange".into(),
-                    arguments: separation_index_arguments(
-                        [base, lo, hi, inner_lo, inner_hi].map(Clone::clone).into(),
-                    )
-                    .into(),
-                },
-                premises: cited.clone(),
-            },
-            ProofStep::CloseByFact,
-        ],
-    ));
-    cited.push(containment);
-    steps.push(have(
-        target.clone(),
-        vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: "click::separation::viewable_restrict".into(),
-                    arguments: vec![
-                        SyntaxTerm::Resource(Box::new(parent)),
-                        SyntaxTerm::Resource(Box::new(child)),
-                    ]
-                    .into(),
-                },
-                premises: cited,
-            },
-            ProofStep::CloseByFact,
-        ],
-    ));
-    Some(steps)
+    Some(RebasedView {
+        offset,
+        remaining,
+        tail,
+        rebased,
+    })
 }
 
 /// A computed endpoint may need an explicit bridge between the exact
