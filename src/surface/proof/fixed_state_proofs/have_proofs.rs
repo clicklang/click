@@ -407,6 +407,7 @@ pub(in crate::surface) fn lower_stated_proposition(
 }
 
 /// Retain mandatory requirements for a proof boundary that will discharge them.
+#[cfg(test)]
 pub(in crate::surface) fn lower_fixed_state_proposition_retaining_requirements(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,

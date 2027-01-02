@@ -8,6 +8,8 @@ use conversion_conditions::{
     StatedForm, StatedSite, describe_dropped_fold_body, refuse_unproved_conversion_bounds,
 };
 
+#[cfg(test)]
+pub(in crate::surface) use have_proofs::lower_fixed_state_proposition_retaining_requirements;
 pub(super) use have_proofs::{
     FixedStateLowering, capture_fixed_state_algebraic_expression,
     capture_fixed_state_algebraic_expression_with_values, capture_fixed_state_algebraic_value,
@@ -24,9 +26,7 @@ pub(in crate::surface) use have_proofs::{
     capture_fixed_state_retained_expression_with_guards, evaluate_expression_with_binding_policy,
     evaluate_fixed_state_array_ref_through_kernel, evaluate_fixed_state_program_value,
     evaluate_program_expression_through_kernel, evaluate_resource_argument_through_kernel,
-    evaluate_resource_fragment_through_kernel,
-    lower_fixed_state_proposition_retaining_requirements,
-    lower_fixed_state_proposition_through_kernel,
+    evaluate_resource_fragment_through_kernel, lower_fixed_state_proposition_through_kernel,
     lower_fixed_state_proposition_through_kernel_with,
     lower_fixed_state_proposition_through_kernel_with_introductions, lower_stated_proposition,
     lower_stated_proposition_retaining_requirements,
