@@ -21,6 +21,7 @@ apply_cited_fact
 cite_premise
 cite_premises
 apply_cited_instance
+introduce_variable
 apply_cited_obtain
 apply_cited_reveal
 ensure_focused_goal
@@ -82,7 +83,6 @@ try_direct_model_equality_rewrite_closure
 try_direct_structural_closure_with_quantified
 try_execute_to_exit
 try_execute_until
-try_generated_linear_script
 select_deduction
 try_deduce
 try_deduce_from
@@ -97,6 +97,7 @@ with_proved_lowering_requirements
 split_outcome_paths
 plan_invariant_bundle_closure
 close_loop_entry
+check_loop_initializer
 close_bundle_member_by_solve
 observe_step
 observe_step_result

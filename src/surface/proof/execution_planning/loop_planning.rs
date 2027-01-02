@@ -271,7 +271,7 @@ impl<'a> crate::surface::proof::driver::ProofDriver<'_, Proof<'a>> {
 }
 
 pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
-    mut expansion_capture: Option<&mut ExpansionCapture>,
+    expansion_capture: Option<&mut ExpansionCapture>,
     loop_index: usize,
     proof: &SourceProof,
     clause: &StructuralClause,
@@ -281,7 +281,6 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
 ) -> Result<CheckedLoopInitialization, ClickError> {
     let source = environment.frontier_loop_source;
     let claim_label = source.claim_label.clone();
-    let initialize_site = source.proof_site.as_ref();
     let mut recorded_states = context.recorded_states.clone();
     for label in environment
         .function_block
@@ -380,68 +379,10 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
             });
         }
     }
-    let tactics = match proof.tactics() {
-        Some([]) | None => &[ProofTactic::Close][..],
-        Some(tactics) => tactics,
-    };
     let root = phase.focus_loop_entry(&entry_goals, members)?;
-    let sites = match source.initialize_source_index {
-        Some(first) => {
-            crate::surface::proof::pure_theorems::claim_script_sites(&root, tactics, first)
-        }
-        // An omitted or empty initializer belongs to the loop. Its generated
-        // closer has no written occurrence or simple tactic budget of its own.
-        None => vec![root.site().at_source_tactic(usize::MAX); tactics.len()],
-    };
-    let recorder = if let (Some(capture), Some(site), Some(start)) = (
-        expansion_capture.as_deref(),
-        initialize_site,
-        source.initialize_source_index,
-    ) {
-        capture.proposition_script(site, start, tactics)
-    } else {
-        None
-    };
-    let root =
-        root.with_nested_tactic_capture(recorder.as_ref().map(|record| record.nested.clone()));
-    let _origin = proof
-        .uses_implicit_tail()
-        .then(|| crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve"));
-    let mut declined = None;
-    let mut pending = None;
-    let checked = root.driver().try_addressed_linear_script(
-        tactics,
-        &sites,
-        &mut declined,
-        Some(&mut pending),
-        true,
-    )?;
-    let checked = match (checked, declined, pending) {
-        (Some(done), _, _) => done,
-        // A checked-only script may end with facts that close the joint
-        // goal directly. Never use a declined tactic's nested goal here.
-        (None, None, Some(last)) => last.driver().apply_step(ProofStep::CloseByFact)?,
-        _ => {
-            return Err(root
-                .step_error(format!(
-                    "loop {loop_index} initialization did not close its goal"
-                ))
-                .with_proof_refusal(ProofRefusal::IncompleteProof));
-        }
-    };
-    if let (Some(recording), Some(site)) = (recorder, initialize_site) {
-        for (index, recorder) in recording.targets {
-            if let Some(result) = recorder.result() {
-                let steps = result.map_err(ClickError::new)?;
-                record_proof_site_tactic_expansion(
-                    expansion_capture.as_deref_mut(),
-                    site,
-                    index,
-                    &steps,
-                );
-            }
-        }
-    }
+    let checked =
+        root.driver()
+            .check_loop_initializer(loop_index, source, proof, expansion_capture)?;
     Ok(CheckedLoopInitialization {
         certificate: checked.certificate(),
         completion: checked.completed_proposition()?,

@@ -517,14 +517,6 @@ fn literal_carrier(expression: &SyntaxTerm) -> Option<Carrier> {
     }
 }
 
-pub(super) fn have(proposition: SyntaxProposition, proof: Vec<ProofStep>) -> ProofStep {
-    ProofStep::Have {
-        name: None,
-        proposition,
-        proof: Box::new(ProofCertificate::from_validated_steps(proof)),
-    }
-}
-
 /// A comparison carried across the bridge. Select both readings from
 /// the original operands. Equality shares a machine representation, so
 /// the selected carrier also fixes how its words are observed.

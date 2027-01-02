@@ -15,7 +15,6 @@ use crate::kernel::{MachineCastSpelling, StoredConditionTerm};
 use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
 
 use super::selected_arithmetic::RewriteClosers;
-use super::wide_arithmetic::have;
 use super::*;
 use crate::kernel::proof::arithmetic_special::signed_definedness_operands;
 use crate::kernel::proof::integer_arithmetic::{
@@ -1023,6 +1022,10 @@ impl Operand {
             CitedPremise::integer_bound(&self.term, self.surface.clone(), minimum, false),
             CitedPremise::integer_bound(&self.term, self.surface, maximum, true),
         ]
+    }
+
+    pub(super) fn spelling(&self) -> &SyntaxTerm {
+        &self.surface
     }
 
     pub(super) fn exact_value(&self) -> &crate::kernel::SharedIntegerTerm {
@@ -4731,6 +4734,31 @@ mod native_observation_tests {
             theorem_requirement_propositions(theorem).unwrap(),
         );
         test(&root, &premises);
+    }
+
+    #[test]
+    fn quantified_projection_specializes_the_checked_binder_and_replays() {
+        with_goal(
+            "theorem project(n: int32) {
+                requires forall (j: int32) { j < n implies j <= n and j != n };
+                ensures forall (k: int32) { k < n implies k <= n };
+            }",
+            |root, _| {
+                let (closed, count) = count_lowerings(|| {
+                    ProofSearch::try_quantified_conjunct_projection_closure(root)
+                });
+                let closed = closed.unwrap().expect("project the first guarded conjunct");
+                assert!(closed.is_complete());
+                assert_eq!(count, 0);
+                let script = closed.certificate().to_proof_tactics();
+                let replayed = crate::surface::without_implicit_solve(|| {
+                    root.driver().try_authoritative_linear_script(&script)
+                })
+                .unwrap()
+                .unwrap();
+                assert!(replayed.is_complete());
+            },
+        );
     }
 
     #[test]

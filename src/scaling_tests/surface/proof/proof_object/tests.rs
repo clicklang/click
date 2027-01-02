@@ -1332,7 +1332,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
                 .focus_fixed_state_goal_with_surface(goal.clone(), Some(spelling))
                 .unwrap();
             let completed = before.driver().apply_step(ProofStep::CloseByFact).unwrap();
-            let retained = before.retain_completed_goal(&completed, &[]).unwrap();
+            let (retained, _) = before.retain_completed_goal(&completed).unwrap();
             assert!(retained.facts().contains(&goal));
         });
         work.push(units);
@@ -1404,9 +1404,10 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
             current_goal
         );
         let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
-        let (retained, units) = crate::instrumentation::measure_deterministic_work(|| {
-            root.retain_completed_goal(&completed, &[]).unwrap()
+        let ((retained, claim), units) = crate::instrumentation::measure_deterministic_work(|| {
+            root.retain_completed_goal(&completed).unwrap()
         });
+        assert_eq!(claim.kernel, current_goal);
         assert!(retained.facts().contains(&current_goal));
         work.push(units);
         let empty_surfaces = SurfacePropositionMap::default();
@@ -1426,7 +1427,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
             &[],
         );
         let completed = wrong.driver().apply_step(ProofStep::CloseByFact).unwrap();
-        assert!(wrong.retain_completed_goal(&completed, &[]).is_err());
+        assert!(wrong.retain_completed_goal(&completed).is_err());
     }
     assert!(
         work[4] <= work[0] * 3 + 128,
@@ -2262,14 +2263,12 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
         );
-        let ((next, replay_binder), work) =
-            crate::instrumentation::measure_deterministic_work(|| {
-                root.apply_intro(Some("bound".into())).unwrap()
-            });
-        assert!(
-            replay_binder.is_none(),
-            "an explicit rename is already replayable"
-        );
+        let ((next,binder),work)=crate::instrumentation::measure_deterministic_work(|| {
+            root.driver().introduce_variable(Some("bound".into())).unwrap()
+        });
+        assert_eq!(binder.name,SurfaceBinder::from("bound"));
+        assert!(matches!(next.certificate().steps(),[ProofStep::IntroBinder(name)] if name == &binder.name));
+        let next=&next.state;
         // A `uint8` binder is a value of its own format: its range is the
         // format's, so intro adds no bound fact to spell.
         assert_eq!(next.state().added_facts().len(), 0);
@@ -2732,7 +2731,7 @@ fn theorem_conclusions_stay_on_one_checked_step() {
 
 // A planned application records a bare apply after checking its selected
 // premises and confirming that ambient facts cover every replay obligation.
-// Generated and authoritative script checking take the same path.
+// Measure typed application against authoritative replay of the same step.
 #[test]
 fn generated_application_presents_bare_without_preparing_it_again() {
     let file = crate::surface::parse(
@@ -2768,12 +2767,17 @@ fn generated_application_presents_bare_without_preparing_it_again() {
     let premise_kernel = lower(&premise);
     let mut forms = SurfacePropositionMap::default();
     forms.record_lowering(&premise, &premise_kernel).unwrap();
+    let application = TheoremApplication {
+        name: "nonnegative".into(),
+        arguments: vec![SyntaxTerm::Binding("x".into())].into(),
+    };
+    let citation = crate::surface::proof::smart_closures::CitedPremise {
+        kernel: premise_kernel.clone(),
+        spelling: premise.clone(),
+    };
     let tactics = [
         ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: "nonnegative".into(),
-                arguments: vec![SyntaxTerm::Binding("x".into())].into(),
-            },
+            application: application.clone(),
             premises: vec![premise.clone()],
         }
         .to_proof_tactic(),
@@ -2809,10 +2813,19 @@ fn generated_application_presents_bare_without_preparing_it_again() {
         let (generated, generated_work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 crate::surface::without_implicit_solve(|| {
-                    root.driver().try_generated_linear_script(&tactics)
+                    root.driver()
+                        .apply_cited_planned_theorem(
+                            application.clone(),
+                            std::slice::from_ref(&citation),
+                        )
+                        .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact))
                 })
             });
-        let generated = generated.unwrap().unwrap();
+        let generated = generated.unwrap();
+        assert_eq!(
+            generated.certificate().steps(),
+            written.certificate().steps()
+        );
         assert!(matches!(
             generated.certificate().steps(),
             [ProofStep::ApplyTheorem(_), ..]
