@@ -405,8 +405,16 @@ current conjunction to prove its two bounds, and retry a statement
 with the selected contract. Do not build a written instruction and
 hand it back to the driver for checking.
 
+A written `if` supplies both arms from its checked condition. A C
+branch binds the names and types at the statement entry and checks
+each reading with the resources and assumptions of that arm. A written
+`rewrite` supplies ordered operands. Carry them into a grouped claim
+and check the equality in that scope. Search can apply a cited rewrite
+or split a selected condition directly.
+
 The build boundary rejects direct uses of proposition lowering,
-spelling probes, written citations and untyped `have` APIs in search.
+spelling probes, written citations, written split and rewrite entry
+points, and untyped `have` APIs in search.
 It rejects unrecognized step submissions there, including a step
 returned by a helper. A driver can dispatch the original script.
 The check also tracks direct submissions of constructed steps in

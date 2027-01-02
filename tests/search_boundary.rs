@@ -1463,6 +1463,12 @@ fn statement_preparation_cannot_search_for_atomic_prerequisites() {
 fn search_cannot_reinterpret_surface_propositions() {
     for call in [
         "proof.lower_surface_proposition(p, reason)",
+        "proof.read_execution_clause(p, reason, mode)",
+        "crate::surface::lowering::elaborate_proof_clause(p, scope)",
+        "proof.read_rewrite(p)",
+        "driver.apply_claim_rewrite(p)",
+        "proof.split_focused_if(p)",
+        "proof.split_focused_execution_if(p)",
         "Proof::lower_cited_surface_proposition(proof, p, reason)",
         "use crate::Proof::lower_surface_goal as read",
         "attempt!(proof.cite_premises(p, reason))",
@@ -1563,7 +1569,7 @@ fn search_cannot_reinterpret_surface_propositions() {
         ),
         (
             "src/surface/proof/selected_arithmetic/new.rs",
-            "fn solve() { d.apply_step(ProofStep::CloseByFact); d.apply_cited_rewrite(&premise); d.try_deduce_from(SelectedPremises::Cited(facts)); }",
+            "fn solve() { d.apply_step(ProofStep::CloseByFact); d.apply_cited_rewrite(&premise); proof.split_focused_if_kernel(k); proof.split_checked_execution_if(p, arms); d.try_deduce_from(SelectedPremises::Cited(facts)); }",
         ),
     ] {
         proof_search_boundary::check(path, &syn::parse_file(source).unwrap()).unwrap();
