@@ -100,19 +100,40 @@ impl<'a> OpenRequirements<'a> {
         self.entries
     }
 
-    pub(in crate::surface::proof) fn written_slot(
+    /// An assertion may be compared with several written entries. Bind
+    /// its positive goal once on the original proof. The matcher captures
+    /// kernel goals only and keeps the index's first-occurrence order.
+    pub(in crate::surface::proof) fn written_matcher(
         &self,
         proof: &Proof<'_>,
-        lowered: &Proposition,
-    ) -> Option<usize> {
-        let keys = if self.slots.is_empty() {
-            None
-        } else {
-            requirement_keys(lowered)
-        };
-        self.first(keys.as_deref(), |i| {
-            proof.written_states_requirement(lowered, self.entries[i])
-        })
+    ) -> impl Fn(&Proposition) -> Option<usize> + '_ {
+        let assertions = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| {
+                let condition = entry.assertion_condition.as_ref()?;
+                let (_, (goal, _)) = proof.prepare_assertion(condition)?;
+                Some((i, goal))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        move |lowered| {
+            let keys = if self.slots.is_empty() {
+                None
+            } else {
+                requirement_keys(lowered)
+            };
+            self.first(keys.as_deref(), |i| {
+                let entry = self.entries[i];
+                if entry.assertion_condition.is_some() {
+                    assertions
+                        .get(&i)
+                        .is_some_and(|goal| propositions_match_after_canonical_loads(goal, lowered))
+                } else {
+                    lowered_states_requirement(lowered, entry)
+                }
+            })
+        }
     }
 
     fn first(

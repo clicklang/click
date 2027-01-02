@@ -60,12 +60,30 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
                 .requirement_surface(requirement, &ProofStep::Step)
                 .unwrap()
                 .unwrap()
-                .open_if_lowered(requirement, HaveForm::Observed)
+                .open_observed(requirement)
         });
-        let have = have.expect("already instantiated").unwrap();
+        let have = have.unwrap();
         assert_eq!(written, surface);
         assert_eq!(have.body().goal(), Some(&proposition));
         assert_eq!(repeated, 0, "depth {depth}");
+
+        // A probe cannot lend a conjunct to another proof. It can still
+        // open the same goal without interpreting its certificate again.
+        let ((opened, deferred), count) = count_lowerings(|| {
+            crate::surface::proof::probe_open_obligations(|| {
+                let select = || {
+                    proof
+                        .requirement_surface(requirement, &ProofStep::Step)
+                        .unwrap()
+                        .unwrap()
+                };
+                assert!(select().checked_conjuncts().is_none());
+                select().open_observed(requirement).1.unwrap()
+            })
+        });
+        assert_eq!(opened.body().goal(), Some(&proposition));
+        assert!(deferred.recorded.is_empty());
+        assert_eq!(count, 0);
     }
 }
 
@@ -140,8 +158,9 @@ fn distinct_word_requirements_and_reverse_lookups_scale_with_entries() {
                 let index = OpenRequirements::new(&recorded);
                 let open = index.as_slice();
                 assert_eq!(open.len(), count as usize);
+                let written_slot = index.written_matcher(&proof);
                 for (slot, lowered) in (0..open.len()).rev().zip(&written) {
-                    assert_eq!(index.written_slot(&proof, lowered), Some(slot));
+                    assert_eq!(written_slot(lowered), Some(slot));
                 }
             });
             samples.push(work);
@@ -163,6 +182,6 @@ fn distinct_word_requirements_and_reverse_lookups_scale_with_entries() {
     for recorded in [[&other, &guarded, &plain], [&other, &plain, &guarded]] {
         let index = OpenRequirements::new(recorded);
         assert_eq!(index.as_slice().len(), 3);
-        assert_eq!(index.written_slot(&proof, &condition(2, true)), Some(1));
+        assert_eq!(index.written_matcher(&proof)(&condition(2, true)), Some(1));
     }
 }

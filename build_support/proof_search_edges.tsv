@@ -84,7 +84,7 @@ src/surface/proof/driver/execution.rs	driver	::solve_nested_have	driver	3
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	try_solve_closure	2
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_close_invariants_body	driver	3
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_execution_statement_step	driver	1
-src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_step_with_obligation_proofs	driver	2
+src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_step_with_obligation_proofs	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::close_bundle_member_by_solve	try_solve_closure	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::close_scope_with_body_fact_proof	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::discharge_entry_requirements	driver	1
@@ -256,11 +256,11 @@ src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_de
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_with_operand_definedness	try_signed_definedness_bounds	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_with_operand_definedness	try_solve_closure	1
 src/surface/proof/smart_closures.rs	import	::	plan_solve_certificate	1
-src/surface/proof/smart_closures.rs	mixed	RequirementSpelling::open_observed	driver	1
 src/surface/proof/smart_closures.rs	presentation	Proof::spell_refutation	resolve_solve_premises	1
 src/surface/proof/smart_closures.rs	presentation	Proof::spelled_goal_for_search	available_surface_fact	2
 src/surface/proof/smart_closures.rs	presentation	Proof::unsigned_surface_fact	available_surface_fact	4
 src/surface/proof/smart_closures.rs	mixed	::prove_generated_claim	driver	4
+src/surface/proof/smart_closures.rs	mixed	RequirementSpelling::open	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arithmetic	disequality_by_refutation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arithmetic	try_unsigned_order_step_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arithmetic	try_wide_arithmetic_using	1

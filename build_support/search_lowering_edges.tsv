@@ -2,8 +2,4 @@ src/surface/proof/driver/steps.rs	search-lowering	ProofDriver::reveal_function	a
 src/surface/proof/execution_planning/forward_planning.rs	search-lowering	::advance_execution_proof_statement	lower_fixed_state_proposition	1
 src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::verify_one_loop_preservation_proof	lower_fixed_state_proposition	1
 src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::verify_one_loop_preservation_proof	open_have	1
-src/surface/proof/smart_closures.rs	search-lowering	Proof::requirement_surface	lower_surface_goal_recording_introductions	1
-src/surface/proof/smart_closures.rs	search-lowering	Proof::written_states_requirement	lower_surface_goal	1
-src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_if_lowered	lower_surface_goal	1
-src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_observed	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
