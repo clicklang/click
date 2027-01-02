@@ -608,17 +608,7 @@ impl ResourceFact {
         if count.as_const().is_some() || self.has_proven_zero_quantity(assumptions) {
             return None;
         }
-        let positive = Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [
-                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-                    count.operand_view(),
-                ],
-            ),
-            true,
-        );
+        let positive = quantity_guard(count.operand_view(), CompareRelation::LessThan);
         Some(Proposition::Implies(Box::new(positive), Box::new(contains)))
     }
 }

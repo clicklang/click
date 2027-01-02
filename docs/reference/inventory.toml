@@ -5736,6 +5736,10 @@ id = "library.theorem.separation::separate_restrict"
 path = "reference/library/index.md#separationseparate_restrict"
 
 [[item]]
+id = "library.theorem.separation::separate_exclude"
+path = "reference/library/index.md#separationseparate_exclude"
+
+[[item]]
 id = "language.region-footprint"
 path = "reference/program-points.md#values-a-region-names"
 

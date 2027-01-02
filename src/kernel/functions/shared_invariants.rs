@@ -195,6 +195,16 @@ pub(super) fn refresh_memory(
     let mut exposed = Vec::new();
     for member in body.facts() {
         crate::instrumentation::record_deterministic_work(1);
+        let excluded = |required: &[MemoryRange]| {
+            quantity_exclusion::excludes_unit(
+                state.resources(),
+                None,
+                required,
+                definitions,
+                state,
+                assumptions,
+            )
+        };
         let empty = if let Some(range) = member.memory_own_range() {
             if range.is_empty_under(assumptions) {
                 continue;
@@ -203,16 +213,10 @@ pub(super) fn refresh_memory(
             // start and width. Its endpoint may depend on the sample.
             let start = range.start_pointer();
             let width = range.element_width();
-            let first = MemoryRange::object(start.clone(), crate::kernel::LayoutSize::Bytes(width));
-            if state
-                .resources
-                .memory_write_range(&start, width, assumptions)
-                .is_none()
-                && state
-                    .resources
-                    .intersecting_borrowed_view(&first, assumptions)
-                    .is_none()
-            {
+            let first = MemoryRange::object(start, crate::kernel::LayoutSize::Bytes(width));
+            if excluded(&[first]) != Ok(true) {
+                // The whole declared range bounds possible writes even
+                // when the first element's separation is unknown.
                 exposed.push((member, vec![range.clone()], None));
                 continue;
             }
@@ -244,14 +248,11 @@ pub(super) fn refresh_memory(
                         assumptions,
                     )
                     .is_some())
-                && ranges.iter().any(|range| {
-                    range
-                        .known_constant_span(assumptions)
-                        .is_some_and(|(_, bytes)| bytes > 0)
-                });
+                && ranges
+                    .iter()
+                    .any(|range| range.known_constant_span(assumptions).is_some());
             if !held {
-                let excluded =
-                    footprint.excluded_by(&state.resources, None, definitions, state, assumptions);
+                let excluded = excluded(ranges);
                 if excluded != Ok(true) {
                     exposed.push((member, footprint.possible_writes(), excluded.err()));
                     continue;
@@ -318,8 +319,8 @@ pub(super) fn check_returned_memory(
 ) -> Result<(), RuntimeError> {
     let mut memory = Vec::new();
     for piece in body.escrow_boundary() {
-        if piece.memory_own_range().is_some() {
-            memory.push(piece);
+        if let Some(range) = piece.memory_own_range() {
+            memory.push(range.clone());
         } else if let Resource::Composite { name, .. } = piece.resource()
             && !piece.has_proven_zero_quantity(assumptions)
             && has_storage(name, interface.composite_resource_definitions())
@@ -341,7 +342,7 @@ pub(super) fn check_returned_memory(
             .ok_or_else(|| {
                 RuntimeError::FunctionContract("unknown shared return footprint".into())
             })?;
-            memory.extend(ranges.into_iter().map(ResourceFact::own_memory));
+            memory.extend(ranges);
         }
     }
     if quantity_exclusion::excludes_unit(
@@ -353,13 +354,10 @@ pub(super) fn check_returned_memory(
         assumptions,
     )
     .map_err(|message| RuntimeError::FunctionContract(message.into()))?
-        || memory
-            .iter()
-            .filter_map(ResourceFact::memory_own_range)
-            .any(|range| {
-                kept.member_holding(&range.start_pointer(), range.element_width(), assumptions)
-                    .is_some()
-            })
+        || memory.iter().any(|range| {
+            kept.member_holding(&range.start_pointer(), range.element_width(), assumptions)
+                .is_some()
+        })
     {
         return Err(RuntimeError::FunctionContract(
             "a shared call cannot produce memory still held by its caller".into(),
