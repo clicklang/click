@@ -94,21 +94,10 @@ pub(in crate::surface::proof) struct InvariantBodyContext {
     /// edge decides the descent against the loop head.
     pub(in crate::surface::proof) structural_measure: Option<String>,
     /// The declared invariant spellings in the same order as the checked
-    /// invariant list. This is the only source list used to attach a
-    /// presentation to a two-obligation body; broader loop-head premises are
-    /// intentionally excluded from that correspondence.
+    /// invariant list. Match each back-edge reading to its own declaration.
     pub(in crate::surface::proof) declared_invariant_surfaces: Vec<SyntaxProposition>,
     /// Only populated inside this path's checked back-edge proof.
     pub(in crate::surface::proof) written_forms: Arc<super::smart_closures::BundleWrittenForms>,
-    /// The loop head's own premises: the declared invariants as written,
-    /// then those invariants and, for a pre-tested loop, the guard, re-read
-    /// at iteration entry. A smart bundle closure may cite these and the
-    /// function's written preconditions when it closes a ranking member by
-    /// arithmetic; nothing else is a candidate, so the premise set is named
-    /// by the loop head and the contract rather than selected from the
-    /// ambient fact context. A spelling that is not exactly available where
-    /// the member is proved is dropped before any candidate is tried.
-    pub(in crate::surface::proof) loop_head_premises: Vec<SyntaxProposition>,
     /// The binders this loop's `owns name: resource(...)` clauses declare.
     /// The back edge binds those names again on whatever the body ends
     /// holding before any invariant reads a binder field.

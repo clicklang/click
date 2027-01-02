@@ -1,5 +1,4 @@
 use super::*;
-use crate::surface::proof::smart_closures::CitedPremise;
 use std::sync::Arc;
 
 fn record_preservation_points(
@@ -161,35 +160,31 @@ fn record_loop_entry_invariants(
     invariant_surfaces: &[SyntaxProposition],
     preservation: &crate::kernel::LoopPreservationContext,
     statement_index: usize,
-) -> Result<Vec<Option<CitedPremise>>, ClickError> {
+) -> Result<(), ClickError> {
     if invariant_surfaces.len() != preservation.invariant_propositions().len() {
         return Err(ClickError::new(
             "loop-head invariant results do not align with declared clauses",
         ));
     }
-    invariant_surfaces
+    for (surface, kernel) in invariant_surfaces
         .iter()
         .zip(preservation.invariant_propositions())
+    {
         // A spelling that selects different propositions on different
         // paths cannot name any one of them after the join.
-        .map(|(surface, kernel)| {
-            let Some(kernel) = kernel else {
-                return Ok(None);
-            };
-            let anchored = surface_at_program_point(
-                surface,
-                &ProgramPointRef {
-                    region: CodeRegionRef::Region(statement_index),
-                    kind: ProgramPointKind::Entry,
-                },
-            )?;
-            surface_propositions.record_lowering(&anchored, kernel)?;
-            Ok(Some(CitedPremise {
-                kernel: kernel.clone(),
-                spelling: anchored,
-            }))
-        })
-        .collect()
+        let Some(kernel) = kernel else {
+            continue;
+        };
+        let anchored = surface_at_program_point(
+            surface,
+            &ProgramPointRef {
+                region: CodeRegionRef::Region(statement_index),
+                kind: ProgramPointKind::Entry,
+            },
+        )?;
+        surface_propositions.record_lowering(&anchored, kernel)?;
+    }
+    Ok(())
 }
 
 /// Presentation for one member of the joint entry goal. Only the closer
@@ -1332,7 +1327,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let nested_tactic_capture = expansion_capture
         .as_deref()
         .and_then(|capture| capture.nested_for_site(preserve_site));
-    let mut constants = ExecutionProofConstants {
+    let constants = ExecutionProofConstants {
         nested_tactic_capture,
         proof_site: preserve_site.cloned(),
         invariant_body_context: Some(Arc::new(InvariantBodyContext {
@@ -1355,9 +1350,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             structural_measure: structural_measure.map(str::to_string),
             // Generated back-edge proofs use the invariant's written
             // bindings from the loop's lexical scope.
-            declared_invariant_surfaces: declared_invariant_surfaces.clone(),
+            declared_invariant_surfaces,
             written_forms: Arc::default(),
-            loop_head_premises: Vec::new(),
             binders: preservation.binders().to_vec(),
             binder_names: Arc::new({
                 // The head's pass count is spelled `iterations`.
@@ -1395,30 +1389,12 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             surface_program_condition(condition, preservation.state(), Some(&recorded_states))
         })
         .transpose()?;
-    // The loop head's own clauses, in declaration order, are what a smart
-    // bundle closure may cite for a ranking member. Each declared invariant
-    // is named twice, once as written and once re-read at iteration entry:
-    // the back edge holds the written spelling only where an earlier bundle
-    // member or an inner loop already established it, and the closer keeps
-    // only the spellings that are exactly available there. Nothing else
-    // becomes a candidate, so the set is named by the loop head rather than
-    // selected from the ambient fact context.
-    let mut loop_head_premises = invariant_surfaces
-        .iter()
-        .map(|surface| (*surface).clone())
-        .collect::<Vec<_>>();
-    let entry_invariants = record_loop_entry_invariants(
+    record_loop_entry_invariants(
         &mut surface_propositions,
         &invariant_surfaces,
         preservation,
         loop_body_statement_index,
     )?;
-    loop_head_premises.extend(
-        entry_invariants
-            .iter()
-            .flatten()
-            .map(|fact| fact.spelling.clone()),
-    );
     if let Some(loop_condition) = loop_condition
         && let Ok(lowered) = lower_fixed_state_proposition(
             &loop_condition,
@@ -1441,10 +1417,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             },
         )?;
         surface_propositions.record_lowering(&surface, &lowered)?;
-        loop_head_premises.push(surface);
-    }
-    if let Some(bundle) = constants.invariant_body_context.as_mut() {
-        Arc::make_mut(bundle).loop_head_premises = loop_head_premises;
     }
     let proof_site_for_driver = constants.proof_site.clone();
     let owning_source_index = if environment
@@ -1601,10 +1573,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             _ => None,
         };
         let is_terminal_return_exit = is_return_exit || jump_target.is_some();
-        let has_retained_invariant_body = context_execution
-            .core
-            .checked_invariant_lowerings()
-            .is_some();
         let statement_index = context_frontier.next_statement_index;
         let (closer_index, closer_source, closer_name, closer_class) =
             if let Some(step) = context_execution.presentation.invariant_closer_step {
@@ -1668,37 +1636,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             }
         });
         let bundle_checkpoint = leaf.checkpoint();
-        // A region-level `close()` is a Surface planner. Establish each named
-        // invariant through the checked proposition Proof before asking the
-        // kernel to close the bundle. In particular, upper-bound extension
-        // now becomes a nested proof `if` here instead of recursive search in
-        // proposition reasoning.
-        let mut leaf = leaf;
-        if is_terminal_return_exit || is_early_exit {
-            // Nothing is closed on an exit path, so nothing is planned here.
-        } else if !has_retained_invariant_body && region_solve.is_some() {
-            if declared_invariant_surfaces.len() != invariant_checks.len()
-                || entry_invariants.len() != invariant_checks.len()
-            {
-                return Err(leaf.step_error(
-                    "surface invariants do not align with the lowered invariant bundle",
-                ));
-            }
-            let mut introduced = Vec::new();
-            for (index, invariant) in declared_invariant_surfaces.iter().enumerate() {
-                // Keep declaration positions when a path-dependent member
-                // has no common entry fact. It cannot move a later one up.
-                if let Some(entry) = &entry_invariants[index] {
-                    introduced.push(entry.clone());
-                }
-                let scope = leaf.driver().open_have(invariant.clone())?;
-                let Some(proved) = (scope).driver().try_solve_closure_with_facts(&introduced)?
-                else {
-                    continue;
-                };
-                leaf = proved.join()?;
-            }
-        }
+        // Prepare the edge before planning a proof. Its checked bundle
+        // supplies the goals, including the next pass count and witnesses.
         let (checked, boundary) = if is_terminal_return_exit || is_early_exit {
             (leaf.clone(), None)
         } else if invariant_checks.is_empty()
