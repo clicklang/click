@@ -100,5 +100,5 @@ src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSea
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_step(Rewrite)	2
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_memory_footprint_separation	open_have	1
-src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	apply_step(Have)	11
-src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	lower_surface_proposition	1
+src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	apply_step(Have)	4
+src/surface/proof/wide_arithmetic/search.rs	search-lowering	ProofSearch::wide_arithmetic_with	open_have	1
