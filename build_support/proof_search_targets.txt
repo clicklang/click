@@ -3,7 +3,6 @@ try_local_checked_closure
 atomic_derivation_premises
 available_rewrite_equality
 available_surface_fact
-available_surface_fact_raw
 close_refuted_fact
 check_typed_atomic_solve_candidate
 composition_context
@@ -44,7 +43,6 @@ indexed_arithmetic_premises
 borrow_access
 borrow_aliases
 memory_range_aliases
-named_returned_pointer_surface_fact
 owned_anchor_distinctness
 owned_validity_candidates
 ownership_validity_candidates

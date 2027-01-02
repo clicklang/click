@@ -1615,7 +1615,7 @@ pub(super) fn read_domains(
     Ok(domains)
 }
 
-fn operand_domains(
+pub(super) fn operand_domains(
     mut operands: Vec<(SharedIntegerTerm, &SyntaxTerm)>,
 ) -> Result<Vec<CitedPremise>, ClickError> {
     use KernelIntegerOperator as Arithmetic;

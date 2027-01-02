@@ -409,7 +409,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                 recorded_states: &path_evidence.recorded_states,
                                 ..frame
                             },
-                            frontier_premise_anchor(&execution),
                             &path_evidence.surface_propositions,
                             context.spec_definitions,
                             context.theorems.environment,

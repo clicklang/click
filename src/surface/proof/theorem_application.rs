@@ -1,7 +1,7 @@
 use super::*;
 mod statements;
 use crate::surface::lowering::StatementClause;
-pub(super) use statements::TheoremScope;
+pub(super) use statements::{Constructor, TheoremScope};
 
 use crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available;
 

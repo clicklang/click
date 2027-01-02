@@ -467,8 +467,8 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
     let integer_values = integer_values.unwrap_or(&no_integer_values);
     let obligation_assumptions = obligation_assumptions.unwrap_or(assumptions);
     let written;
-    let reads = match clause.typed() {
-        Some(clause) => clause.reads(),
+    let reads = match clause.reads() {
+        Some(reads) => reads,
         None => {
             written = crate::surface::lowering::click_proposition_read_bindings(clause.source());
             &written

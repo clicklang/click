@@ -55,9 +55,9 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_preserve_selected_fact(
         &self,
         conclusion: &SyntaxProposition,
-        source: SyntaxProposition,
+        sources: &[CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_preserve_selected_fact(body, conclusion, source))
+        self.search_body(|body| ProofSearch::try_preserve_selected_fact(body, conclusion, sources))
     }
 
     pub(in crate::surface::proof) fn try_struct_field_equality(

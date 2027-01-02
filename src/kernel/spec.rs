@@ -2063,7 +2063,6 @@ fn evaluate_spec_integer_expression_paths_in(
                     projection.field_name.as_deref(),
                 )
                 .ok_or(ExecutionLimit::ResourceFieldInstanceUnavailable)?;
-            crate::kernel::eval::typed_reads::record_field(instance, index);
             if let Some(root) = instance.fields().retained_integer(index) {
                 return Ok(vec![SpecIntegerPath {
                     value: IntegerResult::from_kernel(root.clone()),
@@ -3623,7 +3622,6 @@ fn evaluate_spec_algebraic_non_call_in(
                     projection.field_name.as_deref(),
                 )
                 .ok_or(ExecutionLimit::ResourceFieldInstanceUnavailable)?;
-            crate::kernel::eval::typed_reads::record_field(instance, index);
             if let Some(root) = instance.fields().retained_algebraic(index) {
                 if root.ty() != &KernelType::Algebraic(expression.algebraic_type.clone()) {
                     return Err(ExecutionLimit::Paths);
@@ -7691,10 +7689,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     projection.field_index,
                     projection.field_name.as_deref(),
                 )
-                .and_then(|(instance, index)| {
-                    crate::kernel::eval::typed_reads::record_field(instance, index);
-                    instance.fields().program_value(index)
-                })
+                .and_then(|(instance, index)| instance.fields().program_value(index))
             else {
                 return Err(ExecutionLimit::ResourceFieldInstanceUnavailable);
             };
