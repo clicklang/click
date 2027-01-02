@@ -163,7 +163,7 @@ fn charon_generic_object_state_is_verified_once_for_every_type() {
         let error = verify_rust_proof_after(&invalid, &prepared, head)
             .expect_err("a claim the object state does not justify must fail");
         let rendered = format!("{error:?} {error}");
-        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        let rendered = click::surface::display_source_names(&rendered);
         assert!(rendered.contains(expected), "{rendered}");
     }
     // An implementation for every type whose `requires` the interface does
@@ -178,7 +178,7 @@ fn charon_generic_object_state_is_verified_once_for_every_type() {
         .err()
         .expect("a narrower generic implementation must be refused");
     let rendered = format!("{error}");
-    let rendered = click::languages::rust::names::display_rust_names(&rendered);
+    let rendered = click::surface::display_source_names(&rendered);
     assert!(
         rendered.contains(
             "`<generic_state::Wrap<T> as generic_state::Holder<T>>::put` does not refine the \

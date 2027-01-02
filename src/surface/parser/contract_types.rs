@@ -51,14 +51,14 @@ impl ContractType {
     }
 
     pub(super) fn rust(ty: &str) -> Self {
-        let (base, arguments) = rust_type_resources::split_type(ty);
+        let (base, arguments) = names::type_parts::<&str>(ty);
         if arguments.is_empty() {
             return Self::atom(names::display_rust_names(ty).as_ref());
         }
-        let head = names::library_type_base(&base)
+        let head = names::library_type_base(base)
             .map(Constructor::Library)
-            .unwrap_or_else(|| Constructor::Named(names::display_rust_names(&base).into_owned()));
-        Self::application(head, arguments.iter().map(|ty| Self::rust(ty)))
+            .unwrap_or_else(|| Constructor::Named(names::display_rust_names(base).into_owned()));
+        Self::application(head, arguments.into_iter().map(Self::rust))
     }
 
     /// Bind once at the declaration, recording the edges needed by the

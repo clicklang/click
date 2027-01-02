@@ -97,7 +97,7 @@ fn writing_an_instance_does_not_revisit_the_generic_proof_or_measure() {
             "{preparation}"
         );
         let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
-            instance(&source, 0, &block, &["u32".into()], &["x".into()])
+            instance(&source, 0, &block, &["u32".into()], Some(&["x".into()]))
         });
         assert!(work > 0);
         let sample = (written.unwrap().len(), work);
@@ -134,9 +134,9 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             push_type_argument(&mut element, &parameter);
             instances.insert(
                 vec![indexed_path(&["Vec"]).unwrap().instance(&element)],
-                vec!["v".into()],
+                Some(vec!["v".into()]),
             );
-            instances.insert(vec![element.clone()], vec!["v".into()]);
+            instances.insert(vec![element.clone()], Some(vec!["v".into()]));
             elements.push(element);
             implementations.insert(vec![parameter], BTreeMap::new());
         }
@@ -150,13 +150,14 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
         let size = tokens.len();
         let mut callbacks = InterfaceCallbacks::new();
         let types = rust_drop_contracts::DropTypes::default();
+        let mut parameters = rust_type_resources::TypeParameters::default();
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
             expand_generic_functions(
                 tokens,
                 positions,
                 &functions,
                 &methods,
-                &BTreeMap::new(),
+                &mut parameters,
                 types,
                 &mut callbacks,
             )
@@ -175,6 +176,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             assert_eq!(callbacks[&outer], BTreeSet::from([caller]));
         }
         let (tokens, positions, written, selections) = expanded.unwrap();
+        assert_eq!(parameters.declared.len(), n);
         assert_eq!(positions.len(), tokens.len());
         let count = |name: &str| {
             tokens
@@ -219,7 +221,10 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
             for i in 0..n {
                 let mut child = Type::Enum { name: element };
                 if nested_vectors {
-                    instances.insert(vec![child.resource_type_name().unwrap()], vec!["v".into()]);
+                    instances.insert(
+                        vec![child.resource_type_name().unwrap()],
+                        Some(vec!["v".into()]),
+                    );
                     child = Type::Collection {
                         constructor: "Vec".into(),
                         element: Box::new(child),
@@ -258,18 +263,21 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
             let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
             let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
             let mut caller = names::path_name(&["Vec", "drop"]);
-            instances.insert(vec![element.clone()], vec!["v".into()]);
+            instances.insert(vec![element.clone()], Some(vec!["v".into()]));
             let functions = BTreeMap::from([(caller.clone(), instances)]);
             names::push_type_argument(&mut caller, &element);
             let mut callbacks = InterfaceCallbacks::new();
-            let types = rust_drop_contracts::DropTypes::default();
+            let types = rust_drop_contracts::DropTypes {
+                enums: &enums,
+                ..Default::default()
+            };
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
                 expand_generic_functions(
                     tokens,
                     positions,
                     &functions,
                     &BTreeMap::new(),
-                    &enums,
+                    &mut Default::default(),
                     types,
                     &mut callbacks,
                 )

@@ -644,7 +644,7 @@ fn completing_generic_instances_does_not_scan_the_functions_for_each() {
                     "generic".into(),
                     vec![int],
                     int,
-                    vec![],
+                    None,
                     false,
                 )
             })

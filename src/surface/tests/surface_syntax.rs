@@ -5173,7 +5173,13 @@ trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensu
     let layouts = parser::ProgramLayouts {
         rust_trait_instances: [(
             trait_name,
-            [vec!["i32".to_string()], vec!["u8".to_string()]].into(),
+            // An impl has its own binder, even when it uses an abstract type.
+            [
+                vec!["i32".to_string()],
+                vec!["u8".to_string()],
+                vec!["U".to_string()],
+            ]
+            .into(),
         )]
         .into(),
         ..Default::default()
@@ -5192,6 +5198,7 @@ trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensu
         objects,
         [
             "bags::Bag::object<T>",
+            "bags::Bag::object<U>",
             "bags::Bag::object<i32>",
             "bags::Bag::object<u8>"
         ]

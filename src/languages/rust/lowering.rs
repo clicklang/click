@@ -1044,8 +1044,8 @@ fn lower_function(
     } else {
         scalar_type(&f.return_type)?
     };
-    // Instances retain the names of their generic contract. Other bodyless
-    // declarations can take their parameter names from the sidecar head.
+    // A signature-only import has positions even on its instances. The
+    // corresponding contract head supplies their parameter names.
     let instance_of = if f.external {
         f.instance_of
             .clone()
@@ -1053,6 +1053,7 @@ fn lower_function(
     } else {
         None
     };
+    let mut positional = instance_of.is_none();
     let owner = LocalFunctionId::new(Some(export.logical_source.clone()), f.name.clone());
     let mut parameters = Vec::new();
     let mut kernel_parameters = Vec::new();
@@ -1086,8 +1087,9 @@ fn lower_function(
             }
             MirLocalId::Source(name) => BindingName::from(name.clone()),
             MirLocalId::PositionalParameter { position: slot }
-                if f.external && instance_of.is_none() && *slot == position =>
+                if f.external && *slot == position =>
             {
+                positional = true;
                 let ordinal = u32::try_from(position).map_err(|_| "too many Rust parameters")?;
                 BindingName::from(LocalBindingId::new(owner.clone(), true, ordinal, None))
             }
@@ -1149,19 +1151,16 @@ fn lower_function(
         if f.mir.is_some() || !f.body.is_empty() {
             return Err("Rust extern function must not carry a body".into());
         }
-        let generic = instance_of.is_some();
         let mut declaration = ImportedFunction::external(return_type, f.name.clone(), parameters)
             .with_generic_instance(instance_of)
             .with_trait_interface(f.implements.clone());
         if let Some((name, layout)) = return_layout {
             declaration = declaration.with_struct_return(name.clone(), layout.clone());
         }
-        // A generic function's instance names its parameters as the generic
-        // function does.
-        return Ok(if generic {
-            declaration
-        } else {
+        return Ok(if positional {
             declaration.with_positional_parameters()
+        } else {
+            declaration
         });
     }
     if !f.body.is_empty() {

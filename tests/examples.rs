@@ -3645,15 +3645,16 @@ fn call_interfaces(
 /// unless the helper is trusted. An import error cannot satisfy a refusal.
 #[cfg(not(feature = "fast-gate"))]
 fn check_caller(
-    inputs: &ProgramInputs<'_>,
+    full: &ProgramInputs<'_>,
+    assumed: &ProgramInputs<'_>,
     projects: [click::surface::ClickProject; 3],
     refusal: Option<(&str, &str)>,
 ) {
     let [local, imported, checked] = projects;
-    for (mode, project, count) in [
-        ("local", local, 2),
-        ("imported", imported, 1),
-        ("checked", checked, 2),
+    for (mode, project, inputs, count) in [
+        ("local", local, full, 2),
+        ("imported", imported, assumed, 1),
+        ("checked", checked, full, 2),
     ] {
         let (summary, proof) = click::surface::verify_project_with_summary(&project, inputs)
             .unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
@@ -3803,6 +3804,7 @@ fn contracted_calls_hide_implementation_choices() {
                 );
                 check_caller(
                     &inputs,
+                    &inputs,
                     call_interfaces(&caller, contract, "choose"),
                     refusal.map(|reason| ("use", reason)),
                 );
@@ -3812,37 +3814,77 @@ fn contracted_calls_hide_implementation_choices() {
     .unwrap();
 }
 
+/// Keep the capture fixed. In each mode remove just the guarantee that
+/// the caller needs and require the failure to come from that proof.
+#[cfg(not(feature = "fast-gate"))]
+fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str, refusal: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(sidecar);
+    let source = fs::read_to_string(&path).unwrap();
+    let project = read_click_project(&path, &source).unwrap();
+    let inputs = read_verification_inputs_for_project(&path, &source, &project).unwrap();
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    let entry = format!(
+        "verifying \"{stem}.rs\";\n{}",
+        simple_contract(&source, &format!("fn {caller}<"))
+    );
+    let contract = simple_contract(&source, &format!("fn {callee}<"));
+    // The same locked capture can supply a signature-only import. Prepare
+    // that version with the interface selected so no helper CFG is lowered.
+    let [_, imported, checked] = call_interfaces(&entry, contract, callee);
+    assert!(imported.interface_candidates().contains(callee));
+    assert!(!checked.interface_candidates().contains(callee));
+    let assumed =
+        read_verification_inputs_for_project(&path, imported.entry_source().unwrap(), &imported)
+            .unwrap();
+    let check = |declaration: &str, failure| {
+        check_caller(
+            &inputs.program_inputs(),
+            &assumed.program_inputs(),
+            call_interfaces(&entry, declaration, callee),
+            failure,
+        );
+    };
+    check(contract, None);
+    check(
+        &contract.replace(guarantee, "ensures true;"),
+        Some((caller, refusal)),
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: local and imported nested Rust type arguments"]
+fn imported_contract_keeps_the_callers_type_parameter() {
+    limits::spawn(
+        "generic call contracts",
+        "interface-argument".into(),
+        || {
+            // forward declares U. Only pass declares the T in U = Box<T>.
+            check_generic_call(
+                "design/charon-trial/owned-options/slot.click",
+                "owned_options::pass",
+                "owned_options::forward",
+                "ensures result == slot;",
+                "unclosed goal: result == slot",
+            );
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: six verifications of a locked Rust generic call"]
 fn generic_call_transfers_only_the_promised_owner() {
     limits::spawn("generic call contracts", "interface-owner".into(), || {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("design/charon-trial/generic-swap/swap.click");
-        let source = fs::read_to_string(&path).unwrap();
-        let project = read_click_project(&path, &source).unwrap();
-        let inputs = read_verification_inputs_for_project(&path, &source, &project).unwrap();
-        let caller = format!(
-            "verifying \"swap.rs\";\n{}",
-            simple_contract(&source, "fn swaps::transfer<")
-        );
-        let contract = simple_contract(&source, "fn swaps::swap<");
         // transfer moves Option<Box<T>> through swap and returns the right
         // slot. Its owner is usable only if the contract identifies its value.
-        let check = |declaration: &str, refusal| {
-            check_caller(
-                &inputs.program_inputs(),
-                call_interfaces(&caller, declaration, "swaps::swap"),
-                refusal,
-            );
-        };
-        check(contract, None);
-        check(
-            &contract.replace("ensures *right == old(*left);", ""),
-            Some((
-                "swaps::transfer",
-                "missing resource fact `owns Option<Box<T>>",
-            )),
+        check_generic_call(
+            "design/charon-trial/generic-swap/swap.click",
+            "swaps::transfer",
+            "swaps::swap",
+            "ensures *right == old(*left);",
+            "missing resource fact `owns Option<Box<T>>",
         );
     })
     .unwrap();

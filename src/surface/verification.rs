@@ -5630,14 +5630,16 @@ impl parser::ProgramLayouts {
                         .map(|parameter| parameter.interface_type())
                         .collect(),
                     function.return_type(),
-                    function
-                        .parameters()
-                        .iter()
-                        .map(|parameter| {
-                            written_parameter_name(parameter.name(), parameter.is_reference())
-                                .to_string()
-                        })
-                        .collect(),
+                    (!function.has_positional_parameters()).then(|| {
+                        function
+                            .parameters()
+                            .iter()
+                            .map(|parameter| {
+                                written_parameter_name(parameter.name(), parameter.is_reference())
+                                    .to_string()
+                            })
+                            .collect()
+                    }),
                     receiver_constant(function),
                 ));
             }
