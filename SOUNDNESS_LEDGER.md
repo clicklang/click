@@ -5449,3 +5449,4 @@ generated in resource bodies. Speed not measured.
 - 01-02 01:58 (real): 14's new joined-exit commit 7c3ea74cba (fresh value of a differing local drops no view); read by me, sound: each exit's own stores already dropped its views and only common ones stay. Text pr-joined-exits. My checks run on it merged with master 2bffe6d289. be92c20a60 must not land.
 - 01-02 02:30 (real): my checks on p-jn 1d21c34872 (7c3ea74cba + master 2bffe6d289): Clippy 0, 700 files no difference, fact-stability 0, raise-lower 71, all also on master. Waits for 14's gate and 23.
 - 01-02 05:29 (real): 23 CLEARS 7c3ea74cba (147,750 programs, 0 false, 0 lost); PR opened with auto-merge.
+- 01-02 05:50 (real): #8374 MERGED (master 9cb01da321). 20 prepares 432 on it (no landing before the user's yes).
