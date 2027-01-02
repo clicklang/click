@@ -6,6 +6,35 @@ use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::surface::proof::smart_execution::{FootprintProof, TransportSource};
 
+// A loadable fact describes a byte span. A containment claim additionally
+// records the element type, the pointer and both index operands. Project
+// those once and keep the whole claim, including its formation conditions.
+fn containment_ranges(mut goal: &Proposition) -> Option<(&Resource, &Resource)> {
+    while let Proposition::And(stated, _) = goal {
+        goal = stated;
+    }
+    let Proposition::ResourceContains { parent, child } = goal else {
+        return None;
+    };
+    Some((parent, child))
+}
+
+fn range_observations(
+    resource: &Resource,
+    lo: &SyntaxTerm,
+    hi: &SyntaxTerm,
+) -> Option<[Operand; 2]> {
+    let Resource::Memory(range) = resource else {
+        return None;
+    };
+    let [a, b] = range.stored_bounds();
+    let format = range.kind().machine_format();
+    Some([
+        Operand::observe(a.operand_view(), format, lo)?,
+        Operand::observe(b.operand_view(), format, hi)?,
+    ])
+}
+
 /// Look only at the relation and its two operand roots. In particular, a
 /// failed probe before CloseByFact must not raise or lower the whole goal.
 fn conditional_disequality(goal: &Proposition) -> Option<(Proposition, [Proposition; 2])> {
@@ -14436,10 +14465,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     operator: ComparisonOperator::Equal,
                     right: object_expression.clone(),
                 };
-                let proof = search_input
-                    .driver()
-                    .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))?;
-                let rewritten = proof.driver().apply_step(ProofStep::Rewrite(equality))?;
+                let equality = CitedPremise {
+                    kernel: Proposition::condition_is(
+                        StoredConditionTerm::address_equal(base, address),
+                        true,
+                    ),
+                    spelling: equality,
+                };
+                let (proof, equality) = search_input.driver().have_by_fact(equality)?;
+                let rewritten = proof.driver().apply_cited_rewrite(&equality)?;
                 if rewritten.focused_discharged() {
                     return Ok(rewritten);
                 }
@@ -14706,10 +14740,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if source_segment.state != target_segment.state {
                     return None;
                 }
-                let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![value.clone()].into(),
+                let (parent, child) = containment_ranges(&goal)?;
+                let (Resource::Memory(outer), Resource::Memory(inner)) = (parent, child) else {
+                    return None;
                 };
+                let [low, high] = range_observations(parent, lo, hi)?;
                 let point = match contract_expression_as_program_expression(target_base) {
                     // A raised single-cell view uses (q + i)[0..1].
                     // Propose the same element theorem as for &q[i].
@@ -14741,24 +14776,30 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 let (target_base, law, arguments, comparisons) =
                     if let Some((pointer, index)) = &point {
+                        // The single-cell descriptor only retains the offset address,
+                        // so this decomposition needs the original index operand.
+                        let value = view_proof.capture_program_argument(index).ok()?;
+                        let (format, word) = value.value().written_machine()?;
+                        let at = Operand::observe(word, format, index)?;
                         (
                             pointer,
                             "click::separation::contains_element",
                             vec![base, lo, hi, index],
                             vec![
-                                (lo, ComparisonOperator::LessEqual, index),
-                                (index, ComparisonOperator::LessThan, hi),
+                                integer_composition::less_equal(&low, &at),
+                                integer_composition::relation(&at, Op::LessThan, &high),
                             ],
                         )
                     } else {
+                        let [start, end] = range_observations(child, inner_lo, inner_hi)?;
                         (
                             target_base,
                             "click::separation::contains_subrange",
                             vec![base, lo, hi, inner_lo, inner_hi],
                             vec![
-                                (lo, ComparisonOperator::LessEqual, inner_lo),
-                                (inner_lo, ComparisonOperator::LessEqual, inner_hi),
-                                (inner_hi, ComparisonOperator::LessEqual, hi),
+                                integer_composition::less_equal(&low, &start),
+                                integer_composition::less_equal(&start, &end),
+                                integer_composition::less_equal(&end, &high),
                             ],
                         )
                     };
@@ -14769,7 +14810,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         operator: ComparisonOperator::Equal,
                         right: base.clone(),
                     };
-                    let scope = current.driver().open_have(equality).ok()?;
+                    let address = if point.is_some() {
+                        current
+                            .capture_program_argument(target_base)
+                            .ok()?
+                            .value()
+                            .pointer()?
+                            .address()
+                            .clone()
+                    } else {
+                        inner.base().clone()
+                    };
+                    let kernel = Proposition::condition_is(
+                        StoredConditionTerm::address_equal(&address, outer.base()),
+                        true,
+                    );
+                    let scope = current.driver().open_have_kernel(kernel, equality).ok()?;
                     let (next, fact) = scope
                         .driver()
                         .try_deduce_from(selected)?
@@ -14781,13 +14837,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     None
                 };
                 let mut bounds = Vec::new();
-                for (left, operator, right) in comparisons {
-                    let bound = SyntaxProposition::Comparison {
-                        left: observe(left),
-                        operator,
-                        right: observe(right),
-                    };
-                    let scope = current.driver().open_have(bound).ok()?;
+                for bound in comparisons {
+                    let scope = current
+                        .driver()
+                        .open_have_kernel(bound.kernel, bound.spelling)
+                        .ok()?;
                     let (next, fact) = scope
                         .driver()
                         .try_deduce_from(selected)?
@@ -14904,12 +14958,30 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     child: child.clone(),
                 };
                 let resource = |resource: ResourceSubject| SyntaxTerm::Resource(Box::new(resource));
-                let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![value.clone()].into(),
-                };
                 let joined_proof = (|| {
-                    let scope = search_input.driver().open_have(joined_view).ok()?;
+                    let Proposition::MemoryLoadable { memory, point, .. } = search_input.goal()?
+                    else {
+                        return None;
+                    };
+                    // Resolve all three range descriptors together. Reuse the parent
+                    // star for the view and the stored indices for its two bounds.
+                    let scope = search_input.driver().open_have(containment.clone()).ok()?;
+                    let goal = scope.goal()?.clone();
+                    let (parent, target) = containment_ranges(&goal)?;
+                    let Resource::Star(pair) = parent else {
+                        return None;
+                    };
+                    let [low, high] = range_observations(target, lo, hi)?;
+                    let [_, middle] = range_observations(&pair.0, left_start, mid)?;
+                    let kernel = Proposition::ResourceViewable {
+                        memory: memory.clone(),
+                        point: point.clone(),
+                        resource: Box::new(parent.clone()),
+                    };
+                    let scope = search_input
+                        .driver()
+                        .open_have_kernel(kernel, joined_view)
+                        .ok()?;
                     let (mut current, joined_view) = Self::try_prove_by_theorem(
                         scope,
                         TheoremApplication {
@@ -14920,13 +14992,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     )
                     .ok()??;
                     let mut bounds = Vec::new();
-                    for (low, high) in [(lo, mid), (mid, hi)] {
-                        let bound = SyntaxProposition::Comparison {
-                            left: observe(low),
-                            operator: ComparisonOperator::LessEqual,
-                            right: observe(high),
-                        };
-                        let scope = current.driver().open_have(bound).ok()?;
+                    for (start, end) in [(&low, &middle), (&middle, &high)] {
+                        let bound = integer_composition::less_equal(start, end);
+                        let scope = current
+                            .driver()
+                            .open_have_kernel(bound.kernel, bound.spelling)
+                            .ok()?;
                         let (next, fact) = scope
                             .driver()
                             .try_deduce_from(selected)?
@@ -14935,7 +15006,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         current = next;
                         bounds.push(fact);
                     }
-                    let scope = current.driver().open_have(containment).ok()?;
+                    let scope = current.driver().open_have_kernel(goal, containment).ok()?;
                     let (current, containment) = Self::try_prove_by_theorem(
                         scope,
                         TheoremApplication {
@@ -15507,7 +15578,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if !footprint.preserves_separate_viewability || before == next_memory || !reaches_next {
                 continue;
             }
-            regions.push(region.clone());
+            regions.push((region.clone(), footprint.clone()));
             let entry = Proposition::memory_loadable(
                 &footprint.before,
                 footprint.before_point.path_link().clone(),
@@ -15523,31 +15594,38 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // The selected view holds at the oldest endpoint. Replay one
             // explicitly separated transition at a time towards the goal.
             let mut current = search_input.clone();
-            let separation_proof = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-                .expect("footprint separation uses an ordinary proof step");
-            for (index, region) in regions.iter().enumerate().rev() {
-                let separation = SyntaxProposition::Separate {
-                    left: ResourceSubject::Footprint(region.clone()),
-                    right: ResourceSubject::Memory(segment.clone()),
-                };
-                current = current
-                    .driver()
-                    .apply_have_step(&separation, &separation_proof)
-                    .ok()?;
-                let step = ProofStep::CloseByFact;
+            // The view records a byte span. Its separate resource also
+            // needs the source element type and the retained endpoints.
+            // Project those once at the current point for the entire path.
+            let kept = CitedResource::capture(
+                search_input,
+                view,
+                ResourceSubject::Memory(segment.clone()),
+            )
+            .ok()?;
+            for (index, (region, effect)) in regions.iter().enumerate().rev() {
+                let separation = kept.separate_from(region, effect);
+                (current, _) = current.driver().have_by_fact(separation).ok()?;
                 if index == 0 {
-                    return current.driver().apply_step(step).ok();
+                    return current.driver().apply_step(ProofStep::CloseByFact).ok();
                 }
-                let at_exit = SyntaxProposition::At {
-                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                        region: region.clone(),
-                        kind: ProgramPointKind::Exit,
-                    }),
-                    proposition: Box::new(surface_goal.clone()),
+                let at_exit = CitedPremise {
+                    kernel: Proposition::memory_loadable(
+                        &effect.after,
+                        effect.after_point.path_link().clone(),
+                        base.clone(),
+                        bytes.clone(),
+                        *wide,
+                    ),
+                    spelling: SyntaxProposition::At {
+                        selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                            region: region.clone(),
+                            kind: ProgramPointKind::Exit,
+                        }),
+                        proposition: Box::new(surface_goal.clone()),
+                    },
                 };
-                let proof = ProofCertificate::from_steps(vec![step])
-                    .expect("close is an ordinary proof step");
-                current = current.driver().apply_have_step(&at_exit, &proof).ok()?;
+                (current, _) = current.driver().have_by_fact(at_exit).ok()?;
             }
         }
         None

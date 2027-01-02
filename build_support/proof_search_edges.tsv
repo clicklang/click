@@ -859,7 +859,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_view
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	apply_discovered_theorem	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_local_viewability_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_prove_by_theorem	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	driver	4
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	apply_discovered_theorem	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	try_prove_by_theorem	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_by_theorem	apply_discovered_theorem	1
