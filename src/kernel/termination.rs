@@ -5061,6 +5061,41 @@ mod ranking_member_tests {
         )
     }
 
+    #[test]
+    fn ranking_read_conditions_do_not_take_measure_spellings() {
+        let state = ExecutionState::new();
+        let cell = ProgramValue::Pointer(Pointer::new(
+            int32_cell("counter"),
+            ProgramType::Int32.ptr(),
+        ));
+        let measure = RankingComponent::ProgramExpression(ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::value(cell)),
+            value_type: ProgramType::Int32,
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: ExpressionLoadSource::none(),
+        });
+        let ranking = crate::kernel::loops::read_loop_ranking(
+            &state,
+            &state,
+            None,
+            &[measure],
+            &PureFactContext::default(),
+            &mut ExecutionBudget::default(),
+        )
+        .expect("a scalar read has a symbolic value and an outstanding requirement");
+        assert_eq!(ranking.measures().len(), 2);
+        assert!(ranking.obligations.len() > ranking.measures().len());
+        assert!(matching_read(&ranking.obligations));
+        assert!(!matching_read(ranking.measures()));
+        fn matching_read(goals: &[ProofObligation]) -> bool {
+            goals.iter().any(|obligation| {
+                matches!(obligation.proposition(), Proposition::MemoryLoadable { .. })
+            })
+        }
+    }
+
     /// A pure component that reads memory: the load is against the state the
     /// component is read at, not a state the surface named.
     fn current_load(cell: &Address) -> SpecExpression {

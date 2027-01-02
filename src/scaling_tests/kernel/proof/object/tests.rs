@@ -143,8 +143,17 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
                         Some(&[]),
                     )
                     .unwrap();
+                assert_eq!(
+                    edge.declared_readings()
+                        .iter()
+                        .map(|(index, _)| *index)
+                        .collect::<Vec<_>>(),
+                    [0, 1]
+                );
                 let (body, scope) = frontier
-                    .open_prepared_invariant_body(&edge, &[], |_, _| ())
+                    .open_prepared_invariant_body(&edge, &[], |_, _, measures| {
+                        assert!(measures.is_empty())
+                    })
                     .unwrap();
                 (body, scope, edge)
             });
@@ -212,7 +221,7 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
                 );
                 assert!(
                     stale
-                        .open_prepared_invariant_body(&edge, &[], |_, _| ())
+                        .open_prepared_invariant_body(&edge, &[], |_, _, _| ())
                         .is_err()
                 );
             }

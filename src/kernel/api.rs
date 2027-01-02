@@ -1781,7 +1781,25 @@ pub fn loop_invariant_obligations_at_back_edge(
     head_iterations: &IntegerTerm,
     assumptions: &PureFactContext,
 ) -> Result<Vec<ProofObligation>, String> {
-    collect_invariant_check_obligations_without_search(
+    prepare_back_edge_invariants(
+        state,
+        iteration_entry_state,
+        invariant_checks,
+        head_iterations,
+        assumptions,
+        &mut Vec::new(),
+    )
+}
+
+pub(super) fn prepare_back_edge_invariants(
+    state: &ExecutionState,
+    iteration_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    head_iterations: &IntegerTerm,
+    assumptions: &PureFactContext,
+    readings: &mut Vec<(usize, Proposition)>,
+) -> Result<Vec<ProofObligation>, String> {
+    collect_invariant_check_obligations_with_mode(
         state,
         iteration_entry_state,
         invariant_checks,
@@ -1789,6 +1807,7 @@ pub fn loop_invariant_obligations_at_back_edge(
         Some(head_iterations),
         assumptions,
         &mut ExecutionBudget::beside_live_state(),
+        InvariantCollection::BackEdge(readings),
     )
     .map_err(|error| {
         format!(
@@ -2004,7 +2023,7 @@ pub fn loop_invariant_obligations_at_entry(
     invariant_checks: &[LoopInvariantCheck],
     assumptions: &PureFactContext,
 ) -> Result<Vec<ProofObligation>, String> {
-    collect_invariant_check_obligations_without_search(
+    collect_invariant_check_obligations_with_mode(
         state,
         state,
         invariant_checks,
@@ -2012,6 +2031,7 @@ pub fn loop_invariant_obligations_at_entry(
         None,
         assumptions,
         &mut ExecutionBudget::beside_live_state(),
+        InvariantCollection::Outstanding,
     )
     .map_err(|error| {
         format!(

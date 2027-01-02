@@ -1356,6 +1356,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             // Generated back-edge proofs use the invariant's written
             // bindings from the loop's lexical scope.
             declared_invariant_surfaces: declared_invariant_surfaces.clone(),
+            written_forms: Arc::default(),
             loop_head_premises: Vec::new(),
             binders: preservation.binders().to_vec(),
             binder_names: Arc::new({

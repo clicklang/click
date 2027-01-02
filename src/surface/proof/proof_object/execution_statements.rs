@@ -390,94 +390,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// The back-edge bundle's members as the loop head writes them, split
-    /// at conjunctions as the bundle's leaves are: each declared invariant
-    /// whole and by conjunct, without the guards of the invariants declared
-    /// before it, which a member's guards are matched to one by one, so the
-    /// forms stay linear in the declarations; one `0 <= m` per
-    /// `decreases` component, then the descent member
-    /// ([`ranking_descent_surface`]), when `ranking` asks for them. None
-    /// outside a loop preservation proof.
-    pub(in crate::surface::proof) fn written_bundle_member_surfaces(
-        &self,
-        ranking: bool,
-    ) -> Option<Vec<SyntaxProposition>> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return None;
-        };
-        let bundle = context.constants.invariant_body_context.as_deref()?;
-        let mut members = Vec::new();
-        // The back edge owes each invariant one pass on: where the head
-        // writes `iterations`, the member reads `iterations + 1`. That form
-        // is offered first, and like every written form is kept only when
-        // it lowers back to its leaf.
-        let next_pass = BTreeMap::from([(
-            crate::surface::LOOP_ITERATIONS_NAME.to_string(),
-            SyntaxTerm::Add(
-                Box::new(SyntaxTerm::Binding(
-                    crate::surface::LOOP_ITERATIONS_NAME.to_string(),
-                )),
-                Box::new(SyntaxTerm::IntegerLiteral("1".to_string())),
-            ),
-        )]);
-        let one_pass_on = bundle
-            .declared_invariant_surfaces
-            .iter()
-            .map(|invariant| {
-                crate::surface::lowering::substitute_click_proposition(invariant, &next_pass)
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-            .filter(|shifted| shifted != &bundle.declared_invariant_surfaces);
-        for declared in one_pass_on
-            .iter()
-            .chain(std::iter::once(&bundle.declared_invariant_surfaces))
-        {
-            for invariant in declared {
-                // The whole invariant, as a later member's guard reads it,
-                // and then its conjuncts, which are the bundle's leaves.
-                let mut pending = vec![invariant.clone()];
-                let mut whole = true;
-                while let Some(member) = pending.pop() {
-                    match member {
-                        SyntaxProposition::And(left, right) => {
-                            if std::mem::take(&mut whole) {
-                                members.push(SyntaxProposition::And(left.clone(), right.clone()));
-                            }
-                            pending.push(*right);
-                            pending.push(*left);
-                        }
-                        member => {
-                            whole = false;
-                            members.push(member);
-                        }
-                    }
-                }
-            }
-        }
-        if ranking && bundle.ranking_surfaces.len() == bundle.ranking_measures.len() {
-            for component in &bundle.ranking_surfaces {
-                members.push(SyntaxProposition::Comparison {
-                    left: SyntaxTerm::IntegerLiteral("0".to_string()),
-                    operator: ComparisonOperator::LessEqual,
-                    right: component.clone(),
-                });
-            }
-            members.extend(ranking_descent_surface(bundle));
-            // A step at the body entry can advance its recorded state.
-            // The head still names the pre-iteration measure. Each spelling
-            // must lower to the actual descent obligation before use.
-            members.extend(ranking_descent_at(
-                bundle,
-                &ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Loop(bundle.loop_index),
-                    kind: ProgramPointKind::Head,
-                }),
-            ));
-        }
-        Some(members)
-    }
-
     /// Raise the checked member using the state its selector names now.
     /// The body-entry recording may have advanced since loop preparation.
     pub(in crate::surface::proof) fn synthesized_bundle_member_surface(
@@ -520,17 +432,13 @@ impl<'a> Proof<'a> {
             .as_ref()
             .and_then(synthesize_at)
             .or_else(|| bundle.loop_entry_selector.as_ref().and_then(synthesize_at))
-            // Ranking syntax comes from the declaration, not from this goal.
+            .or_else(|| bundle.written_forms.spelling(goal).cloned())
             .or_else(|| {
-                let written = ranking_descent_surface(bundle)?;
-                (!checked
-                    || self
-                        .lower_surface_goal(&written, "loop invariant bundle member")
-                        .ok()
-                        .is_some_and(|lowered| {
-                            crate::kernel::proof::propositions_are_alpha_equal(&lowered, goal)
-                        }))
-                .then_some(written)
+                if checked {
+                    None
+                } else {
+                    ranking_descent_surface(bundle)
+                }
             })
     }
 
@@ -2713,6 +2621,84 @@ struct FrontierCall {
     arguments: Vec<ProgramExpression>,
 }
 
+/// The invariant and each post-measure read the next pass. A measure's
+/// entry reading retains the original count.
+fn next_loop_pass() -> BTreeMap<String, SyntaxTerm> {
+    let name = crate::surface::LOOP_ITERATIONS_NAME.to_string();
+    BTreeMap::from([(
+        name.clone(),
+        SyntaxTerm::Add(
+            Box::new(SyntaxTerm::Binding(name)),
+            Box::new(SyntaxTerm::IntegerLiteral("1".to_string())),
+        ),
+    )])
+}
+
+/// Only the checked reading of a declaration may use its source. A side
+/// condition or a path-specific reading is spelled from its own goal.
+fn back_edge_spellings(
+    bundle: &InvariantBodyContext,
+    readings: &[(usize, Proposition)],
+    measures: &[crate::kernel::ProofObligation],
+    recorded: &RecordedStates,
+) -> crate::surface::proof::smart_closures::BundleWrittenForms {
+    let mut forms = crate::surface::proof::smart_closures::BundleWrittenForms::default();
+    let next_pass = next_loop_pass();
+    if bundle.checks.len() == bundle.declared_invariant_surfaces.len() {
+        for (index, goal) in readings {
+            if let Some(surface) = bundle.declared_invariant_surfaces.get(*index)
+                && let Ok(shifted) =
+                    crate::surface::lowering::substitute_click_proposition(surface, &next_pass)
+            {
+                forms.record(goal, shifted);
+            }
+        }
+    }
+    let Some((descent, bounds)) = measures.split_last() else {
+        return forms;
+    };
+    if bounds.len() != bundle.ranking_surfaces.len() {
+        return forms;
+    }
+    for (bound, component) in bounds.iter().zip(&bundle.ranking_surfaces) {
+        // Unsigned and natural measures discharge their lower bound as
+        // true. Their written comparison is a different proposition.
+        if bound.proposition()
+            == &Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
+        {
+            continue;
+        }
+        if let Ok(right) =
+            crate::surface::lowering::substitute_contract_expression(component, &next_pass)
+        {
+            forms.record(
+                bound.proposition(),
+                SyntaxProposition::Comparison {
+                    left: SyntaxTerm::IntegerLiteral("0".to_string()),
+                    operator: ComparisonOperator::LessEqual,
+                    right,
+                },
+            );
+        }
+    }
+    // A step can advance the state recorded at body entry. Only a
+    // selector that still names the actual iteration entry can quote it.
+    let head = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Loop(bundle.loop_index),
+        kind: ProgramPointKind::Head,
+    });
+    if let Some(selector) = bundle
+        .iteration_entry_selector
+        .iter()
+        .chain([&head])
+        .find(|selector| recorded.get(*selector) == Some(&bundle.iteration_entry_state))
+        && let Some(surface) = ranking_descent_at(bundle, selector)
+    {
+        forms.record(descent.proposition(), surface);
+    }
+    forms
+}
+
 /// The descent member of a ranked loop as its `decreases` clause writes it:
 /// `m < at(<iteration entry>, m)` for one component, and for a tuple the
 /// right-nested disjunction over pivots the kernel builds, each pivot strictly
@@ -2732,21 +2718,26 @@ fn ranking_descent_at(
     if components.is_empty() || components.len() != bundle.ranking_measures.len() {
         return None;
     }
-    let compare =
-        |component: &SyntaxTerm, operator: ComparisonOperator| SyntaxProposition::Comparison {
-            left: component.clone(),
-            operator,
-            right: SyntaxTerm::At {
-                selector: selector.clone(),
-                expression: Box::new(component.clone()),
-            },
-        };
+    let next_pass = next_loop_pass();
+    let post = components
+        .iter()
+        .map(|term| crate::surface::lowering::substitute_contract_expression(term, &next_pass))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let compare = |index: usize, operator: ComparisonOperator| SyntaxProposition::Comparison {
+        left: post[index].clone(),
+        operator,
+        right: SyntaxTerm::At {
+            selector: selector.clone(),
+            expression: Box::new(components[index].clone()),
+        },
+    };
     let arm = |pivot: usize| {
         (0..pivot).rev().fold(
-            compare(&components[pivot], ComparisonOperator::LessThan),
+            compare(pivot, ComparisonOperator::LessThan),
             |rest, index| {
                 SyntaxProposition::And(
-                    Box::new(compare(&components[index], ComparisonOperator::Equal)),
+                    Box::new(compare(index, ComparisonOperator::Equal)),
                     Box::new(rest),
                 )
             },

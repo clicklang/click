@@ -99,6 +99,8 @@ pub(in crate::surface::proof) struct InvariantBodyContext {
     /// presentation to a two-obligation body; broader loop-head premises are
     /// intentionally excluded from that correspondence.
     pub(in crate::surface::proof) declared_invariant_surfaces: Vec<SyntaxProposition>,
+    /// Only populated inside this path's checked back-edge proof.
+    pub(in crate::surface::proof) written_forms: Arc<super::smart_closures::BundleWrittenForms>,
     /// The loop head's own premises: the declared invariants as written,
     /// then those invariants and, for a pre-tested loop, the guard, re-read
     /// at iteration entry. A smart bundle closure may cite these and the
