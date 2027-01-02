@@ -2195,15 +2195,12 @@ pub(super) fn uint64_increment_upper_bound_guard(goal: &Proposition) -> Option<P
 }
 
 pub(super) fn uint64_increment_upper_bound_application(
-    guard: &SyntaxProposition,
-) -> Option<ProofStep> {
-    let (value, upper) = surface_strict_parts(guard)?;
-    Some(ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: "click::integer::uint64_add_one_le_of_lt".into(),
-            arguments: vec![value, upper].into(),
-        },
-        premises: vec![guard.clone()],
+    guard: &CitedPremise,
+) -> Option<TheoremApplication> {
+    let (value, upper) = surface_strict_parts(&guard.spelling)?;
+    Some(TheoremApplication {
+        name: "click::integer::uint64_add_one_le_of_lt".into(),
+        arguments: vec![value, upper].into(),
     })
 }
 
@@ -2732,7 +2729,7 @@ pub(super) fn plan_explicit_increment_below_max_is_defined(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (_, premise) = int32_increment_bound(goal, premise_pairs, false)?;
-    Some(vec![ProofTactic::ArithmeticUsing(vec![premise.clone()])])
+    Some(vec![ProofTactic::ArithmeticUsing(vec![premise.1.clone()])])
 }
 
 pub(super) fn plan_explicit_one_plus_below_max_is_defined(
@@ -2740,14 +2737,14 @@ pub(super) fn plan_explicit_one_plus_below_max_is_defined(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (_, premise) = int32_increment_bound(goal, premise_pairs, true)?;
-    Some(vec![ProofTactic::ArithmeticUsing(vec![premise.clone()])])
+    Some(vec![ProofTactic::ArithmeticUsing(vec![premise.1.clone()])])
 }
 
-fn int32_increment_bound<'s>(
+pub(super) fn int32_increment_bound<'s>(
     goal: &Proposition,
     premise_pairs: &'s [(Proposition, SyntaxProposition)],
     one_first: bool,
-) -> Option<(SyntaxTerm, &'s SyntaxProposition)> {
+) -> Option<(SyntaxTerm, &'s (Proposition, SyntaxProposition))> {
     let (crate::kernel::SignedDefinedWidth::Int32, operands, false) =
         crate::kernel::proof::arithmetic_special::signed_definedness_query(goal)?
     else {
@@ -2762,7 +2759,7 @@ fn int32_increment_bound<'s>(
     if !WrittenOperand(one).is_int32(1) {
         return None;
     }
-    for (kernel, surface) in premise_pairs {
+    for pair @ (kernel, surface) in premise_pairs {
         let Some((premise_value, upper)) = signed_strict_parts(kernel) else {
             continue;
         };
@@ -2770,79 +2767,9 @@ fn int32_increment_bound<'s>(
             continue;
         }
         let (value, _) = surface_strict_parts(surface)?;
-        return Some((value, surface));
+        return Some((value, pair));
     }
     None
-}
-
-/// An exact named bound supplies the complete domain for a pure increment.
-pub(super) fn plan_int32_increment_definedness_theorem(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    if let Some((value, surface)) = int32_increment_bound(goal, premise_pairs, false) {
-        return Some(vec![
-            int32_increment_definedness_application(value, surface),
-            ProofTactic::CloseByFact,
-        ]);
-    }
-
-    let (value, surface) = int32_increment_bound(goal, premise_pairs, true)?;
-    let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(1)));
-    let increment = SyntaxProposition::Defined {
-        expression: SyntaxTerm::Add(Box::new(value.clone()), Box::new(one)),
-    };
-    // The domains differ only in the order of the exact Integer sum.
-    let observed = wide_arithmetic::to_integer(&value);
-    let one = SyntaxTerm::IntegerLiteral("1".to_string());
-    let value_plus_one = SyntaxTerm::Add(Box::new(observed.clone()), Box::new(one.clone()));
-    let one_plus_value = SyntaxTerm::Add(Box::new(one.clone()), Box::new(observed.clone()));
-    let equal = |left, right| SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    };
-    Some(vec![
-        ProofTactic::Have(ProofHave {
-            name: None,
-            proposition: increment,
-            proof: SourceProof::Script(vec![
-                int32_increment_definedness_application(value, surface),
-                ProofTactic::CloseByFact,
-            ]),
-        }),
-        ProofTactic::Have(ProofHave {
-            name: None,
-            proposition: equal(value_plus_one.clone(), one_plus_value.clone()),
-            proof: SourceProof::Script(vec![
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: "click::integer::sum_commute".to_string(),
-                        arguments: vec![value_plus_one.clone(), observed, one].into(),
-                    },
-                    premises: vec![equal(value_plus_one.clone(), value_plus_one.clone())],
-                }
-                .to_proof_tactic(),
-                ProofTactic::CloseByFact,
-            ]),
-        }),
-        ProofTactic::Rewrite(equal(one_plus_value, value_plus_one)),
-        ProofTactic::CloseByFact,
-    ])
-}
-
-fn int32_increment_definedness_application(
-    value: SyntaxTerm,
-    premise: &SyntaxProposition,
-) -> ProofTactic {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: "click::integer::int32_add_one_defined_of_lt_max".to_string(),
-            arguments: vec![value].into(),
-        },
-        premises: vec![premise.clone()],
-    }
-    .to_proof_tactic()
 }
 
 pub(super) fn plan_explicit_one_plus_strictly_increases(

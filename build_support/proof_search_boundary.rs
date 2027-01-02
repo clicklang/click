@@ -86,6 +86,9 @@ fn is_search_lowering_target(target: &str) -> bool {
                 | "lower_named_formula"
                 // A script submitted for checking reads its written
                 // premises too, even when a helper constructed the steps.
+                | "try_generated_linear_script"
+                | "try_addressed_linear_script"
+                | "run_addressed_linear_script"
                 | "run_linear_script"
                 | "try_authoritative_linear_script"
                 | "try_authoritative_linear_script_reporting"
@@ -189,6 +192,9 @@ impl Inventory {
 
     fn record(&mut self, target: &str) {
         if (self.search_module || self.owner == "ProofSearch") && is_search_lowering_target(target)
+            // A generated script is always planner output, including
+            // one submitted by a helper outside a search module.
+            || target == "try_generated_linear_script"
             || is_normalize_expansion_target(target)
             || TARGETS
                 .lines()

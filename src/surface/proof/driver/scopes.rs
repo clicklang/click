@@ -631,15 +631,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 }
 
 impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
-    /// Open a nested have at this scope's current body. The resulting scope
-    /// must still be incorporated through the existing join_nested operation.
-    pub(in crate::surface::proof) fn open_have(
-        &self,
-        proposition: SyntaxProposition,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        self.proof.body.driver().open_have(proposition)
-    }
-
+    /// Open a typed subgoal in the scope's current body.
     pub(in crate::surface::proof) fn open_have_kernel(
         &self,
         kernel: Proposition,

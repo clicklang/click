@@ -402,7 +402,8 @@ spelling probe, written citation and untyped `have` APIs in `ProofSearch`
 and its planner modules. Submitting a written proposition step for checking
 counts even in a driver helper, whether the constructor appears in the call
 or in a simple local binding. The boundary also tracks submissions of
-linear scripts and transport sequences. Constructing a step for printing
+linear scripts and transport sequences. Submitting a generated script
+counts even in a helper outside search. Constructing a step for printing
 is allowed. Remove entries from `build_support/search_lowering_edges.tsv`
 as their callers migrate. This source check does not follow arbitrary
 control flow or function results. Review helpers that assemble steps and

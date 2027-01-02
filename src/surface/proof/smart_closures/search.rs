@@ -1261,13 +1261,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .goal()
             .and_then(uint64_increment_upper_bound_guard)
             && let Some(sources) = &premises
-            && let Some(step) = sources.iter().find_map(|source| {
+            && let Some((application, premise)) = sources.iter().find_map(|source| {
                 (source.kernel == guard)
-                    .then(|| uint64_increment_upper_bound_application(&source.spelling))
+                    .then(|| uint64_increment_upper_bound_application(source))
                     .flatten()
+                    .map(|application| (application, source))
             })
-            && let Some(applied) =
-                attempt::candidate_outcome(search_input.driver().apply_step(step))?
+            && let Some(applied) = attempt::candidate_outcome(
+                search_input
+                    .driver()
+                    .apply_cited_planned_theorem(application, std::slice::from_ref(premise)),
+            )?
         {
             if applied.focused_discharged() {
                 return Ok(Some(applied));
@@ -3385,31 +3389,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 closed
             } else if let Some(closed) = attempt::candidate_outcome((|| {
-                let step = if let Some(arguments) = unsigned_sum {
-                    ProofStep::ApplyPlannedTheorem {
-                        application: TheoremApplication {
+                let body = scope.body();
+                let proved = if let Some(arguments) = unsigned_sum {
+                    body.driver().apply_cited_planned_theorem(
+                        TheoremApplication {
                             name: "click::integer::uint64_add_to_integer".into(),
                             arguments: arguments.into(),
                         },
-                        premises: vec![upper.spelling.clone()],
-                    }
+                        std::slice::from_ref(&upper),
+                    )?
                 } else if let Some(operation) = signed_operation
-                    && scope
-                        .body()
-                        .goal()
-                        .and_then(crate::kernel::comparison_form)
-                        .is_some()
+                    && let Some(kernel) = body.goal().and_then(crate::kernel::comparison_form)
                 {
-                    let operation = SyntaxProposition::Comparison {
-                        left: operation,
-                        operator: ComparisonOperator::Equal,
-                        right: spelled_value,
+                    // Use the stored comparison's value reading, exactly
+                    // the form the outer observation will cite.
+                    let claim = CitedPremise {
+                        kernel,
+                        spelling: SyntaxProposition::Comparison {
+                            left: operation,
+                            operator: ComparisonOperator::Equal,
+                            right: spelled_value,
+                        },
                     };
-                    have(operation, vec![ProofStep::CloseByFact])
+                    body.driver().have_by_fact(claim)?.0
                 } else {
                     return Ok(None);
                 };
-                let applied = scope.driver().apply_step(step)?;
+                let applied = scope.driver().with_checked_body(proved);
                 if applied.is_complete() {
                     return Ok(Some(applied));
                 }

@@ -1025,6 +1025,10 @@ impl Operand {
         ]
     }
 
+    pub(super) fn spelling(&self) -> &SyntaxTerm {
+        &self.surface
+    }
+
     pub(super) fn exact_value(&self) -> &crate::kernel::SharedIntegerTerm {
         &self.term
     }
