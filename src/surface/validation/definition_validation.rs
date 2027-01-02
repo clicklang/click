@@ -1,4 +1,5 @@
 use super::*;
+use crate::surface::lowering::{StatementClause, StatementParameters};
 mod shared_entry_reads;
 pub(in crate::surface) use shared_entry_reads::{
     refuse_shared_entry_reads, resources_acquiring_shared_memory,
@@ -11,6 +12,7 @@ use std::collections::HashSet;
 #[cfg(test)]
 thread_local! {
     static DEFINITION_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RESOURCE_SCALAR_INSTANTIATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RESOURCE_FACT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -2147,17 +2149,35 @@ fn validate_resource_fact_memory_read_authority(
     let empty_memory = SymbolicMemory::new();
     let empty_at = crate::kernel::ProgramPoint::starting_at(&empty_memory);
     let empty_array_refs = pure_theorem_array_refs(definition.parameters(), &values, &empty_at);
-    let collect = |fact, array_refs, point, assumptions: &mut Vec<_>| {
-        collect_resource_fact_scalar_assumptions_from_proposition(
-            fact,
-            predicate_definitions,
+    let parameters = StatementParameters::new(
+        definition.parameters(),
+        validation_parameters
+            .iter()
+            .map(|p| (p.name().to_owned(), ClickType::Program(p.interface_type())))
+            .collect(),
+    );
+    let instantiate = |clause: &StatementClause, array_refs, point| {
+        #[cfg(test)]
+        RESOURCE_SCALAR_INSTANTIATIONS.set(RESOURCE_SCALAR_INSTANTIATIONS.get() + 1);
+        let state = ExecutionState::at_point(point);
+        // A scalar condition is available only when it can be evaluated
+        // with the memory allowed at this point in the validation.
+        let proposition = crate::surface::proof::lower_fixed_state_proposition_through_kernel_with(
+            clause.source(),
+            &PureFactContext::new(),
             ContractEnvironment::new(&values, array_refs),
-            point,
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             spec_definitions,
-            &mut Vec::new(),
-            assumptions,
-            definition.name(),
+            crate::surface::proof::FixedStateLoweringOptions {
+                elaborated: Some(parameters.elaborate(clause, spec_definitions)),
+                ..Default::default()
+            },
         )
+        .ok()?;
+        Some(ResourceFactScalarAssumption {
+            source: describe_click_proposition(clause.source()),
+            proposition,
+        })
     };
     let extend = |context, added: &[ResourceFactScalarAssumption]| {
         added
@@ -2169,14 +2189,39 @@ fn validate_resource_fact_memory_read_authority(
             })
     };
     let mut prior = extend(PureFactContext::new(), &scalar_assumptions);
+    // Keep checked clauses pending until a read needs them. In a body
+    // with no reads none of these scalar propositions need evaluation.
+    let mut pending = Vec::new();
     loop {
-        // A fact may supply its own scalar bounds, but cannot assume reads
-        // from the memory it is still seeking permission to use.
-        let start = scalar_assumptions.len();
+        let current = pending.len();
         if let Some(fact) = fact {
-            collect(fact, &empty_array_refs, &empty_at, &mut scalar_assumptions)?;
+            // Inspect predicate bodies in declaration order even when no
+            // later read will need the scalar condition.
+            collect_resource_scalar_clauses(
+                fact,
+                predicate_definitions,
+                &mut Vec::new(),
+                &mut pending,
+                definition.name(),
+            )?;
         }
         if !reads.is_empty() {
+            // Only earlier, checked facts may use the materialized body.
+            let start = scalar_assumptions.len();
+            scalar_assumptions.extend(
+                pending
+                    .drain(..current)
+                    .filter_map(|clause| instantiate(&clause, &array_refs, &at)),
+            );
+            prior = extend(prior, &scalar_assumptions[start..]);
+            // A fact may supply its own scalar bounds, but cannot assume
+            // any read from the memory it is seeking permission to use.
+            let start = scalar_assumptions.len();
+            scalar_assumptions.extend(
+                pending
+                    .iter()
+                    .filter_map(|clause| instantiate(clause, &empty_array_refs, &empty_at)),
+            );
             let assumptions = extend(prior.clone(), &scalar_assumptions[start..]);
             // A clause's read is usually of a cell another clause names
             // exactly, so try that clause before the others.
@@ -2215,29 +2260,20 @@ fn validate_resource_fact_memory_read_authority(
                     )));
                 }
             }
+            scalar_assumptions.truncate(start);
         }
         let Some((next_fact, next_reads)) = checks.next().transpose()? else {
             return Ok(());
         };
-        // Only a checked fact enters the persistent prefix. Lower it once
-        // against the materialized body for all subsequent facts.
-        scalar_assumptions.truncate(start);
-        if let Some(fact) = fact {
-            collect(fact, &array_refs, &at, &mut scalar_assumptions)?;
-        }
-        prior = extend(prior, &scalar_assumptions[start..]);
         (fact, reads) = (next_fact, next_reads);
     }
 }
 
-fn collect_resource_fact_scalar_assumptions_from_proposition(
+fn collect_resource_scalar_clauses(
     proposition: &SyntaxProposition,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
-    contract_environment: ContractEnvironment<'_>,
-    at: &crate::kernel::ProgramPoint,
-    spec_definitions: SpecDefinitions<'_>,
     visited_predicates: &mut Vec<String>,
-    assumptions: &mut Vec<ResourceFactScalarAssumption>,
+    clauses: &mut Vec<StatementClause>,
     resource_name: &str,
 ) -> Result<(), ClickError> {
     match proposition {
@@ -2247,58 +2283,32 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
         | SyntaxProposition::Loadable { .. }
         | SyntaxProposition::Defined { .. }
         | SyntaxProposition::IsA { .. } => {
-            let source = describe_click_proposition(proposition);
-            let state = ExecutionState::at_point(at);
-            if let Ok(proposition) =
-                crate::surface::proof::lower_fixed_state_proposition_through_kernel(
-                    proposition,
-                    &PureFactContext::new(),
-                    contract_environment,
-                    FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-                    spec_definitions,
-                )
-            {
-                assumptions.push(ResourceFactScalarAssumption {
-                    source,
-                    proposition,
-                });
-            }
+            clauses.push(StatementClause::new(proposition.clone()));
             Ok(())
         }
-        SyntaxProposition::At { proposition, .. } => {
-            collect_resource_fact_scalar_assumptions_from_proposition(
-                proposition,
-                predicate_definitions,
-                contract_environment,
-                at,
-                spec_definitions,
-                visited_predicates,
-                assumptions,
-                resource_name,
-            )
-        }
+        SyntaxProposition::At { proposition, .. } => collect_resource_scalar_clauses(
+            proposition,
+            predicate_definitions,
+            visited_predicates,
+            clauses,
+            resource_name,
+        ),
         SyntaxProposition::Separate { .. }
         | SyntaxProposition::ResourceViewable { .. }
         | SyntaxProposition::Contains { .. } => Ok(()),
         SyntaxProposition::And(left, right) => {
-            collect_resource_fact_scalar_assumptions_from_proposition(
+            collect_resource_scalar_clauses(
                 left,
                 predicate_definitions,
-                contract_environment,
-                at,
-                spec_definitions,
                 visited_predicates,
-                assumptions,
+                clauses,
                 resource_name,
             )?;
-            collect_resource_fact_scalar_assumptions_from_proposition(
+            collect_resource_scalar_clauses(
                 right,
                 predicate_definitions,
-                contract_environment,
-                at,
-                spec_definitions,
                 visited_predicates,
-                assumptions,
+                clauses,
                 resource_name,
             )
         }
@@ -2322,14 +2332,11 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
                     ))
                 },
             )?;
-            let result = collect_resource_fact_scalar_assumptions_from_proposition(
+            let result = collect_resource_scalar_clauses(
                 &body,
                 predicate_definitions,
-                contract_environment,
-                at,
-                spec_definitions,
                 visited_predicates,
-                assumptions,
+                clauses,
                 resource_name,
             );
             visited_predicates.pop();
