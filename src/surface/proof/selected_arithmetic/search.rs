@@ -167,14 +167,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some((equality, _)) = Self::disequality_goal_equality(search_input) else {
             return Ok(None);
         };
-        let Some(orders) = super::smart_closures::equality_orders(
+        for order in super::smart_closures::equality_orders(
             search_input,
             &equality,
             crate::kernel::IntegerComparisonOperator::LessThan,
-        ) else {
-            return Ok(None);
-        };
-        for order in orders {
+        )
+        .flatten()
+        {
             check_verification_deadline()?;
             let Ok(scope) = search_input
                 .driver()
@@ -280,7 +279,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             search_input,
             goal,
             crate::kernel::IntegerComparisonOperator::LessEqual,
-        ) else {
+        )
+        .next() else {
             return Ok(None);
         };
         // A lower bound the facts prove alone needs no operation identity.

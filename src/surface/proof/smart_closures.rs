@@ -1691,37 +1691,44 @@ impl<'a> Proof<'a> {
     }
 }
 
-/// Form both orders from *one* Integer reading. The observation format
-/// determines the terms and their casts, even for an equality whose
-/// native carrier admits both signed and unsigned readings.
+/// Keep the two directions of an order on the same reading. A wide
+/// equality shares a carrier across signedness, so an available strict
+/// order can be on either reading. Only construct the pairs requested.
 pub(super) fn equality_orders(
     proof: &Proof<'_>,
     goal: &Proposition,
     order: crate::kernel::IntegerComparisonOperator,
-) -> Option<[CitedPremise; 2]> {
+) -> impl Iterator<Item = [CitedPremise; 2]> {
     use crate::kernel::IntegerComparisonOperator as Op;
     let equality = |claim: &Proposition| match claim.written_integer_comparison()? {
         (Op::Equal, operands, true) => Some(operands),
         _ => None,
     };
-    let [left, right] = if let Some((format, CompareRelation::Equal, [a, b], true)) =
+    let readings = if let Some(terms) = equality(goal) {
+        vec![terms]
+    } else if let Some((format, CompareRelation::Equal, [a, b], true)) =
         goal.machine_comparison_operands()
         && format.bits() == 32
     {
-        // Word32 keeps the order's format. A 64-bit equality instead
-        // uses a common carrier, even for an unsigned literal. Let the
-        // kernel recover its admitted observations below.
-        [a.observe(format)?.into(), b.observe(format)?.into()]
+        // A 32-bit equality retains the format of the written order.
+        a.observe(format)
+            .zip(b.observe(format))
+            .map(|(a, b)| [a.into(), b.into()])
+            .into_iter()
+            .collect()
     } else {
-        equality(goal).or_else(|| {
-            crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
-                .iter()
-                .find_map(equality)
-        })?
+        crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
+            .iter()
+            .filter_map(equality)
+            .collect()
     };
     let mut operands = ArithmeticOperands::new(proof);
-    let mut bound = |a, b| operands.observed_claim(order, [a, b]);
-    Some([bound(left.clone(), right.clone())?, bound(right, left)?])
+    readings.into_iter().filter_map(move |[left, right]| {
+        Some([
+            operands.observed_claim(order, [left.clone(), right.clone()])?,
+            operands.observed_claim(order, [right, left])?,
+        ])
+    })
 }
 
 impl ArithmeticOperands<'_, '_> {
@@ -4908,6 +4915,7 @@ mod native_observation_tests {
                             root.goal().unwrap(),
                             crate::kernel::IntegerComparisonOperator::LessEqual,
                         )
+                        .next()
                     });
                     let [forward, reverse] = orders.unwrap();
                     assert_eq!(count, 0);
@@ -4966,6 +4974,22 @@ mod native_observation_tests {
     }
 
     #[test]
+    fn strict_order_refutes_wide_equality_in_either_signedness() {
+        for ty in ["int64", "uint64"] {
+            with_goal(
+                &format!("theorem sides(n: {ty}, k: {ty}) {{ requires k < n; ensures n != k; }}"),
+                |root, _| {
+                    let (proof, count) = count_lowerings(|| {
+                        ProofSearch::try_disequality_by_selected_refutation(root)
+                    });
+                    assert_eq!(count, 0);
+                    assert!(proof.unwrap().unwrap().focused_discharged(), "{ty}");
+                },
+            );
+        }
+    }
+
+    #[test]
     fn wide_equality_bounds_keep_the_literals_written_sign() {
         for (ty, zero) in [("uint64", "0u64"), ("int64", "0i64")] {
             with_goal(
@@ -4979,6 +5003,7 @@ mod native_observation_tests {
                             root.goal().unwrap(),
                             crate::kernel::IntegerComparisonOperator::LessEqual,
                         )
+                        .next()
                     });
                     assert_eq!(count, 0);
                     for order in orders.unwrap() {
