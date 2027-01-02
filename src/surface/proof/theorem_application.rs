@@ -2435,15 +2435,11 @@ pub(super) fn theorem_resource_argument_bindings(
         if parameter.click_type() != &ClickType::Resource {
             continue;
         }
-        let SyntaxTerm::Resource(subject) = argument else {
+        if !matches!(argument, SyntaxTerm::Resource(_)) {
             return Err(format!("parameter `{}` expects Resource", parameter.name()));
-        };
-        let descriptor = SyntaxProposition::Contains {
-            parent: subject.as_ref().clone(),
-            child: subject.as_ref().clone(),
-        };
-        let lowered = lower_fixed_state_proposition_through_kernel_with(
-            (&descriptor).into(),
+        }
+        let descriptor = super::fixed_state_proofs::capture_resource_argument(
+            argument,
             assumptions,
             ContractEnvironment::new(context.values, context.array_refs)
                 .with_parameters(context.parameters),
@@ -2454,16 +2450,10 @@ pub(super) fn theorem_resource_argument_bindings(
                 context.recorded_states,
             ),
             spec_definitions,
-            FixedStateLoweringOptions {
-                integer_values: Some(context.integer_values),
-                algebraic_values: Some(context.algebraic_values),
-                ..Default::default()
-            },
+            context.algebraic_values,
+            context.integer_values,
         )?;
-        let Proposition::ResourceContains { parent, .. } = lowered else {
-            return Err("resource argument has unresolved span requirements".into());
-        };
-        bindings.insert(parameter.name().to_string(), *parent);
+        bindings.insert(parameter.name().to_string(), descriptor);
     }
     Ok(bindings)
 }

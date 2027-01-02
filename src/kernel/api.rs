@@ -4122,15 +4122,23 @@ pub(in crate::kernel) fn exactly_selected_spec_proposition_path<'a>(
     paths: &'a [crate::kernel::spec::SpecPropositionPath],
     assumptions: &PureFactContext,
 ) -> Option<&'a crate::kernel::spec::SpecPropositionPath> {
-    if let [path] = paths {
-        return Some(path);
+    selected_proof_path_index(paths, assumptions, |p| &p.facts).map(|index| &paths[index])
+}
+
+fn selected_proof_path_index<T>(
+    paths: &[T],
+    assumptions: &PureFactContext,
+    facts: impl Fn(&T) -> &ExecutionFacts,
+) -> Option<usize> {
+    if paths.len() == 1 {
+        return Some(0);
     }
     let mut selected = None;
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
-        if !path.facts.has_path_conditions()
-            || !path
-                .facts
+        let conditions = facts(path);
+        if !conditions.has_path_conditions()
+            || !conditions
                 .iter()
                 .filter(|fact| !fact.is_logical_read_equation())
                 .all(|fact| assumptions.states_required_goal(fact.proposition()))
@@ -4140,7 +4148,7 @@ pub(in crate::kernel) fn exactly_selected_spec_proposition_path<'a>(
         if selected.is_some() {
             return None;
         }
-        selected = Some(path);
+        selected = Some(index);
     }
     selected
 }
@@ -4191,41 +4199,47 @@ pub(crate) fn proof_lowering_assumptions(
     assumptions: &PureFactContext,
     proposition: &SpecProposition,
 ) -> PureFactContext {
+    proof_term_assumptions(
+        assumptions,
+        crate::kernel::spec::walk::SpecNode::Proposition(proposition),
+    )
+}
+
+fn proof_term_assumptions(
+    assumptions: &PureFactContext,
+    term: crate::kernel::spec::walk::SpecNode<'_>,
+) -> PureFactContext {
     let assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         .defer_non_exact_loadability_obligations();
-    if applies_pure_function(proposition) {
+    if applies_pure_function(term) {
         assumptions.keep_spec_loads_symbolic()
     } else {
         assumptions
     }
 }
 
-/// Whether `proposition` applies a pure function anywhere in its written
+/// Whether `term` applies a pure function anywhere in its written
 /// body. One visit per spec node.
-fn applies_pure_function(proposition: &SpecProposition) -> bool {
+fn applies_pure_function(term: crate::kernel::spec::walk::SpecNode<'_>) -> bool {
     use crate::kernel::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
-    let walked = walk_spec(
-        SpecNode::Proposition(proposition),
-        WalkBudget::Unmetered,
-        |node| match node {
-            SpecNode::Expression(SpecExpression::PureFunctionApplication { .. })
-            | SpecNode::Integer(SpecIntegerExpression::PureFunctionApplication { .. }) => {
-                Visit::Stop(())
-            }
-            SpecNode::Algebraic(algebraic)
-                if matches!(
-                    algebraic.node,
-                    SpecAlgebraicExpressionNode::PureFunctionApplication { .. }
-                ) =>
-            {
-                Visit::Stop(())
-            }
-            _ => Visit::Descend,
-        },
-    );
+    let walked = walk_spec(term, WalkBudget::Unmetered, |node| match node {
+        SpecNode::Expression(SpecExpression::PureFunctionApplication { .. })
+        | SpecNode::Integer(SpecIntegerExpression::PureFunctionApplication { .. }) => {
+            Visit::Stop(())
+        }
+        SpecNode::Algebraic(algebraic)
+            if matches!(
+                algebraic.node,
+                SpecAlgebraicExpressionNode::PureFunctionApplication { .. }
+            ) =>
+        {
+            Visit::Stop(())
+        }
+        _ => Visit::Descend,
+    });
     matches!(walked, Walked::Stopped(()))
 }
 
@@ -4248,11 +4262,6 @@ pub fn lower_checked_proof_proposition(
     LoweringRefusal,
 > {
     let lowering_assumptions = proof_lowering_assumptions(assumptions, proposition);
-    let mut budget = ExecutionBudget::beside_live_state();
-    if !std::ptr::eq(obligation_assumptions, assumptions) {
-        budget.binder_obligation_facts = Some(obligation_assumptions.clone());
-    }
-    let choices = crate::kernel::fact_stability::ChoiceScope::enter();
     let lower = match usage {
         ProofPropositionUse::Stated => lower_spec_proposition_at_state_with_loop_entry,
         ProofPropositionUse::AssumedInterface => {
@@ -4260,14 +4269,87 @@ pub fn lower_checked_proof_proposition(
         }
         ProofPropositionUse::Rewrite => crate::kernel::spec::lower_rewrite_equality,
     };
-    let paths = lower(
-        state,
-        proposition,
-        entry_state,
+    let site = if matches!(usage, ProofPropositionUse::AssumedInterface) {
+        "assumed interface proposition"
+    } else {
+        "checked proof proposition"
+    };
+    let path = checked_proof_path(
+        assumptions,
+        obligation_assumptions,
         &lowering_assumptions,
-        &mut budget,
-    )
-    .map_err(|limit| {
+        site,
+        |facts, budget| lower(state, proposition, entry_state, facts, budget),
+        |path| &path.facts,
+        |path| crate::kernel::clone_proposition_iteratively(&path.proposition),
+    )?;
+    let facts = path
+        .facts
+        .iter()
+        .map(|fact| crate::kernel::clone_proposition_iteratively(fact.proposition()))
+        .collect();
+    Ok((
+        path.proposition,
+        facts,
+        path.obligations,
+        path.introductions,
+    ))
+}
+
+/// Evaluate one theorem argument. The caller checks the returned obligations
+/// before it uses the descriptor. Capturing a value never grants permission.
+pub fn lower_checked_proof_resource(
+    state: &ExecutionState,
+    resource: &SpecResource,
+    entry_state: Option<&ExecutionState>,
+    assumptions: &PureFactContext,
+) -> Result<(Resource, Vec<ProofObligation>), LoweringRefusal> {
+    let lowering_assumptions = proof_term_assumptions(
+        assumptions,
+        crate::kernel::spec::walk::SpecNode::Resource(resource),
+    );
+    let (descriptor, _, obligations) = checked_proof_path(
+        assumptions,
+        assumptions,
+        &lowering_assumptions,
+        "checked proof resource",
+        |facts, budget| {
+            crate::kernel::spec::evaluate_proof_resource(
+                state,
+                resource,
+                entry_state,
+                facts,
+                budget,
+            )
+        },
+        |path| &path.1,
+        // The audit compares propositions up to binder renaming. Use a
+        // fixed second operand only for its diagnostic representation.
+        |path| Proposition::ResourceContains {
+            parent: Box::new(path.0.clone()),
+            child: Box::new(Resource::Emp),
+        },
+    )?;
+    Ok((descriptor, obligations))
+}
+
+/// The proposition and descriptor interfaces share the exact same path
+/// selection, binder obligations, refusal accounting and fact-stability audit.
+fn checked_proof_path<T>(
+    assumptions: &PureFactContext,
+    obligation_assumptions: &PureFactContext,
+    lowering_assumptions: &PureFactContext,
+    site: &str,
+    lower: impl Fn(&PureFactContext, &mut ExecutionBudget) -> ExecutionResult<Vec<T>>,
+    facts: impl Fn(&T) -> &ExecutionFacts,
+    audit_term: impl Fn(&T) -> Proposition,
+) -> Result<T, LoweringRefusal> {
+    let mut budget = ExecutionBudget::beside_live_state();
+    if !std::ptr::eq(obligation_assumptions, assumptions) {
+        budget.binder_obligation_facts = Some(obligation_assumptions.clone());
+    }
+    let choices = crate::kernel::fact_stability::ChoiceScope::enter();
+    let mut paths = lower(lowering_assumptions, &mut budget).map_err(|limit| {
         let limit = retained_lowering_limit(&budget, limit);
         LoweringRefusal {
             message: describe_spec_lowering_limit("lowering", limit),
@@ -4277,7 +4359,7 @@ pub fn lower_checked_proof_proposition(
             dropped_runtime_error: None,
         }
     })?;
-    let Some(path) = exactly_selected_spec_proposition_path(&paths, assumptions) else {
+    let Some(index) = selected_proof_path_index(&paths, assumptions, &facts) else {
         let limit = (paths.is_empty()
             && budget.dropped_symbolic_pointer_conditional
             && budget.dropped_runtime_error().is_none())
@@ -4305,16 +4387,16 @@ pub fn lower_checked_proof_proposition(
                 .flatten(),
         });
     };
-    let lowered_proposition = crate::kernel::clone_proposition_iteratively(&path.proposition);
+    let path = paths.swap_remove(index);
     if crate::kernel::fact_stability::enabled() {
         let lower_fact_free = || {
             let empty = lowering_assumptions.without_facts();
             let mut budget = ExecutionBudget::beside_live_state();
-            match lower(state, proposition, entry_state, &empty, &mut budget) {
-                Ok(paths) => match exactly_selected_spec_proposition_path(&paths, &empty) {
-                    Some(path) => crate::kernel::fact_stability::FactFree::Term(
-                        crate::kernel::clone_proposition_iteratively(&path.proposition),
-                    ),
+            match lower(&empty, &mut budget) {
+                Ok(paths) => match selected_proof_path_index(&paths, &empty, &facts) {
+                    Some(index) => {
+                        crate::kernel::fact_stability::FactFree::Term(audit_term(&paths[index]))
+                    }
                     None if paths.is_empty() => crate::kernel::fact_stability::FactFree::Refused,
                     None => crate::kernel::fact_stability::FactFree::Paths(paths.len()),
                 },
@@ -4322,11 +4404,7 @@ pub fn lower_checked_proof_proposition(
             }
         };
         let fact_free = crate::kernel::fact_stability::shadow(lower_fact_free);
-        let site = if matches!(usage, ProofPropositionUse::AssumedInterface) {
-            "assumed interface proposition"
-        } else {
-            "checked proof proposition"
-        };
+        let lowered_proposition = audit_term(&path);
         crate::kernel::fact_stability::compare_with_choices(
             site,
             &lowered_proposition,
@@ -4340,14 +4418,7 @@ pub fn lower_checked_proof_proposition(
         });
         crate::kernel::fact_stability::compare_read_resolution(site, &fact_free, &reads_as_written);
     }
-    let facts = path
-        .facts
-        .iter()
-        .map(|fact| crate::kernel::clone_proposition_iteratively(fact.proposition()))
-        .collect();
-    let obligations = path.obligations.clone();
-    let introductions = path.introductions.clone();
-    Ok((lowered_proposition, facts, obligations, introductions))
+    Ok(path)
 }
 
 /// Evaluates a spec expression at `state`: the one evaluation every

@@ -26,7 +26,7 @@ use pointer_index::pointer_index_displacement;
 pub(in crate::kernel) use pointer_word_cast::PointerWordCastScope;
 pub(in crate::kernel) mod walk;
 
-type EvaluatedSpecResource = (Resource, ExecutionFacts, Vec<ProofObligation>);
+pub(super) type EvaluatedSpecResource = (Resource, ExecutionFacts, Vec<ProofObligation>);
 type SpecResourceBuilder = Box<dyn Fn(Vec<ExecutionValue>) -> Option<Resource>>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -5224,6 +5224,23 @@ fn evaluate_spec_retained_values_at_state_in(
         paths = next_paths;
     }
     Ok(paths)
+}
+
+/// Capture a descriptor in the caller's logical state. A descriptor has
+/// evaluation requirements but confers no ownership or viewability.
+pub(super) fn evaluate_proof_resource(
+    state: &ExecutionState,
+    resource: &SpecResource,
+    entry_state: Option<&ExecutionState>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<EvaluatedSpecResource>> {
+    evaluate_spec_resource_at_state_in(
+        SpecScope::unbound(state, entry_state),
+        resource,
+        assumptions,
+        &mut SpecEvaluation::logical(budget),
+    )
 }
 
 fn evaluate_spec_resource_at_state_in(

@@ -14,7 +14,7 @@ pub(super) use have_proofs::{
     FixedStateLowering, capture_fixed_state_algebraic_expression,
     capture_fixed_state_algebraic_expression_with_values, capture_fixed_state_algebraic_value,
     capture_fixed_state_integer_expression, capture_fixed_state_integer_expression_with_guards,
-    capture_resource_field_initializer, check_body_evaluation,
+    capture_resource_argument, capture_resource_field_initializer, check_body_evaluation,
     lower_fixed_state_interface_join_proposition, lower_fixed_state_proposition,
     lower_fixed_state_proposition_with_assumptions,
     lower_fixed_state_proposition_with_mathematical_locals,
