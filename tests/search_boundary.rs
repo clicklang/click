@@ -1477,6 +1477,10 @@ fn search_cannot_reinterpret_surface_propositions() {
         "driver.try_authoritative_linear_script_leaving_open(&steps, &mut pending, false)",
         "driver.try_authoritative_linear_script_reporting(&steps, trace)",
         "driver.run_linear_script(&steps)",
+        "driver.apply_ordinary_transport_steps(target, steps)",
+        "let step = ProofStep::Rewrite(p); driver.apply_step(step)",
+        "let step = have(p, body); driver.apply_step_then_close(step.clone())",
+        "proof.driver().select_deduction(&[p])",
         "proof.driver().try_deduce(&[p])",
         "ProofDriver::try_deduce(&driver, &[p])",
         "SelectedPremises::Written(&[p])",
@@ -1513,10 +1517,24 @@ fn search_cannot_reinterpret_surface_propositions() {
             );
         }
     }
+    let helper = syn::parse_file(
+        "impl ProofDriver { fn have_by_integer_arithmetic(&self) { self.apply_step(have(p, body)); } }",
+    ).unwrap();
+    let errors =
+        proof_search_boundary::check("src/surface/proof/driver/new.rs", &helper).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("apply_step(Have)")),
+        "{errors:?}"
+    );
+
     for (path, source) in [
         (
             "src/surface/proof/driver/new.rs",
             "fn written() { proof.cite_premises(p, reason); }",
+        ),
+        (
+            "src/surface/proof/smart_closures/new.rs",
+            "fn expand() { let step = have(p, body); { let step = ProofStep::CloseByFact; driver.apply_step(step); } emit(step); }",
         ),
         (
             "src/surface/proof/smart_closures/new.rs",
