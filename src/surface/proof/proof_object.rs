@@ -4392,6 +4392,7 @@ impl<'a> Proof<'a> {
     /// Lowers and selects one externally owned Surface Click obligation from
     /// a fixed-state proof context. The returned proof shares every accumulated checked
     /// fact but owns a fresh lineage for that obligation's closing steps.
+    #[cfg(test)]
     pub(super) fn focus_fixed_state_surface_goal(
         &self,
         goal: &SyntaxProposition,

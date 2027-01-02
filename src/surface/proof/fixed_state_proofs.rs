@@ -15,9 +15,7 @@ pub(super) use have_proofs::{
     capture_resource_field_initializer, check_body_evaluation,
     lower_fixed_state_interface_join_proposition, lower_fixed_state_proposition,
     lower_fixed_state_proposition_with_assumptions,
-    lower_fixed_state_proposition_with_assumptions_recording_introductions,
     lower_fixed_state_proposition_with_mathematical_locals,
-    lower_fixed_state_proposition_with_proof_locals,
     lower_fixed_state_proposition_with_proof_locals_recording_introductions,
     reverse_kernel_equality, reverse_surface_equality,
 };

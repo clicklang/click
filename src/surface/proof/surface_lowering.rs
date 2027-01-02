@@ -1,9 +1,6 @@
 //! Contextual Surface Click lowering for checked proof operations.
 
-use super::fixed_state_proofs::{
-    lower_fixed_state_proposition_with_proof_locals,
-    lower_fixed_state_proposition_with_proof_locals_recording_introductions,
-};
+use super::fixed_state_proofs::lower_fixed_state_proposition_with_proof_locals_recording_introductions;
 use super::pure_theorems::{
     lower_pure_theorem_proposition_for_proof,
     lower_pure_theorem_proposition_recording_introductions,
@@ -253,94 +250,155 @@ pub(in crate::surface) enum PropositionLoweringMode {
     Rewrite,
 }
 
-impl<'a> Proof<'a> {
-    /// A proof clause about the focused returned outcome `view`, elaborated
-    /// in the parameter scope: once the function has returned, its locals
-    /// have left scope.
-    fn elaborate_outcome_clause(
-        &self,
-        context: &ExecutionProofContext<'_>,
-        view: &FixedStateOperationView<'_>,
+/// A clause bound in a lexical proof scope. Captures stay fixed, but the
+/// specification's program reads, entry state, result, points and access
+/// requirements belong to each particular instantiation.
+pub(super) struct ExecutionClause {
+    surface: SyntaxProposition,
+    elaborated: Option<crate::surface::lowering::ElaboratedProofClause>,
+    algebraic: PersistentBinderMap<SpecAlgebraicExpression>,
+    integers: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    locals: PersistentBinderMap<crate::kernel::SpecExpression>,
+}
+
+impl ExecutionClause {
+    fn bind(
+        proof: &Proof<'_>,
         surface: &SyntaxProposition,
-        algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-        local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-    ) -> crate::surface::lowering::ElaboratedProofClause {
-        crate::surface::lowering::elaborate_proof_clause(
+        scope: Option<ClauseScope<'_>>,
+        frame: FixedStateFrame<'_>,
+        current_state: Option<&ExecutionState>,
+        definitions: SpecDefinitions<'_>,
+    ) -> Result<Self, ClickError> {
+        let (surface, locals) = proof.bind_fixed_state_locals_in_proposition(surface)?;
+        let algebraic = algebraic_values_for_surface_proposition(
+            &surface,
+            &Default::default(),
+            proof.local_algebraic_values(),
+        );
+        let integers = proof.local_integer_values();
+        // Positionless fixed-state checks have no front-end declaration
+        // scope. They use the declarations supplied by their own frame.
+        let elaborated = scope.map(|scope| {
+            crate::surface::lowering::elaborate_proof_clause(
+                &surface,
+                scope.function,
+                scope.bindings,
+                &integers,
+                &algebraic,
+                &locals,
+                frame.result.is_some(),
+                Some(frame.recorded_states),
+                current_state,
+                definitions,
+            )
+        });
+        Ok(Self {
             surface,
-            context.parsed_function,
-            context.parsed_function.parameter_scope(),
-            &self.local_integer_values(),
-            algebraic_values,
-            local_values,
-            view.fixed_state.result.is_some(),
-            Some(view.fixed_state.recorded_states),
-            None,
-            view.spec_definitions,
+            elaborated,
+            algebraic,
+            integers,
+            locals,
+        })
+    }
+
+    fn instantiate(
+        &self,
+        proof: &Proof<'_>,
+        parameters: ParameterBinding<'_>,
+        frame: FixedStateFrame<'_>,
+        definitions: SpecDefinitions<'_>,
+        mode: PropositionLoweringMode,
+    ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
+        lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+            &self.surface,
+            proof.facts().assumptions(),
+            parameters,
+            frame,
+            &self.algebraic,
+            &self.integers,
+            &self.locals,
+            definitions,
+            mode,
+            self.elaborated.as_ref(),
         )
     }
 
-    /// A proof clause of the fixed-state proof `context`, elaborated where
-    /// its clauses are written, when the front end records that.
-    fn elaborate_fixed_state_clause(
+    /// The candidate and its lexical proof bindings are the same on
+    /// every exit of this join. Each exit supplies its own memory and facts.
+    pub(super) fn at_loop_exit(&self, exit: &Proof<'_>) -> Result<Proposition, ClickError> {
+        let ProofContext::FixedState(context) = exit.context.as_ref() else {
+            return Err(exit.step_error("loop export requires a fixed exit state"));
+        };
+        self.instantiate(
+            exit,
+            context.parameter_binding,
+            exit.fixed_state_frame(context),
+            context.spec_definitions,
+            PropositionLoweringMode::Ordinary,
+        )
+        .map(|(goal, _)| goal)
+        .map_err(|message| {
+            exit.step_error(format!("could not lower written loop exit fact: {message}"))
+        })
+    }
+}
+
+impl<'a> Proof<'a> {
+    pub(super) fn bind_loop_export(
         &self,
-        context: &FixedStateProofContext<'_>,
         surface: &SyntaxProposition,
-        algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-        local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-    ) -> Option<crate::surface::lowering::ElaboratedProofClause> {
-        // A fixed-state proof built with no position, as a unit test builds
-        // one, lowers its clauses in place.
-        let scope = context.clause_scope?;
-        Some(crate::surface::lowering::elaborate_proof_clause(
+    ) -> Result<ExecutionClause, ClickError> {
+        let ProofContext::FixedState(context) = self.context.as_ref() else {
+            return Err(self.step_error("loop export requires a fixed exit state"));
+        };
+        ExecutionClause::bind(
+            self,
             surface,
-            scope.function,
-            scope.bindings,
-            &self.local_integer_values(),
-            algebraic_values,
-            local_values,
-            context.fixed_state.result.is_some(),
-            Some(context.fixed_state.recorded_states),
+            context.clause_scope,
+            self.fixed_state_frame(context),
             None,
             context.spec_definitions,
-        ))
+        )
     }
 
-    /// A proof clause elaborated at the frontier of this execution proof
-    /// whose next statement is `next_statement_index`, from the front end's
-    /// declarations there: the C names in scope at that statement, or past
-    /// the last statement the body's end scope (`design/typed-surface.md`).
-    #[allow(clippy::too_many_arguments)]
-    fn elaborate_clause_at_frontier(
+    /// A written goal and a written premise use the same state selection.
+    /// Only a premise may use the named-fact shortcut in its caller.
+    fn read_execution_clause(
         &self,
-        context: &ExecutionProofContext<'_>,
-        next_statement_index: usize,
         surface: &SyntaxProposition,
-        algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-        local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-        result_in_scope: bool,
-        recorded_states: &RecordedStates,
-        current_state: &ExecutionState,
-        spec_definitions: SpecDefinitions<'_>,
-    ) -> crate::surface::lowering::ElaboratedProofClause {
-        crate::surface::lowering::elaborate_proof_clause(
-            surface,
-            context.parsed_function,
-            context
-                .constants
-                .source_layout
-                .site(next_statement_index)
-                .map_or_else(
-                    || context.parsed_function.body_end_scope(),
-                    |site| site.scope(),
-                ),
-            &self.local_integer_values(),
-            algebraic_values,
-            local_values,
-            result_in_scope,
-            Some(recorded_states),
-            Some(current_state),
-            spec_definitions,
-        )
+        description: &str,
+        mode: PropositionLoweringMode,
+    ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
+        let (scope, parameters, frame, definitions) = match self.context.as_ref() {
+            ProofContext::FixedState(context) => (
+                context.clause_scope,
+                context.parameter_binding,
+                self.fixed_state_frame(context),
+                context.spec_definitions,
+            ),
+            ProofContext::Execution(context) => {
+                let Some(view) = self.outcome_fixed_state_view() else {
+                    return self.lower_at_execution_frontier(context, surface, description, mode);
+                };
+                // At an outcome, body locals have left scope. The result and
+                // recorded points belong to this outcome, even in a nested goal.
+                (
+                    Some(ClauseScope {
+                        function: context.parsed_function,
+                        bindings: context.parsed_function.parameter_scope(),
+                    }),
+                    view.parameter_binding,
+                    view.fixed_state,
+                    view.spec_definitions,
+                )
+            }
+            ProofContext::Pure(_) => unreachable!("pure proof has its own binding rules"),
+        };
+        let clause = ExecutionClause::bind(self, surface, scope, frame, None, definitions)?;
+        clause
+            .instantiate(self, parameters, frame, definitions, mode)
+            .map_err(|message| self.step_error(format!("could not lower {description}: {message}")))
     }
 
     /// `resource`, a proof script's resource clause, with each plain range
@@ -570,75 +628,8 @@ impl<'a> Proof<'a> {
                     self.step_error(format!("could not lower {description}: {message}"))
                 })
             }
-            ProofContext::FixedState(context) => {
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                );
-                let elaborated = self.elaborate_fixed_state_clause(
-                    context,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                );
-                lower_fixed_state_proposition_with_proof_locals(
-                    &surface,
-                    self.facts().assumptions(),
-                    context.parameter_binding,
-                    self.fixed_state_frame(context),
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    context.spec_definitions,
-                    mode,
-                    elaborated.as_ref(),
-                )
-                .map_err(|message| {
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
-            // A judgment carrying outcome proof data lowers result-aware:
-            // `result` and outcome-anchored forms resolve against the
-            // outcome's own state, recorded lowerings, and return value.
-            ProofContext::Execution(context) if self.focused_outcome_data().is_some() => {
-                let view = self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view");
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                );
-                let elaborated = self.elaborate_outcome_clause(
-                    context,
-                    &view,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                );
-                lower_fixed_state_proposition_with_proof_locals(
-                    &surface,
-                    self.facts().assumptions(),
-                    view.parameter_binding,
-                    view.fixed_state,
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    view.spec_definitions,
-                    mode,
-                    Some(&elaborated),
-                )
-                .map_err(|message| {
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
-            ProofContext::Execution(context) => self
-                .lower_at_execution_frontier(context, surface, description, mode)
+            ProofContext::FixedState(_) | ProofContext::Execution(_) => self
+                .read_execution_clause(surface, description, mode)
                 .map(|(proposition, _)| proposition),
         }
     }
@@ -657,69 +648,65 @@ impl<'a> Proof<'a> {
         let execution = self.execution().ok_or_else(|| {
             self.step_error("execution proposition proof lost its semantic frontier")
         })?;
-        let (surface, local_values) = self.bind_fixed_state_locals_in_proposition(surface)?;
-        let algebraic_values = algebraic_values_for_surface_proposition(
-            &surface,
-            &Default::default(),
-            self.local_algebraic_values(),
-        );
         let state = context.entered_state(execution);
         let state = state.as_ref();
-        let pre_state = context.old_reference_state(&execution.core.frontier, state);
-        let returned = super::proof_object::frontier_returned_value(&execution.core.frontier);
-        let elaborated = self.elaborate_clause_at_frontier(
-            context,
-            execution.core.frontier.next_statement_index,
-            &surface,
-            &algebraic_values,
-            &local_values,
-            returned.is_some(),
-            &execution.presentation.recorded_states,
+        let mut frame = FixedStateFrame::new(
+            context.old_reference_state(&execution.core.frontier, state),
             state,
-            context.spec_definitions,
+            None,
+            &execution.presentation.recorded_states,
         );
-        lower_fixed_state_proposition_with_proof_locals_recording_introductions(
-            &surface,
-            self.facts().assumptions(),
-            context.parameter_binding(),
-            {
-                let frame = FixedStateFrame::new(
-                    pre_state,
-                    state,
-                    None,
-                    &execution.presentation.recorded_states,
-                );
-                match returned {
-                    Some(value) => frame.with_retained_result(value),
-                    None => frame,
-                }
-            },
-            &algebraic_values,
-            &self.local_integer_values(),
-            &local_values,
+        if let Some(value) = super::proof_object::frontier_returned_value(&execution.core.frontier)
+        {
+            frame = frame.with_retained_result(value);
+        }
+        let scope = ClauseScope {
+            function: context.parsed_function,
+            bindings: context
+                .constants
+                .source_layout
+                .site(execution.core.frontier.next_statement_index)
+                .map_or_else(
+                    || context.parsed_function.body_end_scope(),
+                    |site| site.scope(),
+                ),
+        };
+        let clause = ExecutionClause::bind(
+            self,
+            surface,
+            Some(scope),
+            frame,
+            Some(state),
             context.spec_definitions,
-            mode,
-            Some(&elaborated),
-        )
-        .map_err(|message| {
-            if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
-                return self.step_error(format!(
-                    "could not lower {description}: local `{local}` has no value at this \
+        )?;
+        let surface = &clause.surface;
+        clause
+            .instantiate(
+                self,
+                context.parameter_binding(),
+                frame,
+                context.spec_definitions,
+                mode,
+            )
+            .map_err(|message| {
+                if let Some(local) = unassigned_local_read_by(surface, &execution.core.state) {
+                    return self.step_error(format!(
+                        "could not lower {description}: local `{local}` has no value at this \
                      frontier; the execution has not run its assignment yet"
-                ));
-            }
-            if let Some(refusal) =
-                crate::surface::diagnostics::describe_consumed_instance_field_read(
-                    &surface,
-                    &execution.core.state,
-                    false,
-                    execution.presentation.recorded_states.scope_names(),
-                )
-            {
-                return self.step_error(format!("could not lower {description}: {refusal}"));
-            }
-            self.step_error(format!("could not lower {description}: {message}"))
-        })
+                    ));
+                }
+                if let Some(refusal) =
+                    crate::surface::diagnostics::describe_consumed_instance_field_read(
+                        surface,
+                        &execution.core.state,
+                        false,
+                        execution.presentation.recorded_states.scope_names(),
+                    )
+                {
+                    return self.step_error(format!("could not lower {description}: {refusal}"));
+                }
+                self.step_error(format!("could not lower {description}: {message}"))
+            })
     }
 
     /// Lowers a newly stated proof goal against the current symbolic state.
@@ -802,81 +789,8 @@ impl<'a> Proof<'a> {
                     self.step_error(format!("could not lower {description}: {message}"))
                 })
             }
-            ProofContext::FixedState(context) => {
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                );
-                let elaborated = self.elaborate_fixed_state_clause(
-                    context,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                );
-                lower_fixed_state_proposition_with_assumptions_recording_introductions(
-                    &surface,
-                    self.facts().assumptions(),
-                    context.parameter_binding,
-                    self.fixed_state_frame(context),
-                    context.spec_definitions,
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    elaborated.as_ref(),
-                )
-                .map(|(proposition, introductions)| (proposition, Some(introductions)))
-                .map_err(|message| {
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
-            // A judgment stated at a function outcome lowers strictly at
-            // that outcome: like the fixed-state arm above, this deliberately
-            // skips the recorded-lowering shortcut so a newly stated goal
-            // cannot borrow a same-written fact's older state anchoring.
-            ProofContext::Execution(context) if self.focused_outcome_data().is_some() => {
-                let view = self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view");
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                );
-                let elaborated = self.elaborate_outcome_clause(
-                    context,
-                    &view,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                );
-                lower_fixed_state_proposition_with_assumptions_recording_introductions(
-                    &surface,
-                    self.facts().assumptions(),
-                    view.parameter_binding,
-                    view.fixed_state,
-                    view.spec_definitions,
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    Some(&elaborated),
-                )
-                .map(|(proposition, introductions)| (proposition, Some(introductions)))
-                .map_err(|message| {
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
-            ProofContext::Execution(context) => self
-                .lower_at_execution_frontier(
-                    context,
-                    surface,
-                    description,
-                    PropositionLoweringMode::Ordinary,
-                )
+            ProofContext::FixedState(_) | ProofContext::Execution(_) => self
+                .read_execution_clause(surface, description, PropositionLoweringMode::Ordinary)
                 .map(|(proposition, introductions)| (proposition, Some(introductions))),
         }
     }

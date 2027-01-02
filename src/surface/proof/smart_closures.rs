@@ -35,7 +35,7 @@ use crate::surface::checking::{ArithmeticEngine, ArithmeticPlan, plan_arithmetic
 use crate::surface::checking::{IntegerRefutation, machine_observations, refute_integer_goal};
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use proof_object::{collect_surface_conjunct_leaves, frontier_premise_anchor};
+use proof_object::collect_surface_conjunct_leaves;
 
 fn integer_application(
     name: &str,

@@ -45,10 +45,12 @@ discharge_entry_requirements
 have_by_integer_arithmetic
 open_contract_claim
 open_contract_claim_without_lowering_facts
+open_grouped_claim
 open_have
 open_have_as_written
 open_have_kernel
 open_have_with_presentation
+open_have_with_requirements
 open_source_have
 plan_invariant_bundle_member_closure
 prepare_loop_invariant_bundle

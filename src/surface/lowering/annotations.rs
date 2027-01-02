@@ -280,6 +280,20 @@ mod predicate_scope;
 mod typing_environment;
 use declarations::Declarations;
 use elaborator::Elaborator;
+#[cfg(test)]
+thread_local! {
+    static CLAUSE_ELABORATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(in crate::surface) fn count_clause_elaborations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, usize) {
+    let before = CLAUSE_ELABORATIONS.get();
+    let result = operation();
+    (result, CLAUSE_ELABORATIONS.get() - before)
+}
+
 pub(in crate::surface) use elaborator::{ElaboratedProofClause, elaborate_proof_clause};
 use typing_environment::{PointInputs, TypingEnvironment};
 #[cfg(test)]
@@ -2225,7 +2239,6 @@ fn annotate_function(
 /// concrete arm states and the abstract successor state.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn lower_branch_interface_fact(
-    proposition: &SyntaxProposition,
     parsed_function: &crate::languages::interface::ImportedFunction,
     entry_state: &ExecutionState,
     current_state: &ExecutionState,
@@ -2242,8 +2255,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         "",
         "branch interface fact lowering",
     );
-    let mut names = BTreeSet::new();
-    crate::surface::lowering::collect_click_proposition_referenced_names(proposition, &mut names);
+    let names = elaborated.parameter_names();
     let parameters = match parameter_binding.index {
         Some(index) => names
             .iter()
@@ -2399,34 +2411,30 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         context.values.insert(name.clone(), value.clone().into());
     }
     context.proof_local_values = declarations.local_values;
-    // Reserve captured values referenced by this proposition, including native
-    // machine values supplied as predicate arguments. This one source walk
-    // keeps nested binders from rescanning the context.
-    let mut captures = BTreeSet::<QuantifierCapture>::new();
-    collect_click_proposition_referenced_bindings(proposition, &mut captures);
-    let mut referenced = BTreeSet::new();
-    for capture in captures {
-        match capture {
-            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => {
-                referenced.insert(name);
-            }
-            QuantifierCapture::Variable(variable) => {
-                // Only this lowering's own producer can collide with a
-                // variable it is about to bind.
-                if variable.producer() == Some(lowerer.quantifier_producer) {
-                    lowerer.next_quantifier_variable = lowerer.next_quantifier_variable.max(
-                        variable
-                            .0
-                            .checked_add(1)
-                            .ok_or("quantifier variable identity exhausted")?,
-                    );
-                }
-            }
+    // Names and embedded variables are properties of the clause. The
+    // values those names denote, and the producer to reserve against, are
+    // properties of this instantiation.
+    let written;
+    let captures = match elaborated {
+        Some(clause) => &clause.captures,
+        None => {
+            written = ClauseCaptures::of(proposition);
+            &written
+        }
+    };
+    for variable in &captures.variables {
+        if variable.producer() == Some(lowerer.quantifier_producer) {
+            lowerer.next_quantifier_variable = lowerer.next_quantifier_variable.max(
+                variable
+                    .0
+                    .checked_add(1)
+                    .ok_or("quantifier variable identity exhausted")?,
+            );
         }
     }
-    lowerer.capture_referenced_names = Some(Arc::new(referenced.clone()));
-    for name in referenced {
-        if let Some(SpecBinding::Expression(value)) = context.values.get(&name) {
+    lowerer.capture_referenced_names = Some(Arc::clone(&captures.names));
+    for name in captures.names.iter() {
+        if let Some(SpecBinding::Expression(value)) = context.values.get(name) {
             let captured =
                 crate::kernel::SpecIntegerExpression::FromMachine(Box::new(value.clone()));
             if let Some(variable) =
@@ -2441,7 +2449,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
             }
         }
         if let Some(crate::kernel::SpecIntegerExpression::Term(term)) =
-            context.integer_values.get(&name)
+            context.integer_values.get(name)
             && let Some(variable) = max_spec_integer_expression_variable(
                 &crate::kernel::SpecIntegerExpression::Term(term.clone()),
                 lowerer.quantifier_producer,
@@ -2630,6 +2638,36 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
         }
     }
     lowerer.lower_written_integer_term(expression, &context)
+}
+
+/// The capture walk includes embedded machine values. Keep it distinct
+/// from physical program reads, which retain declaration identity under
+/// shadowing and never include the variables inside a captured value.
+#[derive(Clone)]
+struct ClauseCaptures {
+    names: Arc<BTreeSet<String>>,
+    variables: Vec<Variable>,
+}
+
+impl ClauseCaptures {
+    fn of(proposition: &SyntaxProposition) -> Self {
+        let mut captures = BTreeSet::<QuantifierCapture>::new();
+        collect_click_proposition_referenced_bindings(proposition, &mut captures);
+        let mut names = BTreeSet::new();
+        let mut variables = Vec::new();
+        for capture in captures {
+            match capture {
+                QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => {
+                    names.insert(name);
+                }
+                QuantifierCapture::Variable(variable) => variables.push(variable),
+            }
+        }
+        Self {
+            names: Arc::new(names),
+            variables,
+        }
+    }
 }
 
 // The same lexical walk selects named bindings and captures already embedded

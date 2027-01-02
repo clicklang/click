@@ -143,7 +143,7 @@ src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear_script_leaving_open	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear_script_reporting	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_generated_linear_script	driver	1
-src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_inner	driver	3
+src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_inner	driver	1
 src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_since	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_named_have_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step	driver	1
@@ -663,7 +663,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	publish_selected_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_entry_existential_closure	publish_selected_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_unchanged_load_forall_goal	publish_selected_fact	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	publish_selected_fact	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	publish_selected_fact	1
 src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::prove_open_integer_fact	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arithmetic	try_signed_interval_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_signed_interval_using	apply_signed_interval_composition	1

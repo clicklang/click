@@ -2024,6 +2024,8 @@ impl Elaborator<'_> {
         proposition: &SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition {
+        #[cfg(test)]
+        CLAUSE_ELABORATIONS.set(CLAUSE_ELABORATIONS.get() + 1);
         self.elaborate_proposition(proposition, typing)
     }
 
@@ -2149,6 +2151,21 @@ impl Elaborator<'_> {
 pub(in crate::surface) struct ElaboratedProofClause {
     pub(super) surface: SurfaceProposition,
     pub(super) failure: Option<String>,
+    pub(super) captures: ClauseCaptures,
+    reads: BTreeSet<crate::kernel::BindingName>,
+}
+
+impl ElaboratedProofClause {
+    pub(in crate::surface) fn reads(&self) -> &BTreeSet<crate::kernel::BindingName> {
+        &self.reads
+    }
+
+    pub(in crate::surface) fn parameter_names(&self) -> BTreeSet<String> {
+        self.reads
+            .iter()
+            .filter_map(|name| name.metadata_name().map(str::to_owned))
+            .collect()
+    }
 }
 
 /// Elaborate a proof clause at its position in `function`: the C names in
@@ -2189,25 +2206,19 @@ pub(in crate::surface) fn elaborate_proof_clause(
         entry: false,
         current_state,
     };
-    let mut captures = BTreeSet::<QuantifierCapture>::new();
-    collect_click_proposition_referenced_bindings(proposition, &mut captures);
-    let referenced = captures
-        .into_iter()
-        .filter_map(|capture| match capture {
-            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => Some(name),
-            QuantifierCapture::Variable(_) => None,
-        })
-        .collect();
+    let captures = ClauseCaptures::of(proposition);
     let elaborator = Elaborator {
         declarations: declarations.clone(),
         definitions,
         retained_states,
-        capture_referenced_names: Some(Arc::new(referenced)),
+        capture_referenced_names: Some(Arc::clone(&captures.names)),
         type_inference_failure: std::cell::RefCell::new(None),
     };
     let surface = elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&declared));
     ElaboratedProofClause {
         surface,
+        captures,
+        reads: crate::surface::lowering::click_proposition_read_bindings(proposition),
         failure: elaborator.type_inference_failure.take(),
     }
 }

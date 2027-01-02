@@ -876,6 +876,20 @@ impl<'a> Proof<'a> {
     ) -> Result<Self, ClickError> {
         #[cfg(test)]
         let _operation = crate::kernel::search::FastOperationScope::enter("begin_contract_claim");
+        self.require_claim_inputs(goal)?;
+        self.focus_fixed_state_goal_for_claim(
+            goal.proposition().clone(),
+            Some(surface.clone()),
+            Some(goal),
+        )
+    }
+
+    /// The scoped proof and final closer use the same requirement objects.
+    /// The enclosing driver can still establish a missing premise explicitly.
+    pub(in crate::surface::proof) fn require_claim_inputs(
+        &self,
+        goal: &crate::kernel::ContractClaimGoal,
+    ) -> Result<(), ClickError> {
         for obligation in goal.unproved_requirements(self.facts().assumptions()) {
             let error = self
                 .step_error_with_requirement(
@@ -890,11 +904,7 @@ impl<'a> Proof<'a> {
                 .with_unresolved_requirement(&obligation);
             super::super::execution_planning::refuse_or_record_open_obligation(error)?;
         }
-        self.focus_fixed_state_goal_for_claim(
-            goal.proposition().clone(),
-            Some(surface.clone()),
-            Some(goal),
-        )
+        Ok(())
     }
 
     pub(in crate::surface::proof) fn with_claim_lowering_facts(

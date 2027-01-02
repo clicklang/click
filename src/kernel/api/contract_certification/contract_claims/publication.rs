@@ -316,6 +316,7 @@ mod tests {
 
     fn close_claim(root: &Root) -> Root {
         let claim = ContractClaimGoal {
+            introductions: vec![],
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(true),
@@ -407,6 +408,7 @@ mod tests {
             ),
         );
         let claim = ContractClaimGoal {
+            introductions: vec![],
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(true),

@@ -4590,12 +4590,34 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             // are recorded by their own tactics.
             let direct_base = direct_proof.checkpoint();
             let mut selected = true;
+            let mut instances = Vec::with_capacity(direct_claims.len());
+            let path_assumptions = assumptions_from_propositions(path_requirements);
             for (claim_index, surface_goal, equalities) in &direct_claims {
-                // Each proposition gets its own scope. Any local unfolding
-                // belongs inside that scope, exactly where replay runs it.
-                let scope_surface_goal = surface_goal.clone();
-                let mut scope = match direct_proof.driver().open_have(scope_surface_goal) {
-                    Ok(scope) => scope,
+                // Select the registered target in the original outcome, even
+                // if the preceding scopes have established more facts.
+                let claim = claims[*claim_index];
+                let key = claim.key();
+                let registered = crate::instrumentation::measure_operation(
+                    function.name(),
+                    "explicit return closer",
+                    "return claim goal lowering",
+                    || contract_closing_goal(
+                        function,
+                        proof_context.constants.entry_context.as_ref().map(|entry| entry.cases.closing_entry()),
+                        outcome_proof.as_ref().and_then(Proof::claim_goals).and_then(|goals| goals.target(&key)),
+                        contract_pre_state,
+                        arguments,
+                        outcome,
+                        &path_assumptions,
+                        return_claim_context,
+                        Some(claim),
+                    ),
+                )?;
+                let mut scope = match direct_proof.driver().open_grouped_claim(surface_goal, key, registered) {
+                    Ok((scope, instance)) => {
+                        instances.push(instance);
+                        scope
+                    }
                     Err(error) => {
                         if let Err(stop) = check_verification_deadline() {
                             return Err(direct_proof.attach_step_diagnostic(stop)
@@ -4742,40 +4764,9 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             if !selected {
                 return Ok(None);
             }
-            let mut surface_goals = Vec::new();
-            for (_, goal, _) in &direct_claims {
-                surface_goals.push(goal.clone());
-            }
-            let completed = if surface_goals.is_empty() {
-                (
-                    direct_proof.certificate_since(&direct_base)?,
-                    Vec::new(),
-                )
-            } else {
-                let claim_goals = direct_claims
-                    .iter()
-                    .map(|(claim_index, _, _)| {
-                        contract_closing_goal_forms(
-                            function,
-                            proof_context.constants.entry_context.as_ref().map(|entry| entry.cases.closing_entry()),
-                            outcome_proof.as_ref().and_then(Proof::claim_goals).and_then(|goals| goals.target(&claims[*claim_index].key())),
-                            contract_pre_state,
-                            arguments,
-                            outcome,
-                            &assumptions_from_propositions(
-                                path_requirements,
-                            ),
-                            return_claim_context, Some(claims[*claim_index]),
-                        ).map(|forms| forms.into_iter().flatten().collect())
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                direct_proof.driver().complete_fixed_state_obligations_since(
-                    &direct_base,
-                    &surface_goals,
-                    &claim_goals,
-                    &direct_claims.iter().map(|(index, _, _)| claims[*index].key()).collect::<Vec<_>>(),
-                )?
-            };
+            let completed = direct_proof.driver().complete_fixed_state_obligations_since(
+                &direct_base, &instances,
+            )?;
             // Keep the checked authority for the original claims,
             // but close the rewritten goals in the expanded proof.
             // Use bare `close()` closers when they also close the rewritten
