@@ -130,6 +130,13 @@ pub(in crate::languages::rust::standard_library) struct Declaration {
 }
 
 impl Declaration {
+    pub(in crate::languages::rust::standard_library) fn receiver(&self) -> Option<&str> {
+        match self.types.first()? {
+            Shape::Reference { target, .. } => target.unary(),
+            other => other.unary(),
+        }
+    }
+
     pub(super) fn read(file: Name, head: Name) -> Option<(Name, Self)> {
         let (header, _) = head.split_once('{')?;
         let (name, signature) = header.split_once('<')?;
@@ -298,7 +305,7 @@ impl Declaration {
                 .eq([range, mid].into_iter().chain(backing))
             && nested.result == self.result
             && end.result.is_none()
-            && end.types.iter().eq([owner, mid, range])
+            && end.types.iter().eq([owner, range])
             && nested_end.result.is_none()
             && nested_end
                 .types
@@ -315,17 +322,18 @@ impl Declaration {
             && (self.types.len() == 1 || matches!(&*self.types, [_, index] if index.word()))
     }
 
-    /// The companion takes the opening inputs, the result when requested,
+    /// The companion takes the receiver and the needed prefix of the
+    /// opening arguments, the result when requested,
     /// and a pre-loan receiver value for a mutable backing. A detached
     /// item can outlive its cursor and has no cursor argument at expiry.
-    pub(super) fn matches_expiry(
+    pub(super) fn expiry_arguments(
         &self,
         effect: Loan,
         end: &Self,
         handles: &BTreeMap<Name, Handle>,
-    ) -> bool {
+    ) -> Option<usize> {
         let (Some(first), Some(result)) = (self.types.first(), &self.result) else {
-            return false;
+            return None;
         };
         let handle = |ty: &Shape| ty.unary().and_then(|name| handles.get(name));
         let mut expected = self.types.iter().collect::<Vec<_>>();
@@ -359,10 +367,10 @@ impl Declaration {
                 expected.clear();
                 if h.mutable {
                     let Some(backing) = end.types.first() else {
-                        return false;
+                        return None;
                     };
                     if backing.reference(true).and_then(Shape::unary) != Some(h.owner) {
-                        return false;
+                        return None;
                     }
                     expected.push(backing);
                     Some(before)
@@ -370,13 +378,28 @@ impl Declaration {
                     None
                 }
             }
-            _ => return false,
+            _ => return None,
         };
         if effect.with_result {
             expected.push(result);
         }
         expected.extend(snapshot);
-        end.generics == self.generics && end.result.is_none() && end.types.iter().eq(expected)
+        // An unused index is not part of a shared projection. Keep the
+        // receiver, inherited parent, result and snapshot mandatory.
+        let scalars = self
+            .types
+            .len()
+            .checked_sub(1 + usize::from(effect.backing == Backing::Inherited))?;
+        let omitted = expected.len().checked_sub(end.types.len())?;
+        let saved = scalars.checked_sub(omitted)?;
+        if omitted > 0 {
+            if !self.types[1 + saved..1 + scalars].iter().all(Shape::word) {
+                return None;
+            }
+            expected.drain(1 + saved..1 + scalars);
+        }
+        (end.generics == self.generics && end.result.is_none() && end.types.iter().eq(expected))
+            .then_some(saved)
     }
 }
 
@@ -437,7 +460,7 @@ mod tests {
         let child =
             header("again<U>(a: Half<U>, j: usize, backing: &mut C<U>) -> (Half<U>, Half<U>) {");
         let half = header("one<X>(q: &mut C<X>, i: usize) -> Half<X> {");
-        let end = header("restore<E>(q: &mut C<E>, i: usize, h: Half<E>) {");
+        let end = header("restore<E>(q: &mut C<E>, h: Half<E>) {");
         let retires = |source| split.splits_into(&child, &half, &end, &header(source), &handles);
         assert!(retires("child<A>(q: &mut C<A>, h: Half<A>) {"));
         assert!(!retires("child<A>(h: Half<A>) {"));

@@ -2062,7 +2062,8 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
         // A function reached only through the opaque helper need not
         // occur in this capture, even when its contract was imported.
         let api = format!(
-            "{api} fn ops::inner(v: &Vec<u32>) -> &u32 {{ loan result from Vec::index(v, 0usize); }}"
+            "{api} fn ops::inner(v: &Vec<u32>) -> &u32 {{ views *v; views Vec<u32>(*v) as backing;
+              projects element_view<Vec<u32>, u32>(result, old(*v)) from backing; }}"
         );
         assert_eq!(link(&api, "").unwrap().function_blocks().len(), 1);
         let error = link(&api, "verify ops::inner;").unwrap_err().report();

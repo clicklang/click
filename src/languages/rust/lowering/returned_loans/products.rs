@@ -65,7 +65,7 @@ pub(super) fn component(
         let loan = standard_library::returned_loan(method).ok_or(NO_ORIGIN)?;
         if receiver(method) != Some(handle)
             || &method.return_type != output
-            || args.len() != loan.arguments.len()
+            || !(loan.expiry.arguments..=loan.arguments.len()).contains(&args.len())
             || !args
                 .iter()
                 .all(|arg| declarations::input_matches(f, arg, &Type::Usize))
@@ -74,7 +74,7 @@ pub(super) fn component(
         }
         Some(Reborrow {
             inherited: loan.parent_type().is_some(),
-            arguments: args.to_vec(),
+            arguments: args[..loan.expiry.arguments].to_vec(),
             expiry: loan.expiry.name().into(),
             operation: loan.operation,
         })
@@ -204,6 +204,11 @@ impl FunctionIndex<'_> {
         }
         if group.components.iter().any(|part| part.child.is_some()) {
             standard_library::nested_split(source.library).ok_or(NO_ORIGIN)?;
+            // Recreating a hidden handle needs every descriptor input,
+            // even those the parent never needs when closing.
+            if loan.arguments.len() + 1 != source.library.parameters.len() {
+                return Err(NO_ORIGIN.into());
+            }
             let mut snapshot = names::split_type_arguments(&source.library.name).0;
             names::push_path_segment(&mut snapshot, "snapshot");
             names::push_type_argument(&mut snapshot, &name);

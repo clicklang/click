@@ -2,7 +2,7 @@ use super::*;
 use crate::languages::rust::{charon, names, schema::Span};
 use returned_loans::Origin;
 
-fn vector_method(method: &str, result: Type) -> Function {
+pub(super) fn vector_method(method: &str, result: Type) -> Function {
     let mut name = names::qualified_name(method.split("::"));
     names::push_type_argument(&mut name, "u32");
     let receiver = Type::Reference {
@@ -49,27 +49,30 @@ fn sibling_halves_have_one_expiry_for_the_whole_tuple() {
     let expiry = origin.loan.expiry.name().to_owned();
     let plan = LoanResult::Whole(origin);
     let loan = bind(&plan, &method);
+    assert_eq!(
+        loan.captures[1], None,
+        "the midpoint is private to the split"
+    );
     let saved = |i: usize| operand(loan.captures[i].unwrap());
     assert_eq!(
         loan.finish(),
         program_call(
             expiry,
-            vec![
-                saved(0),
-                saved(1),
-                operand(loan.slot),
-                operand(loan.snapshots[0].1)
-            ]
+            vec![saved(0), operand(loan.slot), operand(loan.snapshots[0].1)]
         )
     );
     assert_eq!(loan.backing(Some(0)), loan.backing(Some(1)));
 }
 
-/// Simulate mixed(a, n, b) returning (left, n, right), with midpoints
+/// Simulate mixed(a, n, b) returning (left, n, right), with indices
 /// n and n+1. Only the second expiry consumes n and the whole tuple.
 #[test]
 fn projected_expiries_and_contracts_select_the_same_backings() {
-    let method = vector_method("Vec::split_at_mut::half", half());
+    let item = Type::Reference {
+        mutable: true,
+        pointee: Box::new(Type::U32),
+    };
+    let method = vector_method("Vec::index_mut", item.clone());
     let left = Origin::library(&method).unwrap();
     let mut right = left.clone();
     right.loan.receiver = 2;
@@ -90,7 +93,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
     let mut wrapper = method.clone();
     wrapper.parameters.push(method.parameters[0].clone());
     wrapper.return_type = Type::Tuple {
-        components: vec![half(), Type::Usize, half()],
+        components: vec![item.clone(), Type::Usize, item],
     };
     let loan = bind(&plan, &wrapper);
     let saved = |i: usize| operand(loan.captures[i].unwrap());
@@ -103,7 +106,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
         assert_eq!(operand(root), saved(binding.receiver));
         let (receiver, before) = loan.snapshots[position];
         assert_eq!(receiver, binding.receiver);
-        let (mid, pair) = if index == 0 {
+        let (offset, pair) = if index == 0 {
             (
                 observe_operand(saved(1)),
                 observe_operand(operand(loan.slot)),
@@ -127,7 +130,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
         };
         calls.push(program_call(
             binding.expiry.name(),
-            vec![operand(root), mid, slot, operand(before)],
+            vec![operand(root), offset, slot, operand(before)],
         ));
     }
     assert!(loan.backing(None).is_err());

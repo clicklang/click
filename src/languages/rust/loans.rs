@@ -4,10 +4,9 @@
 use super::{names, schema::Type, standard_library::LoanObserver};
 use std::sync::Arc;
 
-/// The opening named by a program contract. Bind arguments to parameter
-/// positions before importing an opaque function, whose compiler signature
-/// need not contain the source parameter names. The library supplies the
-/// backing, permissions and expiry. No compiler block belongs here.
+/// A result permission matched to a library expiry. Arguments are bound
+/// by position before importing an opaque function, whose compiler
+/// signature need not contain the source parameter names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoanOpening {
     pub target: LoanTarget,
@@ -184,14 +183,6 @@ pub struct LoanEnum {
 pub type LoanCarrier = crate::kernel::ProjectionOutput<LoanEnum>;
 
 impl<T> LoanResult<T> {
-    pub(super) fn members_mut(&mut self) -> &mut [T] {
-        match self {
-            Self::Whole(loan) => std::slice::from_mut(loan),
-            Self::Fields(fields) => fields,
-            Self::Choice { arms, .. } => arms,
-        }
-    }
-
     pub(super) fn members(&self) -> &[T] {
         match self {
             Self::Whole(loan) => std::slice::from_ref(loan),
@@ -285,22 +276,23 @@ pub enum LoanBacking {
     DetachedMut(Type),
 }
 
-/// A range can change handles while its original receiver stays borrowed.
+/// The companion's signature determines what survives the call. A range
+/// can change handles while its original receiver stays borrowed. An
+/// index needed only for opening a shared view need not be published.
 #[derive(Clone, Debug)]
-pub enum LoanExpiry {
-    WithResult(String),
-    WithoutResult(String),
+pub struct LoanExpiry {
+    pub name: String,
+    pub with_result: bool,
+    pub arguments: usize,
 }
 
 impl LoanExpiry {
     pub(super) fn name(&self) -> &str {
-        match self {
-            Self::WithResult(name) | Self::WithoutResult(name) => name,
-        }
+        &self.name
     }
 
     pub(super) fn uses_result(&self) -> bool {
-        matches!(self, Self::WithResult(_))
+        self.with_result
     }
 }
 
@@ -315,12 +307,12 @@ pub(super) fn specialize_operation(operation: &mut String, element: &str) -> Str
 impl ReturnedLoan {
     /// Specialize the opening and companion together. A projection can
     /// change the operation (e.g. from a split to a single half).
-    pub(super) fn specialize(&mut self, mut operation: String, element: &str) {
+    pub(super) fn specialize(&mut self, mut operation: String, element: &str) -> Option<()> {
+        let path = names::rust_display_name(&operation)?;
         let companion = specialize_operation(&mut operation, element);
+        self.expiry = super::standard_library::loan_expiry(&path, companion)?;
         self.operation = operation;
-        match &mut self.expiry {
-            LoanExpiry::WithResult(name) | LoanExpiry::WithoutResult(name) => *name = companion,
-        }
+        (self.arguments.len() >= self.expiry.arguments).then_some(())
     }
 
     pub fn inputs(&self) -> impl DoubleEndedIterator<Item = LoanInput> + '_ {

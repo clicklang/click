@@ -416,10 +416,12 @@ A missing view, a transferred hold in its place, an owned child or an
 undecided frontier cannot supply this operation. Body certification
 refuses the extra assumption.
 
-A [Rust getter](../reference/rust.md#returning-a-borrowed-element) can
-forward the projection it obtained from a call. The importer follows
-the MIR return place to one call and retains the input position through
-copies, reborrows and generic instances. Its generated
+A [Rust getter](../reference/rust.md#publishing-a-returned-loan) can
+forward the projection it obtained from a call. Its contract names the
+input view and projects the returned resource from that view. The
+importer binds the owner by parameter position before it lowers any
+caller. A local getter can also infer the projection by following
+the MIR return place through copies and reborrows. In both cases,
 `ResourceViewSource::ForwardedProjection` requires a produced composite
 with a live hold at exit. The held view must equal the selected input,
 and the borrow and support occurrence must match the entry binding.

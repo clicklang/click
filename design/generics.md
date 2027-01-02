@@ -581,23 +581,28 @@ binds these operations to a receiver, argument expressions and a
 `LoanProjection`. The projection follows a path through the result or
 recovers all the components of one product.
 
-**Publish the opening with the function.** The clause
-`loan result from Vec::index_mut(v, (start + skip) + 1usize);`
-names a contract and binds its inputs to the wrapper's parameter
-positions. [Import](../src/languages/rust/standard_library/openings.rs)
-instantiates the catalog signatures even when the compiler saw no
-library call. [Resolution](../src/languages/rust/lowering/returned_loans/declarations.rs)
-uses the signature to check access, select the result projection and
-attach the opening's expiry. Only the resulting typed description and
-ordinary contract travel to a caller.
+**Publish the permissions that end the borrow.** For a mutable
+index the contract consumes the vector owner, returns the cell and its
+contents, and states
+`produces element_loan<Vec<T>, T>(v, (start + skip) + 1usize, result, old(*v));`.
+The [expiry index](../src/surface/parser/rust_generic_functions/declarations/catalog.rs)
+matches the receiver and returned permissions to the resources consumed by
+a library `on_expiry` contract. Shared indexing returns an `element_view`
+tied to a named input view. Releasing that view needs no saved index, so
+two getters with different read indices can publish the same permissions.
 
-Without a published declaration a local definition can still infer its
-loan. An interface must supply it. Selecting the implementation for
-verification compares its actual origin with the fixed description and
-checks the resources and value promises. MIR blocks that open the loan
-and retire unused siblings stay in the definition. In particular, a
-wrapper's body cannot silently add an intact ownership transfer to the
-public contract.
+[Import](../src/languages/rust/standard_library/openings.rs) instantiates
+the library signatures even when the compiler saw no library call.
+[Resolution](../src/languages/rust/lowering/returned_loans/declarations.rs)
+checks the access mode, saved inputs and result projection. Only that
+typed description and the ordinary contract travel to a caller.
+
+A local definition can infer the permissions. An interface must supply
+them. Checking a definition relates each escaping borrow to the declared
+permissions and proves the resources and value promises. MIR blocks that
+open the loan and retire unused siblings stay in the definition. In
+particular, a wrapper's body cannot silently add an intact ownership
+transfer to the public contract.
 
 **Separate where a reference lives from where it came from.** In
 [`find_mut`](charon-trial/structural-loans/slots.rs), the origin is still

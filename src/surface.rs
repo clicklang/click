@@ -311,7 +311,6 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "law",
     "let",
     "load",
-    "loan",
     "loop",
     "maintain",
     "match",

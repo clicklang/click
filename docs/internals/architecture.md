@@ -309,9 +309,11 @@ index and the instances it uses determine which free functions to link.
 A helper called only inside an opaque function may have no signature in
 the capture. Keep implementations available for operations selected by
 type. A [returned loan](../reference/rust.md#publishing-a-returned-loan)
-names an opening contract. Import binds the opening to parameter positions
-and result fields before lowering callers. The implementation proof keeps
-the compiler blocks and local actions needed to establish that loan.
+publishes the permissions needed for expiry. Import matches them to
+the resources consumed by a library expiry contract and binds the
+owner, saved inputs and result fields before lowering callers.
+Only the implementation proof uses the compiler blocks and local actions
+that establish the returned permissions.
 
 ### Contracts and callbacks
 

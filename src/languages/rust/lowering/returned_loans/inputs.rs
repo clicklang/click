@@ -62,6 +62,15 @@ impl<'a, 'index> Inputs<'a, 'index> {
         args.iter().map(|arg| self.input(arg, 0)).collect()
     }
 
+    /// For a checked definition the backing must still be an entry
+    /// parameter, even when the actual scalar arguments are private.
+    pub(super) fn owner(&mut self, arg: &'a E) -> Result<usize, String> {
+        let LoanInput::Parameter(receiver) = self.input(arg, 0)? else {
+            return Err(NO_ORIGIN.into());
+        };
+        Ok(receiver)
+    }
+
     /// Charon can keep the observer in a named local or inline its
     /// result step. Both routes must lead to the same direct call.
     fn observation(&mut self, block: usize, depth: usize) -> Result<LoanInput, String> {

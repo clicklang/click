@@ -44,6 +44,8 @@ pub(super) enum Backing {
 pub(super) struct Loan {
     pub backing: Backing,
     pub with_result: bool,
+    /// The prefix of the opening's scalar arguments used at expiry.
+    pub saved: usize,
 }
 
 mod signature;
@@ -231,6 +233,7 @@ impl Catalog {
                             Loan {
                                 backing,
                                 with_result: result == "result",
+                                saved: 0,
                             },
                         )
                 }
@@ -307,14 +310,12 @@ impl Catalog {
                 return Err(format!("incompatible split contracts for {parent}"));
             }
         }
-        for (&name, &effect) in &out.loans {
+        for (&name, effect) in &mut out.loans {
             let method = &out.declarations[&key(name)];
             let expiry = &out.declarations[&key(&format!("{name}::on_expiry"))];
-            if !method.matches_expiry(effect, expiry, &out.handles) {
-                return Err(format!(
-                    "incompatible loan and expiry signatures for {name}"
-                ));
-            }
+            effect.saved = method
+                .expiry_arguments(*effect, expiry, &out.handles)
+                .ok_or_else(|| format!("incompatible loan and expiry signatures for {name}"))?;
         }
         for generic in out.declarations.keys() {
             let path = names::rust_display_name(generic)

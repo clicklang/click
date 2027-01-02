@@ -6491,6 +6491,7 @@ impl Parser {
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut loan_inputs = BTreeMap::new();
+        let mut forwards_rust_loan = None;
         let mut shared_object_view = None;
         let mut iterated_views = Vec::new();
         let mut decreases = None;
@@ -7136,8 +7137,20 @@ impl Parser {
                 {
                     use crate::kernel::ResourceViewSource;
                     let projection = keyword == "projects";
+                    // A wrapper forwards an existing projection. Its
+                    // proof must identify the hold on this exact view.
+                    let forwarded_projection = projection
+                        && *forwards_rust_loan.get_or_insert_with(|| {
+                            self.verifies_rust()
+                                && self.rust_returned_loans.contains_key(
+                                    &crate::languages::rust::names::split_type_arguments(
+                                        signature.name(),
+                                    )
+                                    .0,
+                                )
+                        });
                     if projection
-                        && (!external
+                        && ((!external && !forwarded_projection)
                             || self.in_contract_definition
                             || self.in_override_contract
                             || self.rust_trait_interface.is_some())
@@ -7233,7 +7246,9 @@ impl Parser {
                             } else {
                                 let source =
                                     self.parse_view_source(&view_inputs, shared_object_view)?;
-                                if projection {
+                                if forwarded_projection {
+                                    ResourceViewSource::ForwardedProjection(source)
+                                } else if projection {
                                     ResourceViewSource::Projection(source)
                                 } else {
                                     ResourceViewSource::Covered(source)
@@ -15770,6 +15785,22 @@ impl Parser {
             let owner = place_type.map(Self::member_owner);
             let struct_name = owner.and_then(InterfaceType::struct_name);
             let union_name = owner.and_then(InterfaceType::union_name);
+            // A pointer selected from a program tuple is a value. Resolve
+            // the projection just as in an expression, before interpreting
+            // a numeric field on a tuple struct as a memory offset.
+            if self.peek() == Some(&Token::Dot)
+                && let Some(Token::Number(index)) = self.peek_next()
+                && let Some(arity) = self.rust_tuple_arity(place_type, *index as usize)
+            {
+                surface_base =
+                    crate::surface::tuples::projection(surface_base, arity, *index as usize);
+                self.position += 2;
+                base = contract_expression_as_program_expression(&surface_base)
+                    .ok_or_else(|| self.error("expected a pointer in the selected tuple field"))?;
+                place_type = self.contract_place_type(&surface_base);
+                dereferences_pointer = place_type.is_some_and(InterfaceType::is_thin_pointer);
+                continue;
+            }
             if self.peek() == Some(&Token::LBracket) {
                 self.position += 1;
                 let index = self.parse_place_index()?;
@@ -17636,6 +17667,14 @@ impl Parser {
         ty.indexed_leaf_type().unwrap_or(ty)
     }
 
+    fn rust_tuple_arity(&self, place: Option<InterfaceType>, index: usize) -> Option<usize> {
+        let InterfaceType::Parameter(ty) = place? else {
+            return None;
+        };
+        let arity = crate::surface::tuples::arity(ty.name())?;
+        (self.verifies_rust() && index < arity).then_some(arity)
+    }
+
     /// Retain the whole type as we parse both value and resource places.
     /// Object declarations can supply a layout even for an aggregate that
     /// cannot be read as a scalar operand.
@@ -19197,12 +19236,10 @@ impl Parser {
                         // The schema of a program tuple is already known.
                         // Resolve it here so `*result.1` can name a place
                         // before method resolution.
-                        if self.verifies_rust()
-                            && let Some(InterfaceType::Parameter(ty)) =
-                                self.contract_place_type(&expression)
-                            && let Some(arity) = crate::surface::tuples::arity(ty.name())
-                            && (*index as usize) < arity
-                        {
+                        if let Some(arity) = self.rust_tuple_arity(
+                            self.contract_place_type(&expression),
+                            *index as usize,
+                        ) {
                             expression = crate::surface::tuples::projection(
                                 expression,
                                 arity,

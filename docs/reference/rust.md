@@ -3119,10 +3119,10 @@ record. Expansion spells the value of this fieldless record as
 `borrowed_vectors::Marker {}`. A record with fields still requires each
 field exactly once.
 
-The importer saves the evaluated arguments and result of the index
-call. It invokes the library's `on_expiry` contract
-after the last use of the reference or a reborrow on each path. A mutable
-receiver also supplies its original value as `before`. The companion's
+The importer saves the receiver and result of the index call. It
+invokes the library's `on_expiry` contract after the last use of the
+reference or a reborrow on each path. A mutable loan also saves the
+evaluated index and the receiver's original value as `before`. The companion's
 `old(*slot)` reads the element just before expiry. Reassigning the local
 used for the index does not redirect the write.
 
@@ -3325,8 +3325,8 @@ See the [split contracts](library/index.md#split-vector-loans) and
 ### Returning slices from independent vectors
 
 A tuple can return generic slices from distinct vector parameters.
-Each slice keeps its own element type, vector and midpoint, even when
-the order of the calls differs from the order of the fields. Integer
+Each slice keeps its own element type and vector, even when the
+order of the calls differs from the order of the fields. Integer
 and `bool` fields can appear between slices. For example, in
 `(&mut [T], usize, &mut [U], &mut [T])`, only fields 0, 2 and 3
 carry loans.
@@ -3589,10 +3589,10 @@ the borrowed vector or the result replaces the loan defaults. A clause
 for another parameter leaves them in place.
 
 The loan survives the getter's return. The caller can pass on the same
-reference, reborrow it or use it locally. Click saves the actual vector,
-index and pointer at the call and ends the loan on each path after its
-last use. For a mutable loan, the vector then contains the slot's final
-value at the saved index. A write to the caller's index variable cannot
+reference, reborrow it or use it locally. Click saves the vector and
+pointer at the call and ends the loan on each path after its last use.
+For a mutable loan it also saves the index. The vector then contains the
+slot's final value at that index. A write to the caller's index variable cannot
 redirect that write-back.
 
 In the fixture, `read` observes the box in a shared
@@ -3613,53 +3613,81 @@ carried across a loop header is unsupported.
 
 ### Publishing a returned loan
 
-A Rust `.interface.click` declaration that returns a borrow must say
-which library operation opened it. In the getter contracts above, add
-`loan result from Vec::index(v, i);` for `element` and
-`loan result from Vec::index_mut(v, i);` for `element_mut`.
-Keep the bounds and postconditions. Equal values at two indices cannot
-tell the caller which slot receives the final write.
+Describe a returned borrow in a Rust interface with the same permissions
+the caller will return at expiry. Here are the two getters above with
+their permissions written out.
 
-The operation supplies the default resource clauses and the rule for
-ending the borrow. A loan clause alone makes no promise about the value
-of `*result`. Write that promise in `ensures`. Explicit authority for
-the receiver or result still replaces the default resources. For example,
-owning only `*v` does not grant the right to lend an element of `Vec<T>`.
+```text
+fn returned_elements::element<T>(v: &Vec<T>, i: usize) -> &T {
+    views *v;
+    views Vec<T>(*v) as backing;
+    requires i < v.len();
+    projects element_view<Vec<T>, T>(result, old(*v)) from backing;
+    ensures *result == v[i];
+}
 
-Use the operation's name without type arguments. Click gets its element
-type from the receiver and checks the argument types, access mode and
-result against the signature. Inputs use the helper's parameter names
-and are saved on entry. The [computed index rules](#computed-indices-and-midpoints)
-apply to arithmetic and observers.
+fn returned_elements::element_mut<T>(v: &mut Vec<T>, i: usize) -> &mut T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires i < v.len();
+    produces element_loan<Vec<T>, T>(v, i, result, old(*v));
+    produces *result;
+    produces T(*result);
+    ensures *result == old(v[i]);
+}
+```
 
-| Return | Declaration |
+A shared reference keeps a view of the named input. Releasing it
+requires no index. A mutable reference suspends the vector owner and
+gives the caller the cell and the value in it. Its `element_loan`
+records where the final value goes. Equal values at two indices cannot
+tell the caller which slot receives a write. Conversely, the permission
+alone makes no promise about the value read through `result`. State that
+in `ensures`.
+
+Click matches these permissions to the inputs of a library
+[`on_expiry` contract](library/index.md#split-vector-loans). It checks
+the owner, access mode, saved inputs and result type against the Rust
+signature. Expose the permission directly. A value equality or a
+permission hidden inside a user-defined resource cannot select an expiry.
+The [computed index rules](#computed-indices-and-midpoints)
+also apply here. Use `old(other.len())` to save the entry length of a
+second vector, even if the helper changes that vector before returning.
+
+| Borrow | Permissions returned |
 | --- | --- |
-| An optional mutable element, possibly repackaged in another enum | `loan result from Vec::get_mut(v, i);` |
-| An element at the entry length of another vector | `loan result from Vec::index_mut(v, Vec::len(other));` |
-| An iterator over a shared vector | `loan result from Vec::deref(v);` |
-| A single surviving half of a mutable split | `loan result from Vec::split_at_mut::half(v, mid);` |
-| Two shared references with a scalar between them | `loan result.0 from Vec::index(v, i);` and `loan result.2 from Vec::index(v, j);` |
-| An enum carrying a reference chosen by a boolean parameter | `loan result from if left { Vec::index(v, i) } else { Vec::index(v, j) };` |
+| An optional mutable element | `produces optional_loan<T>(v, i, old(*v));` and `produces write_item<T>(result);` |
+| A shared iterator | `projects range_hold<T>(v) from backing;` |
+| A mutable iterator | `produces range_write<T>();` with one unambiguous consumed vector owner |
+| One surviving half of a mutable split | `produces part<T>(v, result);` and `produces retired_half<T>(v);` |
+| Two shared references with a scalar between them | Project one `element_view` each for `result.0` and `result.2` from the same input view. |
 
-For several fields from **one** split, name the components once. For
-[`mix_mut`](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.rs),
-write `loan (a, b) from Vec::split_at_mut(v, mid);`, then
-`loan result.1 from a;` and
-`loan result.0 from SliceMut::index_mut(b, j);`. Each component must
-reach exactly one field. Click ends the child loan before returning the
-two handles to the parent in the split's original order. Two independent
-mutable openings of the same vector are rejected.
+For [`mix_mut`](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.rs)
+the first result field is a reborrow of the right half. The second
+field is the left half. After taking the vector as above, return these
+permissions.
 
-The same declarations work in a local sidecar. A local definition can
-omit the clause and let Click infer the opening. An imported contract
-stays fixed even with [`verify`](../concepts/library-interfaces.md#checking-a-local-function-incrementally).
-Checking the helper compares the actual opening and saved inputs with the
-declaration and proves the written contract. A different index fails in
-the helper. If the helper is opaque, its contract is an assumption.
-After adding `verify`, [recapture](cli/capture.md) if the old capture
-omits the helper's body. The selected helper uses the default proof.
-For a proof that needs explicit steps, check a local definition with
-the same loan declaration and a `by` block.
+```text
+produces part<T>(v, result.1);
+produces part_loan<T>(v, vec::partition_mut(old(*v), mid, 1u64), j, result.0);
+produces *result.0;
+produces T(*result.0);
+```
+
+The second permission identifies the hidden half by its entry
+descriptor. Click ends the child borrow first. That restores the right
+half, so both halves are available when the split ends. Two independent
+mutable borrows of the same vector are rejected.
+
+A local definition can omit the permissions and let Click infer them.
+An imported contract stays fixed even with
+[`verify`](../concepts/library-interfaces.md#checking-a-local-function-incrementally).
+Checking the helper proves its permissions and value guarantees, including
+the backing view of a projection or the precise index of a write. An
+opaque helper's contract is an assumption. After adding `verify`,
+[recapture](cli/capture.md) if the old capture omits the body. The
+selected helper uses the default proof. For a proof that needs explicit
+steps, check a local definition with the same contract and a `by` block.
 
 The [two-interface example](https://github.com/clicklang/click/blob/master/design/charon-trial/interface-dependencies/slots.click)
 takes a value from `Vec<Option<Box<T>>>` and passes it to
@@ -3730,8 +3758,9 @@ pub fn tail_mut<T>(v: &mut Vec<T>) -> &mut [T] {
 The [shared and mutable proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/observed-origins/ranges.click)
 use `0u64 < v.len()` when selecting an element. The split itself allows an
 empty vector. The callee proves the loan's resource clauses using the
-entry length. A caller saves that length at the call, even when the
-observation and the borrow use different parameters. In `take_saved`,
+entry length. When expiry needs the length, a caller saves it at the
+call, even when the observation and the borrow use different parameters.
+In `take_saved`,
 the callee grows `other` before returning a reference to the selected
 `Option<Box<T>>` in `v`. The writeback index is still `old(other.len())`.
 
@@ -3740,10 +3769,14 @@ the helper call. To select the helper by name, `take_middle` uses
 `call(ranges::middle_mut<core::option::Option<Box<T>>>, 0).entry`.
 Its proof binds the returned slot with `let { result: slot } = step();`.
 
-Reassigned or mutably borrowed scalar inputs, multiple definitions,
-arbitrary loads and unregistered calls cannot supply an escaping index.
-For other calculations the caller can pass a computed `usize` to the
-helper, as in `take_stride`.
+When inferring a local contract, Click cannot recover an index from
+reassigned or mutably borrowed scalar inputs, multiple definitions,
+arbitrary loads or unregistered calls. The caller can pass a computed
+`usize` to the helper, as in `take_stride`. Alternatively, state the
+[returned permissions](#publishing-a-returned-loan) explicitly. For
+example, a getter that indexes with `choose(i)` can prove a mutable
+loan at `i` if the contract of `choose` guarantees `result == i`.
+The caller uses the index in the permission.
 
 ## Tuples
 

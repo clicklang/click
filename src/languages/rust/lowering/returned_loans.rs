@@ -23,12 +23,11 @@ pub(super) enum Retire {
     Mutable(String, usize),
 }
 
-/// Only resolution needs the source declaration and the block that
-/// produced this loan. The contract and the caller use the same loan.
+/// The library provides the signature. The contract and the caller
+/// use the same loan, independent of any implementation's call sites.
 #[derive(Clone)]
 pub(super) struct Origin<'a> {
     pub loan: ReturnedLoan,
-    pub block: Option<usize>,
     library: &'a Function,
 }
 
@@ -36,19 +35,36 @@ impl<'a> Origin<'a> {
     pub(super) fn library(library: &'a Function) -> Option<Self> {
         Some(Self {
             loan: standard_library::returned_loan(library)?,
-            block: None,
             library,
         })
     }
 }
 
-/// Retired siblings belong to the definition. Forwarding a loan never
-/// copies the callee's block table, even for deeply nested splits.
+/// The open calls that escape a definition. Two branches can return
+/// the same permission through different calls. Only their block IDs
+/// are local to the proof. Forwarding a call never copies this table.
+pub(super) enum Escapes {
+    Together(Vec<usize>),
+    Alternatives([usize; 2]),
+}
+
+impl Escapes {
+    fn from_paths(conditional: bool, mut roots: Vec<usize>, children: Vec<usize>) -> Self {
+        roots.dedup();
+        match roots.as_slice() {
+            [left, right] if conditional => Self::Alternatives([*left, *right]),
+            _ => {
+                roots.extend(children);
+                Self::Together(roots)
+            }
+        }
+    }
+}
+
 pub(super) struct Resolution<'a> {
     pub result: LoanResult<Origin<'a>>,
+    pub escapes: Option<Escapes>,
     pub retired: BTreeMap<usize, Retire>,
-    /// Only this definition has separate calls for the child loans.
-    pub children: Vec<usize>,
     /// The local assigned on disjoint paths of a checked match.
     pub rebuilt: BTreeSet<MirLocalId>,
 }
@@ -57,8 +73,8 @@ impl<'a> Resolution<'a> {
     fn new(result: LoanResult<Origin<'a>>) -> Self {
         Self {
             result,
+            escapes: None,
             retired: BTreeMap::new(),
-            children: Vec::new(),
             rebuilt: BTreeSet::new(),
         }
     }
@@ -240,11 +256,13 @@ impl<'a> FunctionIndex<'a> {
                     let result_fields = f.return_type.loan_fields();
                     let mut retired = BTreeMap::new();
                     let mut children = Vec::new();
+                    let mut roots = Vec::new();
                     let mut fields = Vec::with_capacity(calls.len());
                     let guard = calls[0].0.guard;
                     let mut rebuilt = BTreeSet::new();
                     for mut group in products::by_opening(calls) {
                         let (mut call, name) = group.pop().ok_or(NO_ORIGIN)?;
+                        roots.push(call.root());
                         crate::instrumentation::record_deterministic_work(1);
                         let callee = *self.functions.get(name).ok_or(NO_ORIGIN)?;
                         let LoanResult::Whole(origin) =
@@ -307,13 +325,14 @@ impl<'a> FunctionIndex<'a> {
                         check_backings(&fields)?;
                         LoanResult::Fields(fields)
                     };
+                    let escapes = Escapes::from_paths(guard.is_some(), roots, children);
                     self.returns.insert(
                         f.name.clone(),
                         Resolution {
                             result,
+                            escapes: Some(escapes),
                             rebuilt,
                             retired,
-                            children,
                         },
                     );
                     continue;
@@ -324,6 +343,7 @@ impl<'a> FunctionIndex<'a> {
             let mut resolved = Resolution::new(result);
             if let Some(call) = &forwarding {
                 resolved.rebuilt.clone_from(&call.rebuilt);
+                resolved.escapes = Some(Escapes::Together(vec![call.root()]));
             }
             let origins = match &mut resolved.result {
                 LoanResult::Whole(origin) => std::slice::from_mut(origin),
@@ -389,7 +409,6 @@ impl<'a> FunctionIndex<'a> {
         if arguments != [element(&library.return_type, &self.shapes)?] {
             return Err(NO_ORIGIN.into());
         }
-        source.block = call.map(|c| c.nested.first().map_or(c.block, |&(block, _)| block));
         if let Some(call) = call {
             loan.transparent &= call.transparent;
             loan.rebind(&call.inputs)?;
@@ -422,99 +441,17 @@ impl<'a> FunctionIndex<'a> {
             };
             path.ok_or(NO_ORIGIN)?.variants = self.shapes.projection(result, carrier)?;
         }
-        let mut operation = generic.clone();
+        let mut operation = generic;
         let single = result.slice_handle().is_some() && library.return_type.split_half().is_some();
         if single {
             names::push_path_segment(&mut operation, "half");
         } else if result.slice_handle().is_some() && library.return_type.slice_handle().is_none() {
             return Err(NO_ORIGIN.into());
         }
-        if let Some(call) = call
-            && let Some(index) = call.projection
-            && (single
-                || matches!(loan.backing, super::super::LoanBacking::Shared)
-                    && standard_library::nested_split(library).is_some())
-        {
-            let mut retire = generic.clone();
-            names::push_path_segment(&mut retire, "end_half");
-            names::push_type_argument(&mut retire, &ty);
-            if self.functions.contains_key(retire.as_str()) {
-                return Err("colliding Rust loan companion".into());
-            }
-            let method = library.core_method.as_ref().ok_or(NO_ORIGIN)?;
-            self.companions.entry(retire.clone()).or_insert_with(|| {
-                let mut receiver = f.parameters[loan.receiver].value_type.clone();
-                if let (
-                    Type::Reference { mutable, .. },
-                    Type::Reference {
-                        mutable: actual, ..
-                    },
-                ) = (&library.parameters[0].value_type, &mut receiver)
-                {
-                    *actual = *mutable;
-                }
-                charon::generic_declaration(
-                    &retire,
-                    Type::Unit,
-                    [
-                        receiver,
-                        Type::Usize,
-                        // A returned pair still ends one half here.
-                        result.split_half().unwrap_or(result).clone(),
-                    ],
-                    format!("{method}::end_half"),
-                    f.span.clone(),
-                )
-            });
-            retired.insert(call.block, Retire::Root(retire, 1 - index));
+        if let Some(call) = call {
+            self.retire(f, call, library, loan.receiver, result, retired)?;
         }
-        if let Some(call) = call
-            && !call.nested.is_empty()
-        {
-            let half = result.split_half().unwrap_or(result);
-            let (_, mutable) = half.slice_handle().ok_or(NO_ORIGIN)?;
-            let method = standard_library::nested_split(library).ok_or(NO_ORIGIN)?;
-            let mut end = names::qualified_name(method.split("::").chain(["end_half"]));
-            names::push_type_argument(&mut end, &ty);
-            if self.functions.contains_key(end.as_str()) {
-                return Err("colliding Rust loan companion".into());
-            }
-            self.companions.entry(end.clone()).or_insert_with(|| {
-                let mut params = Vec::new();
-                if mutable {
-                    params.push(f.parameters[loan.receiver].value_type.clone());
-                }
-                params.push(half.clone());
-                charon::generic_declaration(
-                    &end,
-                    Type::Unit,
-                    params,
-                    format!("{method}::end_half"),
-                    f.span.clone(),
-                )
-            });
-            for &(block, selected) in &call.nested {
-                crate::instrumentation::record_deterministic_work(1);
-                let unused = selected.map(|i| 1 - i);
-                if mutable {
-                    // The split consumes its parent permission.
-                    if let Some(index) = unused {
-                        retired.insert(block, Retire::Mutable(end.clone(), index));
-                    }
-                } else {
-                    retired.insert(block, Retire::Shared(end.clone(), unused));
-                }
-            }
-            if !single {
-                // A returned pair restores the vector with both children.
-                // No retired_half token crosses this boundary.
-                let index = call.projection.ok_or(NO_ORIGIN)?;
-                if mutable {
-                    retired.insert(call.block, Retire::Mutable(end, 1 - index));
-                }
-            }
-        }
-        loan.specialize(operation, &ty);
+        loan.specialize(operation, &ty).ok_or(NO_ORIGIN)?;
         // A generic body may be the only place the observer was called.
         // A caller needs the same read-only interface at its own types.
         let mut pending = loan
@@ -583,6 +520,105 @@ impl<'a> FunctionIndex<'a> {
         }
         Ok(())
     }
+
+    /// Retire unused siblings only in the body that performed a split.
+    /// This depends on which handles escape, never on the midpoint.
+    fn retire(
+        &mut self,
+        f: &Function,
+        call: &Forwarding,
+        library: &Function,
+        receiver: usize,
+        result: &Type,
+        retired: &mut BTreeMap<usize, Retire>,
+    ) -> Result<(), String> {
+        let Some(index) = call.projection else {
+            return if call.nested.is_empty() {
+                Ok(())
+            } else {
+                Err(NO_ORIGIN.into())
+            };
+        };
+        let half = result.split_half().unwrap_or(result);
+        let (element, mutable) = half.slice_handle().ok_or(NO_ORIGIN)?;
+        let ty = element.resource_type_name().ok_or(NO_ORIGIN)?;
+        let single = result.slice_handle().is_some();
+        if single || !mutable {
+            let mut retire = names::split_type_arguments(&library.name).0;
+            names::push_path_segment(&mut retire, "end_half");
+            names::push_type_argument(&mut retire, &ty);
+            if self.functions.contains_key(retire.as_str()) {
+                return Err("colliding Rust loan companion".into());
+            }
+            let method = library.core_method.as_ref().ok_or(NO_ORIGIN)?;
+            self.companions.entry(retire.clone()).or_insert_with(|| {
+                let mut receiver = f.parameters[receiver].value_type.clone();
+                if let (
+                    Type::Reference { mutable, .. },
+                    Type::Reference {
+                        mutable: actual, ..
+                    },
+                ) = (&library.parameters[0].value_type, &mut receiver)
+                {
+                    *actual = *mutable;
+                }
+                charon::generic_declaration(
+                    &retire,
+                    Type::Unit,
+                    [
+                        receiver,
+                        // A returned pair still ends one half here.
+                        half.clone(),
+                    ],
+                    format!("{method}::end_half"),
+                    f.span.clone(),
+                )
+            });
+            retired.insert(call.block, Retire::Root(retire, 1 - index));
+        }
+        if !call.nested.is_empty() {
+            let method = standard_library::nested_split(library).ok_or(NO_ORIGIN)?;
+            let mut end = names::qualified_name(method.split("::").chain(["end_half"]));
+            names::push_type_argument(&mut end, &ty);
+            if self.functions.contains_key(end.as_str()) {
+                return Err("colliding Rust loan companion".into());
+            }
+            self.companions.entry(end.clone()).or_insert_with(|| {
+                let mut params = Vec::new();
+                if mutable {
+                    params.push(f.parameters[receiver].value_type.clone());
+                }
+                params.push(half.clone());
+                charon::generic_declaration(
+                    &end,
+                    Type::Unit,
+                    params,
+                    format!("{method}::end_half"),
+                    f.span.clone(),
+                )
+            });
+            for &(block, selected) in &call.nested {
+                crate::instrumentation::record_deterministic_work(1);
+                let unused = selected.map(|i| 1 - i);
+                if mutable {
+                    // The split consumes its parent permission.
+                    if let Some(index) = unused {
+                        retired.insert(block, Retire::Mutable(end.clone(), index));
+                    }
+                } else {
+                    retired.insert(block, Retire::Shared(end.clone(), unused));
+                }
+            }
+            if !single {
+                // A returned pair restores the vector with both children.
+                // No retired_half token crosses this boundary.
+                if mutable {
+                    retired.insert(call.block, Retire::Mutable(end, 1 - index));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn choice(guard: usize, mut arms: [Origin<'_>; 2]) -> Result<LoanResult<Origin<'_>>, String> {
@@ -648,7 +684,7 @@ fn branch(f: &Function, mir: &super::super::schema::MirBody) -> Option<(usize, u
 
 const OPTIONAL_ORIGIN: &str = "unsupported Rust construct: returning a loan inside a value requires a forwarded optional element loan on each path";
 const MISSING_DECLARATION: &str =
-    "missing returned loan declaration in the interface (expected `loan result from ...;`)";
+    "missing returned borrow permissions in the interface: supply the resources consumed at expiry";
 const NO_ORIGIN: &str = "unsupported Rust construct: a returned reference must forward a single loan with arguments recoverable from entry parameters, read-only observations and usize arithmetic";
 
 fn parameter_at(inputs: &[LoanInput], index: usize) -> Result<usize, String> {
@@ -783,6 +819,10 @@ struct Forwarding {
 }
 
 impl Forwarding {
+    fn root(&self) -> usize {
+        self.nested.first().map_or(self.block, |&(block, _)| block)
+    }
+
     fn matches(&self, f: &Function, callee: &Function) -> bool {
         self.inputs.len() == callee.parameters.len()
             && self
@@ -793,11 +833,24 @@ impl Forwarding {
     }
 }
 
-fn trace_result<'a>(
+struct Trace<'a, 'index> {
+    paths: Vec<(Forwarding, &'a str)>,
+    inputs: Inputs<'a, 'index>,
+}
+
+fn arguments(f: &Function, block: usize) -> Result<&[E], String> {
+    let T::Call { arguments, .. } = &f.mir.as_ref().ok_or(NO_ORIGIN)?.blocks[block].terminator
+    else {
+        return Err(NO_ORIGIN.into());
+    };
+    Ok(arguments)
+}
+
+fn trace_calls<'a, 'index>(
     f: &'a Function,
-    functions: &BTreeMap<&'a str, &'a Function>,
+    functions: &'index BTreeMap<&'a str, &'a Function>,
     shapes: &Shapes<'a>,
-) -> Result<Vec<(Forwarding, &'a str)>, String> {
+) -> Result<Trace<'a, 'index>, String> {
     let mir = f.mir.as_ref().ok_or(NO_ORIGIN)?;
     let mut definitions = BTreeMap::new();
     let mut results = BTreeMap::new();
@@ -872,6 +925,19 @@ fn trace_result<'a>(
             pending.extend(charon::expression_children(expr));
         }
     }
+
+    // Freeze the definition index once. A local contract inferred from
+    // the body binds the full argument list. For an explicit contract
+    // only the escaping storage needs to be identified in this body.
+    let trace = |paths, mut definitions: BTreeMap<_, _>| {
+        for name in &borrowed {
+            definitions.insert(*name, None);
+        }
+        Trace {
+            paths,
+            inputs: Inputs::new(f, functions, definitions, results),
+        }
+    };
     // Resolve each arm against the same definition index. An arm may
     // return the call intact or repackage it with a different tag.
     if matches!(f.return_type, Type::Enum { .. })
@@ -894,7 +960,6 @@ fn trace_result<'a>(
             )?;
             let T::Call {
                 function: MirCallee::Direct(target),
-                arguments,
                 owned_arguments,
                 ..
             } = &mir.blocks[block].terminator
@@ -917,10 +982,9 @@ fn trace_result<'a>(
                     nested: Vec::new(),
                 },
                 target.as_str(),
-                arguments,
             ));
         }
-        return bind_inputs(f, functions, definitions, results, borrowed, arms);
+        return Ok(trace(arms, definitions));
     }
     // Index the body once even for an aggregate of independent loans.
     // Two distinct projections may reach the same product. Each
@@ -932,7 +996,7 @@ fn trace_result<'a>(
         let mut nested = Vec::new();
         let mut child = None;
         let mut rebuilt = BTreeSet::new();
-        let (block, callee, arguments) = loop {
+        let (block, callee) = loop {
             crate::instrumentation::record_deterministic_work(1);
             if borrowed.contains(name) || !visited.insert((name, projected)) {
                 return Err(NO_ORIGIN.into());
@@ -957,14 +1021,13 @@ fn trace_result<'a>(
                         )?;
                         let T::Call {
                             function: MirCallee::Direct(target),
-                            arguments,
                             ..
                         } = &mir.blocks[block].terminator
                         else {
                             return Err(NO_ORIGIN.into());
                         };
                         rebuilt = places;
-                        break (block, target.as_str(), arguments);
+                        break (block, target.as_str());
                     }
                 }
             }
@@ -1003,7 +1066,7 @@ fn trace_result<'a>(
                         if method.return_type.split_half() != Some(expected) {
                             return Err(NO_ORIGIN.into());
                         }
-                        break (block, target.as_str(), arguments);
+                        break (block, target.as_str());
                     }
                     if &method.return_type != expected {
                         return Err(NO_ORIGIN.into());
@@ -1025,7 +1088,7 @@ fn trace_result<'a>(
                         continue;
                     }
                     if !standard_library::forwards_range(method) {
-                        break (block, target.as_str(), arguments);
+                        break (block, target.as_str());
                     }
                     let ([receiver], [parameter]) =
                         (arguments.as_slice(), method.parameters.as_slice())
@@ -1074,47 +1137,38 @@ fn trace_result<'a>(
                 transparent: transparent && calls == 1,
             },
             callee,
-            arguments,
         ));
     }
-    bind_inputs(f, functions, definitions, results, borrowed, paths)
+    Ok(trace(paths, definitions))
 }
 
-fn bind_inputs<'a>(
+fn trace_result<'a>(
     f: &'a Function,
-    functions: &BTreeMap<&str, &Function>,
-    mut definitions: BTreeMap<&'a MirLocalId, Option<Definition<'a>>>,
-    results: BTreeMap<u32, (usize, &'a MirCallee)>,
-    borrowed: BTreeSet<&'a MirLocalId>,
-    paths: Vec<(Forwarding, &'a str, &'a Vec<E>)>,
+    functions: &BTreeMap<&'a str, &'a Function>,
+    shapes: &Shapes<'a>,
 ) -> Result<Vec<(Forwarding, &'a str)>, String> {
-    // Invalidate only the inputs used for substitution. The loan checker
-    // still needs the opening call to diagnose exchanged result handles.
-    for name in borrowed {
-        definitions.insert(name, None);
-    }
-    let mut inputs = Inputs::new(f, functions, definitions, results);
-    paths
-        .into_iter()
-        .map(|(mut trace, callee, arguments)| {
-            trace.inputs = inputs.arguments(arguments)?;
-            if let Some((block, bound)) = &mut trace.child {
-                let T::Call {
-                    arguments,
-                    owned_arguments,
-                    ..
-                } = &f.mir.as_ref().ok_or(NO_ORIGIN)?.blocks[*block].terminator
-                else {
-                    return Err(NO_ORIGIN.into());
-                };
-                if !owned_arguments.is_empty() {
-                    return Err(NO_ORIGIN.into());
-                }
-                *bound = inputs.arguments(arguments.get(1..).ok_or(NO_ORIGIN)?)?;
+    let Trace {
+        mut inputs,
+        mut paths,
+    } = trace_calls(f, functions, shapes)?;
+    for (path, _) in &mut paths {
+        path.inputs = inputs.arguments(arguments(f, path.block)?)?;
+        if let Some((block, bound)) = &mut path.child {
+            let T::Call {
+                arguments,
+                owned_arguments,
+                ..
+            } = &f.mir.as_ref().ok_or(NO_ORIGIN)?.blocks[*block].terminator
+            else {
+                return Err(NO_ORIGIN.into());
+            };
+            if !owned_arguments.is_empty() {
+                return Err(NO_ORIGIN.into());
             }
-            Ok((trace, callee))
-        })
-        .collect()
+            *bound = inputs.arguments(arguments.get(1..).ok_or(NO_ORIGIN)?)?;
+        }
+    }
+    Ok(paths)
 }
 
 #[cfg(test)]
@@ -1211,12 +1265,12 @@ mod tests {
     #[test]
     fn an_opaque_or_checked_definition_has_the_same_published_loan() {
         use crate::languages::rust::{LoanCall, LoanDeclarations, LoanOpening, LoanTarget};
-        let opening = |operation: &str, index: LoanInput| -> LoanDeclarations {
+        let opening = |operation: &str, inputs| -> LoanDeclarations {
             let loan = LoanOpening {
                 target: LoanTarget::Result,
                 call: LoanCall {
                     operation: operation.into(),
-                    inputs: vec![LoanInput::Parameter(0), index],
+                    inputs,
                 },
             };
             BTreeMap::from([("slot".into(), Some(LoanResult::Whole(loan)))]).into()
@@ -1227,6 +1281,16 @@ mod tests {
             if opaque {
                 slot.external = true;
                 slot.mir = None;
+            } else {
+                // The index used at the call is not an entry parameter.
+                // Proving the contract can require a local computation,
+                // but no index crosses the interface for a shared view.
+                slot.mir.as_mut().unwrap().blocks[0]
+                    .statements
+                    .push(S::Assign {
+                        target: E::Local { name: "i".into() },
+                        value: E::UsizeInteger { value: 0 },
+                    });
             }
             // The caller occurs first. The import has no library call
             // when the helper is hidden.
@@ -1241,7 +1305,7 @@ mod tests {
                     .unwrap()
                     .contains(MISSING_DECLARATION)
             );
-            let published = opening("Vec::index", LoanInput::Parameter(1));
+            let published = opening("Vec::index", vec![LoanInput::Parameter(0)]);
             link_openings(&mut export, &published);
             let index = FunctionIndex::with_declarations(&export, &published).unwrap();
             for name in ["caller", "slot"] {
@@ -1249,7 +1313,7 @@ mod tests {
                     panic!("one loan")
                 };
                 assert_eq!(origin.loan.operation, library().name);
-                assert_eq!(origin.loan.arguments, [LoanInput::Parameter(1)]);
+                assert!(origin.loan.arguments.is_empty());
                 assert!(
                     !origin.loan.transparent,
                     "the contract does not promise an intact transfer"
@@ -1258,22 +1322,9 @@ mod tests {
                     origin.loan.expiry.name(),
                     standard_library::on_expiry(&library()).unwrap()
                 );
-                assert_eq!(origin.block.is_none(), name == "slot" && opaque);
-            }
-            let other = opening("Vec::index", LoanInput::Usize(0));
-            let changed = FunctionIndex::with_declarations(&export, &other);
-            if opaque {
-                let index = changed.unwrap();
-                let LoanResult::Whole(caller) = &index.returns["caller"].result else {
-                    unreachable!()
-                };
-                assert_eq!(caller.loan.arguments, [LoanInput::Usize(0)]);
-            } else {
-                assert!(
-                    changed
-                        .err()
-                        .unwrap()
-                        .contains("in slot: the implementation returns a different loan")
+                assert_eq!(
+                    index.returns[name].escapes.is_some(),
+                    name == "caller" || !opaque
                 );
             }
             for (method, arg) in [
@@ -1282,7 +1333,7 @@ mod tests {
                 ("Vec::index", LoanInput::Parameter(0)),
             ] {
                 let mut wrong = export.clone();
-                let declared = opening(method, arg);
+                let declared = opening(method, vec![LoanInput::Parameter(0), arg]);
                 link_openings(&mut wrong, &declared);
                 assert!(
                     FunctionIndex::with_declarations(&wrong, &declared)
@@ -1590,6 +1641,31 @@ mod tests {
         mir.blocks.push(arm("Other0", vec![i]));
         export.functions = vec![f, get];
         export
+    }
+
+    #[test]
+    fn different_getters_can_establish_the_same_returned_permission() {
+        use crate::languages::rust::{LoanCall, LoanDeclarations, LoanOpening, LoanTarget};
+        // The body calls get(i) and repackages the optional reference.
+        // The public read permission has the same expiry as first().
+        let mut export = remapped(2);
+        let view = LoanOpening {
+            target: LoanTarget::Result,
+            call: LoanCall {
+                operation: "Vec::first".into(),
+                inputs: vec![LoanInput::Parameter(0)],
+            },
+        };
+        let declarations: LoanDeclarations =
+            BTreeMap::from([("reply".into(), Some(LoanResult::Whole(view)))]).into();
+        link_openings(&mut export, &declarations);
+        let index = FunctionIndex::with_declarations(&export, &declarations).unwrap();
+        let LoanResult::Whole(origin) = &index.returns["reply"].result else {
+            panic!("one projection")
+        };
+        assert_eq!(origin.library.core_method.as_deref(), Some("Vec::first"));
+        assert!(origin.loan.arguments.is_empty());
+        assert!(!index.returns["reply"].rebuilt.is_empty());
     }
 
     // A reference from indexing is the whole result of the opening

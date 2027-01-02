@@ -678,7 +678,7 @@ pub(super) fn expiry_declaration(
     let inputs = function
         .parameters
         .iter()
-        .take(1 + loan.arguments.len())
+        .take(1 + loan.expiry.arguments)
         .filter(|_| !loan.detached())
         .map(|p| p.value_type.clone());
     let before = loan.snapshot().map(|_| {

@@ -16,6 +16,7 @@ use super::schema::RustExport;
 pub use effects::IndexedOwner;
 use effects::{Backing, CATALOG};
 pub(super) use openings::link_openings;
+pub use openings::{LoanProtocol, loan_protocols};
 use std::collections::BTreeSet;
 
 /// The `core_method` of `<[T]>::swap`, whose contract states its effect on
@@ -198,6 +199,14 @@ impl LoanObserver {
         super::names::qualified_name(self.method.split("::"))
     }
 
+    /// The same contract supplies the observer and its pure model.
+    pub fn library(self) -> &'static str {
+        CATALOG
+            .declaration(&self.generic())
+            .expect("registered observer")
+            .file
+    }
+
     pub(super) fn resolve(function: &super::schema::Function) -> Option<Self> {
         use super::schema::Type;
         let [parameter] = function.parameters.as_slice() else {
@@ -266,11 +275,21 @@ pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
     Some(companion)
 }
 
+pub(super) fn loan_expiry(path: &str, name: String) -> Option<super::LoanExpiry> {
+    let effect = CATALOG.loans.get(path)?;
+    Some(super::LoanExpiry {
+        name,
+        with_result: effect.with_result,
+        arguments: effect.saved,
+    })
+}
+
 /// Resolve the ABI at the library boundary. Both the declaration and
 /// all calls, including forwarded calls, use this description.
 pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super::ReturnedLoan> {
-    use super::{LoanBacking, LoanExpiry, LoanInput, ReturnedLoan, schema::Type};
-    let effects = CATALOG.loans.get(resolved_operation(function)?)?;
+    use super::{LoanBacking, LoanInput, ReturnedLoan, schema::Type};
+    let path = resolved_operation(function)?;
+    let effects = CATALOG.loans.get(path)?;
     let companion = on_expiry(function)?;
     let receiver = &function.parameters.first()?.value_type;
     let backing = match effects.backing {
@@ -310,18 +329,13 @@ pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super:
     };
     let explicit =
         function.parameters.len() - usize::from(matches!(backing, LoanBacking::Inherited(_)));
-    let expiry = if effects.with_result {
-        LoanExpiry::WithResult(companion)
-    } else {
-        LoanExpiry::WithoutResult(companion)
-    };
     Some(ReturnedLoan {
         projection: Default::default(),
         operation: function.name.clone(),
         receiver: 0,
         arguments: (1..explicit).map(LoanInput::Parameter).collect(),
         backing,
-        expiry,
+        expiry: loan_expiry(path, companion)?,
         transparent: true,
     })
 }
