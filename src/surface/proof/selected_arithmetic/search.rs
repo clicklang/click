@@ -426,16 +426,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ) else {
                 continue;
             };
-            let kernel = equality.clone();
-            let mut forms = Vec::new();
-            if let Some(unanchored) = unanchored_equality(&surface)
-                && let Ok(lowered) = search_input
-                    .lower_surface_proposition(&unanchored, "`close()` rewrite equality")
-            {
-                forms.extend(oriented_forms(lowered, unanchored));
-            }
-            forms.extend(oriented_forms(kernel, surface));
-            for (kernel, surface) in forms {
+            // An equality from a recorded point keeps that point in both
+            // orientations. Moving the text to the current state can change it.
+            for (kernel, surface) in oriented_forms(equality.clone(), surface) {
                 if !equality_rewrite_applies(goal, &kernel) {
                     continue;
                 }
@@ -856,8 +849,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the goal's `then` arm ends in a constant other than `k`, the fact
     /// forces the goal. The proof is the one written by hand: `if` the goal
     /// holds, `close()`; otherwise split on each condition met before the
-    /// goal's. At each leaf, unfold to the known branch value and use it
-    /// to prove `f(args) != k` before applying `contradiction`.
+    /// goal's. At each leaf, prove `f(args) != k` using those guards and
+    /// the ordinary defining equations, then close the impossible branch.
     pub(in crate::surface::proof) fn try_definition_condition_closure(
         search_input: &Proof<'a>,
         equalities: &[Proposition],
@@ -890,18 +883,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .and_then(|mut spelled| spelled.pop()) else {
                 continue;
             };
-            // A fact recorded at an earlier point is spelled there; its
-            // unanchored form names the same fact when it lowers to it here.
-            let fact = match unanchored_equality(&fact) {
-                Some(unanchored)
-                    if search_input
-                        .lower_surface_proposition(&unanchored, "`close()` definition fact")
-                        .is_ok_and(|lowered| lowered == kernel) =>
-                {
-                    unanchored
-                }
-                _ => fact,
-            };
             if let SyntaxProposition::Comparison {
                 left,
                 operator: ComparisonOperator::Equal,
@@ -924,11 +905,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             spelled.push((kernel, fact));
         }
-        let goal_forms = DefinitionGoal {
-            text: crate::surface::printing::identity_click_proposition(surface_goal),
-            surface: surface_goal,
-            kernel: goal,
-        };
         let mut tried = 0;
         for (kernel, fact) in &spelled {
             check_verification_deadline()?;
@@ -1019,7 +995,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     search_input,
                     definition_body,
                     &environment,
-                    &goal_forms,
+                    goal,
                     value,
                     &mut leaves,
                     &mut meets_goal,
@@ -1136,7 +1112,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         search_input: &Proof<'a>,
         body: &SyntaxTerm,
         environment: &BinderMap<SyntaxTerm>,
-        goal: &DefinitionGoal<'_>,
+        goal: &Proposition,
         value: i128,
         leaves: &mut usize,
         meets_goal: &mut bool,
@@ -1151,16 +1127,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 else_branch,
             } => {
                 let condition = substitute_click_proposition(condition, environment).ok()?;
-                // Compared as written first; a condition spelled otherwise,
-                // as `v == x` against a postcondition's `result == x`, is
-                // lowered only when its shape is the goal's. The checked
-                // steps decide whether the condition is the goal.
-                if crate::surface::printing::identity_click_proposition(&condition) == goal.text
-                    || (same_shape(&condition, goal.surface)
-                        && search_input
-                            .lower_surface_proposition(&condition, "`close()` definition condition")
-                            .is_ok_and(|lowered| lowered == *goal.kernel))
-                {
+                // This substituted guard is new. Interpret it once, then use
+                // that instance for goal selection, splitting and both arms.
+                let condition = CitedPremise {
+                    kernel: search_input
+                        .lower_surface_proposition(&condition, "`close()` definition condition")
+                        .ok()?,
+                    spelling: condition,
+                };
+                if condition.kernel == *goal {
                     *meets_goal = true;
                     return crate::surface::proof::ProofSearch::definition_condition_plan(
                         search_input,
@@ -1262,7 +1237,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     && definition_end_value(end).is_some_and(|end| end != value))
                 .then(|| DefinitionPlan::End {
                     unfolds: unfolds.to_vec(),
-                    value: end.clone(),
                 })
             }
         }
@@ -1282,22 +1256,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A split may revisit a guard already established by the caller.
         // Its impossible arm needs only the explicit conflicting guard.
         if let Some(guard) = taken.last()
-            && let Ok(closed) = Self::close_refuted_fact(search_input, &guard)
+            && let Ok(closed) = Self::close_refuted_fact(search_input, guard)
         {
             return Ok(Some(closed));
         }
         match plan {
-            DefinitionPlan::End { unfolds, value } => {
+            DefinitionPlan::End { unfolds } => {
                 let refuted = (|| {
-                    let equation = SyntaxProposition::Comparison {
-                        left: SyntaxTerm::Call {
-                            name: refutation.application.name.clone(),
-                            arguments: refutation.application.arguments.clone(),
-                        },
-                        operator: ComparisonOperator::Equal,
-                        right: value.clone(),
-                    };
-                    let mut scope = search_input.driver().open_have(equation)?;
+                    // Refute the selected equation directly. Each reveal
+                    // rewrites this goal at its checked application.
+                    let mut scope = search_input.driver().open_have_kernel(
+                        lowered_negation(refutation.fact.kernel.clone()),
+                        SyntaxProposition::Not(Box::new(refutation.fact.spelling.clone())),
+                    )?;
                     for application in std::iter::once(&refutation.application).chain(unfolds) {
                         if scope.is_complete() {
                             break;
@@ -1320,28 +1291,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             }
                         }
                     }
-                    let goal_spelling = scope.body().goal_spelling();
-                    if let Some(goal) = goal_spelling.as_ref()
-                        && !scope.is_complete()
-                    {
-                        return Err(scope.body().step_error(format!(
-                            "definition branch did not prove its literal: {}",
-                            crate::surface::printing::source_click_proposition(goal),
-                        )));
-                    }
-                    let mut differs = {
-                        let (proof, citation) = scope.join_cited()?;
-                        let differs = proof.driver().open_have_kernel(
-                            lowered_negation(refutation.fact.kernel.clone()),
-                            SyntaxProposition::Not(Box::new(refutation.fact.spelling.clone())),
-                        )?;
-                        differs.driver().apply_cited_rewrite(&citation)?
-                    };
-                    if !differs.is_complete() {
-                        differs = differs.driver().apply_step(ProofStep::CloseByFact)?;
-                    }
-                    let branch = differs.join()?;
-                    Self::close_refuted_fact(&branch, &refutation.fact)
+                    let branch = scope.join()?;
+                    branch.driver().apply_step(ProofStep::CloseByFact)
                 })();
                 Ok(attempt::candidate_outcome(refuted)?.filter(Proof::focused_discharged))
             }
@@ -1350,24 +1301,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 then_plan,
                 else_plan,
             } => {
-                // A condition from the instantiated definition enters here
-                // once. Both arms and every descendant carry its citation.
-                let Ok(kernel) =
-                    search_input.lower_surface_proposition(condition, "proof `if` condition")
-                else {
-                    return Ok(None);
-                };
                 let Ok((split_proof, split, ids)) =
-                    search_input.split_focused_if_kernel(kernel.clone())
+                    search_input.split_focused_if_kernel(condition.kernel.clone())
                 else {
                     return Ok(None);
                 };
                 let marker = split_proof.checkpoint();
                 let mut then_taken = taken.to_vec();
-                then_taken.push(CitedPremise {
-                    kernel: kernel.clone(),
-                    spelling: condition.clone(),
-                });
+                then_taken.push(condition.clone());
                 let Ok(then_branch) = split_proof.focus_branch(ids[0]) else {
                     return Ok(None);
                 };
@@ -1382,8 +1323,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 let mut else_taken = taken.to_vec();
                 else_taken.push(CitedPremise {
-                    kernel: lowered_negation(kernel),
-                    spelling: SyntaxProposition::Not(Box::new(condition.clone())),
+                    kernel: lowered_negation(condition.kernel.clone()),
+                    spelling: SyntaxProposition::Not(Box::new(condition.spelling.clone())),
                 });
                 let Ok(else_branch) = then_done.focus_branch(ids[1]) else {
                     return Ok(None);
@@ -1398,7 +1339,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return Ok(None);
                 };
                 Ok(else_done
-                    .join_focused_if(&marker, split, ids, condition.clone())
+                    .join_focused_if(&marker, split, ids, condition.spelling.clone())
                     .ok())
             }
         }

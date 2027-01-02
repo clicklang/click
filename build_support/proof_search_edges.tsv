@@ -201,8 +201,8 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated_fact	try_arithmetic_fact_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	refute_definition_ends	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	driver	8
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	close_refuted_fact	2
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	driver	6
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	close_refuted_fact	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	refute_definition_ends	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	rewrite_search	1
