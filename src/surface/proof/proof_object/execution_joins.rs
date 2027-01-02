@@ -980,7 +980,6 @@ impl<'a> Proof<'a> {
             .filter_map(|assertion| match assertion {
                 ProofAssertion::Fact(fact) => Some(
                     lower_branch_interface_fact(
-                        fact,
                         context.parsed_function,
                         &interface_reference_state,
                         &parent_execution.core.state,

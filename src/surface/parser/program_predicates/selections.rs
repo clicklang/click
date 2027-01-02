@@ -321,7 +321,7 @@ impl Selection {
                     }
                     let field =
                         parser.resolve_struct_field_metadata(record, name, FieldUse::Load)?;
-                    let pointer = parser.member_field_pointer(variable.clone(), &field);
+                    let pointer = field.member_field_pointer(variable.clone());
                     let argument = SyntaxTerm::Field {
                         base: Box::new(value.clone()),
                         field: name.clone(),

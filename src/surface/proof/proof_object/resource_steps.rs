@@ -1981,7 +1981,7 @@ impl<'a> Proof<'a> {
             right: at_point(checked_body),
         };
         let equality = lower_fixed_state_proposition_through_kernel_with(
-            &checked_equality,
+            (&checked_equality).into(),
             self.facts().assumptions(),
             environment(&values, &array_refs),
             fixed_state,
@@ -2052,56 +2052,13 @@ impl<'a> Proof<'a> {
         facts = facts.with_kernel_checked_fact(equality.clone());
         let checked_facts = vec![equality.clone()];
 
-        // Reveal constructed this equation under the pre-step facts. Retain
-        // that completed judgment on its return path, so a later `have` or
-        // resource fold does not treat the equation as an ambient assumption.
-        // No checker runs again over the equation produced above.
-        if let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() {
-            let branch_state = &self.focused_branch().expect("focused branch exists").state;
-            let root = KernelProofObject::root(
-                self.state().locals().clone(),
-                OpenBranch::surface_proposition_at_outcome(
-                    branch_state.clone(),
-                    goal.data.clone(),
-                    equality,
-                    checked_equality,
-                ),
-            );
-            let completion = root
-                .publish_checked_result(self.state().locals().clone(), None, Vec::new(), Vec::new())
-                .map_err(|_| self.step_error("checked reveal lost its proposition judgment"))?
-                .completed_proposition()
-                .ok_or_else(|| self.step_error("checked reveal did not close its proposition"))?;
-            let mut execution = branch_state
-                .execution
-                .as_ref()
-                .ok_or_else(|| self.step_error("return reveal lost its execution evidence"))?
-                .as_ref()
-                .clone();
-            execution
-                .core
-                .record_return_proposition(goal.path_index, completion, self.facts())
-                .map_err(|message| self.step_error(message))?;
-            let mut state = self.refined_branch_state(facts);
-            state.execution = Some(Arc::new(execution));
-            return Ok(CheckedFocusedTransition::replacing(
-                locals,
-                Some(OpenBranch::function_outcome(goal.clone(), state)),
-                added_facts,
-                checked_facts,
-            ));
-        }
-
-        let branch = self
-            .focused_branch()
-            .ok_or_else(|| self.step_error("reveal requires an open goal"))?
-            .with_state(self.refined_branch_state(facts));
-        Ok(CheckedFocusedTransition {
+        self.retain_checked_return_facts(self.checked_fact_transition(
             locals,
-            branch: Some(branch),
+            facts,
+            false,
             added_facts,
             checked_facts,
-        })
+        ))
     }
 
     fn function_range_fold_endpoint_position(

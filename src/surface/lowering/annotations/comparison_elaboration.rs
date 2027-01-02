@@ -3937,6 +3937,12 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(read) = self.record_read(&term, typing) {
+            return match read.expression() {
+                Ok(resolved) => self.native_surface_term(resolved, typing),
+                Err(message) => SurfaceTerm::Refused { message },
+            };
+        }
         if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
@@ -6888,6 +6894,12 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(read) = self.record_read(&term, typing) {
+            return match read.expression() {
+                Ok(resolved) => self.algebraic_surface_term(resolved, typing),
+                Err(message) => SurfaceTerm::Refused { message },
+            };
+        }
         if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }

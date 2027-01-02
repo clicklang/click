@@ -20,6 +20,7 @@ fn claim_requirements_use_indexed_facts_and_scale_with_their_output() {
             }
         }
         let goal = ContractClaimGoal {
+            introductions: vec![],
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: required.clone(),
             facts: vec![],
@@ -55,6 +56,7 @@ fn claim_requirements_use_indexed_facts_and_scale_with_their_output() {
     for size in [16u64, 32, 64, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let goal = ContractClaimGoal {
+            introductions: vec![],
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(true),

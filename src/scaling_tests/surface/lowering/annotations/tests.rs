@@ -5,6 +5,79 @@
 use super::*;
 use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
+/// In `old(data[i])` the current proof can supply the index. A name
+/// already declared at the selected point still means that declaration.
+#[test]
+fn historical_reads_capture_only_the_selected_local_declarations() {
+    use crate::kernel::{LocalBindingId, LocalFunctionId};
+    use crate::languages::interface::{ImportedFunction, ImportedParameter};
+    use crate::surface::typed_surface::LeafType;
+
+    let owner = LocalFunctionId::new(None, "read".into());
+    let local = |name: &str, ordinal| {
+        let id = LocalBindingId::new(owner.clone(), false, ordinal, Some(name.into()));
+        id.initialize_program_type(ProgramType::Int32);
+        id
+    };
+    let function = ImportedFunction::external(
+        InterfaceType::Void,
+        "read".into(),
+        vec![ImportedParameter::new(InterfaceType::UInt8, "n".into())],
+    );
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let before = ProgramPointSelector::test_entry("before".into());
+    let mut states = RecordedStates::new();
+    let prior = LocalBindingId::new(owner.clone(), false, 0, Some("i".into()));
+    prior.initialize_program_type(ProgramType::UInt32);
+    states.insert(
+        before.clone(),
+        ExecutionState::new().with_local(prior, crate::kernel::uint32(3)),
+    );
+    let work = [0, 16, 256].map(|count| {
+        let mut current = ExecutionState::new()
+            .with_local(local("i", 1), int32(1))
+            .with_local(local("n", 2), int32(2));
+        for index in 0..count {
+            current = current.with_local(local(&format!("other{index}"), index + 3), int32(0));
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let variable = |name: &str| Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into())));
+            for (read, expected) in [
+                (SyntaxTerm::Old(variable("i")), ProgramType::Int32),
+                (SyntaxTerm::Old(variable("n")), ProgramType::UInt8),
+                (SyntaxTerm::At { selector: before.clone(), expression: variable("i") }, ProgramType::UInt32),
+            ] {
+                let proposition = SyntaxProposition::Comparison {
+                    left: read.clone(),
+                    operator: ComparisonOperator::Equal,
+                    right: read,
+                };
+                let clause = elaborate_proof_clause(
+                    &proposition,
+                    &function,
+                    None,
+                    &Default::default(),
+                    &Default::default(),
+                    &Default::default(),
+                    false,
+                    Some(&states),
+                    Some(&current),
+                    SpecDefinitions::new(&predicates, &functions),
+                );
+                assert!(matches!(
+                    &clause.surface,
+                    SurfaceProposition::Comparison { left: SurfaceTerm::Old { operand } | SurfaceTerm::At { operand, .. }, .. }
+                        if matches!(operand.as_ref(), SurfaceTerm::Name { ty: LeafType::Program(ty), .. } if *ty == expected)
+                ), "{:?}", clause.surface);
+            }
+        });
+        work
+    });
+    assert!(work[0] > 0);
+    assert_eq!(work, [work[0]; 3]);
+}
+
 #[test]
 fn predicate_integer_bindings_read_only_the_named_parameter() {
     use crate::instrumentation::measure_deterministic_work;

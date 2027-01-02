@@ -74,10 +74,11 @@ pub fn admit_declared_entry_resources(
         written,
         specs,
         deep_views,
+        conditional: Vec::new(),
         memory: Vec::new(),
         owned_leaves: Vec::new(),
     };
-    let quantity_bounds = project_held_bodies(
+    let mut quantity_bounds = project_held_bodies(
         written.iter().map(|clause| &clause.fact),
         &state,
         definitions,
@@ -86,6 +87,7 @@ pub fn admit_declared_entry_resources(
     )?;
     let EntryFootprint {
         deep_views,
+        conditional,
         memory,
         mut owned_leaves,
         ..
@@ -124,10 +126,63 @@ pub fn admit_declared_entry_resources(
             assumptions,
         )?;
     }
-    frontier
+    let (partition, _) = frontier
         .install_established_partition(memory, assumptions)
         .map_err(resource_context_runtime_error)?;
+    // All unconditional leaves are now present, regardless of clause order.
+    // A conditional child contributed no bytes to this partition, so it
+    // cannot exclude itself or a second conditional child.
+    let declared_views = std::cell::LazyCell::new(|| DeclaredViews::new(written, assumptions));
+    for (member, source) in conditional {
+        if let Some(unit) =
+            OwnedFootprintDerivation::new(definitions, &state, assumptions).unit_footprint(&member)
+            && (unit.excluded_by(
+                &partition,
+                declared_views.as_ref(),
+                definitions,
+                &state,
+                assumptions,
+            ) == Ok(true)
+                || unit.excluded_by_separation(
+                    written[source].fact.resource(),
+                    definitions,
+                    &state,
+                    assumptions,
+                ))
+        {
+            quantity_bounds.push(Proposition::condition_is(
+                member.zero_quantity_condition().expect("owned count"),
+                true,
+            ));
+        }
+    }
     Ok((descriptions, quantity_bounds))
+}
+
+/// Borrow bindings are installed later. Index only written memory views,
+/// before normalization can join adjacent clauses or add owner observations.
+/// This index never supplies resources to the execution state.
+pub(super) struct DeclaredViews(ResourceContext);
+
+impl DeclaredViews {
+    fn new(written: &[CheckedResourceFact], assumptions: &PureFactContext) -> Option<Self> {
+        let mut views = written
+            .iter()
+            .filter_map(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                clause.fact.memory_view_range().map(|_| clause.fact.clone())
+            })
+            .peekable();
+        views.peek()?;
+        let index = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(views);
+        Some(Self(index))
+    }
+
+    pub(super) fn overlaps(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        self.0
+            .intersecting_memory_view(range, assumptions)
+            .is_some()
+    }
 }
 
 /// Only raw entry descriptions need their leaves admitted. A framed
@@ -136,6 +191,7 @@ struct EntryFootprint<'a> {
     written: &'a [CheckedResourceFact],
     specs: &'a [ResourceSpec],
     deep_views: Vec<ResourceFact>,
+    conditional: Vec<(ResourceFact, usize)>,
     memory: Vec<ResourceFact>,
     owned_leaves: Vec<(ResourceFact, usize)>,
 }
@@ -218,7 +274,18 @@ fn project_held_bodies<'a>(
             }
             continue;
         }
-        if !fact.is_own() || !fact.has_proven_positive_quantity(assumptions) {
+        if !fact.has_proven_positive_quantity(assumptions) {
+            // A unit of a counted owner implies all its mandatory storage.
+            // Keep only the first undecided count along a path. Below it
+            // there is no evidence that any nested clause is active.
+            if naming == Naming::Written
+                && let Some(entry) = entry.as_deref_mut()
+                && matches!(fact.resource(), Resource::Composite { .. })
+                && fact.owned_quantity().is_none()
+                && !fact.has_proven_zero_quantity(assumptions)
+            {
+                entry.conditional.push((fact, source));
+            }
             continue;
         }
         let multiple = inherited_multiple
@@ -373,10 +440,9 @@ fn project_held_bodies<'a>(
         {
             continue;
         }
-        // A shared root reserves the stable child below. Its sampled
+        // A shared root reserves every fixed child below. Its sampled
         // payload belongs to an opening, never to the entry partition.
-        // In particular it must not obscure an alias of the child with
-        // an ordinary memory input at the same address.
+        // This keeps aliases between children and with other inputs visible.
         let shared_root = entry
             .as_ref()
             .and_then(|entry| {

@@ -133,3 +133,33 @@ fn merged_unit_consumption_is_flat_in_unrelated_resources() {
         assert!(work <= samples[0], "{samples:?}");
     }
 }
+
+#[test]
+fn containment_of_a_symbolic_unit_ignores_other_quantity_facts() {
+    use crate::kernel::test_terms::root_condition::int32_equal;
+
+    for related in [false, true] {
+        let samples = [4_u64, 16, 64].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut facts = PureFactContext::new();
+            for i in 1..=size {
+                let other = if related { var(0) } else { var(size + i) };
+                facts = facts.assume_condition_field(int32_equal(var(i), other), true);
+            }
+            let parent = ResourceFact::own_composite("bag".into(), Vec::new());
+            let child = required_term(var(0));
+            let state = crate::kernel::ExecutionState::new().description();
+            let _scope = facts.enter_id_scope();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                child.containment_in(parent.resource(), &[], &state, &facts)
+            });
+            assert!(matches!(result, Some(Proposition::Implies(_, _))));
+            work
+        });
+        assert!(samples[0] > 0, "{samples:?}");
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 16),
+            "{related}: {samples:?}"
+        );
+    }
+}

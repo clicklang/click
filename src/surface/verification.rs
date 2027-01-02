@@ -5630,14 +5630,16 @@ impl parser::ProgramLayouts {
                         .map(|parameter| parameter.interface_type())
                         .collect(),
                     function.return_type(),
-                    function
-                        .parameters()
-                        .iter()
-                        .map(|parameter| {
-                            written_parameter_name(parameter.name(), parameter.is_reference())
-                                .to_string()
-                        })
-                        .collect(),
+                    (!function.has_positional_parameters()).then(|| {
+                        function
+                            .parameters()
+                            .iter()
+                            .map(|parameter| {
+                                written_parameter_name(parameter.name(), parameter.is_reference())
+                                    .to_string()
+                            })
+                            .collect()
+                    }),
                     receiver_constant(function),
                 ));
             }
@@ -6115,6 +6117,17 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     function_block: &FunctionBlock,
     struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> crate::languages::interface::ImportedFunction {
+    external_function_with_formals(function_block, struct_layouts, &[])
+}
+
+/// An interface instantiated on a declaration uses that declaration's
+/// binders at matching parameter positions. The types, qualifiers and all
+/// clauses still come from the interface being checked.
+fn external_function_with_formals(
+    function_block: &FunctionBlock,
+    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
+    formals: &[crate::languages::interface::ImportedParameter],
+) -> crate::languages::interface::ImportedFunction {
     let return_type = function_block.signature().return_type();
     let function = crate::languages::interface::ImportedFunction::external(
         return_type,
@@ -6123,11 +6136,20 @@ pub(in crate::surface) fn external_c_function_with_layouts(
             .signature()
             .parameters()
             .iter()
-            .map(|parameter| {
+            .enumerate()
+            .map(|(index, parameter)| {
+                let binding = parameter.binding_name();
+                let binding = formals
+                    .get(index)
+                    .filter(|formal| {
+                        formal.interface_type() == parameter.interface_type()
+                            && formal.matches_binding(&binding)
+                    })
+                    .map_or(binding, |formal| formal.binding_name().clone());
                 let program_parameter =
                     crate::languages::interface::ImportedParameter::from_binding(
                         parameter.interface_type(),
-                        parameter.binding_name(),
+                        binding,
                     );
                 let program_parameter = match parameter
                     .interface_type()
@@ -6207,11 +6229,16 @@ pub(in crate::surface) fn build_function_environment(
 ) -> Result<ExecutionEnvironment, ClickError> {
     let mut environment = ExecutionEnvironment::new();
     let lower_contract = |definition: &ContractDefinition,
-                          kind: &str|
+                          kind: &str,
+                          formals: &[crate::languages::interface::ImportedParameter]|
      -> Result<FunctionContract, ClickError> {
         let function_block = definition.function_block();
         let parsed_function = with_linked_globals(
-            external_c_function_with_layouts(function_block, resource_environment.struct_layouts()),
+            external_function_with_formals(
+                function_block,
+                resource_environment.struct_layouts(),
+                formals,
+            ),
             parsed_sources,
         );
         let InitialClaimContext {
@@ -6268,15 +6295,19 @@ pub(in crate::surface) fn build_function_environment(
     };
     for definition in file.contract_definitions() {
         environment =
-            environment.with_function_contract(lower_contract(definition, "named contract")?);
+            environment.with_function_contract(lower_contract(definition, "named contract", &[])?);
     }
     let override_contracts = file
         .override_contracts
         .iter()
         .map(|(method, definition)| {
+            let formals = parsed_sources
+                .get(&method.0)
+                .map(|(_, function)| function.parameters())
+                .unwrap_or_default();
             Ok((
                 method.clone(),
-                lower_contract(definition, "implementation interface")?,
+                lower_contract(definition, "implementation interface", formals)?,
             ))
         })
         .collect::<Result<BTreeMap<_, _>, ClickError>>()?;

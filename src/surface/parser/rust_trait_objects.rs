@@ -452,6 +452,7 @@ pub(super) fn same_tokens(left: &[Spanned], right: &[Spanned]) -> bool {
 /// interfaces.
 fn object_traits(source: &[Spanned]) -> Result<BTreeMap<String, ObjectModel>, ClickError> {
     let mut traits = BTreeMap::new();
+    let mut declared = BTreeSet::new();
     let mut depth = 0i32;
     let mut index = 0;
     while index < source.len() {
@@ -557,7 +558,13 @@ fn object_traits(source: &[Spanned]) -> Result<BTreeMap<String, ObjectModel>, Cl
                     } else {
                         Vec::new()
                     },
-                    declares: Some(if generic { arguments } else { Vec::new() }),
+                    // All abstract and concrete instances share a single
+                    // declaration of the trait's object resource.
+                    declares: if generic {
+                        declared.insert(base).then_some(arguments)
+                    } else {
+                        Some(Vec::new())
+                    },
                     functions,
                     methods,
                 },

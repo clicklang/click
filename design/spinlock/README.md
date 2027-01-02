@@ -35,18 +35,22 @@ to protected C data nor worker creation or fairness.
 ## Verifier design check
 
 The fast contract check visits the selected invariant's own clauses.
-Only token clauses pass the additional check. The existing footprint
-analysis checks their access mode and memory independence. The loan
-still uses the instance ID, and one atomic operation still selects the
-child. Ordinary unfolding and folding transfer the token quantities.
+The loan identifies the instance. Opening it samples the parent model
+once and uses the ordinary field equations to expose its children. The
+atomic call selects its child by identity in the recorded opening.
+Closing updates the fields bound to that child and checks the full
+body. Ordinary unfolding and folding transfer the token quantities.
+The [ordered pair](../../mdtests/shared_ordered_cells.md) exercises the
+same rule with two cells and no permits.
+
 The loop parser looks up the enclosing binder by name. The loop
 declaration uses the same shared access check as the function. The
 kernel checks the instance ID and arguments at entry and on each back
 edge. A different binder cannot take a shared instance under a new ID.
 
 The final pass can also contain a direct exchange. Restoring its
-recorded call entry uses the opening's child ID to name the sampled
-value in the recorded scope. This links the returned quantity to the
+recorded call entry uses the parent ID to name the sampled model in
+the recorded scope. This links the returned quantity to the
 final result without making the folded model readable. The check uses
 only the points already selected for the leaving pass and the same
 scope and instance indexes as an ordinary call. No new search or
@@ -55,3 +59,6 @@ lock-specific rule is needed.
 The shared-permit fixtures check both exchange outcomes and a missing
 release permit. The existing `shared_opening_uses_current_loan` scaling
 test varies unrelated loans and earlier operations at 1, 16, 64 and 256.
+The companion test varies the number of cells and selects the last one.
+Opening and closing scale with the invariant, while selection takes
+one indexed lookup.

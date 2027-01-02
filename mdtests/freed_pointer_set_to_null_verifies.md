@@ -1,6 +1,6 @@
 # Setting a freed pointer to null verifies
 
-The common idiom `free(p); p = 0;` assigns a new value to `p` without using the indeterminate one, so it verifies, and `p` compares equal to null afterward. A later `if (p != 0) free(p);` therefore takes the null arm. Contrast `freed_pointer_null_comparison_rejected.md`, which compares `p` before reassigning it.
+The common idiom `free(p); p = 0;` assigns a new value to `p`, so `p` compares equal to null afterward and a later `if (p != 0) free(p);` takes the null arm. `freed_pointer_null_comparison.md` compares `p` without reassigning it.
 
 ```c filename=free_then_null.c
 void *malloc(unsigned long size);

@@ -33,7 +33,6 @@ finish_have_step
 finish_range_witness
 apply_theorem_application
 apply_induction_application
-apply_theorem_at_returned_outcome
 close_scope_with_body_fact_proof
 close_with_unsigned_lemma
 complete_fixed_state_obligations
@@ -45,10 +44,12 @@ discharge_entry_requirements
 have_by_integer_arithmetic
 open_contract_claim
 open_contract_claim_without_lowering_facts
+open_grouped_claim
 open_have
 open_have_as_written
 open_have_kernel
 open_have_with_presentation
+open_have_with_requirements
 open_source_have
 plan_invariant_bundle_member_closure
 prepare_loop_invariant_bundle
@@ -74,6 +75,7 @@ try_execute_to_exit
 try_execute_until
 try_generated_linear_script
 try_deduce
+try_deduce_from
 try_index_disequality_closure
 try_selected_arithmetic
 try_selected_arithmetic_without_identities

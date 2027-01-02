@@ -9,7 +9,7 @@ pub(in crate::kernel) use retained_expression::{
 };
 mod memory_loads;
 pub(in crate::kernel) use memory_loads::{
-    ComparisonMemo, copied_boolean_member, may_be_a_new_block, operand_mentions_a_memory_load,
+    ComparisonMemo, copied_boolean_member, operand_mentions_a_memory_load,
     shared_condition_mentions_a_memory_load, tested_boolean_byte,
 };
 pub(in crate::kernel) mod operators;
@@ -27,8 +27,7 @@ pub(in crate::kernel) use statements::{
     uint64_allocation_size_bytes_are_exact, without_read_step_results,
 };
 pub use undefined_site::{
-    UndefinedBehaviorSite, is_known_freed_at, locate_freed_pointer, locate_undefined_behavior,
-    locate_undefined_behavior_in_condition,
+    UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
 
 thread_local! {
@@ -274,19 +273,16 @@ pub(super) use statements::paths_after_scope_exit;
 #[cfg(test)]
 pub(crate) use statements::resolve_pending_heap_allocations;
 pub(crate) use statements::resolve_pending_heap_allocations_with;
+pub(super) use statements::sync_retained_stack_local;
 pub(super) use statements::{
     StatementJudgment, execute_execution_statement_paths, execute_loop_iteration_paths,
     execute_statement_paths, execute_statement_paths_with_prefix,
 };
-pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
+pub(in crate::kernel) use memory_loads::call_kept_read_source_point;
 pub use memory_loads::pointer_read_over_immediate_store;
 pub(crate) use memory_loads::{
     call_kept_object_source_point, pointer_read_over_write_program_value, stored_slice_of_load,
-};
-pub(in crate::kernel) use memory_loads::{
-    call_kept_read_source_point, names_before_kept_calls, recent_values_possibly_read,
-    recent_values_written_to,
 };
 
 #[cfg(test)]

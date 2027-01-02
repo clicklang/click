@@ -431,3 +431,71 @@ fn explicit_enum_drops_bind_only_their_adjacent_moves() {
         assert!((n..=12 * n).contains(&work), "{work} for {n} drops");
     }
 }
+
+#[test]
+fn independent_record_arguments_cost_one_pass_over_the_transfers_and_call() {
+    use crate::languages::rust::schema::OwnedArgument;
+    // Mix moves and copies between unrelated leading and trailing arguments.
+    for unrelated in [false, true] {
+        let samples = [16, 64, 256].map(|n| {
+            let mut statements = Vec::new();
+            let mut arguments = vec![local("receiver")];
+            let mut owned_arguments = Vec::new();
+            let mut locals = Vec::new();
+            let mut temporaries = BTreeSet::new();
+            let count = if unrelated { 1 } else { n };
+            if unrelated {
+                arguments.extend((0..n).map(|i| local(&format!("unrelated{i}"))));
+            }
+            for i in 0..count {
+                let name = format!("temporary{i}");
+                let target = MirLocalId::from(name.as_str());
+                let source = MirLocalId::from(format!("input{i}").as_str());
+                temporaries.insert(target.clone());
+                let record = "Packet".to_owned();
+                locals.push(Place {
+                    value_type: Type::Record { name: record.clone() },
+                    ..place(&name)
+                });
+                owned_arguments.push(OwnedArgument {
+                    index: arguments.len(),
+                    local: Some(target.clone()),
+                    record: record.clone(),
+                    moved: true,
+                });
+                arguments.push(local(&name));
+                statements.push(S::BeginStorage { local: target.clone() });
+                statements.push(if i % 2 == 0 {
+                    S::Move { target, source, record }
+                } else {
+                    S::Copy { target, source, record }
+                });
+            }
+            arguments.push(local("tail"));
+            let mut blocks = [block(statements, T::Call {
+                function: callee("consume", false),
+                arguments,
+                owned_arguments,
+                destination: None,
+                result: None,
+                target: 1,
+            }), block(vec![], T::Return)];
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                super::super::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
+            });
+            assert!(locals.is_empty() && blocks[0].statements.is_empty());
+            let T::Call { owned_arguments, arguments, .. } = &blocks[0].terminator else { panic!() };
+            for (i, transfer) in owned_arguments.iter().enumerate() {
+                let input = format!("input{i}");
+                assert_eq!(transfer.local.as_ref().unwrap().source_name(), Some(input.as_str()));
+                assert!(matches!(&arguments[transfer.index], E::Local { name } if Some(name) == transfer.local.as_ref()));
+                assert_eq!(transfer.moved, i % 2 == 0);
+            }
+            work
+        });
+        assert!(
+            samples[0] > 0 && samples.windows(2).all(|p| p[1] <= 5 * p[0]),
+            "{samples:?}"
+        );
+    }
+}

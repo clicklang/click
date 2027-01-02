@@ -739,13 +739,15 @@ pub(super) fn scoped_loop_exit_facts(
                 )
             })
         };
-        let lower = |scope: &Proof<'_>, claim| {
-            without_open_obligation_probe(|| {
-                scope.lower_surface_proposition(claim, "written loop exit fact")
-            })
-        };
         for (claim, invariant) in claims {
-            let Ok(joined) = lower(&outer, claim) else {
+            // Bind lexical names once at the loop clause. A failed first
+            // witness still stops the walk before opening any later exit.
+            let Ok(template) = outer.bind_loop_export(claim) else {
+                continue;
+            };
+            let instance =
+                |scope: &Proof<'_>| without_open_obligation_probe(|| template.at_loop_exit(scope));
+            let Ok(joined) = instance(&outer) else {
                 continue;
             };
             if !addresses_in_scope(&joined) {
@@ -764,7 +766,7 @@ pub(super) fn scoped_loop_exit_facts(
             }
             let holds_at = |index: usize| {
                 let exit = exit_scope(index);
-                lower(exit, claim).is_ok_and(|lowered| {
+                instance(exit).is_ok_and(|lowered| {
                     exit.facts().has_stated_conjunct(&lowered)
                         || invariant
                             && (exit.facts().pure_known_available(&lowered)
@@ -1534,7 +1536,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
-    let mut freed_locals = crate::kernel::LocalsLeftFreed::default();
     let mut exits_at_head = false;
     let mut next_kernel_variable = preservation.next_kernel_variable();
 
@@ -1760,11 +1761,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             ) {
                 return Err(checked.step_error(reason));
             }
-            preservation.note_locals_left_freed(
-                &mut freed_locals,
-                boundary.state(),
-                boundary.prepared_edge().assumptions(),
-            );
             back_edge_states.push(boundary.state().clone());
         }
         exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
@@ -2088,7 +2084,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         return_exits,
         nested_loop_rules,
         exit_points,
-        back_edges: preservation.back_edges(back_edge_states, freed_locals, exits_at_head),
+        back_edges: preservation.back_edges(back_edge_states, exits_at_head),
     })
 }
 

@@ -62,5 +62,5 @@ int32 f(struct box* b, struct box* c, int32 n) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: a pointer comparison requires both pointers to be live, or one to be null
 ```

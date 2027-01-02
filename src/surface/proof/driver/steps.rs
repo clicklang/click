@@ -271,17 +271,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .driver()
                 .apply_prepared_theorem(application, false);
         }
-        if let ProofStep::ApplyPlannedTheorem { application, .. } = &step
-            && matches!(
-                driver_proof.focused_obligation(),
-                Some(Obligation::FunctionOutcome(_))
-            )
-        {
-            let application = application.clone();
-            return driver_proof
-                .driver()
-                .apply_theorem_at_returned_outcome(step, &application);
-        }
         driver_proof
             .driver()
             .apply_step_without_outcome_wrapping(step)
@@ -406,12 +395,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             application,
             premises: crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
         };
-        if matches!(
-            self.proof.focused_obligation(),
-            Some(Obligation::FunctionOutcome(_))
-        ) {
-            return self.apply_step(step);
-        }
         self.observe_step(step, false, |step| {
             let driver_proof = self.proof;
             if driver_proof.focused_discharged() {
@@ -422,7 +405,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
             driver_proof.driver().apply_planned_theorem_step(
                 step,
-                crate::surface::proof::smart_closures::SelectedTheoremPremises::Cited(premises),
+                crate::surface::proof::smart_closures::SelectedPremises::Cited(premises),
             )
         })
     }
@@ -467,9 +450,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         if let ProofStep::ArithmeticUsing(premises) = &step {
-            return crate::surface::proof::ProofSearch::apply_arithmetic_using(
+            if crate::surface::proof::implicit_solve_scope::checked_only() {
+                return Err(driver_proof.step_error("checked-only verification forbids arithmetic search; write its proof steps explicitly"));
+            }
+            let cited = driver_proof.cite_premises(premises, "arithmetic premise")?;
+            return crate::surface::proof::ProofSearch::apply_cited_arithmetic(
                 driver_proof,
-                premises,
+                &cited,
             );
         }
         driver_proof
@@ -564,7 +551,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let premises = premises.clone();
             return driver_proof.driver().apply_planned_theorem_step(
                 step,
-                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(&premises),
+                crate::surface::proof::smart_closures::SelectedPremises::Written(&premises),
             );
         }
         let mut transition = match &step {
@@ -710,7 +697,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     fn apply_planned_theorem_step(
         &self,
         step: ProofStep,
-        premises: crate::surface::proof::smart_closures::SelectedTheoremPremises<'_>,
+        premises: crate::surface::proof::smart_closures::SelectedPremises<'_>,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         let ProofStep::ApplyPlannedTheorem { application, .. } = step else {
@@ -746,64 +733,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
-    /// Checks a theorem application at a returned function outcome.
-    ///
-    /// Steps after a C return are checked against that return, and a later
-    /// return fold accepts only facts the returning path justifies: the
-    /// path's own facts and each checked return proposition (a `have` closed
-    /// at the outcome, recorded with the facts it was proved under). An
-    /// application's conclusion is such a checked fact, so it is recorded the
-    /// same way: each spelled conclusion `C` is first proved as
-    /// `have C by { <this application>; close(); }` from the facts before the
-    /// application. That `have` is the ordinary checked scope, and return
-    /// certification checks its completion as it checks a written one: the
-    /// facts it was proved under must be justified on the returning path.
-    /// This therefore grants nothing a written proof could not. The
-    /// application is then checked once more as an ordinary step, publishing
-    /// any applied fact no conclusion spells; such a fact has no return
-    /// proposition and a later fold relying on it is still refused. A
-    /// conclusion whose `have` does not close is left to that ordinary step.
-    /// The proof node is the one written application, so an expansion writes
-    /// the `apply` alone.
-    pub(in crate::surface::proof) fn apply_theorem_at_returned_outcome(
-        &self,
-        step: ProofStep,
-        application: &TheoremApplication,
-    ) -> Result<Proof<'a>, ClickError> {
-        let driver_proof = self.proof;
-        let body =
-            ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::CloseByFact]);
-        let mut current = driver_proof.clone();
-        for conclusion in driver_proof.theorem_application_surface_conclusions(application) {
-            check_verification_deadline()?;
-            if current
-                .lower_surface_proposition(&conclusion, "`apply` conclusion")
-                .is_ok_and(|lowered| current.facts().contains(&lowered))
-            {
-                continue;
-            }
-            match current.driver().apply_have_step(&conclusion, &body) {
-                Ok(next) => current = next,
-                Err(error) if crate::instrumentation::deadline_exceeded() => return Err(error),
-                Err(_) => {}
-            }
-        }
-        let applied = current
-            .driver()
-            .apply_step_without_outcome_wrapping(step.clone())?;
-        let branch = applied.focused_branch_id();
-        Ok(Proof {
-            site: driver_proof.site.clone(),
-            context: driver_proof.context.clone(),
-            state: applied.state,
-            node: ProofNode::step_child(
-                &driver_proof.node,
-                branch,
-                applied.node.step.clone().unwrap_or_else(|| Arc::new(step)),
-            ),
-        })
-    }
-
     /// Applies one explicit `Have` through the same owned scope operations as
     /// a source `have` block. Each body step advances the scope's persistent
     /// child `Proof`; joining publishes only the checked proposition and

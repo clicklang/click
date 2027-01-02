@@ -62,12 +62,13 @@ fn proposition_state_selection_scales_with_referenced_names() {
             state = state.with_local(name, value);
         }
         let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
-            FixedStateLowering::for_proposition(
-                &proposition,
+            FixedStateLowering::for_names(
+                &crate::surface::lowering::click_proposition_read_bindings(&proposition),
                 ContractEnvironment::new(&values, &ClickArrayRefs::new()),
                 &state,
                 &state,
                 None,
+                false,
             )
         });
         assert_eq!(selected.entry_values.len(), 1);

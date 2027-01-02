@@ -7,6 +7,37 @@
 //! scope there, which the outer `TypeScope` builds from the inputs here.
 use super::*;
 
+/// The parser cannot yet resolve a dereference or a named field through
+/// a proof binding introduced by a step. Its type is known here, also
+/// when the binding has been substituted by its typed pointer value.
+pub(super) struct RecordRead<'a> {
+    pointer: &'a ProgramExpression,
+    records: crate::surface::struct_values::RecordValues<'a>,
+    record: &'a str,
+    field: Option<&'a str>,
+}
+
+impl RecordRead<'_> {
+    fn value_type(&self) -> Option<InterfaceType> {
+        let layout = &self.records.layouts[self.record];
+        Some(match self.field {
+            Some(name) => layout.field(name)?.interface_type(),
+            None => InterfaceType::Parameter(layout.product()?.value_type),
+        })
+    }
+
+    pub(super) fn expression(&self) -> Result<SyntaxTerm, String> {
+        let place = SyntaxTerm::ProgramExpression(self.pointer.clone());
+        if let Some(name) = self.field {
+            let field = self.records.layouts[self.record]
+                .field(name)
+                .ok_or_else(|| format!("unknown record field `{name}`"))?;
+            return crate::surface::parser::record_field_read(&place, name, field);
+        }
+        self.records.read(place, self.record)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Elaborator<'a> {
     pub(super) declarations: Declarations<'a>,
@@ -207,6 +238,14 @@ impl Elaborator<'_> {
             return view.ok()?.click_type;
         }
 
+        if let Some(read) = self.record_read(expression, typing) {
+            let ty = read.value_type()?;
+            return if read.field.is_none() {
+                AlgebraicTypeApplication::of_enum_interface_type(ty).map(ClickType::Algebraic)
+            } else {
+                Some(ClickType::Program(ty))
+            };
+        }
         match expression {
             SyntaxTerm::MachineContext(ty, _) => Some(machine_context::rigid_type(*ty)),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
@@ -498,12 +537,62 @@ impl Elaborator<'_> {
         }
     }
 
+    fn loaded_type(
+        &self,
+        pointer: &ProgramExpression,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
+        match pointer {
+            ProgramExpression::Variable(name) => typing
+                .proof_local_pointee_type(name)
+                .or_else(|| typing.bound_pointer_pointee_type(name))
+                .or_else(|| self.program_name_type(name, typing)?.pointee_type()),
+            _ => self.program_expression_array_element_type(pointer, typing),
+        }
+    }
+
+    pub(super) fn record_read<'b>(
+        &'b self,
+        expression: &'b SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<RecordRead<'b>> {
+        let (pointer, field) = match expression {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => (pointer, None),
+            SyntaxTerm::Field {
+                field,
+                field_type: None,
+                lowered: ProgramExpression::Load(pointer),
+                ..
+            } => (pointer, Some(field.as_str())),
+            _ => return None,
+        };
+        let name = self.loaded_type(pointer, typing)?.struct_name()?;
+        crate::instrumentation::record_deterministic_work(1);
+        let layouts = self.definitions.resources?.struct_layouts();
+        layouts.get(name)?.product()?;
+        Some(RecordRead {
+            pointer,
+            records: crate::surface::struct_values::RecordValues {
+                layouts,
+                types: &self.definitions.functions.algebraic_type_definitions,
+            },
+            record: name,
+            field,
+        })
+    }
+
     /// The enum or library value type named by a program binding or read.
     pub(super) fn enum_program_value_type(
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::kernel::TypeParameterName> {
+        if let Some(read) = self.record_read(expression, typing) {
+            return match read.value_type()? {
+                InterfaceType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
+                _ => None,
+            };
+        }
         match expression {
             // A quantified payload can have the same spelling as a program
             // enum or collection. Use the binder's own type, just as the
@@ -538,13 +627,7 @@ impl Elaborator<'_> {
                 _ => None,
             },
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => {
-                let value_type = match pointer.as_ref() {
-                    ProgramExpression::Variable(name) => typing
-                        .proof_local_pointee_type(name)
-                        .or_else(|| typing.bound_pointer_pointee_type(name))
-                        .or_else(|| self.program_name_type(name, typing)?.pointee_type())?,
-                    _ => self.program_expression_array_element_type(pointer, typing)?,
-                };
+                let value_type = self.loaded_type(pointer, typing)?;
                 match value_type {
                     ProgramType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
                     _ => None,
@@ -1941,6 +2024,8 @@ impl Elaborator<'_> {
         proposition: &SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition {
+        #[cfg(test)]
+        CLAUSE_ELABORATIONS.set(CLAUSE_ELABORATIONS.get() + 1);
         self.elaborate_proposition(proposition, typing)
     }
 
@@ -2066,6 +2151,21 @@ impl Elaborator<'_> {
 pub(in crate::surface) struct ElaboratedProofClause {
     pub(super) surface: SurfaceProposition,
     pub(super) failure: Option<String>,
+    pub(super) captures: ClauseCaptures,
+    reads: BTreeSet<crate::kernel::BindingName>,
+}
+
+impl ElaboratedProofClause {
+    pub(in crate::surface) fn reads(&self) -> &BTreeSet<crate::kernel::BindingName> {
+        &self.reads
+    }
+
+    pub(in crate::surface) fn parameter_names(&self) -> BTreeSet<String> {
+        self.reads
+            .iter()
+            .filter_map(|name| name.metadata_name().map(str::to_owned))
+            .collect()
+    }
 }
 
 /// Elaborate a proof clause at its position in `function`: the C names in
@@ -2089,6 +2189,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
 ) -> ElaboratedProofClause {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
+    declarations.local_type_state = current_state;
     // A proof clause reads a statement's locals from the state its proof
     // recorded there; it builds no source layout of its own.
     declarations.statement_declarations = None;
@@ -2105,25 +2206,176 @@ pub(in crate::surface) fn elaborate_proof_clause(
         entry: false,
         current_state,
     };
-    let mut captures = BTreeSet::<QuantifierCapture>::new();
-    collect_click_proposition_referenced_bindings(proposition, &mut captures);
-    let referenced = captures
-        .into_iter()
-        .filter_map(|capture| match capture {
-            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => Some(name),
-            QuantifierCapture::Variable(_) => None,
-        })
-        .collect();
+    bind_clause(
+        proposition,
+        &TypingEnvironment::in_scope(&declared),
+        &declarations,
+        definitions,
+        retained_states,
+    )
+}
+
+/// The parameters of a reusable statement. Only declarations are stored
+/// here. No binding depends on an argument value, memory or proof facts.
+pub(in crate::surface) struct StatementParameters {
+    declarations: Declarations<'static>,
+    logical: Vec<(String, ClickType)>,
+}
+
+/// A fixed-state input carries the text for errors together with the
+/// plan that was elaborated from that text. A caller can borrow a raw
+/// clause, but cannot supply an unrelated plan as a lowering option.
+#[derive(Clone, Copy)]
+pub(in crate::surface) struct ClauseRef<'a> {
+    source: &'a SyntaxProposition,
+    typed: Option<&'a ElaboratedProofClause>,
+}
+
+impl<'a> From<&'a SyntaxProposition> for ClauseRef<'a> {
+    fn from(source: &'a SyntaxProposition) -> Self {
+        Self {
+            source,
+            typed: None,
+        }
+    }
+}
+
+impl<'a> ClauseRef<'a> {
+    pub(in crate::surface) fn source(self) -> &'a SyntaxProposition {
+        self.source
+    }
+
+    pub(in crate::surface) fn typed(self) -> Option<&'a ElaboratedProofClause> {
+        self.typed
+    }
+}
+
+/// The syntax belongs to the declaration. Type it once, on first use in
+/// that declaration's scope. No state-specific result is retained here.
+pub(in crate::surface) struct StatementClause {
+    source: SyntaxProposition,
+    typed: std::sync::OnceLock<ElaboratedProofClause>,
+}
+
+impl StatementClause {
+    pub(in crate::surface) fn new(source: SyntaxProposition) -> Self {
+        Self {
+            source,
+            typed: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Bind an execution clause at its source position. A positionless
+    /// operation only has the declarations supplied by its state frame.
+    pub(in crate::surface) fn at_site(
+        source: SyntaxProposition,
+        elaborate: impl FnOnce(&SyntaxProposition) -> Option<ElaboratedProofClause>,
+    ) -> Self {
+        let typed = elaborate(&source).map(Into::into).unwrap_or_default();
+        Self { source, typed }
+    }
+
+    pub(in crate::surface) fn source(&self) -> &SyntaxProposition {
+        &self.source
+    }
+
+    pub(in crate::surface) fn as_clause(&self) -> ClauseRef<'_> {
+        ClauseRef {
+            source: &self.source,
+            typed: self.typed.get(),
+        }
+    }
+}
+
+impl StatementParameters {
+    pub(in crate::surface) fn new(
+        parameters: &[FunctionParameter],
+        native_types: BTreeMap<String, ClickType>,
+    ) -> Self {
+        let declarations = Declarations {
+            source_bindings: None,
+            entry_state: None,
+            result_type: ProgramType::Int32,
+            entry_values: Default::default(),
+            local_type_state: None,
+            global_declarations: None,
+            program_parameter_types: native_types
+                .iter()
+                .filter_map(|(name, ty)| {
+                    Some((name.clone(), ty.interface_type()?.to_kernel_type()))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            click_parameter_types: Arc::new(native_types),
+            local_types: Default::default(),
+            aggregate_parameters: Default::default(),
+            statement_declarations: None,
+        };
+        let logical = parameters
+            .iter()
+            .filter(|parameter| !matches!(parameter.click_type(), ClickType::Program(_)))
+            .map(|parameter| (parameter.name().to_owned(), parameter.click_type().clone()))
+            .collect();
+        Self {
+            declarations,
+            logical,
+        }
+    }
+
+    pub(in crate::surface) fn native_types(&self) -> &BTreeMap<String, ClickType> {
+        &self.declarations.click_parameter_types
+    }
+
+    /// Native formals supply pointer and array types. Logical binders
+    /// retain their types inside entry and recorded-point reads.
+    pub(in crate::surface) fn elaborate<'c>(
+        &self,
+        clause: &'c StatementClause,
+        definitions: SpecDefinitions<'_>,
+    ) -> ClauseRef<'c> {
+        clause.typed.get_or_init(|| {
+            let context = SpecElaborationContext::default();
+            let declared = super::declared_scope::DeclaredScope::of_context(
+                &self.declarations,
+                &context,
+                None,
+            );
+            let mut typing = TypingEnvironment::in_scope(&declared);
+            for (name, ty) in &self.logical {
+                typing.declare(name.as_str(), ty.clone());
+            }
+            bind_clause(
+                &clause.source,
+                &typing,
+                &self.declarations,
+                definitions,
+                None,
+            )
+        });
+        clause.as_clause()
+    }
+}
+
+fn bind_clause(
+    proposition: &SyntaxProposition,
+    typing: &TypingEnvironment<'_>,
+    declarations: &Declarations<'_>,
+    definitions: SpecDefinitions<'_>,
+    retained_states: Option<&RecordedStates>,
+) -> ElaboratedProofClause {
+    let captures = ClauseCaptures::of(proposition);
     let elaborator = Elaborator {
         declarations: declarations.clone(),
         definitions,
         retained_states,
-        capture_referenced_names: Some(Arc::new(referenced)),
+        capture_referenced_names: Some(Arc::clone(&captures.names)),
         type_inference_failure: std::cell::RefCell::new(None),
     };
-    let surface = elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&declared));
+    let surface = elaborator.elaborate_clause(proposition, typing);
     ElaboratedProofClause {
         surface,
+        captures,
+        reads: crate::surface::lowering::click_proposition_read_bindings(proposition),
         failure: elaborator.type_inference_failure.take(),
     }
 }

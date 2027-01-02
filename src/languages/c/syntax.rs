@@ -3744,6 +3744,7 @@ impl CUnionLayout {
             fields_by_offset: Vec::new(),
             aggregate_fields: Vec::new(),
             aggregate_unions: vec![self.aggregate_member(tag, 0)],
+            product: None,
             rust_drop_glue: false,
             size: crate::kernel::LayoutSize::Bytes(self.size_bytes),
             alignment_bytes: self.alignment_bytes,

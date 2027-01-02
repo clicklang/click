@@ -2,7 +2,74 @@
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
 
+/// One contract instance, kept from opening a scoped proof until its
+/// certificate closes the original claim. A proof-local clause has no
+/// registered target. Its kernel proposition comes from that same opening.
+pub(in crate::surface::proof) struct GroupedClaim<'s> {
+    surface: &'s SyntaxProposition,
+    instance: ClaimInstance,
+}
+
+enum ClaimInstance {
+    Registered(crate::kernel::ContractClaimGoal),
+    Local(FunctionContractClaimKey, Proposition),
+    #[cfg(test)]
+    FixedState,
+}
+
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    pub(in crate::surface::proof) fn open_grouped_claim<'s>(
+        &self,
+        surface: &'s SyntaxProposition,
+        key: FunctionContractClaimKey,
+        registered: Option<crate::kernel::ContractClaimGoal>,
+    ) -> Result<(ProofScope<'a>, GroupedClaim<'s>), ClickError> {
+        let Some(goal) = registered else {
+            let scope = self.open_have(surface.clone())?;
+            let proposition = scope
+                .goal()
+                .ok_or_else(|| {
+                    self.proof
+                        .step_error("source contract clause has no proposition")
+                })?
+                .clone();
+            return Ok((
+                scope,
+                GroupedClaim {
+                    surface,
+                    instance: ClaimInstance::Local(key, proposition),
+                },
+            ));
+        };
+        // Preparing the registered clause selected the path, bound the result
+        // and recorded its load facts. Only the nested proof can use those
+        // facts. Joining the scope publishes just the checked proposition.
+        let operation = |proof: &Proof<'a>| {
+            proof.require_claim_inputs(&goal)?;
+            let spelling = crate::surface::proof::smart_closures::observed_native_arithmetic(
+                goal.proposition(),
+                surface,
+            );
+            let mut scope = proof.begin_lowered_have(
+                spelling,
+                goal.proposition().clone(),
+                Some(goal.introductions().to_vec()),
+            )?;
+            if !goal.facts().is_empty() {
+                scope.body = scope.body.with_claim_lowering_facts(proof, goal.facts())?;
+            }
+            Ok(scope)
+        };
+        let scope = self.open_have_with_requirements(surface, operation)?;
+        Ok((
+            scope,
+            GroupedClaim {
+                surface,
+                instance: ClaimInstance::Registered(goal),
+            },
+        ))
+    }
+
     /// Completes externally owned fixed-state obligations against this frontier and
     /// exports their one structured certificate.
     ///
@@ -19,7 +86,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         driver_proof
             .driver()
-            .complete_fixed_state_obligations_inner(None, goals, &[], &[])
+            .complete_fixed_state_obligations_inner(
+                None,
+                &goals
+                    .iter()
+                    .map(|surface| GroupedClaim {
+                        surface,
+                        instance: ClaimInstance::FixedState,
+                    })
+                    .collect::<Vec<_>>(),
+            )
             .map(|(certificate, _)| certificate)
     }
 
@@ -33,9 +109,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn complete_fixed_state_obligations_since(
         &self,
         since: &ProofCheckpoint<'a>,
-        goals: &[SyntaxProposition],
-        claim_goals: &[Vec<crate::kernel::ContractClaimGoal>],
-        claim_keys: &[FunctionContractClaimKey],
+        goals: &[GroupedClaim<'_>],
     ) -> Result<
         (
             ProofCertificate,
@@ -46,15 +120,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         driver_proof
             .driver()
-            .complete_fixed_state_obligations_inner(Some(since), goals, claim_goals, claim_keys)
+            .complete_fixed_state_obligations_inner(Some(since), goals)
     }
 
     pub(in crate::surface::proof) fn complete_fixed_state_obligations_inner(
         &self,
         since: Option<&ProofCheckpoint<'a>>,
-        goals: &[SyntaxProposition],
-        claim_goals: &[Vec<crate::kernel::ContractClaimGoal>],
-        claim_keys: &[FunctionContractClaimKey],
+        goals: &[GroupedClaim<'_>],
     ) -> Result<
         (
             ProofCertificate,
@@ -86,31 +158,22 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             None => driver_proof.certificate().steps().to_vec(),
         };
         let mut checked_propositions = Vec::with_capacity(goals.len());
-        for (index, goal) in goals.iter().enumerate() {
-            // Close the kernel's own goal for the claim when the accumulated
-            // facts state it, so the completed proposition names its claim.
-            let claim_closer = claim_goals.get(index).and_then(|forms| {
-                forms.iter().find_map(|form| {
-                    driver_proof
-                        .driver()
-                        .open_contract_claim(form, goal)
-                        .and_then(|focused| focused.driver().apply_step(ProofStep::CloseByFact))
-                        .ok()
-                })
-            });
-            let closer = match claim_closer {
-                Some(closer) => closer,
-                None if claim_goals.get(index).is_some_and(|forms| !forms.is_empty()) => return Err(driver_proof.step_error(
-                    "contract closing could not discharge its kernel obligation from the retained facts",
-                )),
-                None => {
-                    let focused = match claim_keys.get(index) {
-                        Some(key) => driver_proof.focus_source_contract_claim(key, goal)?,
-                        None => driver_proof.focus_fixed_state_surface_goal(goal)?,
-                    };
-                    focused.driver().apply_step(ProofStep::CloseByFact)?
-                },
+        for GroupedClaim { surface, instance } in goals {
+            let focused = match instance {
+                ClaimInstance::Registered(form) => self.open_contract_claim(form, surface)?,
+                ClaimInstance::Local(key, proposition) => driver_proof
+                    .focus_fixed_state_goal_for_cell(
+                        proposition.clone(),
+                        Some((*surface).clone()),
+                        None,
+                        Some(key),
+                    )?,
+                #[cfg(test)]
+                ClaimInstance::FixedState => {
+                    driver_proof.focus_fixed_state_surface_goal(surface)?
+                }
             };
+            let closer = focused.driver().apply_step(ProofStep::CloseByFact)?;
             checked_propositions.push(closer.completed_proposition()?);
             steps.extend_from_slice(closer.certificate().steps());
         }

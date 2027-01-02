@@ -13,7 +13,7 @@ fn selection_work(selected: u32, unrelated: u32) -> usize {
     }
     let (lowering, work) = crate::instrumentation::measure_deterministic_work(|| {
         FixedStateLowering::for_names(
-            names,
+            &names,
             ContractEnvironment::new(&values, &ClickArrayRefs::new()),
             &state,
             &state,

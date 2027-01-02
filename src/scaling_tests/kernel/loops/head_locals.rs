@@ -59,7 +59,7 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
         let entry = entry.with_memory(memory);
         let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
         let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let (escaped, _) = locals_escaped_and_read(&entry, &body, &PureFactContext::new());
+            let escaped = escaped_locals(&entry, &body, &PureFactContext::new());
             havoc_loop_modified_locals(
                 &entry,
                 &body,
@@ -68,8 +68,6 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
                 &mut ExecutionBudget::default(),
                 None,
                 None,
-                LoopNewBlocks::default(),
-                &BTreeSet::new(),
             )
             .unwrap()
         });
@@ -101,7 +99,7 @@ fn finding_the_locals_a_loop_writes_through_does_not_scan_the_frame() {
             entry = entry.with_local(format!("other{index}"), int32(index));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            locals_escaped_and_read(&entry, &body, &PureFactContext::new()).0
+            escaped_locals(&entry, &body, &PureFactContext::new())
         });
         work
     });
@@ -128,7 +126,7 @@ fn finding_the_locals_a_loop_body_addresses_reads_each_expression_once() {
     let entry = ExecutionState::new().with_local("p", ProgramValue::pointer(pointer));
     let work = |body: &ProgramStatement| {
         let (escaped, work) = crate::instrumentation::measure_deterministic_work(|| {
-            locals_escaped_and_read(&entry, body, &PureFactContext::new()).0
+            escaped_locals(&entry, body, &PureFactContext::new())
         });
         assert!(!escaped.contains(&BindingName::from("p")));
         work

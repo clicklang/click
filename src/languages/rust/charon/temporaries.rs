@@ -3234,123 +3234,108 @@ pub(super) fn bind_enum_operands(
     remove_folded_locals(locals, blocks, &removed);
 }
 
-/// Pass an adjacent by-value copy or move directly to the call that takes it.
-/// The call prepares the destination, so this temporary needs no storage.
+/// Pass the final, uninterrupted copies and moves into a call directly.
+/// A method receiver and other independent operands need no special order.
+/// The call prepares each record's own storage and checks its transfer kind.
 pub(super) fn bind_owned_call_arguments(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
 ) {
-    let mut transfers = Vec::new();
-    for (block_index, block) in blocks.iter().enumerate() {
-        let T::Call {
-            owned_arguments,
-            arguments,
-            ..
-        } = &block.terminator
-        else {
-            continue;
-        };
-        let Some(argument) = owned_arguments.last() else {
-            continue;
-        };
-        let Some(local) = &argument.local else {
-            continue;
-        };
-        if !argument.moved
-            || argument.index.checked_add(1) != Some(arguments.len())
-            || call_destination(&block.terminator) == Some(local)
-            || !temporaries.contains(local)
-        {
-            continue;
-        }
-        let Some((position, transfer)) =
-            block.statements.iter().enumerate().rev().find(|(_, code)| {
-                !matches!(
-                    code,
-                    S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
-                )
-            })
-        else {
-            continue;
-        };
-        let (target, source, record, moved) = match transfer {
-            S::Copy {
-                target,
-                source,
-                record,
-            } => (target, source, record, false),
-            S::Move {
-                target,
-                source,
-                record,
-            } => (target, source, record, true),
-            _ => continue,
-        };
-        if target != local
-            || record != &argument.record
-            || target == source
-            || (moved && argument.index != 0)
-            || !matches!(arguments.last(), Some(E::Local { name }) if name == target)
-        {
-            continue;
-        }
-        if block.statements[position + 1..].iter().any(|code| {
-            matches!(code, S::BeginStorage { local } | S::EndStorage { local } if local == source)
-        }) {
-            continue;
-        }
-        // A move stays ahead of all argument evaluation. A copy may move
-        // past earlier arguments that cannot change the source or use the
-        // temporary.
-        if arguments[..argument.index]
-            .iter()
-            .any(|argument| contains_call(argument) || mentioned_in_expression(argument, target))
-        {
-            continue;
-        }
-        transfers.push((block_index, position, target.clone(), source.clone(), moved));
-    }
-    if transfers.is_empty() {
+    if !blocks.iter().any(|block| {
+        matches!(&block.terminator,
+        T::Call { owned_arguments, .. } if !owned_arguments.is_empty())
+    }) {
         return;
     }
-
-    let mut mentions: BTreeMap<_, usize> = transfers
-        .iter()
-        .map(|(_, _, target, _, _)| (target.clone(), 0))
-        .collect();
-    for name in mentions_in(blocks) {
-        if let Some(count) = mentions.get_mut(&name) {
-            *count += 1;
-        }
-    }
-
+    let mentions = mention_counts(blocks);
     let mut removed = BTreeSet::new();
-    for (block, position, target, source, moved) in transfers {
-        if mentions[&target] != 2 {
-            continue;
-        }
-        let block = &mut blocks[block];
+    for block in &mut *blocks {
         let T::Call {
             owned_arguments,
             arguments,
+            destination,
             ..
         } = &mut block.terminator
         else {
-            unreachable!("selected from a call block");
+            continue;
         };
-        let argument = owned_arguments
-            .last_mut()
-            .expect("selected an owned argument");
-        *arguments.last_mut().expect("selected an owned argument") = E::Local {
-            name: source.clone(),
-        };
-        argument.local = Some(source);
-        argument.moved = moved;
-        block.statements.remove(position);
-        removed.insert(target);
+        if owned_arguments.is_empty() || arguments.iter().any(contains_call) {
+            continue;
+        }
+        // One pass over the call, even when several records move into it.
+        // Counting mentions alone does not detect two uses in one operand list.
+        let mut reads = BTreeMap::new();
+        let mut named = BTreeSet::new();
+        for value in &*arguments {
+            crate::instrumentation::record_deterministic_work(1);
+            expression_uses(value, &mut reads, &mut named);
+        }
+        let mut slots = BTreeMap::new();
+        for argument in owned_arguments {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(local) = &argument.local
+                && argument.moved
+                && destination.as_ref() != Some(local)
+                && temporaries.contains(local)
+                && mentions.get(local) == Some(&2)
+                && reads.get(local) == Some(&1)
+                && !named.contains(local)
+                && matches!(arguments.get(argument.index), Some(E::Local { name }) if name == local)
+            {
+                slots.insert(local.clone(), argument);
+            }
+        }
+        // Never delay a read past a storage boundary, an effect, or a
+        // conflicting use. Only independent preparations can commute.
+        let mut changed = BTreeSet::new();
+        for statement in block.statements.iter().rev() {
+            if slots.is_empty() {
+                break;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            let (target, source, record, moved) = match statement {
+                S::Site { .. } => continue,
+                S::BeginStorage { local } | S::EndStorage { local } => {
+                    changed.insert(local.clone());
+                    continue;
+                }
+                S::Copy {
+                    target,
+                    source,
+                    record,
+                } => (target, source, record, false),
+                S::Move {
+                    target,
+                    source,
+                    record,
+                } => (target, source, record, true),
+                _ => break,
+            };
+            let Some(argument) = slots.remove(target) else {
+                break;
+            };
+            if record != &argument.record
+                || target == source
+                || changed.contains(target)
+                || changed.contains(source)
+                || (moved && (named.contains(source) || reads.contains_key(source)))
+            {
+                break;
+            }
+            arguments[argument.index] = E::Local {
+                name: source.clone(),
+            };
+            argument.local = Some(source.clone());
+            argument.moved = moved;
+            if moved {
+                changed.insert(source.clone());
+            }
+            reads.insert(source.clone(), 1);
+            removed.insert(target.clone());
+        }
     }
-    remove_local_storage(locals, blocks, &removed);
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 fn contains_call(expression: &E) -> bool {
@@ -5120,6 +5105,62 @@ mod tests {
             name: name.into(),
             value_type: Type::U32,
             span: Span { line: 1, column: 1 },
+        }
+    }
+
+    #[test]
+    fn a_record_move_stays_before_conflicting_uses_and_lifetime_changes() {
+        use crate::languages::rust::schema::OwnedArgument;
+        for (operand, barrier) in [
+            (local("source"), None),
+            (local("temp"), None),
+            (
+                local("other"),
+                Some(S::EndStorage {
+                    local: "source".into(),
+                }),
+            ),
+            (
+                local("other"),
+                Some(S::BeginStorage {
+                    local: "source".into(),
+                }),
+            ),
+            (local("other"), Some(assign("x", local("temp")))),
+        ] {
+            let mut locals = vec![Place {
+                value_type: Type::Record {
+                    name: "Packet".into(),
+                },
+                ..place("temp")
+            }];
+            let mut statements = vec![S::Move {
+                source: "source".into(),
+                target: "temp".into(),
+                record: "Packet".into(),
+            }];
+            statements.extend(barrier);
+            let call = T::Call {
+                function: callee("send", false),
+                arguments: vec![operand, local("temp")],
+                owned_arguments: vec![OwnedArgument {
+                    index: 1,
+                    local: Some("temp".into()),
+                    record: "Packet".into(),
+                    moved: true,
+                }],
+                destination: None,
+                result: None,
+                target: 1,
+            };
+            let mut blocks = [block(statements, call), block(vec![], T::Return)];
+            super::bind_owned_call_arguments(
+                &mut locals,
+                &mut blocks,
+                &BTreeSet::from(["temp".into()]),
+            );
+            assert_eq!(locals.len(), 1);
+            assert!(matches!(blocks[0].statements[0], S::Move { .. }));
         }
     }
 

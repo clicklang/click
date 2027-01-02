@@ -14,9 +14,45 @@ Use this workflow when extending Click.
    change that makes the original behavior provable.
 5. Add unit tests when the behavior is lower-level than an mdtest can show.
 6. Reverify the unchanged integration source as well as the reduction.
+   For changes to calls, imports or specialization, also
+   [test the call boundary](#testing-a-call-boundary).
 7. Run focused checks that fit the change; `scripts/check.sh` is the full gate,
    which the PR workflow and merge queue run for code changes.
 8. Update docs in this directory.
+
+## Testing a call boundary
+
+Test [contract-only calls](architecture.md#contract-only-calls) with one
+caller and one fixed proof. `call_interfaces` in `tests/examples.rs`
+builds three projects from the same caller and helper contract.
+
+| Where the contract lives | What changes |
+| --- | --- |
+| In the caller's sidecar | The helper owes a proof. |
+| In an imported interface | The caller relies on the interface. |
+| In that interface with `verify g;` in the sidecar | The helper owes a proof of the imported contract. |
+
+In all three cases require the same caller proof to work and the same
+invalid claim to fail **in the caller, for the same reason**. An import
+error cannot stand in for a missing permission. Compare the obligations
+and effects separately from proof counts, trust reporting and source
+positions. Where the frontend supports it, also try a
+[signature-only capture](../reference/cli/capture.md) to detect hidden
+dependencies on a body present in a full capture.
+
+Choose controls that distinguish the behavior under test.
+
+- Replace a helper with another implementation allowed by the same weak
+  contract. The caller must prove only their promised behavior. Omit a
+  caller premise to check that the declared precondition is enforced.
+- Remove a guarantee the caller needs while keeping the body unchanged.
+  Check the affected fact or resource, including at expiry for a loan.
+- Break the implementation while keeping the contract. A caller relying
+  on a trusted interface can still pass. Checking the helper must fail
+  in the helper. Keep the trust dependency visible in the assumed case.
+
+Use the [test selection rules](testing.md) for cost. Keep repeated
+project checks and mutations in named nightly tests.
 
 ## C-source fidelity
 

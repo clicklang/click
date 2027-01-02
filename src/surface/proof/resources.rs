@@ -2392,22 +2392,16 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     Ok(())
 }
 
-/// That `parent` contains each owner in `body`, its body at `state`.
 fn body_containment_facts(
     parent: &Resource,
     body: &[ResourceFact],
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
+    assumptions: &PureFactContext,
 ) -> Vec<Proposition> {
     let state = state.description();
-    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
     body.iter()
-        .filter_map(ResourceFact::owned_resource)
-        .filter(|child| crate::kernel::containment_can_be_stated(parent, child, definitions))
-        .map(|child| Proposition::ResourceContains {
-            parent: described(parent),
-            child: described(child),
-        })
+        .filter_map(|child| child.containment_in(parent, definitions, &state, assumptions))
         .collect()
 }
 
@@ -2429,6 +2423,7 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
             contained_resources.facts(),
             definitions,
             state,
+            propositions.assumptions(),
         ) {
             propositions.insert(containment);
         }
@@ -4941,6 +4936,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                         spec_definitions,
                     )?,
                     &post_state,
+                    pure_facts.assumptions(),
                 ));
             }
             closed = Some(selected);

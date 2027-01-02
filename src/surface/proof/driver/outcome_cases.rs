@@ -412,7 +412,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             frontier_premise_anchor(&execution),
                             &path_evidence.surface_propositions,
                             context.spec_definitions,
-                            context.theorem_environment,
+                            context.theorems.environment,
                             &execution.core.effect_facts,
                         )
                         .with_observation_environment(

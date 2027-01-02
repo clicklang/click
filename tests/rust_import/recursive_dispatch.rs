@@ -94,8 +94,10 @@ fn recursion_through_a_trait_method_interface_is_refused() {
 // The implementation is `Holder<T>`'s, and the call names `Holder<u32>`.
 #[test]
 fn recursion_through_a_generic_trait_instance_is_refused() {
+    use click::languages::rust::names::{push_type_argument, scoped_parameter};
+    // Select the imported implementation by the key of its T: Copy.
     let mut holder = item("Holder");
-    click::languages::rust::names::push_type_argument(&mut holder, "T");
+    push_type_argument(&mut holder, &scoped_parameter("T", true));
     refused(
         vec![method("Wrap", &holder, "get"), item("peek")],
         "borrow::Holder<u32>::get",

@@ -2,6 +2,7 @@
 use super::*;
 use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
+use crate::surface::proof::smart_closures::SelectedPremises;
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn close_return_scope(
@@ -92,12 +93,9 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_signed_definedness_bounds(
         &self,
         width: crate::kernel::SignedDefinedWidth,
-        premises: Vec<SyntaxProposition>,
+        premises: Vec<crate::surface::proof::smart_closures::CitedPremise>,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| {
-            let cited = body.cite_premises(&premises, "interval premise")?;
-            ProofSearch::try_signed_definedness_bounds(body, width, cited)
-        })
+        self.search_body(|body| ProofSearch::try_signed_definedness_bounds(body, width, premises))
     }
 
     /// Expand a mathematical identity inside its owned have body.
@@ -478,8 +476,15 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         surfaces: &[SyntaxProposition],
     ) -> Option<ProofScope<'a>> {
-        let driver_proof = self.proof;
-        let body = ProofSearch::try_deduce(&(driver_proof.body), surfaces)?;
+        let body = self.proof.body.driver().try_deduce(surfaces)?;
+        Some(self.proof.replacing_body(body))
+    }
+
+    pub(in crate::surface::proof) fn try_deduce_from(
+        &self,
+        premises: SelectedPremises<'_>,
+    ) -> Option<ProofScope<'a>> {
+        let body = ProofSearch::try_deduce(&self.proof.body, premises)?;
         Some(self.proof.replacing_body(body))
     }
 
@@ -540,6 +545,24 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    /// Read authored premises at the instruction boundary. An unresolved
+    /// list can still be interpreted by a written theorem application.
+    pub(in crate::surface::proof) fn try_deduce(
+        &self,
+        surfaces: &[SyntaxProposition],
+    ) -> Option<Proof<'a>> {
+        if crate::surface::proof::implicit_solve_scope::checked_only() {
+            crate::instrumentation::replay_forbids_discovery("deduce");
+            return None;
+        }
+        let premises = self.proof.cite_premises(surfaces, "deduce premise");
+        let selected = match &premises {
+            Ok(cited) => SelectedPremises::Cited(cited),
+            Err(_) => SelectedPremises::Written(surfaces),
+        };
+        ProofSearch::try_deduce(self.proof, selected)
+    }
+
     /// Open a generated have, preserving its native arithmetic presentation.
     pub(in crate::surface::proof) fn open_have(
         &self,
@@ -578,7 +601,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         proposition: SyntaxProposition,
         form: HaveForm,
     ) -> Result<ProofScope<'a>, ClickError> {
-        let operation = |proof: &Proof<'a>| proof.begin_have(proposition.clone(), form);
+        self.open_have_with_requirements(&proposition, |proof| {
+            proof.begin_have(proposition.clone(), form)
+        })
+    }
+
+    /// A registered claim and a written have both need any outstanding
+    /// prerequisites discharged at the parent before opening the scope.
+    pub(in crate::surface::proof) fn open_have_with_requirements(
+        &self,
+        proposition: &SyntaxProposition,
+        operation: impl Fn(&Proof<'a>) -> Result<ProofScope<'a>, ClickError>,
+    ) -> Result<ProofScope<'a>, ClickError> {
         if super::execution_statements::implicit_solve_disabled() {
             return operation(self.proof);
         }

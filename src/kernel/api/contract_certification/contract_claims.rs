@@ -2121,12 +2121,18 @@ fn check_effect_on_prepared_path(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContractClaimGoal {
     target: FunctionContractClaimTarget,
+    introductions: crate::kernel::LoweringIntroductions,
     proposition: Proposition,
     facts: Vec<Proposition>,
     obligations: Vec<ProofObligation>,
 }
 
 impl ContractClaimGoal {
+    /// The written binders and implicit guards of this exact outcome instance.
+    pub fn introductions(&self) -> &[crate::kernel::LoweringIntroduction] {
+        &self.introductions
+    }
+
     pub fn unproved_requirements(&self, assumptions: &PureFactContext) -> Vec<ProofObligation> {
         self.obligations
             .iter()
@@ -2385,6 +2391,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         Ok(paths
             .iter()
             .map(|path| ContractClaimGoal {
+                introductions: path.introductions.clone(),
                 target: FunctionContractClaimTarget::EnsureProposition(contract_index),
                 proposition: path.proposition.clone(),
                 obligations: path.obligations.clone(),
@@ -2512,6 +2519,7 @@ fn exceptional_goals_at_entry(
     Ok(paths
         .iter()
         .map(|path| ContractClaimGoal {
+            introductions: path.introductions.clone(),
             target: FunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index),
             proposition: path.proposition.clone(),
             obligations: path.obligations.clone(),
@@ -3454,6 +3462,7 @@ mod claim_requirement_tests {
         ] {
             let goal = ContractClaimGoal {
                 target,
+                introductions: vec![],
                 proposition: truth.clone(),
                 facts: vec![],
                 obligations: vec![ProofObligation::verification_condition(domain.clone())],

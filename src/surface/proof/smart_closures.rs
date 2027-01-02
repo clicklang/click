@@ -35,7 +35,7 @@ use crate::surface::checking::{ArithmeticEngine, ArithmeticPlan, plan_arithmetic
 use crate::surface::checking::{IntegerRefutation, machine_observations, refute_integer_goal};
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use proof_object::{collect_surface_conjunct_leaves, frontier_premise_anchor};
+use proof_object::collect_surface_conjunct_leaves;
 
 fn integer_application(
     name: &str,
@@ -49,6 +49,31 @@ fn integer_application(
         },
         premises,
     }
+}
+
+/// Prove the generated claim using the ordinary theorem and fact checks.
+/// Return the citation from the checked join, including for a known claim.
+fn prove_integer_claim<'a>(
+    proof: &Proof<'a>,
+    claim: CitedPremise,
+    law: Option<(TheoremApplication, Vec<CitedPremise>)>,
+) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+    let mut scope = proof
+        .driver()
+        .open_have_kernel(claim.kernel, claim.spelling)?;
+    if let Some((application, premises)) = law
+        && !scope.is_complete()
+    {
+        let body = scope
+            .body()
+            .driver()
+            .apply_cited_planned_theorem(application, &premises)?;
+        scope = scope.driver().with_checked_body(body);
+    }
+    if !scope.is_complete() {
+        scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
+    }
+    scope.join_cited()
 }
 
 const MAX_SOLVE_SOURCE_PREMISES: usize = 64;
@@ -863,11 +888,11 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
-/// A plan’s selected theorem premises: spellings, which the
+/// The premises of a deduction or theorem application: spellings, which the
 /// application lowers where it is checked, or facts the caller already holds,
 /// cited with their spellings and never lowered again.
 #[derive(Clone, Copy)]
-pub(in crate::surface::proof) enum SelectedTheoremPremises<'p> {
+pub(in crate::surface::proof) enum SelectedPremises<'p> {
     Written(&'p [SyntaxProposition]),
     Cited(&'p [CitedPremise]),
 }
@@ -925,6 +950,17 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// Reverse both halves together. A spelling alone cannot tell whether
+    /// the equality has a second, replayable kernel orientation.
+    pub(in crate::surface::proof) fn reversed_equality(&self) -> Option<Self> {
+        Some(Self {
+            kernel: crate::kernel::proof::equality_rewrite::reverse_equality(&self.kernel)?,
+            spelling: crate::surface::proof::fixed_state_proofs::reverse_surface_equality(
+                &self.spelling,
+            )?,
+        })
+    }
+
     fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
         Self {
             kernel: kernel.clone(),
@@ -945,6 +981,34 @@ impl CitedPremise {
         }
     }
 
+    /// Build a generated Integer comparison from the planner's operands.
+    /// Preserve the same native observation that a written comparison uses.
+    fn integer_relation(
+        operator: crate::kernel::IntegerComparisonOperator,
+        left: crate::kernel::SharedIntegerTerm,
+        right: crate::kernel::SharedIntegerTerm,
+    ) -> Proposition {
+        let (condition, truth) =
+            crate::kernel::machine_integer::comparison::retained_integer_comparison(
+                operator, left, right,
+            );
+        Proposition::condition_is(condition, truth)
+    }
+
+    fn bound_kernel(
+        value: &crate::kernel::SharedIntegerTerm,
+        bound: BigInt,
+        upper: bool,
+    ) -> Proposition {
+        let endpoint = crate::kernel::IntegerTerm::constant(bound).into();
+        let (a, b) = if upper {
+            (value.clone(), endpoint)
+        } else {
+            (endpoint, value.clone())
+        };
+        Self::integer_relation(crate::kernel::IntegerComparisonOperator::LessEqual, a, b)
+    }
+
     /// An endpoint of a type or arithmetic range. Keep the same native
     /// comparison representation that an explicit observation would use.
     pub(in crate::surface::proof) fn integer_bound(
@@ -954,20 +1018,13 @@ impl CitedPremise {
         upper: bool,
     ) -> Self {
         let literal = surface_signed_integer_literal(&bound);
-        let endpoint = crate::kernel::IntegerTerm::constant(bound).into();
-        let (left, right, a, b) = if upper {
-            (spelling, literal, value.clone(), endpoint)
+        let (left, right) = if upper {
+            (spelling, literal)
         } else {
-            (literal, spelling, endpoint, value.clone())
+            (literal, spelling)
         };
-        let (condition, truth) =
-            crate::kernel::machine_integer::comparison::retained_integer_comparison(
-                crate::kernel::IntegerComparisonOperator::LessEqual,
-                a,
-                b,
-            );
         Self {
-            kernel: Proposition::condition_is(condition, truth),
+            kernel: Self::bound_kernel(value, bound, upper),
             spelling: SyntaxProposition::Comparison {
                 left,
                 operator: ComparisonOperator::LessEqual,
@@ -1618,6 +1675,9 @@ pub(in crate::surface::proof) enum LinearScriptDecline {
 /// An arithmetic reading of a premise is not necessarily its proposition.
 pub(super) struct SignedComposition<'p> {
     plan: SignedIntervalPlan,
+    // Same indices as the emitted plan, including its reordered premises.
+    // Only retain terms supplied by the plan or built from typed children.
+    roots: Vec<Option<crate::kernel::KernelTerm>>,
     premises: &'p [(Proposition, SyntaxProposition)],
 }
 
@@ -1942,6 +2002,7 @@ impl<'a> Proof<'a> {
         if let Some(goal) = &generated_goal {
             surfaces[plan.conclusion] = Some(goal.clone());
         }
+        let mut roots: Vec<Option<crate::kernel::KernelTerm>> = vec![None; generated.len()];
         for (node_index, node) in plan.nodes.iter().enumerate() {
             let r = |index: usize| mapped[index];
             let result = || surfaces.get(node_index)?.as_ref().cloned();
@@ -2204,9 +2265,52 @@ impl<'a> Proof<'a> {
                     result: native_conclusion(surface_goal.clone(), claim),
                 },
             };
+            let operation = |op, left, right| {
+                let a = roots[r(left)].clone()?;
+                let b = roots[r(right)].clone()?;
+                Some(crate::kernel::KernelTerm::machine_binary_shared(
+                    MachineIntegerType::Int32,
+                    op,
+                    [a, b],
+                ))
+            };
+            let root = match node {
+                SignedArithmeticNode::IntervalAtom { term, .. }
+                | SignedArithmeticNode::IntervalFromAffine { term, .. }
+                | SignedArithmeticNode::IntervalFromAffineDirect { term, .. }
+                | SignedArithmeticNode::DefinedPremise { term, .. } => Some(term.clone()),
+                SignedArithmeticNode::IntervalIntersect { left, .. } => roots[r(*left)].clone(),
+                // A definedness reference supplies the result term only
+                // when it names a DefinedPremise. When the operand bounds
+                // alone exclude overflow, subtraction and multiplication
+                // use the left interval as the evidence instead.
+                SignedArithmeticNode::IntervalAdd { defined, .. }
+                | SignedArithmeticNode::IntervalSubtract { defined, .. }
+                | SignedArithmeticNode::IntervalMultiply { defined, .. }
+                    if matches!(
+                        plan.nodes[*defined],
+                        SignedArithmeticNode::DefinedPremise { .. }
+                    ) =>
+                {
+                    roots[r(*defined)].clone()
+                }
+                SignedArithmeticNode::IntervalAddBounded { left, right, .. }
+                | SignedArithmeticNode::IntervalAdd { left, right, .. } => {
+                    operation(MachineBinaryOp::Add, *left, *right)
+                }
+                SignedArithmeticNode::IntervalSubtract { left, right, .. } => {
+                    operation(MachineBinaryOp::Subtract, *left, *right)
+                }
+                SignedArithmeticNode::IntervalMultiply { left, right, .. } => {
+                    operation(MachineBinaryOp::Multiply, *left, *right)
+                }
+                _ => None,
+            };
+            roots.push(root);
             generated.push(surface_node);
         }
         Some(SignedComposition {
+            roots,
             plan: SignedIntervalPlan {
                 nodes: generated,
                 conclusion: *mapped.get(plan.conclusion)?,
@@ -5440,6 +5544,74 @@ mod native_observation_tests {
             theorem_requirement_propositions(theorem).unwrap(),
         );
         test(&root, &premises);
+    }
+
+    #[test]
+    fn single_rewrite_uses_the_selected_equality_without_lowering() {
+        with_goal(
+            "theorem one(x: int32, y: int32) { requires x == y; ensures x <= y; }",
+            |root, premises| {
+                let (closed, count) = count_lowerings(|| {
+                    ProofSearch::try_single_rewrite_closure(
+                        root,
+                        std::slice::from_ref(&premises[0].kernel),
+                    )
+                });
+                let proof = closed
+                    .unwrap()
+                    .expect("rewrite leaves a reflexive comparison");
+                assert!(proof.is_complete());
+                assert_eq!(count, 0);
+                assert!(matches!(
+                    proof.certificate().steps(),
+                    [ProofStep::Rewrite(_), ProofStep::CloseByFact]
+                ));
+            },
+        );
+    }
+
+    #[test]
+    fn deduce_only_elaborates_written_premises_at_dispatch() {
+        with_goal(
+            "theorem direct(x: int32, y: int32) { requires x <= y; ensures x <= y; }",
+            |root, premises| {
+                let (typed, typed_count) = count_lowerings(|| {
+                    ProofSearch::try_deduce(root, SelectedPremises::Cited(premises))
+                });
+                let (written, written_count) = count_lowerings(|| {
+                    root.driver()
+                        .try_deduce(std::slice::from_ref(&premises[0].spelling))
+                });
+                assert_eq!((typed_count, written_count), (0, 1));
+                assert!(typed.unwrap().is_complete());
+                assert!(written.unwrap().is_complete());
+            },
+        );
+    }
+
+    #[test]
+    fn upper_bound_split_does_not_read_the_introduced_bound_again() {
+        with_goal(
+            "theorem bounded(x: int32, y: int32) {
+                requires x <= y;
+                requires x < y;
+                ensures x != y;
+            }",
+            |root, premises| {
+                // A split on x < y cannot help here. Discover this from the
+                // recorded bound and the branch fact, without a spelling probe.
+                let bound = &premises[0];
+                assert!(kernel_upper_bound_split_candidate(&bound.kernel).is_some());
+                let (result, count) = count_lowerings(|| {
+                    ProofSearch::try_upper_bound_split_closure(
+                        root,
+                        std::slice::from_ref(&bound.spelling),
+                    )
+                });
+                assert!(result.unwrap().is_none());
+                assert_eq!(count, 0);
+            },
+        );
     }
 
     #[test]

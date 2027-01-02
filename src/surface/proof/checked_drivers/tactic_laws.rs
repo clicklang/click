@@ -50,7 +50,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     let parsed_function = proof_context.parsed_function;
     let function_environment = proof_context.function_environment;
     let resource_environment = proof_context.resource_environment;
-    let theorem_environment = proof_context.theorem_environment;
+    let theorem_environment = proof_context.theorems.environment;
     let arguments = proof_context.arguments;
     let claim_label = proof_context.claim_label;
     let tactic_index = proof_context.tactic_index;

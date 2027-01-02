@@ -8450,6 +8450,16 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(GENERIC_BOX_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+    // Only boxed and unboxed bind T. Their Copy bounds cannot erase
+    // an undeclared resource in the caller.
+    let stray = GENERIC_BOX_SIDECAR.replace(
+        "fn generic_boxes::round_trip(x: u32) -> u32 {",
+        "fn generic_boxes::round_trip(x: u32) -> u32 {\n    consumes T(x);",
+    );
+    let error = ProgramVerificationSession::new_program_prepared(&stray, &prepared)
+        .err()
+        .expect("round_trip has no T");
+    assert!(error.message().contains("unknown resource `T`"), "{error}");
     // A box passed by value is consumed with no clause written.
     let clause = "    consumes Box<T>(b);\n";
     assert_eq!(GENERIC_BOX_SIDECAR.matches(clause).count(), 1);
@@ -13471,6 +13481,9 @@ mod generic_traits;
 mod impl_fn;
 #[path = "rust_import/inclusive_ranges.rs"]
 mod inclusive_ranges;
+#[cfg(not(feature = "fast-gate"))]
+#[path = "rust_import/inline_records.rs"]
+mod inline_records;
 #[path = "rust_import/integer_widths.rs"]
 mod integer_widths;
 #[path = "rust_import/loop_control.rs"]

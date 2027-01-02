@@ -14,9 +14,9 @@ pub(in crate::surface::proof) struct CheckedFixedStateTheoremApplication {
 /// arguments; they cannot discharge an omitted theorem requirement.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
-    theorem_environment: &TheoremEnvironment,
+    theorems: &crate::surface::proof::TheoremScope<'_>,
     application: &TheoremApplication,
-    premises: crate::surface::proof::smart_closures::SelectedTheoremPremises<'_>,
+    premises: crate::surface::proof::smart_closures::SelectedPremises<'_>,
     claim_label: &str,
     tactic_index: usize,
     available: &PureFactStore,
@@ -42,11 +42,11 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
     // A cited premise is the held fact itself; only a written one is
     // lowered here.
     let resolved = match premises {
-        crate::surface::proof::smart_closures::SelectedTheoremPremises::Cited(cited) => cited
+        crate::surface::proof::smart_closures::SelectedPremises::Cited(cited) => cited
             .iter()
             .map(|premise| (premise.kernel.clone(), &premise.spelling))
             .collect::<Vec<_>>(),
-        crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(written) => {
+        crate::surface::proof::smart_closures::SelectedPremises::Written(written) => {
             let mut resolved = Vec::with_capacity(written.len());
             for surface_premise in written {
                 let premise = lower_fixed_state_proposition_with_mathematical_locals(
@@ -151,7 +151,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
         integer_values,
     };
     let conclusions = instantiate_theorem_application_with_assumptions(
-        theorem_environment,
+        theorems,
         application,
         claim_label,
         None,

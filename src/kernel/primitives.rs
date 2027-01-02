@@ -429,7 +429,6 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 mod unwritten_objects;
 pub(crate) use memory_state::BlockMembership;
-pub(in crate::kernel) use memory_state::LoopNewBlocks;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
@@ -440,7 +439,6 @@ pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
     DroppedBytes, WholeUnwrittenObject, dropped_ranges_entering, join_dropped_objects,
 };
-pub(in crate::kernel) use memory_state::{JoinedPaths, JoinedPointer, JoinedWhere};
 pub(in crate::kernel) use memory_state::{byte_offset_bounds, indexed_byte_bounds};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
@@ -626,10 +624,6 @@ pub enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
-    /// The start of every new block no address names, by which a function
-    /// remembers that it may have one. Number one stands for one a loop may
-    /// have stored; no other is used.
-    UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
@@ -7046,15 +7040,6 @@ impl AggregateLayout {
         self.program_type
     }
 
-    /// Whether a field is not a number or `bool`: a pointer, or a union, array or
-    /// record, which may hold one.
-    pub(in crate::kernel) fn may_hold_a_pointer(&self) -> bool {
-        !self.unions.is_empty()
-            || self.fields.iter().any(|field| {
-                !field.program_type.is_numeric_scalar() && field.program_type != ProgramType::Bool
-            })
-    }
-
     pub fn record_type(&self) -> Option<ProgramType> {
         self.program_type.record_name().map(|_| self.program_type)
     }
@@ -7557,6 +7542,16 @@ pub(super) enum PopulationReach {
     Managed,
 }
 
+/// Where projection must stop. A caller bounding all possible writes
+/// can stop at the first wrapper. To find required bytes, follow the
+/// wrapper to the definition that actually hides the rest.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) enum FootprintReach {
+    Named,
+    UnnamedBelow,
+    UnnamedHere,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct CompositeResourceDefinition {
     /// Typed resource-reference parameters. These describe arguments, not
@@ -7619,12 +7614,9 @@ pub struct CompositeResourceDefinition {
     /// Whether some family of the same definition set may hold unwritten
     /// bytes. Computed when definitions are installed.
     pub(super) beside_unwritten: bool,
-    /// Whether the owned footprint reaches memory no clause instance names:
-    /// the definition is on a cycle of families, binds an existential witness
-    /// in an instance body, or contains or names a child of such a
-    /// definition. Computed when definitions are installed
-    /// (`owned_footprint_reach`).
-    pub(super) owned_footprint_unnamed: bool,
+    /// A cycle of families or an instance with a witness hides bytes.
+    /// Computed when definitions are installed (`owned_footprint_reach`).
+    pub(super) owned_footprint_reach: FootprintReach,
     /// Whether an instance owns an abstract resource, itself or through a
     /// family it contains, so that a call can change what it covers without
     /// writing any memory. Computed when definitions are installed
@@ -8639,23 +8631,10 @@ pub enum UndefinedBehavior {
     InvalidShift,
     InvalidMemory,
     UninitializedRead,
-    /// An operation on a pointer value whose pointee's lifetime has ended
-    /// (C11 6.2.4p2, Annex J.2): comparing, subtracting, offsetting, testing
-    /// or converting a pointer into a freed allocation. A refusal names the
-    /// operation through `crate::kernel::locate_undefined_behavior`; the
-    /// kernel's name for the allocation is not something the reader wrote.
-    FreedPointerUse,
-    /// An operation on a pointer read from a cell that held one into a freed
-    /// allocation before a loop. If no pass has run, the cell still does.
-    PossiblyFreedPointerUse,
-    /// A pointer to a block a call returned, not shown to be still live, is
-    /// converted to an integer.
-    PossiblyStaleConversion,
-    /// An operation on a pointer to a local whose lifetime has ended.
+    /// An operation on the value of a pointer to a local whose lifetime has
+    /// ended: comparing, subtracting, offsetting, testing or converting it. GCC
+    /// makes the address of a dead local null.
     EndedLocalPointerUse,
-    /// The value of a pointer into a block passed to a `realloc` whose
-    /// result has not been compared with null, so the block may be gone.
-    ReallocatedPointerUse,
     /// An equality comparison whose answer C11 6.5.9p6 leaves to the
     /// implementation's object layout: one operand may be one past the end
     /// of its object and the other the start of a different object, and the
@@ -8714,21 +8693,6 @@ impl UndefinedBehavior {
             Self::InvalidShift => "invalid shift".to_string(),
             Self::InvalidMemory => "invalid memory access".to_string(),
             Self::UninitializedRead => "read of uninitialized storage".to_string(),
-            Self::ReallocatedPointerUse => "use of a pointer into a block that `realloc` may have freed: \
-                 compare the result with null first"
-                .to_string(),
-            Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
-                 indeterminate after the free"
-                .to_string(),
-            Self::PossiblyFreedPointerUse => "use of a pointer that may be into a freed \
-                 allocation: the cell it is read from held such a pointer before a loop, which may \
-                 have left it there; state what the cell holds as a loop invariant, such as \
-                 `i < n or a[0] == p`"
-                .to_string(),
-            Self::PossiblyStaleConversion => "conversion to an integer of a pointer to a block \
-                 that is not shown to be still live: its value is indeterminate once the block is \
-                 freed; convert it before, or own or view the block"
-                .to_string(),
             Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
                  its value is indeterminate"
                 .to_string(),
@@ -10724,17 +10688,6 @@ pub(super) struct HeapMemory {
     /// An index of that map, so comparisons and hashes of heap states leave it
     /// out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Option<AllocationSize>>,
-    /// The starts of blocks a call returned ownership of, or may have in a
-    /// resource it returned about them. An allocation this function makes itself has a heap
-    /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
-    pub(super) returned_allocations: HashedOrdSet<Address>,
-    /// The starts of blocks a call returned that it was given none to return,
-    /// so that they are none the caller held before the call.
-    pub(super) made_by_calls: HashedOrdSet<Address>,
-    /// Pointers a call returned that may be to a new block it was given, and the
-    /// records it returned that may hold one. Unlike a pointer in
-    /// `returned_allocations`, such a pointer may also be an older one.
-    pub(super) possibly_returned_arguments: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10758,18 +10711,6 @@ impl std::hash::Hash for HeapMemory {
         self.zeroed_prefix_allocations.hash(state);
         self.zeroed_pending_allocations.hash(state);
         self.pending_reallocations.hash(state);
-        if !self.returned_allocations.is_empty() {
-            "returned_allocations".hash(state);
-            self.returned_allocations.hash(state);
-        }
-        if !self.made_by_calls.is_empty() {
-            "made_by_calls".hash(state);
-            self.made_by_calls.hash(state);
-        }
-        if !self.possibly_returned_arguments.is_empty() {
-            "possibly_returned_arguments".hash(state);
-            self.possibly_returned_arguments.hash(state);
-        }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
@@ -10830,9 +10771,6 @@ impl HeapMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks: _,
-            returned_allocations: _,
-            made_by_calls: _,
-            possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
             holds_copied_unwritten: _,
@@ -10871,9 +10809,6 @@ impl HeapMemory {
             pending_reallocations,
             // An index of `pending_reallocations`.
             reallocating_blocks: _,
-            returned_allocations,
-            possibly_returned_arguments,
-            made_by_calls,
             effective_types,
             sealed_allocations,
             holds_copied_unwritten,
@@ -10913,13 +10848,6 @@ impl HeapMemory {
             )
             && pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
-            && returned_allocations
-                .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
-            && possibly_returned_arguments.eq_relative_to(
-                &other.possibly_returned_arguments,
-                &base.possibly_returned_arguments,
-            )
-            && made_by_calls.eq_relative_to(&other.made_by_calls, &base.made_by_calls)
             && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
             && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
@@ -11635,9 +11563,6 @@ pub enum MemoryDerivation {
         /// Flat ownership withheld from the body by its checked resource
         /// partition, even where an iterated footprint over-approximates writes.
         kept_by_function: Option<CallKeptRanges>,
-        /// The cells where the body may have left parts of a pointer to a new
-        /// block. What it may have left elsewhere marks the memory.
-        new_block_parts: Vec<MemoryRange>,
     },
     /// `base` after an automatic-storage object's lifetime ended. The block
     /// is named so the memory-DAG can preserve unrelated loads while stopping
@@ -12644,26 +12569,6 @@ pub struct StateAt {
     pub(super) point: program_point::PathLink,
 }
 
-/// What the step to one point left as it was.
-#[derive(Clone, Debug)]
-pub(super) struct KeptSince {
-    pub(super) before: ProgramPoint,
-    /// The resources held across the step.
-    pub(super) kept: ResourceContext,
-    pub(super) step: KeepingStep,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum KeepingStep {
-    /// A `free` or a call: no cell kept was changed.
-    Call,
-    /// A store of so many bytes at an address.
-    Store(Address, u32),
-    /// A loop: its head may still hold what the cells held before it, and does
-    /// if no pass has run.
-    Loop,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct ExecutionState {
     pub(super) aggregate_destination: Option<Arc<AggregateDestination>>,
@@ -12700,20 +12605,6 @@ pub struct ExecutionState {
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Since when the resources held here have covered what they cover now.
     pub(super) held_since: Option<Arc<HeldSince>>,
-    /// For each point a `free`, or a later call or store, made on this path:
-    /// the point before it, the resources held across it, and the bytes a
-    /// store wrote. A loop's head has the point before the loop, whose cells it
-    /// may still hold. It selects nothing but a refusal.
-    pub(super) kept_since: PersistentMap<program_point::ProgramPointId, Arc<KeptSince>>,
-    /// Blocks standing for a pointer some loop pass may have left freed: the
-    /// head's or the exit's unknown value of a local. Using one is refused.
-    pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
-    /// Blocks standing for the unknown value a local got where paths joined,
-    /// with the pointers it held on them. It selects nothing but a refusal.
-    pub(super) joined_from: PersistentMap<AddressBase, Arc<[JoinedPointer]>>,
-    /// For such a block, what each of the paths had freed when they joined. Dropped
-    /// once a call may have freed a block. It only lifts a refusal.
-    pub(super) joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12843,10 +12734,6 @@ impl ExecutionState {
             resource_definitions: _,
             // Selects between descriptions of the same bytes.
             held_since: _,
-            kept_since: _,
-            maybe_freed: _,
-            joined_from: _,
-            joined_paths: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -13358,47 +13245,7 @@ pub enum OperatorKind {
     Ternary,
 }
 
-impl SpecProposition {
-    /// Whether this says that the variable `name` is not null, as `name != 0`.
-    pub(in crate::kernel) fn compares_unequal_to_null(&self, name: &BindingName) -> bool {
-        let is_name = |expression: &SpecExpression| {
-            matches!(expression, SpecExpression::ProgramExpression(ProgramExpression::Variable(variable))
-                if variable == name)
-        };
-        let is_null = |expression: &SpecExpression| {
-            matches!(expression, SpecExpression::Value(value)
-                if value.pointer().is_some_and(Pointer::is_null)
-                    || value.machine_literal().is_some_and(|literal| literal.bits() == 0))
-        };
-        matches!(self, Self::Comparison { left, operator: ComparisonOperator::NotEqual, right }
-            if is_name(left) && is_null(right) || is_name(right) && is_null(left))
-    }
-}
-
 impl ProgramExpression {
-    /// The variable a pointer expression is formed from.
-    pub(in crate::kernel) fn root_variable(&self) -> Option<&BindingName> {
-        match self {
-            Self::Variable(name) => Some(name),
-            Self::Cast { expression, .. } => expression.root_variable(),
-            Self::PointerOffsetBytes { pointer, .. }
-            | Self::Subobject { pointer, .. }
-            | Self::TypedLoad {
-                pointer,
-                value_type: ProgramType::Array(..),
-                ..
-            } => pointer.root_variable(),
-            Self::AddressOf(place) => match &**place {
-                Self::Index(pointer, _) | Self::Load(pointer) | Self::TypedLoad { pointer, .. } => {
-                    pointer.root_variable()
-                }
-                _ => None,
-            },
-            Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
-            _ => None,
-        }
-    }
-
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
     }
@@ -14129,6 +13976,9 @@ pub enum InstanceConsumption {
         /// The guarded ownership clause exposed by this opening, before any slots are taken.
         iterated: Option<Arc<IteratedMemory>>,
         children: std::sync::Arc<std::collections::BTreeMap<String, InstanceId>>,
+        /// Reverse of the child selection, constructed while checking
+        /// distinctness. The value is the slot in declaration order.
+        child_slots: Arc<BTreeMap<InstanceId, usize>>,
         values: std::sync::Arc<std::collections::BTreeMap<String, ProgramValue>>,
     },
     FoldChild {
@@ -16486,7 +16336,7 @@ impl ResourceSpec {
             let index = definitions
                 .binary_search_by(|d| d.name().cmp(name))
                 .map_err(|_| "missing shared resource definition")?;
-            definitions[index].atomic_binding(&definitions)?;
+            definitions[index].check_shared_model(&definitions)?;
         }
         self.instance_access = access;
         Ok(self)
@@ -16759,21 +16609,6 @@ impl ResourceSpec {
 
     pub fn declared_name(&self) -> Option<&str> {
         self.term.declared_name()
-    }
-
-    /// Whether an owned resource this clause names may own a block that only
-    /// its body names, or that a call moved into it. `folded` answers for a
-    /// defined family's name.
-    pub(crate) fn may_hide_a_block(&self, folded: impl Fn(&str) -> bool) -> bool {
-        self.access() == ResourceAccessMode::Own
-            && match self.term() {
-                ResourceTerm::Token { name, .. } => token_may_hold_memory(name),
-                ResourceTerm::Publication { payload, .. } => payload
-                    .resource
-                    .contained_definition_name()
-                    .is_none_or(folded),
-                _ => self.contained_definition_name().is_some_and(folded),
-            }
     }
 
     pub(crate) fn contained_definition_name(&self) -> Option<&str> {

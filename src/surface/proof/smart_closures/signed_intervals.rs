@@ -700,7 +700,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_int32_add_sub_using");
-        use have;
+        use crate::kernel::IntegerTerm;
+        use integer_composition::less_equal;
         let Some((operator, [left, right], true)) = &input
             .goal()
             .and_then(Proposition::written_integer_comparison)
@@ -809,64 +810,76 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if (lower && total < limit) || (!lower && total > limit) {
             return Ok(None);
         }
-        let typed =
-            |value| super::super::surface_synthesis::integer_typed_expression(number(value));
-        let endpoint_a = typed(i64::from(a));
-        let endpoint_b = typed(i64::from(b));
-        let (a, b, c, d) = if lower {
-            (
-                endpoint_a.clone(),
-                (**written_a).clone(),
-                endpoint_b.clone(),
-                (**written_b).clone(),
-            )
-        } else {
-            (
-                (**written_a).clone(),
-                endpoint_a.clone(),
-                (**written_b).clone(),
-                endpoint_b.clone(),
-            )
+        let literal = |value: i64| Operand {
+            term: IntegerTerm::constant(value.into()).into(),
+            surface: super::super::surface_synthesis::integer_typed_expression(number(value)),
         };
-        let (law, right_bound, endpoint) = if subtract {
+        let endpoint_a = literal(i64::from(a));
+        let endpoint_b = literal(i64::from(b));
+        let [left, right] = operands;
+        let x = Operand {
+            term: left,
+            surface: (**written_a).clone(),
+        };
+        let y = Operand {
+            term: right,
+            surface: (**written_b).clone(),
+        };
+        let (a, b, c, d) = if lower {
+            (endpoint_a.clone(), x, endpoint_b.clone(), y)
+        } else {
+            (x, endpoint_a.clone(), y, endpoint_b.clone())
+        };
+        // Keep the two endpoint terms in the law's conclusion. The numeric
+        // total above only decides whether weakening the bound is possible.
+        let (law, right_bound, middle) = if subtract {
             (
                 "subtract_le",
-                le(d.clone(), c.clone()),
-                SyntaxTerm::Subtract(Box::new(endpoint_a), Box::new(endpoint_b)),
+                less_equal(&d, &c),
+                integer_composition::subtract(endpoint_a, endpoint_b),
             )
         } else {
             (
                 "add_le",
-                le(c.clone(), d.clone()),
-                add(endpoint_a, endpoint_b),
+                less_equal(&c, &d),
+                integer_composition::add(endpoint_a, endpoint_b),
             )
         };
-        let sources = vec![le(a.clone(), b.clone()), right_bound];
-        let limit = typed(limit);
-        let (first, middle, last) = if lower {
-            (limit, endpoint, written_result)
-        } else {
-            (written_result, endpoint, limit)
+        let sources = vec![less_equal(&a, &b), right_bound];
+        let result = Operand {
+            term: result.clone(),
+            surface: written_result,
         };
-        let before = le(first.clone(), middle.clone());
-        let after = le(middle.clone(), last.clone());
+        let (first, last) = if lower {
+            (literal(limit), result)
+        } else {
+            (result, literal(limit))
+        };
+        let before = less_equal(&first, &middle);
+        let after = less_equal(&middle, &last);
         let (combined, weakened) = if lower {
-            (after.clone(), before.clone())
+            (after, before)
         } else {
-            (before.clone(), after.clone())
+            (before, after)
         };
-        let proof =
-            input
-                .driver()
-                .apply_step(have_applied(combined, law, vec![a, b, c, d], sources))?;
-        let proof = proof
-            .driver()
-            .apply_step(have(weakened, vec![ProofStep::CloseByFact]))?;
-        let proof = proof.driver().apply_step(integer_application(
-            "le_trans",
-            vec![first, middle, last],
-            vec![before, after],
-        ))?;
+        let application = TheoremApplication {
+            name: format!("click::integer::{law}"),
+            arguments: vec![a.surface, b.surface, c.surface, d.surface].into(),
+        };
+        let (proof, combined) = prove_integer_claim(input, combined, Some((application, sources)))?;
+        let (proof, weakened) = prove_integer_claim(&proof, weakened, None)?;
+        let ordered = if lower {
+            [weakened, combined]
+        } else {
+            [combined, weakened]
+        };
+        let proof = proof.driver().apply_cited_planned_theorem(
+            TheoremApplication {
+                name: "click::integer::le_trans".into(),
+                arguments: vec![first.surface, middle.surface, last.surface].into(),
+            },
+            &ordered,
+        )?;
         if proof.focused_discharged() {
             Ok(Some(proof))
         } else {
@@ -968,7 +981,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let scope = proof.driver().open_have(uncast_order)?;
                 let Some(closed) = scope
                     .driver()
-                    .try_deduce(&CitedPremise::spellings(premises))
+                    .try_deduce_from(SelectedPremises::Cited(premises))
                 else {
                     return Ok(None);
                 };
@@ -1308,6 +1321,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         crate::kernel::search::record_discovery("apply_signed_interval_composition");
         let certificate = &composition.plan;
         let mut proof = proof.clone();
+        let observation = |index: usize| -> Option<SharedIntegerTerm> {
+            let root = composition.roots[index].as_ref()?;
+            Some(
+                crate::kernel::MachineOperandView::Shared(root)
+                    .observe(MachineIntegerType::Int32)?
+                    .into(),
+            )
+        };
         let mut values = Vec::<Value>::with_capacity(certificate.nodes.len());
         let mut sources = Vec::new();
         let mut identities = Vec::new();
@@ -1351,7 +1372,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let proposition = SyntaxProposition::Defined {
                         expression: term.clone(),
                     };
-                    let scope = proof.driver().open_have(proposition.clone())?;
+                    let scope = match composition.roots[node_index]
+                        .as_ref()
+                        .and_then(|term| crate::kernel::MachineOperandView::Shared(term).binary())
+                    {
+                        Some((
+                            MachineIntegerType::Int32,
+                            op @ (crate::kernel::MachineBinaryOp::Add
+                            | crate::kernel::MachineBinaryOp::Subtract
+                            | crate::kernel::MachineBinaryOp::Multiply),
+                            [left, right],
+                        )) => proof.driver().open_have_kernel(
+                            Proposition::signed_arithmetic_domain_views(
+                                MachineIntegerType::Int32,
+                                op,
+                                left,
+                                right,
+                            ),
+                            proposition.clone(),
+                        ),
+                        _ => proof.driver().open_have(proposition.clone()),
+                    }?;
                     let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
                     proof = closed.join()?;
                     values.push(Value::Claim(CitedPremise::from_have(&proof, proposition)));
@@ -1610,7 +1651,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 inputs.extend_from_slice(values[index].facts());
             }
             if let Some(claim) = claim {
-                let scope = proof.driver().open_have(claim.clone())?;
+                let scope = match node {
+                    IntervalCompare { .. }
+                    | AffineConclusion { .. }
+                    | AffineConclusionWithEvidence { .. }
+                        if node_index == certificate.conclusion && proof.goal().is_some() =>
+                    {
+                        proof
+                            .driver()
+                            .open_have_kernel(proof.goal().unwrap().clone(), claim.clone())
+                    }
+                    _ => proof.driver().open_have(claim.clone()),
+                }?;
                 proof = if let Some(closed) = scope.driver().try_interval_fact_using(&inputs)? {
                     closed.join()?
                 } else {
@@ -1838,6 +1890,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // Prove the exact Integer range from the children's bounds,
                 // then publish the native observation identity. Endpoint proofs
                 // rewrite that identity and use ordinary Integer laws.
+                let observed_value = observation(node_index);
+                let exact_value: Option<SharedIntegerTerm> = match node {
+                    IntervalAdd { left, right, .. }
+                    | IntervalAddBounded { left, right, .. }
+                    | IntervalSubtract { left, right, .. }
+                    | IntervalMultiply { left, right, .. } => {
+                        observation(*left).zip(observation(*right)).map(|(a, b)| {
+                            use crate::kernel::IntegerTerm;
+                            match node {
+                                IntervalSubtract { .. } => IntegerTerm::Subtract(a, b),
+                                IntervalMultiply { .. } => IntegerTerm::Multiply(a, b),
+                                _ => IntegerTerm::Add(a, b),
+                            }
+                            .into()
+                        })
+                    }
+                    _ => None,
+                };
                 let exact = match &term {
                     SyntaxTerm::Add(a, b) => Some(SyntaxTerm::Add(
                         Box::new(observed(a)),
@@ -1862,8 +1932,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         le(exact.clone(), number(i64::from(i32::MAX))),
                     ];
                     let mut checked_bounds = Vec::with_capacity(2);
-                    for bound in bounds {
-                        let scope = proof.driver().open_have(bound.clone())?;
+                    for (index, bound) in bounds.into_iter().enumerate() {
+                        let scope = if let Some(value) = &exact_value {
+                            proof.driver().open_have_kernel(
+                                CitedPremise::bound_kernel(
+                                    value,
+                                    BigInt::from(if index == 0 {
+                                        i64::from(i32::MIN)
+                                    } else {
+                                        i64::from(i32::MAX)
+                                    }),
+                                    index == 1,
+                                ),
+                                bound.clone(),
+                            )
+                        } else {
+                            proof.driver().open_have(bound.clone())
+                        }?;
                         let product = if retained_product {
                             let candidate = (|| {
                                 scope
@@ -1889,9 +1974,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         checked_bounds.push(CitedPremise::from_have(&proof, bound));
                     }
                     let identity = eq(observed(&term), exact);
+                    let identity_kernel = observed_value
+                        .clone()
+                        .zip(exact_value)
+                        .map(|(lhs, rhs)| CitedPremise::integer_relation(Op::Equal, lhs, rhs));
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
-                        SelectedFact::Surface(&identity),
+                        match &identity_kernel {
+                            Some(kernel) => SelectedFact::Kernel(kernel, &identity),
+                            None => SelectedFact::Surface(&identity),
+                        },
                         &checked_bounds,
                     )?
                     else {
@@ -1923,51 +2015,63 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         || (matches!(term, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..))
                             && inputs.iter().any(retained))
                 });
-                let mut endpoint =
-                    |bound: SyntaxProposition| -> Result<Option<CitedPremise>, ClickError> {
-                        if let Some(kernel) = established.get(&bound) {
-                            return Ok(Some(CitedPremise {
-                                kernel: kernel.clone(),
-                                spelling: bound,
-                            }));
-                        }
-                        let scope = proof.driver().open_have(bound.clone())?;
-                        let retained = if let Some(identity) = &retained_identity {
-                            // Retain the native endpoint after proving its bound
-                            // through the checked exact-operation identity.
-                            let candidate = (|| {
-                                let rewritten = scope.driver().apply_cited_rewrite(identity)?;
-                                let closed = if retained_product {
-                                    rewritten.driver().try_product_bound_using(&inputs)?
-                                } else {
-                                    rewritten.driver().try_int32_add_sub_using(&inputs)?
-                                };
-                                closed
-                                    .filter(|closed| closed.is_complete())
-                                    .map(|closed| closed.join())
-                                    .transpose()
-                            })();
-                            attempt::candidate_outcome(candidate)?.flatten()
-                        } else {
-                            None
-                        };
-                        if let Some(next) = retained {
-                            proof = next;
-                        } else if let Some(next) =
-                            Self::prove_open_integer_fact(&proof, scope, &bound, &inputs)?
-                        {
-                            proof = next;
-                        } else {
-                            return Ok(None);
-                        }
-                        let fact = CitedPremise::from_have(&proof, bound);
-                        established.insert(fact.spelling.clone(), fact.kernel.clone());
-                        Ok(Some(fact))
+                let mut endpoint = |bound: SyntaxProposition,
+                                    upper: bool|
+                 -> Result<Option<CitedPremise>, ClickError> {
+                    if let Some(kernel) = established.get(&bound) {
+                        return Ok(Some(CitedPremise {
+                            kernel: kernel.clone(),
+                            spelling: bound,
+                        }));
+                    }
+                    let scope = if let Some(value) = &observed_value {
+                        proof.driver().open_have_kernel(
+                            CitedPremise::bound_kernel(
+                                value,
+                                BigInt::from(if upper { hi } else { lo }),
+                                upper,
+                            ),
+                            bound.clone(),
+                        )
+                    } else {
+                        proof.driver().open_have(bound.clone())
+                    }?;
+                    let retained = if let Some(identity) = &retained_identity {
+                        // Retain the native endpoint after proving its bound
+                        // through the checked exact-operation identity.
+                        let candidate = (|| {
+                            let rewritten = scope.driver().apply_cited_rewrite(identity)?;
+                            let closed = if retained_product {
+                                rewritten.driver().try_product_bound_using(&inputs)?
+                            } else {
+                                rewritten.driver().try_int32_add_sub_using(&inputs)?
+                            };
+                            closed
+                                .filter(|closed| closed.is_complete())
+                                .map(|closed| closed.join())
+                                .transpose()
+                        })();
+                        attempt::candidate_outcome(candidate)?.flatten()
+                    } else {
+                        None
                     };
-                let Some(lower) = endpoint(lower)? else {
+                    if let Some(next) = retained {
+                        proof = next;
+                    } else if let Some(next) =
+                        Self::prove_open_integer_fact(&proof, scope, &bound, &inputs)?
+                    {
+                        proof = next;
+                    } else {
+                        return Ok(None);
+                    }
+                    let fact = CitedPremise::from_have(&proof, bound);
+                    established.insert(fact.spelling.clone(), fact.kernel.clone());
+                    Ok(Some(fact))
+                };
+                let Some(lower) = endpoint(lower, false)? else {
                     return Ok(None);
                 };
-                let Some(upper) = endpoint(upper)? else {
+                let Some(upper) = endpoint(upper, true)? else {
                     return Ok(None);
                 };
                 values.push(Value::Interval {
@@ -2048,6 +2152,46 @@ mod tests {
             "to_integer((x * x) as int32) <= 100",
         );
     }
+    #[test]
+    fn signed_read_bounds_replay_with_weakening() {
+        // The signed endpoint rule handles int32 limits on retained reads.
+        // Ordinary bounds on scalar variables take the general arithmetic path.
+        let c = [(
+            "signed.c",
+            "struct pair { int x; int y; }; void bounded(struct pair *p) {}",
+        )];
+        for (first, goal, law) in [
+            (
+                "to_integer(p->x) <= 5",
+                "to_integer(p->x) + to_integer(p->y) <= 2147483647",
+                "integer::add_le(",
+            ),
+            (
+                "5 <= to_integer(p->x)",
+                "-2147483648 <= to_integer(p->x) - to_integer(p->y)",
+                "integer::subtract_le(",
+            ),
+        ] {
+            let source = format!(
+                r#"verifying "signed.c";
+                void bounded(struct pair *p) {{
+                    owns p->x;
+                    owns p->y;
+                    requires {first};
+                    requires to_integer(p->y) <= 2;
+                }} by {{
+                    have {goal} by {{ deduce({first}, to_integer(p->y) <= 2); }}
+                    step();
+                }}"#
+            );
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &c, "} ‸by {");
+            assert!(expanded.contains(law), "{expanded}");
+            assert!(expanded.contains("integer::le_trans("), "{expanded}");
+            without_implicit_solve(|| verify_c_sources(&expanded, &c))
+                .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+        }
+    }
+
     #[test]
     fn signed_interval_mask_expands_ordinary() {
         check("x: int32", "", "(x & 255) <= 255");

@@ -136,7 +136,7 @@ fn an_extern_contract_checks_each_owned_argument_and_field_once() {
             let (tokens, positions) = tokenizer::tokenize(&text, None).unwrap();
             let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
             let instances = BTreeMap::new();
-            let ownership = Ownership::new(&source, &structs, &instances, BTreeSet::new());
+            let ownership = Ownership::new(&source, &structs, &instances, Default::default());
             let (result, work) = measure_deterministic_work(|| {
                 derive_reference_authority(
                     &source,

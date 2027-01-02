@@ -3611,11 +3611,80 @@ fn call_completion_repairs_expand_and_replay() {
     }
 }
 
+/// Keep the caller and its proof fixed. Only the location of the contract
+/// and the evidence for it change. All three use the same program inputs.
+#[cfg(not(feature = "fast-gate"))]
+fn call_interfaces(
+    caller: &str,
+    contract: &str,
+    callee: &str,
+) -> [click::surface::ClickProject; 3] {
+    use click::surface::{ClickModuleSource, ClickProject};
+
+    let local = ClickProject::new(
+        "caller.click",
+        [ClickModuleSource::new(
+            "caller.click",
+            format!("{caller}\n{contract}"),
+            [],
+        )],
+    );
+    let entry = format!("import \"api.interface.click\";\n{caller}");
+    let imported = ClickProject::new(
+        "caller.click",
+        [
+            ClickModuleSource::new("api.interface.click", contract, []),
+            ClickModuleSource::new("caller.click", &entry, ["api.interface.click".to_string()]),
+        ],
+    );
+    let checked = imported.with_entry_source(format!("{entry}\nverify {callee};"));
+    [local, imported, checked]
+}
+
+/// For a single caller and helper, check that both proofs are selected
+/// unless the helper is trusted. An import error cannot satisfy a refusal.
+#[cfg(not(feature = "fast-gate"))]
+fn check_caller(
+    full: &ProgramInputs<'_>,
+    assumed: &ProgramInputs<'_>,
+    projects: [click::surface::ClickProject; 3],
+    refusal: Option<(&str, &str)>,
+) {
+    let [local, imported, checked] = projects;
+    for (mode, project, inputs, count) in [
+        ("local", local, full, 2),
+        ("imported", imported, assumed, 1),
+        ("checked", checked, full, 2),
+    ] {
+        let (summary, proof) = click::surface::verify_project_with_summary(&project, inputs)
+            .unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
+        assert_eq!(summary.selected_proof_count, count, "{mode}");
+        if let Some((caller, reason)) = refusal {
+            let error = proof.expect_err(mode);
+            let message = click::surface::display_source_names(error.message());
+            assert!(
+                message.contains(&format!("(in {caller})")) && message.contains(reason),
+                "{mode}: {}",
+                error.report()
+            );
+        } else {
+            proof.unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
+        }
+    }
+}
+
+/// Extract a contract with a single, unnested clause block.
+#[cfg(not(feature = "fast-gate"))]
+fn simple_contract<'a>(source: &'a str, head: &str) -> &'a str {
+    let start = source.find(head).unwrap();
+    &source[start..=start + source[start..].find('}').unwrap()]
+}
+
 /// Exercise the same import and proof selection against the native C parser
 /// and both compiler frontends, using the existing locked captures.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies each locked frontend project twice"]
+#[ignore = "nightly: verifies each frontend project with three contract selections"]
 fn local_interface_contracts_can_be_assumed_then_checked() {
     limits::spawn(
         "local interface verifier",
@@ -3627,21 +3696,11 @@ fn local_interface_contracts_can_be_assumed_then_checked() {
 
 #[cfg(not(feature = "fast-gate"))]
 fn check_local_interfaces() {
-    use click::surface::{ClickModuleSource, ClickProject, verify_project_with_summary};
+    use click::surface::verify_project_with_summary;
 
     fn check(inputs: ProgramInputs<'_>, caller: &str, contract: &str, callee: &str, count: usize) {
-        let project = ClickProject::new(
-            "caller.click",
-            [
-                ClickModuleSource::new("api.interface.click", contract, []),
-                ClickModuleSource::new(
-                    "caller.click",
-                    format!("import \"api.interface.click\";\n{caller}"),
-                    ["api.interface.click".to_string()],
-                ),
-            ],
-        );
-        let (summary, result) = verify_project_with_summary(&project, &inputs).unwrap();
+        let [local, imported, checked] = call_interfaces(caller, contract, callee);
+        let (summary, result) = verify_project_with_summary(&imported, &inputs).unwrap();
         result.unwrap();
         assert_eq!(summary.selected_proof_count, count);
         let (name, path) = summary.interface_files.first_key_value().unwrap();
@@ -3654,26 +3713,24 @@ fn check_local_interfaces() {
                 .any(|a| &a.name == name)
         );
 
-        let checked = project.with_entry_source(format!(
-            "{}\nverify {callee};",
-            project.entry_source().unwrap()
-        ));
-        let (summary, result) = verify_project_with_summary(&checked, &inputs).unwrap();
-        assert!(
-            result
-                .unwrap()
-                .iter()
-                .any(|proof| proof.function_block.signature().name() == name)
-        );
-        assert_eq!(summary.selected_proof_count, count + 1);
-        assert!(summary.interface_files.is_empty());
-        assert!(
-            !summary
-                .assumptions
-                .values()
-                .flatten()
-                .any(|a| &a.name == name)
-        );
+        for project in [local, checked] {
+            let (summary, result) = verify_project_with_summary(&project, &inputs).unwrap();
+            assert!(
+                result
+                    .unwrap()
+                    .iter()
+                    .any(|proof| proof.function_block.signature().name() == name)
+            );
+            assert_eq!(summary.selected_proof_count, count + 1);
+            assert!(summary.interface_files.is_empty());
+            assert!(
+                !summary
+                    .assumptions
+                    .values()
+                    .flatten()
+                    .any(|a| &a.name == name)
+            );
+        }
     }
 
     check(
@@ -3704,8 +3761,7 @@ fn check_local_interfaces() {
         let source = fs::read_to_string(&path).unwrap();
         let project = read_click_project(&path, &source).unwrap();
         let prepared = read_verification_inputs_for_project(&path, &source, &project).unwrap();
-        let start = source.find(head).unwrap();
-        let contract = &source[start..=start + source[start..].find('}').unwrap()];
+        let contract = simple_contract(&source, head);
         check(
             prepared.program_inputs(),
             &source.replace(contract, ""),
@@ -3714,6 +3770,124 @@ fn check_local_interfaces() {
             count,
         );
     }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: vary implementations, preconditions and postconditions in three modes"]
+fn contracted_calls_hide_implementation_choices() {
+    limits::spawn("call contracts", "interface-choices".into(), || {
+        // Either implementation meets this deliberately weak contract. Even
+        // an inline body cannot discharge the precondition or choose an arm.
+        let contract = "int32 choose(int32 x, int32 y) {
+            requires x >= 0;
+            ensures result == x or result == y;
+        }";
+        for body in ["x", "y"] {
+            let source = format!(
+                "static inline int choose(int x, int y) {{ return {body}; }}
+                 int use(int x, int y) {{ return choose(x, y); }}"
+            );
+            let inputs = ProgramInputs::Bundle(vec![("test.c", &source)]);
+            let promised = "ensures result == x or result == y;";
+            for (pre, post, refusal) in [
+                ("requires x >= 0;", promised, None),
+                ("", promised, Some("unproved obligation: `x >= 0`")),
+                (
+                    "requires x >= 0;",
+                    "ensures result == x;",
+                    Some("unclosed goal: result == x"),
+                ),
+            ] {
+                let caller = format!(
+                    r#"verifying "test.c"; int32 use(int32 x, int32 y) {{ {pre} {post} }}"#
+                );
+                check_caller(
+                    &inputs,
+                    &inputs,
+                    call_interfaces(&caller, contract, "choose"),
+                    refusal.map(|reason| ("use", reason)),
+                );
+            }
+        }
+    })
+    .unwrap();
+}
+
+/// Keep the capture fixed. In each mode remove just the guarantee that
+/// the caller needs and require the failure to come from that proof.
+#[cfg(not(feature = "fast-gate"))]
+fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str, refusal: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(sidecar);
+    let source = fs::read_to_string(&path).unwrap();
+    let project = read_click_project(&path, &source).unwrap();
+    let inputs = read_verification_inputs_for_project(&path, &source, &project).unwrap();
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    let entry = format!(
+        "verifying \"{stem}.rs\";\n{}",
+        simple_contract(&source, &format!("fn {caller}<"))
+    );
+    let contract = simple_contract(&source, &format!("fn {callee}<"));
+    // The same locked capture can supply a signature-only import. Prepare
+    // that version with the interface selected so no helper CFG is lowered.
+    let [_, imported, checked] = call_interfaces(&entry, contract, callee);
+    assert!(imported.interface_candidates().contains(callee));
+    assert!(!checked.interface_candidates().contains(callee));
+    let assumed =
+        read_verification_inputs_for_project(&path, imported.entry_source().unwrap(), &imported)
+            .unwrap();
+    let check = |declaration: &str, failure| {
+        check_caller(
+            &inputs.program_inputs(),
+            &assumed.program_inputs(),
+            call_interfaces(&entry, declaration, callee),
+            failure,
+        );
+    };
+    check(contract, None);
+    check(
+        &contract.replace(guarantee, "ensures true;"),
+        Some((caller, refusal)),
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: local and imported nested Rust type arguments"]
+fn imported_contract_keeps_the_callers_type_parameter() {
+    limits::spawn(
+        "generic call contracts",
+        "interface-argument".into(),
+        || {
+            // forward declares U. Only pass declares the T in U = Box<T>.
+            check_generic_call(
+                "design/charon-trial/owned-options/slot.click",
+                "owned_options::pass",
+                "owned_options::forward",
+                "ensures result == slot;",
+                "unclosed goal: result == slot",
+            );
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: six verifications of a locked Rust generic call"]
+fn generic_call_transfers_only_the_promised_owner() {
+    limits::spawn("generic call contracts", "interface-owner".into(), || {
+        // transfer moves Option<Box<T>> through swap and returns the right
+        // slot. Its owner is usable only if the contract identifies its value.
+        check_generic_call(
+            "design/charon-trial/generic-swap/swap.click",
+            "swaps::transfer",
+            "swaps::swap",
+            "ensures *right == old(*left);",
+            "missing resource fact `owns Option<Box<T>>",
+        );
+    })
+    .unwrap();
 }
 
 #[test]

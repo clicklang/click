@@ -2620,12 +2620,42 @@ int32 direct_pulse(atomic_int* p) {
 }
 ```
 
-Each `with(b)` exposes a fresh value satisfying the invariant. Pass the
+Each `with(b)` exposes fresh values satisfying the invariant. Pass one
 exposed child to exactly one [atomic exchange](../library/index.md#atomic_exchange).
-The closing proof checks the invariant with the new value. Storing two
-would fail at the first close, even though the next operation stores zero.
+The closing proof checks the whole invariant. Storing two would fail
+at the first close, even though the next operation stores zero.
 The returned integer remains available as a sample. A field of `b` has
-no readable value outside an opening, including through `old`.
+no readable current value outside an opening, including through `old`.
+
+One invariant can relate several cells. In
+[the ordered pair](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_cells.md)
+the lower cell can be reset to zero in a single operation.
+
+<!-- verified-example: mdtests/shared_ordered_cells.md -->
+```click
+resource ordered(x: void*, y: void*) {
+    owns a: atomic_cell(x);
+    owns b: atomic_cell(y);
+    fact 0 <= a.value;
+    fact a.value <= b.value;
+}
+```
+
+Inside `with(pair)`, an exchange on `pair.a` returns the old lower
+value. The upper value stays fixed during this operation. It must be
+nonnegative because the old lower value was nonnegative and no greater
+than the upper value. This establishes the ordering after the reset.
+Resetting `pair.b` to zero would require evidence that `pair.a.value`
+is zero. A second exchange needs a new opening, which gives both
+cells fresh values even if the first exchange changed just one.
+[A worker and its parent](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_worker.md)
+can use different cells under this same invariant.
+
+The model can also contain [a logical field](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_model.md)
+such as a midpoint between the two values. The opening supplies a fresh
+midpoint too. Closing substitutes the updated child's fields using their
+equations and keeps the other fields from this opening. Every equation
+must still hold, including those for untouched children.
 
 An owner can lend the invariant to a synchronous call. A participant
 can pass it on to another `shares` input. When the call returns the
@@ -2671,17 +2701,61 @@ use the element width of the declared pointer type.
 
 A folded share grants no direct read access. Each opening forgets the
 previous contents of every range the invariant may now expose. If the
-caller already owns a byte required by a payload, the invariant must
-hold zero units of that payload. A range of length zero contributes no
-such evidence. Click checks returned storage against the caller's
-retained ownership.
+caller owns or holds a [stable view](https://github.com/clicklang/click/blob/master/mdtests/shared_view_exclusion.md)
+of a byte required by every unit of a payload, the invariant must hold
+zero units of that payload. An empty range or a view of the next byte
+gives no such evidence. Click also checks the storage returned by a
+helper against the caller's retained permissions.
 
-Keep the atomic cell at a fixed address. The invariant's facts can use
-the sampled value and parameters. Its storage must be initialized and
-its extent must be computable without reading mutable memory. Folded
-payloads can nest ordinary resources with known footprints. Click can
-refuse an opening if it cannot determine a nested quantity, identify
-the required bytes, or establish separation.
+The [linked stack](https://github.com/clicklang/click/blob/master/mdtests/shared_stack.md)
+changes which nodes belong to the invariant on every push or successful
+pop. The lock transfers one ordinary folded owner.
+
+<!-- verified-example: mdtests/shared_stack.md -->
+```click
+resource chain(n: struct node*) {
+    if n != 0 {
+        owns n->next;
+        owns chain(n->next);
+    }
+}
+```
+
+<!-- verified-example: mdtests/shared_stack.md -->
+```click
+resource contents(s: struct stack*) {
+    owns s->top;
+    owns chain(s->top);
+}
+
+resource spin(p: void*, s: struct stack*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+    owns (c.value) of contents(s);
+}
+```
+
+A unit of `contents(s)` always owns `s->top`, even for an empty stack.
+This cell suffices to rule out another unit when releasing the lock.
+[Wrapping the contents](https://github.com/clicklang/click/blob/master/mdtests/shared_stack_overlap.md)
+in another ordinary resource preserves that requirement.
+A unit of `chain(n)` alone gives no such guarantee because its body
+can be empty. Click never follows old pointers to predict which links
+will belong to the next acquisition. The same rule applies to a
+[buffer with a stored length](https://github.com/clicklang/click/blob/master/mdtests/shared_buffer.md).
+
+Give each named atomic child an address determined by the resource
+arguments. Click reserves these bytes before any opening, so a
+[sampled pointer](https://github.com/clicklang/click/blob/master/mdtests/shared_ordered_address.md)
+cannot identify the child, even if the invariant relates that pointer
+to an argument. The shared resource's other clauses can use its
+parameters and fresh model. A folded payload can use earlier owned
+cells to locate more initialized storage.
+An unknown extent invalidates old reads outside the retained frame.
+At a call the verified helper's frame rule covers the folded remainder.
+A [bare external declaration](https://github.com/clicklang/click/blob/master/mdtests/shared_stack_external.md)
+does not establish that separation. Click can also refuse a transfer
+when it cannot separate the visible cells from those the caller keeps.
 
 An ordinary memory payload can also own a population authority. The
 [two-worker counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
@@ -2966,6 +3040,24 @@ Only a positive quantity gives access to a unit's memory or facts. A caller
 can [establish this in a branch after the call](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity_observe.md).
 Symbolic coefficients are unavailable on memory, allocation, and recursive
 composite resources.
+
+If `bag(p, n)` owns `n of cell(p)`, Click can establish
+[`0 < n implies contains(bag(p, n), cell(p))`](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment.md)
+while the bag stays folded. To use containment directly, prove `0 < n`
+and [observe the bag](https://github.com/clicklang/click/blob/master/mdtests/counted_containment_positive.md).
+
+Suppose every `cell(p)` owns `*p`. At contract entry, holding both
+`owns bag(p, n);` and `owns *p;` implies `n == 0`. Even one cell would
+overlap the independently owned integer. Replacing `owns *p;` with
+[`views *p;`](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_view.md)
+gives the same result because the caller must supply that view separately.
+An owner's own read access does not count as a separate view. Two
+[views may overlap](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_view_only.md).
+An explicit premise
+`requires separate(bag(p, n), memory(*p));` also suffices when it names
+the exact nonempty range required by the cell. Storage that the cell
+[may omit](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_empty.md)
+cannot justify this deduction.
 
 ### Populations
 

@@ -673,9 +673,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
     identity
 }
 
-/// The most cells looked at for what a copy may have left in one.
-const COPIED_CELLS_CHECKED: usize = 16;
-
 impl CopiedBytes {
     pub(in crate::kernel) fn new(
         destination: Address,
@@ -686,55 +683,6 @@ impl CopiedBytes {
             destination,
             source,
             bytes,
-        }
-    }
-
-    pub(in crate::kernel) fn destination(&self) -> &Address {
-        &self.destination
-    }
-
-    /// What the copy may have left in the `bytes` bytes at `cell`, of the values
-    /// `before` held in its source, and the cell whose earlier bytes may be in
-    /// it too: the one all of them came from when its value was not known, or
-    /// `cell` itself when the copy may have left some of them there.
-    pub(in crate::kernel) fn values_reaching(
-        &self,
-        cell: &Address,
-        bytes: u32,
-        before: &SymbolicMemory,
-    ) -> (Vec<ProgramValue>, Option<Address>) {
-        let width = i64::from(bytes);
-        let into = if *cell == self.destination {
-            Some(0)
-        } else if cell.base == self.destination.base {
-            cell.offset
-                .as_const()
-                .zip(self.destination.offset.as_const())
-                .and_then(|(cell, start)| cell.checked_sub(start))
-        } else {
-            None
-        };
-        let Some(into) = into else {
-            let count = self.bytes.unwrap_or(i64::MAX);
-            let held = before.first_values_in(&self.source, count, COPIED_CELLS_CHECKED);
-            return (held, Some(cell.clone()));
-        };
-        let source = self.source.with_offset(AddressOffset::add(
-            self.source.offset.clone(),
-            AddressOffset::constant(into),
-        ));
-        let covered = into >= 0
-            && self
-                .bytes
-                .zip(into.checked_add(width))
-                .is_some_and(|(count, end)| end <= count);
-        if !covered {
-            let held = before.first_values_in(&source, width, COPIED_CELLS_CHECKED);
-            return (held, Some(cell.clone()));
-        }
-        match before.known_value(&source) {
-            Some(value) if value.byte_width() == bytes => (vec![value], None),
-            _ => (Vec::new(), Some(source)),
         }
     }
 }
@@ -1630,7 +1578,6 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
-            LoopNewBlocks::default(),
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -4383,8 +4330,6 @@ pub(in crate::kernel) struct CallKeptOwnership {
     /// Whether a cell a member holds stays cached, not only readable across
     /// the call's edge.
     keeps_cells: bool,
-    /// Whether the call may hand back a block that nothing in the caller names.
-    may_leave_a_block: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -4603,28 +4548,6 @@ impl CallKeptRanges {
         }
     }
 
-    /// Also records how to open what these ranges' owner keeps folded.
-    pub(in crate::kernel) fn opening_folded(
-        mut self,
-        definitions: &[CompositeResourceDefinition],
-    ) -> Self {
-        let folded = self
-            .ranges
-            .owned_composite_families()
-            .chain(self.ranges.owned_instance_families())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .filter_map(|name| {
-                definitions
-                    .binary_search_by(|definition| definition.name().cmp(name))
-                    .ok()
-                    .map(|index| definitions[index].clone())
-            })
-            .collect::<Vec<_>>();
-        self.kept_folded = (!folded.is_empty()).then(|| folded.into());
-        self
-    }
-
     /// Also records how to open the resources with fields that a call left to
     /// its caller, for [`Self::folded_clause_holds`] alone.
     pub(in crate::kernel) fn opening_instances_of(
@@ -4710,68 +4633,6 @@ impl CallKeptRanges {
             fact,
             std::slice::from_ref(definition),
         )
-    }
-
-    /// Whether a composite the caller kept folded owns `pointer` by a clause its
-    /// arguments place, whatever else the body owns. Selects the owner by the
-    /// address or its block, as [`Self::range_holding`] does.
-    pub(in crate::kernel) fn folded_clause_holds(
-        &self,
-        assumptions: &PureFactContext,
-        pointer: &Address,
-        bytes: u32,
-    ) -> bool {
-        let Some(definitions) = self.direct.as_ref().or(self.kept_folded.as_ref()) else {
-            return false;
-        };
-        let residual = self.residual.as_ref().unwrap_or(&self.ranges);
-        let _placing = PlacingKeptRange::enter();
-        let holds = |fact: &ResourceFact| {
-            // The fields of an instance place none of the clauses read here.
-            let (name, arguments) = match fact.resource() {
-                Resource::Composite { name, arguments } => (name.as_str(), arguments),
-                Resource::Instance(instance) => (instance.name(), instance.arguments()),
-                _ => return false,
-            };
-            let Some(part) = definitions
-                .binary_search_by(|definition| definition.name().cmp(name))
-                .ok()
-                .and_then(|index| definitions[index].argument_direct_part())
-            else {
-                return false;
-            };
-            let fact = ResourceFact::own(Resource::Composite {
-                name: name.to_owned(),
-                arguments: arguments.clone(),
-            });
-            crate::kernel::functions::argument_direct_composite_ranges(
-                &fact,
-                std::slice::from_ref(&part),
-            )
-            .iter()
-            .any(|range| assumptions.kept_range_holds_access(range, pointer, bytes))
-        };
-        let bases = assumptions.kept_frame_address_keys(pointer);
-        bases
-            .iter()
-            .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
-            .any(holds)
-            || bases
-                .iter()
-                .filter_map(|base| {
-                    let mut owners = residual.owned_instances_with_pointer_argument(base);
-                    let (_, owner) = owners.next()?;
-                    owners.next().is_none().then_some(owner)
-                })
-                .any(holds)
-            || bases
-                .iter()
-                .map(|base| &base.base)
-                .chain([&pointer.base])
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .filter_map(|block| residual.unique_owned_composite_with_argument_block(block))
-                .any(holds)
     }
 
     /// Recorded caller ranges, for state diagnostics: the listed
@@ -5055,13 +4916,6 @@ impl CallKeptOwnership {
         self
     }
 
-    /// Record that the call may hand back a block nothing in the caller names,
-    /// as part of the call's own step.
-    pub(in crate::kernel) fn with_unnamed_block_if(mut self, may_leave_a_block: bool) -> Self {
-        self.may_leave_a_block = may_leave_a_block;
-        self
-    }
-
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -5090,7 +4944,6 @@ impl CallKeptOwnership {
             opened,
             placement,
             keeps_cells: false,
-            may_leave_a_block: false,
         }
     }
 
@@ -5538,24 +5391,6 @@ where
     union
 }
 
-/// What every arm's set holds, visiting only what an arm holds that the first
-/// does not, or the reverse.
-fn intersection_of_arm_sets<'a, K>(
-    first: &HashedOrdSet<K>,
-    others: impl Iterator<Item = &'a HashedOrdSet<K>>,
-) -> HashedOrdSet<K>
-where
-    K: Ord + Clone + std::hash::Hash + 'a,
-{
-    let mut intersection = first.clone();
-    for other in others {
-        for key in first.symmetric_difference(other) {
-            intersection.remove(key);
-        }
-    }
-    intersection
-}
-
 /// The widest typed overlay recorded at each address, so that the borrow
 /// question above covers every byte the cell can be read as.
 fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
@@ -5745,19 +5580,6 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     }
 
     contains_base_offset(&pointer.offset, &base.offset)
-}
-
-/// What a loop's iterations may do with pointers to new blocks.
-#[derive(Clone, Debug, Default)]
-pub(in crate::kernel) struct LoopNewBlocks {
-    /// Leave one where nothing at the head names its block.
-    pub(in crate::kernel) unnamed: bool,
-    /// Leave one in memory, and not only in a local.
-    pub(in crate::kernel) stored: bool,
-    /// Leave parts of one in these cells.
-    pub(in crate::kernel) parts: Vec<MemoryRange>,
-    /// Leave one in these locals' values at the head.
-    pub(in crate::kernel) assigned: Vec<Address>,
 }
 
 impl SymbolicMemory {
@@ -6764,24 +6586,18 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Result<Self, InvalidFree> {
-        let names = crate::kernel::eval::names_before_kept_calls(pointer, assumptions);
-        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept, names)
+        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept)
             .map(|(memory, _)| memory)
     }
 
     /// The retained pointer cells whose frames need the checked ownership
     /// context, collected by the free's own retention decision. The executor
     /// names their two reads and publishes their equalities beside the free.
-    /// `other_names` are addresses the caller shows to be this block's, though
-    /// `assumptions` need not say so, such as `names_before_kept_calls`. They
-    /// are freed with it, except where `kept`, which owns none of the block,
-    /// owns the address.
     pub(in crate::kernel) fn free_heap_block_and_owned_pointer_frames(
         mut self,
         pointer: &Address,
         assumptions: &PureFactContext,
         kept: &ResourceContext,
-        other_names: Vec<Address>,
     ) -> Result<(Self, Vec<(Address, ProgramType)>), InvalidFree> {
         // An aliased spelling of this allocation (a contract-returned pointer
         // proven equal to it, e.g. `ensures result == p`) is one address too.
@@ -6829,15 +6645,6 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.blocks).remove(aliased);
         }
         let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
-        for name in other_names {
-            // What `kept` owns is outside the block.
-            let elsewhere = kept
-                .owned_memory_member_covering_access(&name, 1, assumptions)
-                .is_some();
-            if !elsewhere {
-                freed.insert(name, Some(bytes.clone()));
-            }
-        }
         freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
@@ -7333,162 +7140,6 @@ impl SymbolicMemory {
             .contains_key(&pointer.object_base())
     }
 
-    /// Whether `pointer` is formed from an allocation this function made or a
-    /// call returned to it, still live or not yet tested for null. No pointer
-    /// that existed before it can be to the same object. Three keyed lookups.
-    pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
-        self.heap
-            .returned_allocations
-            .contains(&pointer.object_base())
-            || self.is_unfreed_own_allocation(pointer)
-    }
-
-    /// Whether `pointer` is formed from a pointer to a new block, or from one
-    /// that may be: a call given a new block returned it, itself or in a record,
-    /// or a loop or an arm of a branch may have left it in a local. Two more
-    /// keyed lookups than [`Self::is_new_heap_object`].
-    pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
-        let returned = &self.heap.possibly_returned_arguments;
-        self.is_new_heap_object(pointer)
-            || returned.contains(&pointer.object_base())
-            || matches!(&pointer.base, AddressBase::Load(load) | AddressBase::SliceData(load)
-            if returned.contains(&Address::new(
-                load.cell().base.clone(),
-                AddressOffset::constant(0),
-            )))
-    }
-
-    /// Whether this function has made or received a block.
-    pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
-        !self.heap.returned_allocations.is_empty()
-            || !self.heap.pending_allocations.is_empty()
-            || !self.heap.live_allocations.is_empty()
-    }
-
-    /// Stands in the returned allocations for new blocks that no address names:
-    /// a call returned them inside a folded resource, or a loop left them.
-    fn some_unnamed_block() -> Address {
-        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
-    }
-
-    /// Stands there for a loop that may have put a new block's pointer in memory.
-    fn some_block_a_loop_stored() -> Address {
-        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 1))
-    }
-
-    /// Records that this function may have received or made a block whose start
-    /// is not known. No byte changes.
-    pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_pointers(vec![Self::some_unnamed_block()], Vec::new())
-    }
-
-    /// Whether `pointer` may be to a new block that nothing here names: one may
-    /// exist, and the pointer was not passed in and is not read from memory as
-    /// it was at entry. Two keyed lookups.
-    pub(in crate::kernel) fn may_be_an_unnamed_new_block(&self, pointer: &Address) -> bool {
-        matches!(
-            pointer.base,
-            AddressBase::Symbolic(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
-        ) && self.may_have_an_unnamed_new_block()
-            && !pointer.base.is_function_entry_load()
-    }
-
-    pub(in crate::kernel) fn may_have_an_unnamed_new_block(&self) -> bool {
-        self.heap
-            .returned_allocations
-            .contains(&Self::some_unnamed_block())
-    }
-
-    /// Whether `pointer` is formed from an allocation this function made and
-    /// nothing has freed, or may have. It need not be tested for null yet.
-    pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
-        let start = pointer.object_base();
-        self.heap.pending_allocations.contains_key(&start)
-            || matches!(start.base, AddressBase::Heap(_))
-                && self.heap.live_allocations.contains_key(&start)
-    }
-
-    /// Records that each of `starts` may be the start of a block a call
-    /// returned, and that each of `possibly_new`, a pointer or record it returned
-    /// or a join left, may be to or hold a pointer to an earlier new block. No
-    /// byte changes.
-    pub(in crate::kernel) fn with_returned_pointers(
-        mut self,
-        starts: Vec<Address>,
-        possibly_new: Vec<Address>,
-    ) -> Self {
-        if starts
-            .iter()
-            .all(|start| self.heap.returned_allocations.contains(start))
-            && possibly_new
-                .iter()
-                .all(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
-        {
-            return self;
-        }
-        let prior = intern_derivation_base(&mut self);
-        let heap = std::sync::Arc::make_mut(&mut self.heap);
-        heap.returned_allocations.extend(starts);
-        heap.possibly_returned_arguments.extend(possibly_new);
-        record_memory_derivation(
-            &mut self,
-            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
-        );
-        self
-    }
-
-    /// What `other` records of the pointers calls returned and this state does
-    /// not, as [`Self::with_returned_pointers`] takes them. Visits only what the
-    /// two do not share.
-    pub(in crate::kernel) fn returned_pointers_only_in(
-        &self,
-        other: &Self,
-    ) -> (Vec<Address>, Vec<Address>) {
-        let only_in_other = |own: &HashedOrdSet<Address>, other: &HashedOrdSet<Address>| {
-            own.symmetric_difference(other)
-                .into_iter()
-                .filter(|pointer| !own.contains(pointer))
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .cloned()
-                .collect()
-        };
-        (
-            only_in_other(
-                &self.heap.returned_allocations,
-                &other.heap.returned_allocations,
-            ),
-            only_in_other(
-                &self.heap.possibly_returned_arguments,
-                &other.heap.possibly_returned_arguments,
-            ),
-        )
-    }
-
-    /// Takes `other`'s record of the pointers calls returned, to compare the
-    /// rest of the two states.
-    pub(in crate::kernel) fn take_returned_pointers_of(&mut self, other: &Self) {
-        if self.heap.returned_allocations == other.heap.returned_allocations
-            && self.heap.possibly_returned_arguments == other.heap.possibly_returned_arguments
-        {
-            return;
-        }
-        let heap = std::sync::Arc::make_mut(&mut self.heap);
-        heap.returned_allocations = other.heap.returned_allocations.clone();
-        heap.possibly_returned_arguments = other.heap.possibly_returned_arguments.clone();
-    }
-
-    /// Whether no allocation has been freed in this state, or may have been
-    /// by a `realloc` whose outcome is undecided.
-    pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
-        self.heap.deallocated_allocations.is_empty() && self.heap.reallocating_blocks.is_empty()
-    }
-
-    /// Whether no pointer value can be stale: no local's lifetime has ended,
-    /// and [`Self::heap_has_no_stale_pointers`].
-    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
-        self.forgotten.ended_local_blocks.is_empty() && self.heap_has_no_stale_pointers()
-    }
-
     /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
     /// undecided. Asks the entries of `pointer`'s own block only, by its names
     /// before and after the null check.
@@ -7507,79 +7158,10 @@ impl SymbolicMemory {
                 if holds(&AddressBase::Heap(variable.0)))
     }
 
-    /// Whether the block that starts at `block` is recorded as freed, or as one
-    /// that may be.
-    pub(in crate::kernel) fn is_marked_freed(&self, block: &Address) -> bool {
-        self.heap.deallocated_allocations.contains_key(block)
-    }
-
-    /// A freed allocation, if there is any.
-    pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
-        self.heap.deallocated_allocations.keys().next().cloned()
-    }
-
-    /// A block passed to a `realloc` whose outcome is undecided, if any.
-    pub(in crate::kernel) fn first_reallocating_block(&self) -> Option<Address> {
-        self.heap.reallocating_blocks.keys().next().cloned()
-    }
-
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
         self.heap
             .deallocated_allocations
             .ptr_eq(&other.heap.deallocated_allocations)
-    }
-
-    /// Records the starts of blocks a call returned that was given none.
-    pub(in crate::kernel) fn with_blocks_made_by_a_call(mut self, starts: Vec<Address>) -> Self {
-        if starts.is_empty() {
-            return self;
-        }
-        let prior = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.heap)
-            .made_by_calls
-            .extend(starts);
-        record_memory_derivation(
-            &mut self,
-            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
-        );
-        self
-    }
-
-    /// Whether every block freed since `earlier`, or that may have been, was
-    /// also made since. Visits only the blocks freed since.
-    pub(in crate::kernel) fn frees_only_blocks_made_since(&self, earlier: &Self) -> bool {
-        self.shares_heap_deallocations_with(earlier)
-            || earlier
-                .heap
-                .deallocated_allocations
-                .diff(&self.heap.deallocated_allocations)
-                .all(|change| {
-                    let start = change.key();
-                    match start.base {
-                        AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
-                        _ => {
-                            self.heap.made_by_calls.contains(start)
-                                && !earlier.heap.made_by_calls.contains(start)
-                        }
-                    }
-                })
-    }
-
-    /// The blocks freed since `earlier`, or that may have been. Visits only these.
-    pub(in crate::kernel) fn blocks_freed_since<'a>(
-        &'a self,
-        earlier: &'a Self,
-    ) -> impl Iterator<Item = (Address, Option<AllocationSize>)> + 'a {
-        let freed = &self.heap.deallocated_allocations;
-        earlier
-            .heap
-            .deallocated_allocations
-            .diff(freed)
-            .filter_map(|change| {
-                crate::instrumentation::record_deterministic_work(1);
-                let block = change.key();
-                Some((block.clone(), freed.get(block)?.clone()))
-            })
     }
 
     #[cfg(test)]
@@ -7649,140 +7231,14 @@ impl SymbolicMemory {
         })
     }
 
-    /// [`Self::deallocated_heap_allocation_holding`] for a pointer that a
-    /// known equality places in the freed block, such as the result of a call
-    /// whose `ensures` gives it. The block's end is a place in it: a pointer
-    /// there is as stale as one to an element. A live neighbour's address may
-    /// equal that end, so `is_live` excludes a pointer known to be live, given
-    /// its place in the block. A pointer with more equalities than the graph
-    /// keeps may lie in any block.
-    pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
-        &self,
-        pointer: &Address,
-        assumptions: &PureFactContext,
-        is_live: impl Fn(FreedPlace) -> bool,
-    ) -> Option<Address> {
-        self.heap_allocation_equal_to(
-            &self.heap.deallocated_allocations,
-            pointer,
-            assumptions,
-            is_live,
-        )
-    }
-
-    /// [`Self::deallocated_heap_allocation_equal_to`] for the blocks passed to
-    /// a `realloc` whose outcome is undecided.
-    pub(in crate::kernel) fn reallocating_block_equal_to(
-        &self,
-        pointer: &Address,
-        assumptions: &PureFactContext,
-        is_live: impl Fn(FreedPlace) -> bool,
-    ) -> Option<Address> {
-        let blocks = &self.heap.reallocating_blocks;
-        if blocks.is_empty() {
-            return None;
-        }
-        self.heap_allocation_equal_to(blocks, pointer, assumptions, is_live)
-    }
-
-    /// `blocks` is one of this memory's two maps of blocks that ended or may
-    /// have.
-    fn heap_allocation_equal_to(
-        &self,
-        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
-        pointer: &Address,
-        assumptions: &PureFactContext,
-        is_live: impl Fn(FreedPlace) -> bool,
-    ) -> Option<Address> {
-        if blocks.is_empty() {
-            return None;
-        }
-        self.retain_freed_allocations(assumptions);
-        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer);
-        let is_not_live = |place: FreedPlace| !is_live(place);
-        spellings
-            .iter()
-            .find_map(|spelling| {
-                let candidates = AliasCandidates::only_block(&spelling.base);
-                // A caller's pointers all share one base, so the first block written
-                // from the same pointer is the one asked. Few share another base.
-                let asked = match spelling.base {
-                    AddressBase::ExternalArgument => 1,
-                    _ => usize::MAX,
-                };
-                Self::heap_allocations_reaching(&candidates, blocks, spelling, true, assumptions)
-                    .take(asked)
-                    .find(|(base, size)| {
-                        FreedPlace::of(spelling, base, size.as_ref(), assumptions)
-                            .is_some_and(&is_not_live)
-                    })
-                    .map(|(base, _)| base.clone())
-            })
-            .or_else(|| {
-                let unplaced = FreedPlace::default();
-                let base = blocks.keys().next().filter(|_| !complete)?;
-                (!is_live(unplaced)).then(|| base.clone())
-            })
-    }
-
-    /// File the allocations this memory freed, or may have by an undecided
-    /// `realloc`, in a context that outlives one
-    /// evaluation, so that each is filed once on a path and not once per use.
-    pub fn retain_freed_allocations(&self, assumptions: &PureFactContext) {
-        let graph = &assumptions.equality_graph;
-        graph.file_freed(
-            &self.heap.deallocated_allocations,
-            &self.heap.reallocating_blocks,
-        );
-    }
-
-    /// Records that `block` may have been freed, so that a pointer into it is
-    /// not used. No byte changes, and nothing follows from the record but
-    /// refusals.
-    pub(in crate::kernel) fn with_possibly_freed_allocation(
-        mut self,
-        (block, bytes): (Address, Option<AllocationSize>),
-    ) -> Self {
-        if self.heap.deallocated_allocations.contains_key(&block) {
-            return self;
-        }
-        let prior = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.heap)
-            .deallocated_allocations
-            .insert(block, bytes);
-        record_memory_derivation(
-            &mut self,
-            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
-        );
-        self
-    }
-
     /// Registers the exact base named by an allocation contract. Unlike a
     /// fresh `malloc`, this does not create a concrete block or imply that its
     /// existing bytes are uninitialized; access remains governed by the
     /// accompanying memory resources.
     pub(in crate::kernel) fn with_heap_allocation_claim(
-        self,
-        base: Address,
-        bytes: AllocationSize,
-    ) -> Option<Self> {
-        self.with_heap_allocation_claim_from(base, bytes, false)
-    }
-
-    /// [`Self::with_heap_allocation_claim`] for an allocation a call returned.
-    pub(in crate::kernel) fn with_returned_heap_allocation_claim(
-        self,
-        base: Address,
-        bytes: AllocationSize,
-    ) -> Option<Self> {
-        self.with_heap_allocation_claim_from(base, bytes, true)
-    }
-
-    fn with_heap_allocation_claim_from(
         mut self,
         base: Address,
         bytes: AllocationSize,
-        returned: bool,
     ) -> Option<Self> {
         if self.heap.deallocated_allocations.contains_key(&base) {
             return None;
@@ -7798,9 +7254,6 @@ impl SymbolicMemory {
             None => {
                 let prior = Some(intern_derivation_base(&mut self));
                 let heap = std::sync::Arc::make_mut(&mut self.heap);
-                if returned {
-                    heap.returned_allocations.insert(base.clone());
-                }
                 heap.live_allocations.insert(base, bytes);
                 if let Some(prior) = prior {
                     record_memory_derivation(
@@ -8437,7 +7890,6 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
-            LoopNewBlocks::default(),
         )
     }
 
@@ -8448,7 +7900,6 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
-        new_blocks: LoopNewBlocks,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -8467,7 +7918,6 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
-            new_blocks,
         )
     }
 
@@ -8487,7 +7937,6 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
-            LoopNewBlocks::default(),
         )
     }
 
@@ -8499,7 +7948,6 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
-        new_blocks: LoopNewBlocks,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -8520,21 +7968,6 @@ impl SymbolicMemory {
             }
             None => self.forget_every_zero_reading(),
         }
-        // An iteration may leave a new block under a name the head forgets.
-        let markers = [
-            (new_blocks.unnamed, Self::some_unnamed_block()),
-            (new_blocks.stored, Self::some_block_a_loop_stored()),
-        ];
-        for (_, marker) in markers.into_iter().filter(|(may_be, _)| *may_be) {
-            std::sync::Arc::make_mut(&mut self.heap)
-                .returned_allocations
-                .insert(marker);
-        }
-        if !new_blocks.assigned.is_empty() {
-            std::sync::Arc::make_mut(&mut self.heap)
-                .possibly_returned_arguments
-                .extend(new_blocks.assigned);
-        }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
         // already maintained; naming it does not enumerate its resources.
@@ -8554,7 +7987,6 @@ impl SymbolicMemory {
                     variable,
                     mutable_ranges: mutable_ranges.map(|ranges| ranges.to_vec()),
                     kept_by_function,
-                    new_block_parts: new_blocks.parts,
                 },
             );
         }
@@ -8771,22 +8203,6 @@ impl SymbolicMemory {
         {
             return Err("interface arms disagree on pending heap reallocations".to_string());
         }
-        let returned_allocations = union_of_arm_sets(
-            &first.heap.returned_allocations,
-            others
-                .iter()
-                .map(|memory| &memory.heap.returned_allocations),
-        );
-        let made_by_calls = intersection_of_arm_sets(
-            &first.heap.made_by_calls,
-            others.iter().map(|memory| &memory.heap.made_by_calls),
-        );
-        let possibly_returned_arguments = union_of_arm_sets(
-            &first.heap.possibly_returned_arguments,
-            others
-                .iter()
-                .map(|memory| &memory.heap.possibly_returned_arguments),
-        );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
         let effective_types = if others
@@ -9053,9 +8469,6 @@ impl SymbolicMemory {
             zeroed_pending_allocations,
             pending_reallocations,
             reallocating_blocks,
-            returned_allocations,
-            made_by_calls,
-            possibly_returned_arguments,
             effective_types,
             sealed_allocations,
         });
@@ -9308,11 +8721,6 @@ impl SymbolicMemory {
             for object in &handed_over.unwritten {
                 self.forget_uninitialized_object(object);
             }
-        }
-        if kept.is_some_and(|kept| kept.may_leave_a_block) {
-            std::sync::Arc::make_mut(&mut self.heap)
-                .returned_allocations
-                .insert(Self::some_unnamed_block());
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -10915,16 +10323,6 @@ impl SymbolicMemory {
                 recorded.insert(block, cells);
             }
         }
-        // A read at a place not known to be this one may still give the block.
-        if let Some(stored) = value.value().pointer()
-            && self.may_be_a_named_new_block(stored.address())
-            && !self.may_have_an_unnamed_new_block()
-            && !block_is_never_address_taken_local(&pointer.base)
-        {
-            Arc::make_mut(&mut self.heap)
-                .returned_allocations
-                .insert(Self::some_unnamed_block());
-        }
         record_memory_derivation(
             &mut self,
             MemoryDerivation::Store {
@@ -11039,26 +10437,6 @@ impl SymbolicMemory {
 
     pub(in crate::kernel) fn known_value(&self, pointer: &Address) -> Option<ProgramValue> {
         self.cells.get(pointer)
-    }
-
-    /// The values of the cells that start in `start .. start + bytes`, at most
-    /// `most` of them. One range query.
-    pub(in crate::kernel) fn first_values_in(
-        &self,
-        start: &Address,
-        bytes: i64,
-        most: usize,
-    ) -> Vec<ProgramValue> {
-        let Some(first) = start.offset.as_const() else {
-            return self.known_value(start).into_iter().collect();
-        };
-        let end = start.with_offset(AddressOffset::constant(first.saturating_add(bytes)));
-        self.cells
-            .range(start.clone()..end)
-            .take(most)
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-            .map(|(_, value)| value.clone())
-            .collect()
     }
 
     pub(in crate::kernel) fn known_pointer_integer(
@@ -12977,97 +12355,6 @@ impl ProgramPoint {
     }
 }
 
-/// The most pointers a joined value is followed back to. One of more counts as
-/// freed once a block of the path is.
-const JOINED_VALUES: usize = 64;
-
-/// One of the pointers that a joined value may be.
-#[derive(Clone, Debug)]
-pub(in crate::kernel) struct JoinedPointer {
-    pub(in crate::kernel) pointer: Address,
-    pub(in crate::kernel) held: JoinedWhere,
-    /// The places, among the paths that joined, of those that held it.
-    pub(in crate::kernel) paths: Vec<usize>,
-}
-
-/// What each path that led to a join had freed. A pointer that one path held is as
-/// usable as it was at the end of that path until a block is freed whose name may
-/// stand for another pointer, as one read from a cell that the join left unknown.
-#[derive(Clone, Debug)]
-pub(in crate::kernel) struct JoinedPaths {
-    /// The state the join made.
-    joined: super::SharedMemory,
-    paths: Vec<JoinedPath>,
-}
-
-#[derive(Clone, Debug)]
-pub(in crate::kernel) struct JoinedPath {
-    memory: super::SharedMemory,
-    maybe_freed: PersistentMap<AddressBase, crate::kernel::loops::FreedMark>,
-    joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
-    told: Option<Arc<ToldFreed>>,
-}
-
-/// The pointers that only the facts of one arm showed to be freed at its end. A path
-/// inside that arm left one of them freed if it freed anything since the arm's start.
-#[derive(Debug)]
-struct ToldFreed {
-    start: super::SharedMemory,
-    pointers: BTreeMap<AddressBase, Vec<(Address, Option<AllocationSize>)>>,
-    /// Those of the arms that this one is inside of.
-    around: Option<Arc<ToldFreed>>,
-}
-
-/// A pointer that a joined value may be, and what the path that held it had
-/// freed, with what was freed since; `None` if that is not known.
-pub(in crate::kernel) struct JoinedCandidate {
-    pub(in crate::kernel) pointer: Address,
-    path: Option<Arc<JoinedPath>>,
-}
-
-/// On which of the paths that joined the local held it.
-#[derive(Clone, Debug)]
-pub(in crate::kernel) enum JoinedWhere {
-    /// On several, or nothing is known of the one.
-    Unknown,
-    /// On the one at this place among them.
-    Arm(usize),
-    /// On the one where each of these conditions had this value.
-    When(Arc<[(StoredConditionTerm, bool)]>),
-}
-
-impl JoinedPaths {
-    /// The path at `index`, inside the arm that `around` tells of, with the blocks
-    /// `since` freed after it.
-    fn path_since(
-        &self,
-        index: usize,
-        since: &[(Address, Option<AllocationSize>)],
-        around: Option<&Arc<ToldFreed>>,
-    ) -> Option<Arc<JoinedPath>> {
-        let mut path = self.paths.get(index)?.clone();
-        path.told = match (path.told, around) {
-            (Some(own), Some(around)) => Some(Arc::new(ToldFreed {
-                start: own.start.clone(),
-                pointers: own.pointers.clone(),
-                around: Some(around.clone()),
-            })),
-            (own, around) => own.or_else(|| around.cloned()),
-        };
-        if !since.is_empty() {
-            let mut memory = path.memory.memory().clone();
-            for block in since {
-                memory = memory.with_possibly_freed_allocation(block.clone());
-            }
-            path.memory = super::intern_memory_ref(&memory);
-        }
-        Some(Arc::new(path))
-    }
-}
-
-/// The most frees since a join that are kept apart from those before it.
-const FREES_SINCE_JOIN: usize = 64;
-
 impl ExecutionState {
     /// The read named by a local that holds an abstract or enum value in
     /// memory. The indexed write supplies its version when available. A
@@ -13391,7 +12678,7 @@ impl ExecutionState {
     ) -> Option<&ResourceInstance> {
         let identity = match identity.into() {
             InstanceRef::Body => self.resource_bindings.as_ref()?.body()?,
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => self.readable_instance(identity)?,
         };
         self.resources.retired_instance(identity)
     }
@@ -13467,6 +12754,13 @@ impl ExecutionState {
             None => Some(identity),
         }
     }
+    /// A loan makes the folded model opaque, including the instance
+    /// retired by an earlier unfolding. Inside an opening, projections
+    /// use that opening's captured model instead.
+    fn readable_instance(&self, identity: InstanceId) -> Option<InstanceId> {
+        self.bound_instance(identity)
+            .filter(|actual| !self.is_shared_input(*actual))
+    }
     /// The instance a field read names. [`InstanceRef::Body`] is the opened
     /// instance its body binding names, or else the field view of a
     /// definition evaluated without one.
@@ -13485,13 +12779,7 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => {
-                let actual = self.bound_instance(identity)?;
-                if self.is_shared_input(actual) {
-                    return None;
-                }
-                actual
-            }
+            InstanceRef::Instance(identity) => self.readable_instance(identity)?,
         };
         self.resources
             .owned_instance(actual)
@@ -15148,15 +14436,23 @@ impl ExecutionState {
         self
     }
 
-    /// Install memory built from a shared base. Register its identity by
-    /// changed paths before resource invalidation or the point link looks it up.
-    pub(in crate::kernel) fn with_memory_relative_to(
-        self,
+    /// Install the memory that joins several paths, built from a shared base.
+    /// Its identity is registered by the changed paths before anything asks.
+    /// No path takes this step, so it drops no view of memory an owner
+    /// supports. The caller has left only those that every path still holds
+    /// ([`ResourceContext::keep_common_memory_support`]).
+    pub(in crate::kernel) fn with_joined_memory(
+        mut self,
         memory: SymbolicMemory,
         base: &SymbolicMemory,
     ) -> Self {
         super::intern_memory_with(std::borrow::Cow::Borrowed(&memory), Some(base), None);
-        self.with_memory(memory)
+        let resources = std::mem::take(&mut self.resources);
+        self.resources =
+            resources.invalidate_iterated_facts(self.memory(), &memory, false, None, None);
+        self.install_memory(memory);
+        self.complete_staged_memory();
+        self
     }
 
     /// Replace the memory state after proof-only cell naming.
@@ -15454,10 +14750,6 @@ impl ExecutionState {
         // The path goes on from `from`'s, so it carries the mints that path
         // made.
         self.mint_log = from.mint_log.clone();
-        self.kept_since = from.kept_since.clone();
-        self.maybe_freed = from.maybe_freed.clone();
-        self.joined_from = from.joined_from.clone();
-        self.joined_paths = from.joined_paths.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -15502,10 +14794,6 @@ impl ExecutionState {
         // The path goes on from the producer's, so it carries the mints that
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
-        self.kept_since = from.kept_since.clone();
-        self.maybe_freed = from.maybe_freed.clone();
-        self.joined_from = from.joined_from.clone();
-        self.joined_paths = from.joined_paths.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -15537,438 +14825,9 @@ impl ExecutionState {
         self.install_memory(memory);
     }
 
-    /// Record that the step from `before` to this state, a `free` or a call,
-    /// changed no cell of `kept`. Nothing asks unless something was
-    /// freed, so a state that holds no allocation records nothing before that.
-    pub(in crate::kernel) fn note_kept_since(&mut self, before: &Self, kept: &ResourceContext) {
-        self.note_kept(before, kept, KeepingStep::Call);
-    }
-
-    /// Record that this state, the head of a loop entered at `entry`, may hold
-    /// what the cells held there. Only a pointer that was freed there is asked
-    /// for across a loop, so nothing is recorded without one.
-    pub(in crate::kernel) fn note_loop_entered(&mut self, entry: &Self) {
-        if !entry.memory().heap_has_no_stale_pointers() {
-            self.note_kept(entry, entry.resources(), KeepingStep::Loop);
-        }
-    }
-
-    /// Record that the store of `bytes` at `written`, the step from `before`,
-    /// changed no cell held apart from it.
-    pub(in crate::kernel) fn note_kept_by_store(
-        &mut self,
-        before: &Self,
-        written: Address,
-        bytes: u32,
-    ) {
-        self.note_kept(
-            before,
-            before.resources(),
-            KeepingStep::Store(written, bytes),
-        );
-    }
-
-    fn note_kept(&mut self, before: &Self, kept: &ResourceContext, step: KeepingStep) {
-        let may_free = kept.has_owned_allocation_tokens();
-        if (may_free || !self.memory().heap_has_no_stale_pointers())
-            && let Some(id) = self.program_point().id()
-            && let Some(before) = before.last_reached_point()
-        {
-            let kept = Arc::new(KeptSince {
-                before,
-                kept: kept.clone(),
-                step,
-            });
-            self.kept_since.insert(id, kept);
-        }
-    }
-
-    /// Whether the pointer in local `name` may be to a new block, so that the
-    /// value a join puts in its place may be too.
-    pub(in crate::kernel) fn local_may_hold_a_new_block(&self, name: &BindingName) -> bool {
-        self.locals
-            .get(name)
-            .and_then(|value| value.pointer().cloned())
-            .is_some_and(|held| self.memory().may_be_a_named_new_block(held.address()))
-    }
-
-    /// Whether the pointer in `cell` may be, likewise.
-    pub(in crate::kernel) fn cell_may_hold_a_new_block(&self, cell: &Address) -> bool {
-        self.memory()
-            .known_value(cell)
-            .is_some_and(|value| match value {
-                ProgramValue::Pointer(held) => {
-                    self.memory().may_be_a_named_new_block(held.address())
-                }
-                _ => false,
-            })
-    }
-
-    /// Take the blocks that `other`, joined with this state, may hold freed.
-    /// Visits only what the two do not share.
-    pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
-        use crate::kernel::loops::FreedMark;
-        let own = self.maybe_freed.clone();
-        for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {
-            if let Some(theirs) = theirs {
-                let mark = FreedMark::either(ours.cloned(), theirs.clone());
-                self.maybe_freed.insert(block.clone(), mark);
-            }
-        }
-    }
-
-    /// Take what `other`, joined with this state, records of the values its own
-    /// joins made. Visits only what the two do not share.
-    pub(in crate::kernel) fn keep_joined_values_of(&mut self, other: &Self) {
-        let own = self.joined_from.clone();
-        for (block, ours, theirs) in own.changed_entries(&other.joined_from) {
-            if let (None, Some(theirs)) = (ours, theirs) {
-                self.joined_from.insert(block.clone(), theirs.clone());
-            }
-        }
-        // One of the two may have freed something since the join.
-        let own = self.joined_paths.clone();
-        for (block, ours, _) in own.changed_entries(&other.joined_paths) {
-            if ours.is_some() {
-                self.joined_paths.remove(block);
-            }
-        }
-    }
-
-    /// [`Self::note_joined_paths`] for the two arms that `start` led to, each with the
-    /// pointers that only its own facts show to be freed. They may be freed after the
-    /// join.
-    #[allow(clippy::type_complexity)]
-    pub(in crate::kernel) fn note_joined_arms(
-        &mut self,
-        start: &Self,
-        arms: [(&Self, Vec<(Address, Option<AllocationSize>)>); 2],
-    ) {
-        if arms.iter().any(|(_, pointers)| !pointers.is_empty()) {
-            let pointers = arms.iter().flat_map(|(_, pointers)| pointers);
-            let memory = pointers.fold(self.memory().clone(), |memory, pointer| {
-                memory.with_possibly_freed_allocation(pointer.clone())
-            });
-            self.stage_memory(memory);
-            self.complete_staged_memory();
-        }
-        let states = [arms[0].0, arms[1].0];
-        let told = arms.map(|(_, pointers)| {
-            if pointers.is_empty() {
-                return None;
-            }
-            let mut by_base: BTreeMap<_, Vec<_>> = BTreeMap::new();
-            for pointer in pointers {
-                let of_base = by_base.entry(pointer.0.base.clone()).or_default();
-                of_base.push(pointer);
-            }
-            Some(Arc::new(ToldFreed {
-                start: super::intern_memory_ref(start.memory()),
-                pointers: by_base,
-                around: None,
-            }))
-        });
-        self.note_joined_paths_told(&states, &told);
-    }
-
-    /// Record what each of `arms` had freed for the values that their join made in
-    /// this state. Visits only the joined values that the first does not have.
-    pub(in crate::kernel) fn note_joined_paths(&mut self, arms: &[impl std::borrow::Borrow<Self>]) {
-        self.note_joined_paths_told(arms, &[]);
-    }
-
-    fn note_joined_paths_told(
-        &mut self,
-        arms: &[impl std::borrow::Borrow<Self>],
-        told: &[Option<Arc<ToldFreed>>],
-    ) {
-        let Some(first) = arms.first() else {
-            return;
-        };
-        let joined = self.joined_from.clone();
-        let made: Vec<_> = first
-            .borrow()
-            .joined_from
-            .changed_entries(&joined)
-            .filter(|(block, theirs, _)| {
-                crate::instrumentation::record_deterministic_work(1);
-                let known = |arm: &Self| arm.joined_from.contains_key(block);
-                theirs.is_none() && !arms[1..].iter().any(|arm| known(arm.borrow()))
-            })
-            .map(|(block, ..)| block.clone())
-            .collect();
-        if made.is_empty() {
-            return;
-        }
-        let paths = arms.iter().enumerate().map(|(index, arm)| {
-            let arm = arm.borrow();
-            JoinedPath {
-                memory: super::intern_memory_ref(arm.memory()),
-                maybe_freed: arm.maybe_freed.clone(),
-                joined_paths: arm.joined_paths.clone(),
-                told: told.get(index).cloned().flatten(),
-            }
-        });
-        let record = Arc::new(JoinedPaths {
-            paths: paths.collect(),
-            joined: super::intern_memory_ref(self.memory()),
-        });
-        for block in made {
-            self.joined_paths.insert(block, record.clone());
-        }
-    }
-
-    /// This state with only what `candidate`'s path had freed, and what was freed since.
-    pub(in crate::kernel) fn as_on_path_of(&self, candidate: &JoinedCandidate) -> Option<Self> {
-        let path = candidate.path.as_ref()?;
-        let mut state = self.clone();
-        let mut memory = path.memory.memory().clone();
-        let mut told = path.told.as_ref();
-        while let Some(arm) = told {
-            crate::instrumentation::record_deterministic_work(1);
-            let named = arm.pointers.get(&candidate.pointer.base);
-            let mut freed = path.memory.memory().blocks_freed_since(arm.start.memory());
-            if let Some(named) = named
-                && freed.next().is_some()
-            {
-                memory = named.iter().fold(memory, |memory, pointer| {
-                    memory.with_possibly_freed_allocation(pointer.clone())
-                });
-            }
-            told = arm.around.as_ref();
-        }
-        state.install_memory(memory);
-        state.maybe_freed = path.maybe_freed.clone();
-        Some(state)
-    }
-
-    /// Record that `joined`, the unknown value a local gets where the paths of
-    /// `arms` join, is one of the pointers it holds there. One entry, and one
-    /// read of the local on each arm.
-    pub(in crate::kernel) fn note_joined_value(
-        &mut self,
-        joined: &Address,
-        name: &BindingName,
-        arms: &[impl std::borrow::Borrow<Self>],
-    ) {
-        let mut held: Vec<JoinedPointer> = Vec::new();
-        for (index, arm) in arms.iter().enumerate() {
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(pointer) = arm
-                .borrow()
-                .locals
-                .get(name)
-                .and_then(|value| value.pointer())
-            else {
-                continue;
-            };
-            let address = pointer.address();
-            if address.shared().is_null() {
-                continue;
-            }
-            match held.iter_mut().find(|other| other.pointer == *address) {
-                Some(other) => {
-                    other.held = JoinedWhere::Unknown;
-                    other.paths.push(index);
-                }
-                None => held.push(JoinedPointer {
-                    pointer: address.clone(),
-                    held: JoinedWhere::Arm(index),
-                    paths: vec![index],
-                }),
-            }
-        }
-        if !held.is_empty() {
-            self.joined_from.insert(joined.base.clone(), held.into());
-        }
-    }
-
-    /// Say of the values that the join of the two `arms` made in this state what
-    /// each arm's branch condition was, `conditions`. Visits only the joined
-    /// values that an arm does not have.
-    pub(in crate::kernel) fn note_joined_when(
-        &mut self,
-        arms: [&Self; 2],
-        conditions: [Vec<(StoredConditionTerm, bool)>; 2],
-    ) {
-        let conditions = conditions.map(Arc::<[_]>::from);
-        let joined = self.joined_from.clone();
-        for (block, theirs, ours) in arms[0].joined_from.changed_entries(&joined) {
-            crate::instrumentation::record_deterministic_work(1);
-            let (None, Some(ours)) = (theirs, ours) else {
-                continue;
-            };
-            if arms[1].joined_from.contains_key(block) {
-                continue;
-            }
-            let held = ours.iter().map(|value| {
-                let held = match &value.held {
-                    JoinedWhere::Arm(arm) => match conditions.get(*arm) {
-                        Some(when) if !when.is_empty() => JoinedWhere::When(when.clone()),
-                        _ => JoinedWhere::Unknown,
-                    },
-                    held => held.clone(),
-                };
-                JoinedPointer {
-                    pointer: value.pointer.clone(),
-                    held,
-                    paths: value.paths.clone(),
-                }
-            });
-            self.joined_from.insert(block.clone(), held.collect());
-        }
-    }
-
-    /// Record that `result`, what a call returned, is `other`, as its contract
-    /// says: a copy the function handed back is freed when the pointer is.
-    pub(in crate::kernel) fn note_returned_pointer(&mut self, result: &Address, other: &Address) {
-        if result.base == other.base || other.shared().is_null() {
-            return;
-        }
-        let mut held = match self.joined_from.get(&result.base) {
-            Some(held) => held.to_vec(),
-            None => Vec::new(),
-        };
-        held.push(JoinedPointer {
-            pointer: other.clone(),
-            held: JoinedWhere::Unknown,
-            paths: Vec::new(),
-        });
-        self.joined_from.insert(result.base.clone(), held.into());
-    }
-
-    /// The pointers that the value `block` stands for may be, back through the
-    /// joins that made it; `None` past [`JOINED_VALUES`] of them. Two lookups for
-    /// each. A path is left out if `refuted` says that one of its conditions had
-    /// another value.
-    pub(in crate::kernel) fn values_joined_in(
-        &self,
-        block: &AddressBase,
-        refuted: &dyn Fn(&StoredConditionTerm, bool) -> bool,
-    ) -> Option<Vec<JoinedCandidate>> {
-        let mut values = Vec::new();
-        let mut pending: Vec<(AddressBase, Option<Arc<JoinedPath>>)> = vec![(block.clone(), None)];
-        let mut followed: Vec<Arc<JoinedPath>> = Vec::new();
-        let mut seen = BTreeSet::new();
-        while let Some((block, path)) = pending.pop() {
-            let (memory, joined_paths) = match &path {
-                Some(path) => (path.memory.memory(), &path.joined_paths),
-                None => (self.memory(), &self.joined_paths),
-            };
-            let around = path.as_ref().and_then(|path| path.told.as_ref());
-            let before = joined_paths.get(&block).and_then(|before| {
-                let mut since = Vec::new();
-                for freed in memory.blocks_freed_since(before.joined.memory()) {
-                    let named = matches!(freed.0.base, AddressBase::Heap(_));
-                    if !named || since.len() == FREES_SINCE_JOIN {
-                        return None;
-                    }
-                    since.push(freed);
-                }
-                Some((before, since))
-            });
-            let mut paths: BTreeMap<usize, Option<Arc<JoinedPath>>> = BTreeMap::new();
-            for value in self
-                .joined_from
-                .get(&block)
-                .into_iter()
-                .flat_map(|held| held.iter())
-            {
-                crate::instrumentation::record_deterministic_work(1);
-                if let JoinedWhere::When(when) = &value.held
-                    && when.iter().any(|(condition, had)| refuted(condition, *had))
-                {
-                    continue;
-                }
-                let on: Vec<_> = match &before {
-                    Some((before, since)) if !value.paths.is_empty() => {
-                        let on = value.paths.iter().map(|index| {
-                            let path = paths.entry(*index);
-                            path.or_insert_with(|| before.path_since(*index, since, around))
-                                .clone()
-                        });
-                        on.collect()
-                    }
-                    _ => vec![path.clone()],
-                };
-                for path in on {
-                    if let Some(path) = &path {
-                        // Kept, so that no other path gets its address.
-                        followed.push(path.clone());
-                    }
-                    if !seen.insert((&value.pointer, path.as_ref().map(Arc::as_ptr))) {
-                        continue;
-                    }
-                    if seen.len() > JOINED_VALUES {
-                        return None;
-                    }
-                    if self.joined_from.contains_key(&value.pointer.base) {
-                        pending.push((value.pointer.base.clone(), path));
-                    } else {
-                        values.push(JoinedCandidate {
-                            pointer: value.pointer.clone(),
-                            path,
-                        });
-                    }
-                }
-            }
-        }
-        Some(values)
-    }
-
-    /// Whether no pointer value held here can be stale.
-    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
-        self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
-    }
-
-    /// `pointer`, read from a cell that the step its read is named after
-    /// kept, as the read before that step. One keyed lookup, and one access
-    /// query unless `member`, the entry that kept the cell at a later step, is
-    /// held at this one. Across a loop's head, also the point the loop was
-    /// entered at: the head may hold the pointer, not surely.
-    pub(in crate::kernel) fn read_before_kept(
-        &self,
-        pointer: &Address,
-        member: &mut Option<(Address, ResourceFact)>,
-        assumptions: &PureFactContext,
-    ) -> Option<(Address, Option<&super::ProgramPoint>)> {
-        let read = pointer.as_loaded_value()?;
-        let KeptSince { before, kept, step } = &**self.kept_since.get(&read.point.id()?)?;
-        let cell = &read.defining_address;
-        let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
-        let written = match step {
-            KeepingStep::Store(written, bytes) => Some((written, *bytes)),
-            KeepingStep::Call | KeepingStep::Loop => None,
-        };
-        let known = member.take_if(|(of, _)| of == cell).map(|(_, fact)| fact);
-        let holder =
-            kept.member_keeping_access(cell, extent, written, known.as_ref(), assumptions)?;
-        *member = Some((cell.clone(), holder.clone()));
-        let version = before
-            .place_read_version(cell, ProgramType::Void.ptr())
-            .unwrap_or_else(|| before.pointer_read_point(cell));
-        let earlier = crate::kernel::Load::at(version, cell).address();
-        let earlier = earlier.with_offset(AddressOffset::raw_add(
-            earlier.offset.clone(),
-            read.displacement,
-        ));
-        Some((earlier, (*step == KeepingStep::Loop).then_some(before)))
-    }
-
     /// The point this state stands at on its path.
     pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
-    }
-
-    /// The point this state stands at, or, inside an atomic region, the one
-    /// the region started from: a store that ends a region is a step from there.
-    /// `None` only for a state with staged steps and no path.
-    fn last_reached_point(&self) -> Option<super::ProgramPoint> {
-        if !self.has_staged_steps() {
-            return Some(self.program_point());
-        }
-        let path = &self.state_at().point;
-        Some(super::ProgramPoint::of_fact(path.memory()?.memory(), path))
     }
 
     /// A fresh state standing at `point`: its memory and its place on the

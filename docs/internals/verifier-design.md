@@ -365,10 +365,46 @@ requesting a spelling. A miss on an unrelated shape should do no raising or
 lowering. A generated proof can retain syntax for its certificate while it
 runs. Its kernel goal is what the producer constructed.
 
+**Search has no general-purpose interface for lowering Surface propositions.**
+Elaborate written instructions in the driver at the state where they run.
+Pass the typed operands, claims, selected evidence and any outstanding
+requirements to search. Keep their spellings for expansion and diagnostics.
+If a proof changes execution state, instantiate the claim at that state
+and check its requirements there. Equality of printed text never licenses
+reuse across states.
+
+A clause has a lexical scope and can have many execution states. Keep the
+source and its typed bindings together (`StatementClause` and `ClauseRef`).
+Resolve names, formal types, captured variables and the set of reads when
+the clause is bound. For an execution proof, use the declarations at its
+source position. For a theorem, share the statement across forks of one
+proof, keyed by declaration and type arguments. Elaborate a clause only
+when an application reaches it. A callback supplied by the caller needs
+that caller's bindings.
+
+Instantiate the template with each state's values, result, memory, saved
+points and evidence. The same loop clause can read different values on
+different exits. Check each exit independently. Within one state, keep the
+kernel proposition and its introductions through the whole proof. Open a
+registered return claim on the contract judgment selected for that path.
+Completing a group uses the same judgments, even if earlier steps in the
+group have established additional facts.
+
+The build boundary rejects new direct uses of the proposition lowering,
+spelling probe, written citation and untyped `have` APIs in `ProofSearch`
+and its planner modules. It also checks written proposition steps submitted
+directly to the driver, including `apply_step(have(...))` and
+`apply_step(ProofStep::Rewrite(...))`. Constructing a step for printing
+is allowed. The remaining callers in `build_support/search_lowering_edges.tsv`
+are migration work. Remove their entries as they migrate. The check covers
+named dependencies and direct submissions. Review indirect dispatch through
+variables, generated scripts and helpers separately.
+
 When a search proves an intermediate claim, keep its checked citation.
 For a generated `have`, use `open_have_kernel` if the claim and all its
 evaluation requirements have already been established or constructed by a
-checked rule. Otherwise lower the new claim once and discharge its requirements.
+checked rule. Otherwise give the driver a typed, state-specific construction
+that also exposes the requirements it must discharge.
 Use `join_cited` to pass the result directly to a rewrite, theorem application
 or arithmetic step. Even a redundant proof of an existing fact has a claim.
 A citation identifies that claim. The consumer still checks its availability
@@ -416,9 +452,10 @@ still needs the driver's prerequisite handling.
 Publish a theorem application as one `apply`. Keep all checked conclusions
 in declaration order and report the newly added facts separately. This
 holds for both written applications and premises selected by the planner.
-A synthetic `have` for each conclusion would lower it again and leave
-only the last conclusion in the step's output. A returned path has a
-separate rule for recording evidence a later resource fold can use.
+On a returned path, record each checked conclusion with the path index and
+the facts from before the application. A later resource fold checks this
+evidence against that path. A sibling conclusion from the same application
+cannot serve as one of its premises.
 
 Measure lowering at the operation that does the work. Skipping a spelling in
 one strategy can leave the next strategy paying for the same goal. Verify
@@ -465,8 +502,14 @@ Answer these before proposing a verifier change that adds work.
    counts.
 6. **What does it fail with?** A slow-part miss names what wasn't found and
    how to supply it. A fast-part refusal names the rule it checked.
+7. **If it affects calls, what can a caller observe?** Identify the
+   [public contract](architecture.md#contract-only-calls) supplying each
+   effect. Which [test](feature-playbook.md#testing-a-call-boundary)
+   keeps the caller's obligations and guarantees fixed when the helper
+   implementation changes or is hidden?
 
-A change that can't answer question 3, 4, or 5 doesn't go in.
+A change that can't answer question 3, 4, or 5 doesn't go in. Changes
+affecting calls must also answer question 7.
 
 ## Vocabulary
 
