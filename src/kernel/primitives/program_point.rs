@@ -1195,90 +1195,6 @@ fn path_depth(predecessors: &[PathLink]) -> u32 {
         .unwrap_or(0)
 }
 
-/// The walk of [`PathLink::steps_back_from`].
-pub(in crate::kernel) struct StepsBack {
-    /// The point whose steps `log` has left.
-    point: PathLink,
-    log: Option<Arc<StepLog>>,
-    after: SharedMemory,
-    /// The last step given was a join's.
-    at_join: bool,
-    /// How many more points it may go back over.
-    points_left: usize,
-}
-
-impl StepsBack {
-    /// Whether the point records writes that no step on the path stands for. A
-    /// loop's exit records its iterations' writes, and the loop's head has the
-    /// step for them.
-    fn writes_off_path(&self) -> Option<bool> {
-        let node = self.point.node()?;
-        let writes = node.point_writes.as_ref();
-        Some(writes.is_some_and(|writes| writes.loop_head.is_none()))
-    }
-
-    /// The point before the last step given, when that step began its point.
-    pub(in crate::kernel) fn point_before(&self) -> Option<ProgramPoint> {
-        if self.log.is_some() || self.writes_off_path()? {
-            return None;
-        }
-        let [before] = &*self.point.predecessors() else {
-            return None;
-        };
-        before
-            .matches_indexed_view(&self.after)
-            .then(|| before.node())?
-            .map(|node| ProgramPoint::of_node(&node, ReadSelection::Unselected))
-    }
-
-    /// The ends of the arms, when the walk ended at a branch join.
-    pub(in crate::kernel) fn arms_reached(&self) -> Option<Box<[PathLink]>> {
-        if self.log.is_some() || self.writes_off_path()? {
-            return None;
-        }
-        let arms = self.point.predecessors();
-        // The join's step may be recorded with the memory alone, and arms that
-        // end in one memory rejoin without a step.
-        let at_join = self.at_join
-            || self
-                .after
-                .derivation()
-                .is_some_and(|step| matches!(*step, MemoryDerivation::BranchJoin { .. }));
-        let rejoins = |arm: &PathLink| at_join || arm.matches_indexed_view(&self.after);
-        (arms.len() > 1 && arms.iter().all(rejoins)).then_some(arms)
-    }
-}
-
-impl Iterator for StepsBack {
-    type Item = Arc<MemoryDerivation>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        crate::instrumentation::record_deterministic_work(1);
-        // A point reached without a step stands at its predecessor's memory.
-        while self.log.is_none() {
-            if self.writes_off_path()? {
-                return None;
-            }
-            let [before] = &*self.point.predecessors() else {
-                return None;
-            };
-            if !before.matches_indexed_view(&self.after) {
-                return None;
-            }
-            self.points_left = self.points_left.checked_sub(1)?;
-            crate::instrumentation::record_deterministic_work(1);
-            self.after = before.memory()?;
-            self.log = before.steps();
-            self.point = before.clone();
-        }
-        let current = self.log.clone().filter(|log| log.produced == self.after)?;
-        self.after = current.step.base().clone();
-        self.log = current.previous.clone();
-        self.at_join = matches!(*current.step, MemoryDerivation::BranchJoin { .. });
-        Some(current.step.clone())
-    }
-}
-
 impl PathLink {
     /// Sufficient only for the static-storage part of a framed exit.
     /// False also covers regions for which the full history is required.
@@ -1686,23 +1602,6 @@ impl PathLink {
             start,
             before: before.clone(),
         })
-    }
-
-    /// The steps that led to `after`, newest first, through points reached from
-    /// one other point. Ends at a gap, a join, or a point that records writes
-    /// no step on the path stands for, or after `points` points.
-    pub(in crate::kernel) fn steps_back_from(
-        &self,
-        after: &SharedMemory,
-        points: usize,
-    ) -> StepsBack {
-        StepsBack {
-            point: self.clone(),
-            log: self.steps(),
-            after: after.clone(),
-            at_join: false,
-            points_left: points,
-        }
     }
 
     /// The steps before the last one, newest first, as far as they run
@@ -2997,64 +2896,6 @@ impl ProgramPoint {
 
     fn memory_node(&self) -> Option<Arc<PointNode>> {
         self.path.node()
-    }
-
-    /// The ends of the arms that rejoin at this point. `None` when it is not a
-    /// branch join, or an arm's end is not recorded.
-    pub(in crate::kernel) fn arms_joined_here(&self) -> Option<Vec<Self>> {
-        let arms = self.path.predecessors();
-        if arms.len() < 2 {
-            return None;
-        }
-        arms.iter()
-            .map(|arm| Some(Self::of_fact(arm.memory()?.memory(), arm)))
-            .collect()
-    }
-
-    /// The point where the loop whose head this is was entered, whatever the
-    /// loop changed: the state on the path where it has not run yet.
-    pub(in crate::kernel) fn loop_entry(&self) -> Option<Self> {
-        let (before, step) = self.last_step()?;
-        match &*step {
-            MemoryDerivation::LoopHavoc { .. } => {
-                Some(Self::of_fact(before.memory()?.memory(), &before))
-            }
-            _ => None,
-        }
-    }
-
-    /// The point before this one, when the step here is a store of so many
-    /// bytes at a place that `misses` accepts.
-    pub(in crate::kernel) fn before_store(
-        &self,
-        misses: &dyn Fn(&Address, u32) -> bool,
-    ) -> Option<Self> {
-        let (before, step) = self.last_step()?;
-        match &*step {
-            MemoryDerivation::Store { pointer, value, .. }
-                if misses(pointer, value.value().byte_width()) =>
-            {
-                Some(Self::of_fact(before.memory()?.memory(), &before))
-            }
-            _ => None,
-        }
-    }
-
-    /// The last step to this point that is no observation of a cell, and the
-    /// one point before it.
-    fn last_step(&self) -> Option<(PathLink, Arc<MemoryDerivation>)> {
-        let [before] = &*self.path.predecessors() else {
-            return None;
-        };
-        let mut log = self.path.steps()?;
-        if !log.contiguous || !before.matches_indexed_view(&log.first_base) {
-            return None;
-        }
-        while let MemoryDerivation::CellObserved { .. } = &*log.step {
-            crate::instrumentation::record_deterministic_work(1);
-            log = log.previous.clone()?;
-        }
-        Some((before.clone(), log.step.clone()))
     }
 
     /// The point on a path a read through this point was made at: the

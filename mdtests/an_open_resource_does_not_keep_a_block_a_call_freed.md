@@ -33,5 +33,5 @@ int32 f(int32* s) diverges { owns guarded(s); } by {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: returned allocation conflicts with an existing or deallocated identity
 ```

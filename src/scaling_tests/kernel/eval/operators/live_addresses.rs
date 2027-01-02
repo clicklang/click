@@ -123,64 +123,50 @@ fn live_allocation_checks_ignore_unrelated_allocations() {
     }
 }
 
-/// Only a fixed number of the resources that name a pointer are asked whether
-/// they show it live, whether the function owns or views them.
-#[test]
-fn a_fixed_number_of_resources_about_a_pointer_are_asked() {
-    for owned in [true, false] {
-        let samples = [8u64, 32, 128, 512].map(|size| {
-            let _session = crate::kernel::VerificationSession::enter();
-            let pointer = Address::symbolic(Variable(999_600));
-            let facts = PureFactContext::new();
-            let mut resources = ResourceContext::new_with_equalities(&facts);
-            for index in 0..size {
-                let arguments = vec![ProgramValue::Pointer(crate::kernel::Pointer::new(
-                    pointer.clone(),
-                    ProgramType::Int32.ptr(),
-                ))];
-                let name = format!("note{index}");
-                resources = resources.unchecked_with_fact(if owned {
-                    ResourceFact::own_composite(name, arguments)
-                } else {
-                    ResourceFact::view_composite(name, arguments)
-                });
-            }
-            let mut state = ExecutionState::new().with_resource_context(resources);
-            state.resource_definitions = Some(Vec::new().into());
-            let (shown, work) = crate::instrumentation::measure_deterministic_work(|| {
-                is_shown_by_held_resource(&state, &pointer, &facts)
-            });
-            assert!(!shown, "owned={owned}, size={size}");
-            work
-        });
-        assert!(
-            samples.iter().all(|work| *work <= samples[0] + 8),
-            "owned={owned}: {samples:?}"
-        );
-    }
-}
-
-/// An integer's own terms are looked at up to a fixed number.
+/// An integer's own terms are looked at up to a fixed number. A conversion past
+/// it is refused, not passed over.
 #[test]
 fn addresses_are_looked_for_in_bounded_work() {
     let _session = crate::kernel::VerificationSession::enter();
-    let facts = PureFactContext::new();
     let samples = [8u64, 32, 128, 1024].map(|size| {
-        let word = |id| crate::kernel::test_terms::int32_var(Variable(998_000 + id));
-        let sum = (1..size).fold(word(0), |sum, id| {
-            crate::kernel::test_terms::int32_add(sum, word(id))
-        });
-        let sum = ProgramValue::Int32(
-            crate::kernel::primitives::RetainedInt32::from_exact_root(&sum).expect("an int32 term"),
-        );
-        let mut found = Vec::new();
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            addresses_in(&sum, &facts, &mut found)
-        });
-        assert!(found.is_empty());
+        let word = |id| crate::kernel::test_terms::uint64_var(Variable(998_000 + id));
+        let sum = |first| {
+            let root = (1..size).fold(first, |sum, id| {
+                KernelTerm::machine_binary_shared(
+                    MachineIntegerType::UInt64,
+                    crate::kernel::MachineBinaryOp::Add,
+                    [sum, word(id)],
+                )
+            });
+            ProgramValue::UInt64(
+                crate::kernel::primitives::RetainedUInt64::from_exact_root(&root)
+                    .expect("a uint64 term"),
+            )
+        };
+        let plain = sum(word(0));
+        let made = sum(KernelTerm::integer_pointer_word(&Address::symbolic(
+            Variable(997_000),
+        )));
+        let other = sum(word(5_000));
         let (converted, visible) =
-            crate::instrumentation::measure_deterministic_work(|| converted_pointers(&sum));
+            crate::instrumentation::measure_deterministic_work(|| converted_pointers(&plain));
         assert!(converted.is_some_and(|converted| converted.pointers.is_empty()));
+        let (owed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            integers_used_together_requirement(
+                &ExecutionState::new(),
+                IntegerUse::Comparison,
+                [&made, &other],
+            )
+        });
+        let owed = owed.expect("one side was made from a pointer");
+        let refused = Proposition::condition_is(StoredConditionTerm::constant(false), true);
+        assert_eq!(*owed.proposition() == refused, size == 1024, "size={size}");
+        let owed = integers_used_together_requirement(
+            &ExecutionState::new(),
+            IntegerUse::Arithmetic,
+            [&made, &other],
+        );
+        assert!(owed.is_none(), "size={size}");
         work.max(visible)
     });
     assert!(
@@ -195,7 +181,7 @@ fn addresses_are_looked_for_in_bounded_work() {
 #[test]
 fn a_comparisons_requirement_ignores_the_rest_of_the_state() {
     for of_integers in [false, true] {
-        for grow in ["freed", "live", "returned", "resources", "facts", "aliases"] {
+        for grow in ["freed", "live", "resources", "facts", "aliases"] {
             let samples = [8u64, 32, 128].map(|size| {
                 let _session = crate::kernel::VerificationSession::enter();
                 let word = || AllocationSize::int32(4);
@@ -225,11 +211,6 @@ fn a_comparisons_requirement_ignores_the_rest_of_the_state() {
                             facts = facts.assume_condition_field(equal_to(&Address::null()), false);
                         }
                         "aliases" => facts = facts.assume_condition_field(equal_to(&old), true),
-                        "returned" => {
-                            memory = memory
-                                .with_returned_heap_allocation_claim(other, word())
-                                .expect("a new allocation");
-                        }
                         _ => {
                             let block = Address::new(
                                 AddressBase::Heap(996_000 + index),

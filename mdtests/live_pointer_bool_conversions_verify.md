@@ -1,14 +1,12 @@
 # A live pointer converts to `_Bool` at a return and a call after another free
 
 Returning a pointer from a `_Bool` function, or passing it to a `_Bool`
-parameter, converts it by testing it against null. Freeing a different
-allocation first does not make that pointer indeterminate: `returned` frees
-its own scratch allocation and still returns the live parameter as `1`, and
-`passed` frees one allocation and then passes the other, still live, to a
-`_Bool` parameter whose precondition requires `1`. This is the control for
-`freed_pointer_bool_return_rejected.md` and
-`freed_pointer_bool_argument_rejected.md`, which make the same conversions on
-the pointer that was freed.
+parameter, converts it by testing it against null. `returned` frees its own
+scratch allocation and returns the live parameter as `1`, and `passed` frees
+one allocation and then passes the other, still live, to a `_Bool` parameter
+whose precondition requires `1`. `freed_pointer_bool_return.md` and
+`freed_pointer_bool_argument.md` make the same conversions on the pointer that
+was freed.
 
 ```c filename=live_bool.c
 void *malloc(unsigned long size);

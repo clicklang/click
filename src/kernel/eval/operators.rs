@@ -472,7 +472,7 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
     let left_step_width = program_expression_pointer_step_width(state, left);
     let right_step_width = program_expression_pointer_step_width(state, right);
     for mut left_path in evaluate_expression_value_paths(state, left, assumptions, budget)? {
-        retained_expression::refuse_freed_pointer(state, &mut left_path, assumptions);
+        retained_expression::refuse_ended_local_pointer(state, &mut left_path, assumptions);
         let ExpressionPath {
             outcome: ExpressionOutcome::Value(left),
             facts: left_facts,
@@ -489,7 +489,7 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
         for mut right_path in
             evaluate_expression_value_paths(state, right, &right_assumptions, budget)?
         {
-            retained_expression::refuse_freed_pointer(state, &mut right_path, assumptions);
+            retained_expression::refuse_ended_local_pointer(state, &mut right_path, assumptions);
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &left_facts,
                 &left_obligations,
@@ -960,8 +960,8 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
         };
 
         // A binary operator operating on a freed pointer uses its
-        // indeterminate value; see `freed_pointer_use`.
-        if let Some(undefined_behavior) = freed_pointer_use(state, &left, assumptions) {
+        // indeterminate value; see `ended_local_pointer_use`.
+        if let Some(undefined_behavior) = ended_local_pointer_use(state, &left, assumptions) {
             paths.push(ExpressionPath {
                 outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
                 facts: left_facts,
@@ -971,7 +971,7 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
         }
         let right_assumptions =
             assumptions_with_path_context(assumptions, &left_facts, &left_obligations);
-        for right_path in refuse_freed_pointer_value_paths(
+        for right_path in refuse_ended_local_pointer_paths(
             state,
             evaluate_program_expression_paths(state, right, &right_assumptions, budget)?,
             assumptions,
@@ -8314,7 +8314,9 @@ fn live_objects_differ(
 ) -> bool {
     left.blocks_proven_distinct(right)
         && [left, right].into_iter().all(|pointer| {
-            object_is_live(state, pointer, assumptions)
+            // A `realloc` with an undecided result may have freed the block.
+            !state.memory().is_in_reallocating_block(pointer)
+                && object_is_live(state, pointer, assumptions)
                 && (!at_bytes || holds_byte_at(state, pointer, assumptions))
         })
 }
@@ -8337,120 +8339,8 @@ fn live_object_differs_from_null(
         })
 }
 
-/// Whether `pointer` is known to be null or shown to be formed in a live
-/// object: a byte at it, or at the start it is formed from, is enough, so the
-/// end of a held array is shown too.
-pub(super) fn is_shown_live_or_null(
-    state: &ExecutionState,
-    pointer: &Address,
-    assumptions: &PureFactContext,
-) -> bool {
-    state.memory().is_unfreed_own_allocation(pointer)
-        || object_is_live(state, pointer, assumptions)
-        || object_is_live(state, &pointer.object_base(), assumptions)
-        || is_known_null(pointer, assumptions)
-        || is_shown_by_held_resource(state, pointer, assumptions)
-}
-
-/// The most folded resources of each kind asked whether they show a pointer live.
-const FOLDED_RESOURCES_ASKED: usize = 8;
-
-/// Whether the function holds the allocation that starts at `pointer`, or a
-/// folded resource held or viewed about `pointer` shows it live or null by its
-/// definition. One held zero times shows nothing. Asks a fixed number of the
-/// resources that name it.
-fn is_shown_by_held_resource(
-    state: &ExecutionState,
-    pointer: &Address,
-    assumptions: &PureFactContext,
-) -> bool {
-    let resources = state.resources();
-    state
-        .resource_definitions
-        .as_ref()
-        .is_some_and(|definitions| {
-            resources
-                .first_folded_with_pointer_argument(pointer, FOLDED_RESOURCES_ASKED)
-                .any(|fact| {
-                    (fact.is_view() || fact.has_proven_positive_quantity(assumptions))
-                        && fact
-                            .resource()
-                            .shows_pointer_live_or_null(pointer, definitions)
-                })
-        })
-        || resources
-            .owned_allocation_at(pointer, assumptions)
-            .is_some()
-}
-
 /// The most terms of an integer's value looked at for addresses in it.
 const INTEGER_TERMS_CHECKED: usize = 256;
-
-/// The most reads of an integer followed to the stores they may read.
-const INTEGER_READS_FOLLOWED: usize = 16;
-
-/// Adds the addresses an integer value is computed from, as far as the first
-/// [`INTEGER_TERMS_CHECKED`] terms of it show them. A 64-bit read that did not
-/// resolve to one store may give what any of the last ones left there.
-fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut Vec<Address>) {
-    let term_of = |value: &ProgramValue| {
-        let value = value.numeric_value();
-        let width = scalar_width(value, value)?;
-        promote_program_path_root(value, width.format())
-    };
-    let mut pending: Vec<_> = term_of(value).into_iter().collect();
-    let mut reads = 0;
-    let mut steps = 0;
-    while let Some(term) = pending.pop() {
-        steps += 1;
-        crate::instrumentation::record_deterministic_work(1);
-        if steps > INTEGER_TERMS_CHECKED {
-            return;
-        }
-        let view = MachineOperandView::Shared(&term);
-        if let Some(address) = view.integer_address() {
-            if let Ok(address) = address.written() {
-                into.push(address.clone());
-            }
-            continue;
-        }
-        let Some(read) = term.owned_integer_read() else {
-            pending.extend(term.children().iter().cloned());
-            continue;
-        };
-        if matches!(
-            term.ty(),
-            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
-        ) && reads < INTEGER_READS_FOLLOWED
-        {
-            reads += 1;
-            for stored in recent_values_possibly_read(read.address(), read.point(), assumptions) {
-                match stored {
-                    ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
-                    stored => pending.extend(term_of(&stored)),
-                }
-            }
-        }
-    }
-}
-
-/// The addresses that the last writes to the cell a pointer was read from may
-/// have left there, as pointers or as integers made from them.
-pub(super) fn addresses_written_where_read(
-    pointer: &Address,
-    assumptions: &PureFactContext,
-) -> Vec<Address> {
-    let mut found = Vec::new();
-    if let AddressBase::Load(load) = &pointer.base {
-        for stored in recent_values_written_to(load.cell(), load.point(), assumptions) {
-            match stored {
-                ProgramValue::Pointer(pointer) => found.push(pointer.address().clone()),
-                stored => addresses_in(&stored, assumptions, &mut found),
-            }
-        }
-    }
-    found
-}
 
 /// What a program `==` or `!=` of two pointers owes: one side is null, both can
 /// be read now, both are formed from one allocation, they are one pointer, or
@@ -8561,6 +8451,8 @@ struct ConvertedPointers {
     alone: bool,
     /// The value also has a part that is neither a literal nor a conversion.
     other_parts: bool,
+    /// A conversion lies deeper in the value than is looked.
+    too_deep: bool,
 }
 
 fn converted_pointers(value: &ProgramValue) -> Option<ConvertedPointers> {
@@ -8579,6 +8471,7 @@ fn converted_pointers(value: &ProgramValue) -> Option<ConvertedPointers> {
             .integer_address()
             .is_some(),
         other_parts: false,
+        too_deep: false,
     };
     let mut pending = vec![&root];
     let mut steps = 0;
@@ -8587,6 +8480,8 @@ fn converted_pointers(value: &ProgramValue) -> Option<ConvertedPointers> {
         crate::instrumentation::record_deterministic_work(1);
         if steps > INTEGER_TERMS_CHECKED {
             found.other_parts = true;
+            // Only parts with a conversion are entered, so one is left.
+            found.too_deep = found.pointers.is_empty();
             break;
         }
         let view = MachineOperandView::Shared(term);
@@ -8648,6 +8543,7 @@ pub(in crate::kernel) fn integers_used_together_requirement<'a>(
     let mut converted_any = false;
     let mut alone = true;
     let mut unknown_origin = false;
+    let mut too_deep = 0;
     let mut pointers: Vec<Pointer> = Vec::new();
     for value in values {
         let found = match value {
@@ -8673,6 +8569,7 @@ pub(in crate::kernel) fn integers_used_together_requirement<'a>(
                 converted_any |= converted.pointers.len() == 1;
                 alone &= converted.alone;
                 unknown_origin |= converted.other_parts;
+                too_deep += usize::from(converted.too_deep);
                 // The operation that put two in one value owed this for them.
                 // What it made, as a distance, is no longer either's address.
                 if converted.pointers.len() > 1 {
@@ -8689,6 +8586,18 @@ pub(in crate::kernel) fn integers_used_together_requirement<'a>(
                 pointers.push(pointer);
             }
         }
+    }
+    if too_deep > 0
+        && operands > 1
+        && (used == IntegerUse::Comparison || too_deep > 1 || !pointers.is_empty())
+    {
+        // What it owes cannot be stated, so nothing shows it.
+        return Some(comparison_requirement(
+            state,
+            Proposition::condition_is(StoredConditionTerm::constant(false), true),
+            "an integer used with another has a pointer converted too deep inside it; compare \
+             the pointers, or use the integer before the arithmetic",
+        ));
     }
     let (first, rest) = pointers.split_first()?;
     let of_one_pointer = rest

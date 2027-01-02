@@ -1,7 +1,7 @@
 # A cell tied to a witness may change in a call
 
 `g` gives `bx(b)` back around another pointer, so `b->p` is not known to be what
-it was, and `f` can return 0.
+it was.
 
 ```c filename=moved.c
 struct box { int *p; int k; };
@@ -10,8 +10,8 @@ void g(struct box *b);
 int f(struct box *b) {
     int *x = b->p;
     g(b);
-    int u = x == b->p;
-    return u;
+    int *y = b->p;
+    return 0;
 }
 ```
 
@@ -30,7 +30,7 @@ extern void g(struct box* b) {
 
 int32 f(struct box* b) {
     owns bx(b);
-    ensures result == 1;
+    ensures b->p == old(b->p);
 } by {
     unfold(bx(b));
     step();
@@ -47,5 +47,5 @@ int32 f(struct box* b) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: `ensures b->p == old(b->p)` failed
 ```

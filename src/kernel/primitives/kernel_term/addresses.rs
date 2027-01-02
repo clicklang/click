@@ -577,16 +577,6 @@ impl Address {
         ))
     }
 
-    /// The name that the result of the allocation starting here had before its
-    /// null check: a pointer copied by then keeps it. `None` for an address
-    /// that is not a new heap block's start.
-    pub(in crate::kernel) fn unchecked_allocation_name(&self) -> Option<Self> {
-        let AddressBase::Heap(identity) = self.base else {
-            return None;
-        };
-        (self.offset == AddressOffset::constant(0)).then(|| Self::symbolic(Variable(identity)))
-    }
-
     /// A range bound or lookup key in `block`: it admits nothing, so it is
     /// only compared, never stored or handed to a kernel term. An address
     /// derived from it admits the block.
