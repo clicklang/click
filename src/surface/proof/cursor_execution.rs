@@ -44,14 +44,15 @@ pub(super) fn check_concrete_branch_interface(
                 let ProofAssertion::Fact(written_fact) = written else {
                     unreachable!("resolved interface assertion retains its written kind");
                 };
-                let fact = lower_fixed_state_proposition_with_mathematical_locals(
-                        surface_fact,
+                let (fact, introductions) = super::fixed_state_proofs::lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+                        surface_fact.into(),
                         concrete_facts.assumptions(),
                         parameter_binding,
                         FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
-                        integer_values,
-                        algebraic_values,
-                    proof_context.spec_definitions.without_termination(),
+                        algebraic_values, integer_values,
+                        &PersistentBinderMap::default(),
+                        proof_context.spec_definitions.without_termination(),
+                        super::surface_lowering::PropositionLoweringMode::Ordinary,
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
@@ -73,8 +74,8 @@ pub(super) fn check_concrete_branch_interface(
                             parameter_binding,
                             &[]
                         )
-                    )).with_spelled_requirement(
-                        fact,
+                    )).with_instantiated_requirement(
+                        fact, Some(introductions),
                         written_fact.clone(),
                         format!("`{interface_name}` fact"),
                     ));

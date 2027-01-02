@@ -1,7 +1,7 @@
 //! Structural hypotheses follow the checked declaration and ordinary match scopes.
 use super::*;
 use crate::surface::proof::pure_theorems::{
-    PureInductionSetup, PureStructuralInductionApplication,
+    InductionPremise, PureInductionSetup, PureStructuralInductionApplication,
     structural_induction_hypothesis_substitution,
 };
 
@@ -98,24 +98,26 @@ impl<'a> Proof<'a> {
         let lower = |proposition: &SyntaxProposition, description: &str| {
             self.lower_theorem_clause_at(&statement, proposition, description)
         };
-        // The written instance spells each premise for diagnostics only.
-        let mut kernel_premises = Vec::new();
-        let mut surface_premises = Vec::new();
+        // A missing premise opens this exact instance, with its original
+        // introduction chain. Substitute names only for the certificate.
+        let mut premises = Vec::<InductionPremise>::new();
         for requirement in &setup.surface_requires {
-            let premise = lower(requirement, "structural induction premise")?;
-            if !kernel_premises.contains(&premise) {
-                kernel_premises.push(premise);
-                surface_premises.push(
-                    substitute_click_proposition(requirement, &substitution)
+            let (kernel, introductions) = lower(requirement, "structural induction premise")?;
+            if !premises.iter().any(|p| p.kernel == kernel) {
+                premises.push(InductionPremise {
+                    kernel,
+                    introductions,
+                    spelling: substitute_click_proposition(requirement, &substitution)
                         .map_err(ClickError::new)?,
-                );
+                });
             }
         }
-        let conclusion = lower(&setup.surface_goal, "structural induction conclusion")?;
-        let implication = kernel_premises
+        let (conclusion, _) = lower(&setup.surface_goal, "structural induction conclusion")?;
+        let implication = premises
             .iter()
             .rev()
             .fold(conclusion.clone(), |body, premise| {
+                let premise = &premise.kernel;
                 let body = crate::kernel::stated_loadable_span_guards(premise)
                     .into_iter()
                     .rev()
@@ -125,8 +127,7 @@ impl<'a> Proof<'a> {
                 Proposition::Implies(Box::new(premise.clone()), Box::new(body))
             });
         Ok(PureStructuralInductionApplication {
-            kernel_premises,
-            surface_premises,
+            premises,
             implication,
             conclusion,
         })
@@ -230,7 +231,7 @@ impl<'a> Proof<'a> {
         statement: &TheoremStatementAt,
         clause: &SyntaxProposition,
         description: &str,
-    ) -> Result<Proposition, ClickError> {
+    ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             return Err(self.step_error("induction application requires a pure theorem proof"));
         };
@@ -247,7 +248,6 @@ impl<'a> Proof<'a> {
             &theorem.point,
             context.spec_definitions,
         )
-        .map(|(proposition, _)| proposition)
         .map_err(|message| self.step_error(format!("could not lower {description}: {message}")))
     }
 
@@ -392,7 +392,7 @@ impl<'a> Proof<'a> {
                 &PersistentBinderMap::default(),
             )?;
             for requirement in specialized {
-                let premise = entered.lower_theorem_clause_at(
+                let (premise, _) = entered.lower_theorem_clause_at(
                     &statement,
                     requirement,
                     "constructor theorem requirement",

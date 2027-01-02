@@ -18,6 +18,8 @@ apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
 apply_cited_fact
+cite_premise
+cite_premises
 apply_cited_instance
 apply_cited_obtain
 apply_cited_reveal

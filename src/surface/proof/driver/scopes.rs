@@ -524,7 +524,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .proof
                 .step_error("checked-only verification forbids deduction search"));
         }
-        let premises = self.proof.cite_premises(surfaces, "deduce premise")?;
+        let premises = self.cite_premises(surfaces, "deduce premise")?;
         Ok((ProofSearch::try_deduce(self.proof, &premises), premises))
     }
 

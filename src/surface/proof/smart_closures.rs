@@ -738,18 +738,6 @@ pub(in crate::surface::proof) enum SelectedPremises<'p> {
 }
 
 impl<'a> Proof<'a> {
-    /// Pair one premise spelling with the fact it lowers to here.
-    pub(in crate::surface::proof) fn cite_premise(
-        &self,
-        spelling: SyntaxProposition,
-        description: &str,
-    ) -> Result<CitedPremise, ClickError> {
-        Ok(CitedPremise {
-            kernel: self.lower_cited_surface_proposition(&spelling, description)?,
-            spelling,
-        })
-    }
-
     /// `premises` with each fact spelled from its kernel term. `deduce`'s
     /// routes read a premise's comparison from its spelling, so the spelling
     /// may depend only on the fact: `deduce(h)`, `deduce(x + 1 <= 10)` and
@@ -767,23 +755,6 @@ impl<'a> Proof<'a> {
                 spelling: self
                     .structural_proposition_candidate(&premise.kernel)
                     .unwrap_or_else(|| premise.spelling.clone()),
-            })
-            .collect()
-    }
-
-    /// Pair written premises with the facts they lower to here.
-    pub(in crate::surface::proof) fn cite_premises(
-        &self,
-        spellings: &[SyntaxProposition],
-        description: &str,
-    ) -> Result<Vec<CitedPremise>, ClickError> {
-        spellings
-            .iter()
-            .map(|spelling| {
-                Ok(CitedPremise {
-                    kernel: self.lower_cited_surface_proposition(spelling, description)?,
-                    spelling: spelling.clone(),
-                })
             })
             .collect()
     }
@@ -2302,47 +2273,24 @@ impl<'a> Proof<'a> {
         step: &ProofStep,
     ) -> Result<Option<RequirementSpelling<'_, 'a>>, ClickError> {
         if let Some(source) = &requirement.surface {
-            use crate::surface::RequirementSurface;
-            let (surface, goal) = match source {
-                RequirementSurface::Instantiated { syntax, evaluation } => {
-                    // Theorem preparation records evaluation guards separately.
-                    // A fold carries them here so earlier entries can justify them.
-                    if !evaluation.is_empty() {
-                        let view = self.premise_fixed_state_view().ok_or_else(|| {
-                            self.step_error("a resource body requires a fixed state")
-                        })?;
-                        super::fixed_state_proofs::check_body_evaluation(
-                            syntax,
-                            evaluation,
-                            self.facts().assumptions(),
-                            &view,
-                        )
-                        .map_err(|message| self.step_error(message))?;
-                    }
-                    (
-                        syntax,
-                        (
-                            requirement.proposition.clone(),
-                            requirement.introductions.clone(),
-                        ),
-                    )
-                }
-                RequirementSurface::ToLower(surface) => {
-                    let Ok(goal) = self
-                        .lower_surface_goal_recording_introductions(surface, "tactic requirement")
-                    else {
-                        return Ok(None);
-                    };
-                    if !lowered_covers_recorded_requirement(&goal.0, requirement) {
-                        return Ok(None);
-                    }
-                    (surface, goal)
-                }
-            };
-            return Ok(Some(RequirementSpelling::from_lowered(
+            // Theorem evaluation guards are separate entries. A fold
+            // retains them here so preceding facts can justify them.
+            if !source.evaluation.is_empty() {
+                let view = self
+                    .premise_fixed_state_view()
+                    .ok_or_else(|| self.step_error("a resource body requires a fixed state"))?;
+                super::fixed_state_proofs::check_body_evaluation(
+                    &source.syntax,
+                    &source.evaluation,
+                    self.facts().assumptions(),
+                    &view,
+                )
+                .map_err(|message| self.step_error(message))?;
+            }
+            return Ok(Some(RequirementSpelling::from_requirement(
                 self,
-                surface.clone(),
-                goal,
+                source.syntax.clone(),
+                requirement,
             )));
         }
         // Reuse an exact recorded source by its proposition key. This keeps
@@ -3058,6 +3006,7 @@ fn literal_requirement_spelling<'p, 'a>(
 // may state evaluation guards together with that proposition. This is not
 // the matcher that chooses among a tactic's written `requires` clauses:
 // proving a trivial goal cannot identify which clause the author selected.
+#[cfg(debug_assertions)]
 fn lowered_covers_recorded_requirement(
     lowered: &Proposition,
     requirement: &UnresolvedRequirement,

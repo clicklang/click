@@ -2826,24 +2826,18 @@ impl<'a> Proof<'a> {
     pub(super) fn check_implication(
         &self,
         fact: &Proposition,
-        premises: Option<SelectedPremises<'_>>,
+        premises: Option<&[CitedPremise]>,
     ) -> Result<KernelProofHandle, ClickError> {
-        let selected = match premises {
-            None => {
-                return self
-                    .state
-                    .apply_fact_from_scope(fact)
-                    .map_err(|message| self.step_error(message));
-            }
-            Some(SelectedPremises::Cited(premises)) => premises
-                .iter()
-                .map(|cited| cited.kernel.clone())
-                .collect::<Vec<_>>(),
-            Some(SelectedPremises::Written(premises)) => premises
-                .iter()
-                .map(|premise| self.lower_cited_surface_proposition(premise, "`apply` premise"))
-                .collect::<Result<Vec<_>, _>>()?,
+        let Some(premises) = premises else {
+            return self
+                .state
+                .apply_fact_from_scope(fact)
+                .map_err(|message| self.step_error(message));
         };
+        let selected = premises
+            .iter()
+            .map(|cited| cited.kernel.clone())
+            .collect::<Vec<_>>();
         self.state
             .apply_fact(fact, &selected)
             .map_err(|message| self.step_error(message))

@@ -1,11 +1,11 @@
-// A generated requires entry with a typed call has a checked lowering at
-// selection. Opening it on the same proof must not lower it again.
+// A tactic supplies a checked goal and the spelling for its certificate.
+// Selection and opening consume the same instance at every call depth.
 use super::super::*;
 
 #[test]
 fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
-    use crate::instrumentation::measure_deterministic_work;
     use crate::kernel::test_terms as t;
+    use crate::surface::proof::surface_lowering::count_lowerings;
     let file = crate::surface::parser::parse_file_items(
         "function flag(x: int32) -> int32 { if x > 0 { 1 } else { 0 } }",
     )
@@ -42,35 +42,30 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::IntegerLiteral("1".into()),
         };
-        let requirement = UnresolvedRequirement {
-            proposition: proof
-                .lower_surface_goal(&surface, "test requirement")
-                .unwrap(),
-            context: None,
-            introductions: Default::default(),
-            call_site: None,
-            assertion_condition: None,
-            theorem_source: None,
-            statement_safety: false,
-            surface: Some(crate::surface::RequirementSurface::ToLower(surface.clone())),
-        };
-        let (spelling, selection_work) = measure_deterministic_work(|| {
+        let ((proposition, introductions), initial) = count_lowerings(|| {
             proof
-                .requirement_surface(&requirement, &ProofStep::Step)
-                .unwrap()
+                .lower_surface_goal_recording_introductions(&surface, "test requirement")
                 .unwrap()
         });
-        assert!(selection_work > 0);
-        let ((written, have), open_work) = measure_deterministic_work(|| {
-            spelling.open_if_lowered(&requirement, HaveForm::Observed)
-        });
-        let have = have.expect("lowered at selection").unwrap();
-        assert_eq!(written, surface);
-        assert_eq!(have.body().goal(), Some(&requirement.proposition));
-        assert!(
-            open_work < selection_work,
-            "depth {depth}: {open_work} vs {selection_work}"
+        assert_eq!(initial, 1);
+        let error = ClickError::new("missing premise").with_instantiated_requirement(
+            proposition.clone(),
+            introductions,
+            surface.clone(),
+            "nested call".into(),
         );
+        let requirement = error.unresolved_requirement().unwrap();
+        let ((written, have), repeated) = count_lowerings(|| {
+            proof
+                .requirement_surface(requirement, &ProofStep::Step)
+                .unwrap()
+                .unwrap()
+                .open_if_lowered(requirement, HaveForm::Observed)
+        });
+        let have = have.expect("already instantiated").unwrap();
+        assert_eq!(written, surface);
+        assert_eq!(have.body().goal(), Some(&proposition));
+        assert_eq!(repeated, 0, "depth {depth}");
     }
 }
 

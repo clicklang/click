@@ -1892,7 +1892,7 @@ impl<'a> Proof<'a> {
                 &theorem.point,
                 context.spec_definitions,
             )
-            .map(|(proposition, _)| proposition)
+            .map(|(proposition, chain)| (proposition, Some(chain)))
             .map_err(|message| {
                 self.step_error(format!("could not lower induction premise: {message}"))
             })
@@ -1912,54 +1912,44 @@ impl<'a> Proof<'a> {
             .map(|premise| (premise, false))
             .chain(requirements.iter().map(|requirement| (requirement, true)));
         for (premise, bound) in premises {
-            let lower = |proposition: &SyntaxProposition| {
-                if bound {
-                    lower_bound(proposition)
-                } else {
-                    self.lower_cited_surface_proposition(proposition, "induction premise")
-                }
+            let (lowered, introductions) = if bound {
+                lower_bound(premise)?
+            } else {
+                self.lower_surface_goal_recording_introductions(premise, "induction premise")?
             };
-            let lowered = lower(premise)?;
             if matches!(
                 crate::surface::checking::normalize_proposition(&lowered),
                 crate::surface::checking::NormalizedProposition::True
             ) {
                 continue;
             }
-            let cited = if crate::kernel::proof::fact_reasoning::order_claim_forms(&lowered)
+            if !crate::kernel::proof::fact_reasoning::order_claim_forms(&lowered)
                 .iter()
                 .chain(std::iter::once(&lowered))
                 .any(|form| self.facts().contains(form))
             {
-                lowered
-            } else {
-                // Native arithmetic can be stated using its Integer
-                // observations: respell the comparison as written and lower
-                // it the same way.
+                // Exact Integer observations are a presentation of the same
+                // native comparison. Only the certificate needs that spelling.
                 let observed =
                     super::super::smart_closures::observed_native_arithmetic(&lowered, premise);
-                let cited = lower(&observed)?;
-                if !self.facts().contains(&cited) {
-                    let spelled = if bound {
-                        written_instance(&observed)?
-                    } else {
-                        observed
-                    };
-                    return Err(self.step_error(format!(
-                        "induction hypothesis `{hypothesis}` found no available fact for premise `{}`",
-                        crate::surface::diagnostics::describe_click_proposition(&spelled),
-                    ))
-                    .with_spelled_requirement(cited, spelled, format!("induction hypothesis `{hypothesis}` premise")));
-                }
-                cited
-            };
+                let spelled = if bound {
+                    written_instance(&observed)?
+                } else {
+                    observed
+                };
+                return Err(self.step_error(format!(
+                    "induction hypothesis `{hypothesis}` found no available fact for premise `{}`",
+                    crate::surface::diagnostics::describe_click_proposition(&spelled),
+                ))
+                .with_instantiated_requirement(lowered, introductions, spelled, format!("induction hypothesis `{hypothesis}` premise")));
+            }
             crate::surface::proof::theorem_application::cite_range_span_guards(
-                &cited,
+                &lowered,
                 &mut explicit_premises,
                 |guard| self.facts().exact_available_across_effects(guard, &[]),
             );
-            if !explicit_premises.contains(&cited) {
-                explicit_premises.push(cited);
+            if !explicit_premises.contains(&lowered) {
+                explicit_premises.push(lowered);
             }
         }
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
@@ -2034,20 +2024,20 @@ impl<'a> Proof<'a> {
         arguments: &[SyntaxTerm],
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let application = self.structural_induction_instance(hypothesis, arguments)?;
-        let explicit_premises = &application.kernel_premises;
-        if let Some((missing, surface)) = explicit_premises
-            .iter()
-            .zip(&application.surface_premises)
-            .find(|(premise, _)| !self.facts().listed_premise_available(premise, &[], true))
-        {
+        if let Some(missing) = application.premises.iter().find(|premise| {
+            !self
+                .facts()
+                .listed_premise_available(&premise.kernel, &[], true)
+        }) {
             return Err(self
                 .step_error(format!(
                     "induction premise is not exactly available: {}",
-                    self.render_diagnostic_proposition(missing)
+                    self.render_diagnostic_proposition(&missing.kernel)
                 ))
-                .with_spelled_requirement(
-                    missing.clone(),
-                    surface.clone(),
+                .with_instantiated_requirement(
+                    missing.kernel.clone(),
+                    Some(missing.introductions.clone()),
+                    missing.spelling.clone(),
                     format!("induction hypothesis `{hypothesis}` premise"),
                 ));
         }
@@ -2057,9 +2047,10 @@ impl<'a> Proof<'a> {
         if !instantiated.contains(&application.conclusion)
             && !instantiated.contains_discharged_implication_consequent(&application.conclusion)
         {
-            if let Some(guard) = explicit_premises
+            if let Some(guard) = application
+                .premises
                 .iter()
-                .flat_map(crate::kernel::stated_loadable_span_guards)
+                .flat_map(|premise| crate::kernel::stated_loadable_span_guards(&premise.kernel))
                 .find(|guard| !self.facts().listed_premise_available(guard, &[], true))
             {
                 return Err(self
