@@ -799,7 +799,6 @@ src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_cond
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	rewrite_conditional_arms_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_pointer_translation_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_pointer_translation_using	1
-src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::apply	driver	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::arithmetic	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_pointer_translation_closure	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search	ProofSearch::try_pointer_translation_closure	resolve_solve_premises	1
@@ -1054,6 +1053,8 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce_from	try_deduc
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	apply_cited_arithmetic	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::equality_by_bounds	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::arithmetic	apply_cited_arithmetic	1
-src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::known	driver	2
+src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::known	driver	1
+src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::close	driver	1
+src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::law	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_equality_from_opposite_bounds	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	apply_cited_arithmetic	1

@@ -35,20 +35,6 @@ use crate::surface::checking::{IntegerRefutation, machine_observations, refute_i
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
-fn integer_application(
-    name: &str,
-    arguments: Vec<SyntaxTerm>,
-    premises: Vec<SyntaxProposition>,
-) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments: arguments.into(),
-        },
-        premises,
-    }
-}
-
 /// Prove the generated claim using the ordinary theorem and fact checks.
 /// Return the citation from the checked join, including for a known claim.
 fn prove_generated_claim<'a>(

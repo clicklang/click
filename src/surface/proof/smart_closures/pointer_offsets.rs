@@ -1,6 +1,8 @@
 //! Bounded scalar-pointer translation through named laws and exact index proofs.
 //! Pointer domains come from a selected pointer relation, never address words.
 use super::*;
+use crate::kernel::proof::arithmetic_special::translated_scalar_pointer;
+use crate::kernel::{KernelTerm, Pointer, StoredMachineTerm};
 use SyntaxTerm as E;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,24 +17,119 @@ impl Index {
             Self::Unsigned => "uint64",
         }
     }
-    fn zero(self) -> E {
-        self.literal(0)
+    fn format(self) -> MachineIntegerType {
+        match self {
+            Self::Signed => MachineIntegerType::Int32,
+            Self::Unsigned => MachineIntegerType::UInt64,
+        }
     }
-    fn literal(self, value: i64) -> E {
-        E::ProgramExpression(ProgramExpression::value(match self {
-            Self::Signed => int32(value as u32),
-            Self::Unsigned => crate::kernel::ProgramValue::uint64_literal(value as u64),
-        }))
+    fn literal(self, value: u32) -> Offset {
+        Offset {
+            word: StoredMachineTerm::new(
+                self.format(),
+                KernelTerm::written_machine_literal(self.format(), u128::from(value)),
+            ),
+            spelling: E::ProgramExpression(ProgramExpression::value(match self {
+                Self::Signed => int32(value),
+                Self::Unsigned => crate::kernel::ProgramValue::uint64_literal(u64::from(value)),
+            })),
+            kind: self,
+        }
     }
 }
+
+/// One written index with the word used by both the offset and its
+/// arithmetic proof. Only a nonnegative literal can change carrier.
+#[derive(Clone)]
+struct Offset {
+    word: StoredMachineTerm,
+    spelling: E,
+    kind: Index,
+}
+
+impl Offset {
+    fn capture(input: &Proof<'_>, spelling: E) -> Option<Self> {
+        let value = input.capture_program_argument(&spelling).ok()?;
+        let kind = match value.program_type() {
+            ProgramType::Int32 => Index::Signed,
+            ProgramType::UInt64 => Index::Unsigned,
+            _ => return None,
+        };
+        let word = StoredMachineTerm::from_value(value.value().clone())?;
+        Some(Self {
+            word,
+            spelling,
+            kind,
+        })
+    }
+
+    fn signed_literal(&self) -> Option<u32> {
+        if self.kind != Index::Signed {
+            return None;
+        }
+        self.word
+            .operand_view()
+            .written_input_view()
+            .word32_constant()
+    }
+
+    fn at_width(&self, kind: Index) -> Option<Self> {
+        if kind == self.kind {
+            return Some(self.clone());
+        }
+        let n = self.signed_literal()?;
+        ((n as i32) >= 0).then(|| kind.literal(n))
+    }
+
+    fn observed(&self) -> Option<Operand> {
+        Operand::observe(self.word.operand_view(), self.kind.format(), &self.spelling)
+    }
+
+    fn sum(&self, other: &Self) -> Self {
+        let format = self.kind.format();
+        let root = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                self.word.operand_view().root().clone(),
+                other.word.operand_view().root().clone(),
+            ],
+        );
+        Self {
+            word: StoredMachineTerm::new(format, root),
+            spelling: add(self.spelling.clone(), other.spelling.clone()),
+            kind: self.kind,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PointerOperand {
+    pointer: Pointer,
+    spelling: E,
+}
+
+impl PointerOperand {
+    fn offset(&self, index: &Offset) -> Option<Self> {
+        Some(Self {
+            pointer: translated_scalar_pointer(&self.pointer, &index.word)?,
+            spelling: add(self.spelling.clone(), index.spelling.clone()),
+        })
+    }
+
+    fn equal_to(&self, other: &Self) -> CitedPremise {
+        CitedPremise {
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::logical_pointer_equal(&self.pointer, &other.pointer),
+                true,
+            ),
+            spelling: equality(self.spelling.clone(), other.spelling.clone()),
+        }
+    }
+}
+
 fn add(a: E, b: E) -> E {
     E::Add(Box::new(a), Box::new(b))
-}
-fn sub(a: E, b: E) -> E {
-    E::Subtract(Box::new(a), Box::new(b))
-}
-fn observe(e: E) -> E {
-    super::super::wide_arithmetic::to_integer(&e)
 }
 fn equality(a: E, b: E) -> SyntaxProposition {
     SyntaxProposition::Comparison {
@@ -43,22 +140,23 @@ fn equality(a: E, b: E) -> SyntaxProposition {
 }
 #[derive(Clone)]
 struct Chain {
-    original: E,
-    base: E,
-    indices: Vec<E>,
+    original: PointerOperand,
+    base: PointerOperand,
+    indices: Vec<Offset>,
 }
-fn same_scalar_pointee(input: &Proof<'_>, outer: &E, inner: &E) -> bool {
-    let (Ok(outer_value), Ok(inner_value)) = (
-        input.capture_program_argument(outer),
-        input.capture_program_argument(inner),
-    ) else {
-        return false;
-    };
-    scalar_pointer(&outer_value)
-        && scalar_pointer(&inner_value)
-        && pointee_name(&outer_value) == pointee_name(&inner_value)
+
+fn capture_pointer(input: &Proof<'_>, expression: &E) -> Option<Pointer> {
+    input
+        .capture_program_argument(expression)
+        .ok()?
+        .pointer()
+        .cloned()
 }
-fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
+
+fn chain(input: &Proof<'_>, expression: &E, original: Pointer) -> Option<Chain> {
+    let pointee = pointee_name(&original)?;
+    let same_pointee =
+        |inner: &E| capture_pointer(input, inner).and_then(|p| pointee_name(&p)) == Some(pointee);
     let mut base = expression.clone();
     let mut indices = Vec::new();
     let mut steps = 0usize;
@@ -71,7 +169,7 @@ fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
             E::CUnary {
                 op: CUnaryOp::Cast(_),
                 ref operand,
-            } if same_scalar_pointee(input, &base, operand) => {
+            } if same_pointee(operand) => {
                 let E::CUnary { operand, .. } = base else {
                     unreachable!();
                 };
@@ -80,7 +178,7 @@ fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
             E::ProgramExpression(ProgramExpression::Cast {
                 expression: ref operand,
                 ..
-            }) if same_scalar_pointee(input, &base, &E::ProgramExpression((**operand).clone())) => {
+            }) if same_pointee(&E::ProgramExpression((**operand).clone())) => {
                 let E::ProgramExpression(ProgramExpression::Cast { expression, .. }) = base else {
                     unreachable!();
                 };
@@ -126,43 +224,67 @@ fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
             _ => break,
         }
     }
-    indices.reverse();
+    let indices = indices
+        .into_iter()
+        .rev()
+        .map(|index| Offset::capture(input, index))
+        .collect::<Option<Vec<_>>>()?;
+    let base_pointer = if indices.is_empty() && &base == expression {
+        original.clone()
+    } else {
+        capture_pointer(input, &base)?
+    };
+    if pointee_name(&base_pointer)? != pointee {
+        return None;
+    }
+    // Spell pointer addition as a surface sum. The C arithmetic printer
+    // would otherwise cast it to the index type.
+    let spelling = match expression {
+        E::ProgramExpression(ProgramExpression::Add(a, b)) => add(
+            E::ProgramExpression((**a).clone()),
+            E::ProgramExpression((**b).clone()),
+        ),
+        _ => expression.clone(),
+    };
     Some(Chain {
-        // This addition produces a pointer. Spell it as a surface sum
-        // so the C arithmetic printer cannot cast it to the index type.
-        original: match expression {
-            E::ProgramExpression(ProgramExpression::Add(a, b)) => add(
-                E::ProgramExpression((**a).clone()),
-                E::ProgramExpression((**b).clone()),
-            ),
-            _ => expression.clone(),
+        original: PointerOperand {
+            pointer: original,
+            spelling,
         },
-        base,
+        base: PointerOperand {
+            pointer: base_pointer,
+            spelling: base,
+        },
         indices,
     })
 }
-fn scalar_pointer(value: &StoredProgramValue) -> bool {
-    let Some(p) = value.pointer() else {
-        return false;
-    };
-    p.program_type()
-        .pointee()
-        .is_some_and(ProgramType::is_numeric_scalar)
+
+fn pointee_name(p: &Pointer) -> Option<&'static str> {
+    let target = p.program_type().pointee()?;
+    (target.is_numeric_scalar()
         && p.object_class().is_none_or(|class| {
             matches!(
                 class,
                 crate::kernel::effective_type::CAccessClass::Scalar(_)
             )
-        })
+        }))
+    .then(|| crate::kernel::program_type_spelling(target))
 }
 
-fn pointee_name(value: &StoredProgramValue) -> Option<&'static str> {
-    let p = value.pointer()?;
-    let target = p.program_type().pointee()?;
-    target
-        .is_numeric_scalar()
-        .then(|| crate::kernel::program_type_spelling(target))
+/// Complete pointer equalities already identify the operands. Only an
+/// address-only comparison needs the declared pointer expressions.
+fn chains(input: &Proof<'_>, goal: &Proposition, left: &E, right: &E) -> Option<(Chain, Chain)> {
+    let [a, b] = match goal.written_pointer_equality() {
+        Some((pair, true)) => pair,
+        _ if is_pointer_equation(goal) => [
+            capture_pointer(input, left)?,
+            capture_pointer(input, right)?,
+        ],
+        _ => return None,
+    };
+    Some((chain(input, left, a)?, chain(input, right, b)?))
 }
+
 struct Emitter<'a> {
     proof: Proof<'a>,
     pointee: &'static str,
@@ -179,28 +301,45 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-    fn apply(&mut self, step: ProofStep) -> Result<(), ClickError> {
+    fn close(&mut self) -> Result<(), ClickError> {
         self.charge()?;
-        self.proof = self.proof.driver().apply_step(step)?;
+        self.proof = self.proof.driver().apply_step(ProofStep::CloseByFact)?;
         Ok(())
     }
-    fn known(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
+    fn law(
+        &mut self,
+        name: &str,
+        arguments: Vec<E>,
+        premises: &[CitedPremise],
+    ) -> Result<(), ClickError> {
         self.charge()?;
-        let (proof, cited) = self
+        let application = TheoremApplication {
+            name: format!("click::integer::{name}"),
+            arguments: arguments.into(),
+        };
+        self.proof = self
             .proof
             .driver()
-            .open_have(proposition)?
-            .driver()
-            .apply_step(ProofStep::CloseByFact)?
-            .join_cited()?;
-        self.proof = proof;
-        self.sources.push(cited);
+            .apply_cited_planned_theorem(application, premises)?;
         Ok(())
     }
-    fn arithmetic(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
+
+    fn known(&mut self, claim: CitedPremise) -> Result<CitedPremise, ClickError> {
         self.charge()?;
-        let scope = self.proof.driver().open_have(proposition.clone())?;
-        let closed = if matches!(proposition, SyntaxProposition::Defined { .. })
+        let (proof, cited) = self.proof.driver().have_by_fact(claim)?;
+        self.proof = proof;
+        self.sources.push(cited.clone());
+        Ok(cited)
+    }
+
+    fn arithmetic(&mut self, claim: CitedPremise) -> Result<CitedPremise, ClickError> {
+        self.charge()?;
+        let defined = matches!(claim.spelling, SyntaxProposition::Defined { .. });
+        let scope = self
+            .proof
+            .driver()
+            .open_have_kernel(claim.kernel, claim.spelling)?;
+        let closed = if defined
             && let Some(closed) =
                 attempt::candidate_outcome(scope.driver().try_signed_definedness_bounds(
                     crate::kernel::SignedDefinedWidth::Int32,
@@ -214,110 +353,136 @@ impl<'a> Emitter<'a> {
         };
         let (proof, cited) = closed.join_cited()?;
         self.proof = proof;
-        self.sources.push(cited);
-        Ok(())
+        self.sources.push(cited.clone());
+        Ok(cited)
     }
+
+    fn observe(&self, index: &Offset) -> Result<Operand, ClickError> {
+        index.observed().ok_or_else(|| {
+            self.proof
+                .step_error("unavailable integer reading of a pointer index")
+        })
+    }
+
+    fn shifted(&self, base: &PointerOperand, index: &Offset) -> Result<PointerOperand, ClickError> {
+        base.offset(index).ok_or_else(|| {
+            self.proof
+                .step_error("unsupported scalar pointer translation")
+        })
+    }
+
     fn index_sum(
         &mut self,
-        left: E,
-        right: E,
-        kind: Index,
-    ) -> Result<(E, SyntaxProposition), ClickError> {
-        let sum = add(left.clone(), right.clone());
-        let guard = match kind {
-            Index::Signed => SyntaxProposition::Defined {
-                expression: sum.clone(),
-            },
-            Index::Unsigned => SyntaxProposition::Comparison {
-                left: add(observe(left.clone()), observe(right.clone())),
-                operator: ComparisonOperator::LessEqual,
-                right: super::super::surface_synthesis::integer_typed_expression(
-                    surface_signed_integer_literal(&BigInt::from(u64::MAX)),
-                ),
-            },
+        left: &Offset,
+        right: &Offset,
+    ) -> Result<(Offset, CitedPremise), ClickError> {
+        let sum = left.sum(right);
+        let exact = self
+            .observe(left)?
+            .sum_or_difference(self.observe(right)?, false);
+        let guard = match sum.kind {
+            Index::Signed => {
+                CitedPremise::signed_sum_domain(sum.word.operand_view(), &sum.spelling)
+                    .ok_or_else(|| self.proof.step_error("missing signed index sum domain"))?
+            }
+            Index::Unsigned => {
+                let maximum = BigInt::from(u64::MAX);
+                let mut claim =
+                    CitedPremise::integer_bound(&exact.term, exact.surface.clone(), maximum, true);
+                if let SyntaxProposition::Comparison { right, .. } = &mut claim.spelling {
+                    *right =
+                        super::super::surface_synthesis::integer_typed_expression(right.clone());
+                }
+                claim
+            }
         };
-        self.arithmetic(guard.clone())?;
-        self.apply(integer_application(
-            &format!("{}_add_to_integer", kind.name()),
-            vec![left.clone(), right.clone()],
-            vec![guard.clone()],
-        ))?;
+        let guard = self.arithmetic(guard)?;
+        self.law(
+            &format!("{}_add_to_integer", sum.kind.name()),
+            vec![left.spelling.clone(), right.spelling.clone()],
+            std::slice::from_ref(&guard),
+        )?;
         // The observation law has one conclusion, even if already known.
         let [identity] = self.proof.checked_facts() else {
             return Err(self
                 .proof
                 .step_error("pointer addition requires the checked sum identity"));
         };
+        let spelling = equality(self.observe(&sum)?.surface, exact.surface);
         self.sources.push(CitedPremise {
             kernel: identity.clone(),
-            spelling: equality(observe(sum.clone()), add(observe(left), observe(right))),
+            spelling,
         });
         Ok((sum, guard))
     }
-    fn prepare_index(&mut self, index: &E, kind: Index, depth: usize) -> Result<(), ClickError> {
+
+    fn prepare_index(&mut self, index: &Offset, depth: usize) -> Result<(), ClickError> {
         if depth >= 64 {
             return Err(self
                 .proof
                 .step_error("pointer index source depth bound reached"));
         }
-        // A written index can arrive as a program expression after the
-        // pointer operands are elaborated. Its sum needs the same bounds.
-        let (a, b) = match index {
-            E::Add(a, b) => (a.as_ref().clone(), b.as_ref().clone()),
-            E::ProgramExpression(ProgramExpression::Add(a, b)) => (
-                E::ProgramExpression((**a).clone()),
-                E::ProgramExpression((**b).clone()),
-            ),
-            _ => return Ok(()),
+        // A saved local whose producer is a sum does not evaluate the sum
+        // again. Only descend through an addition in the written argument.
+        let Some((format, MachineBinaryOp::Add, words)) = index.word.operand_view().binary() else {
+            return Ok(());
         };
-        self.prepare_index(&a, kind, depth + 1)?;
-        self.prepare_index(&b, kind, depth + 1)?;
-        self.index_sum(a, b, kind)?;
+        let Some(spellings) = integer_composition::written_arithmetic_operands(
+            &index.spelling,
+            format,
+            MachineBinaryOp::Add,
+        ) else {
+            return Ok(());
+        };
+        if format != index.kind.format() {
+            return Err(self
+                .proof
+                .step_error("unsupported mixed pointer index formats"));
+        }
+        let [a, b] = [0, 1].map(|i| Offset {
+            word: StoredMachineTerm::new(format, words[i].root().clone()),
+            spelling: spellings[i].clone(),
+            kind: index.kind,
+        });
+        self.prepare_index(&a, depth + 1)?;
+        self.prepare_index(&b, depth + 1)?;
+        self.index_sum(&a, &b)?;
         Ok(())
     }
-    fn normalize(&mut self, chain: &Chain, kind: Index) -> Result<E, ClickError> {
-        let mut indices = Vec::new();
-        for index in &chain.indices {
-            let value = self.proof.capture_program_argument(index)?;
-            let index = match (kind, value.value().written_machine()) {
-                (Index::Signed, Some((MachineIntegerType::Int32, _)))
-                | (Index::Unsigned, Some((MachineIntegerType::UInt64, _))) => index.clone(),
-                (Index::Unsigned, Some((MachineIntegerType::Int32, word)))
-                    if let Some(n) = word.written_input_view().word32_constant()
-                        && (n as i32) >= 0 =>
-                {
-                    kind.literal(i64::from(n))
-                }
-                _ => {
-                    return Err(self
-                        .proof
-                        .step_error("unsupported mixed pointer index formats"));
-                }
-            };
-            indices.push(index);
-        }
+
+    fn normalize(&mut self, chain: &Chain, kind: Index) -> Result<Offset, ClickError> {
+        let indices = chain
+            .indices
+            .iter()
+            .map(|index| index.at_width(kind))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                self.proof
+                    .step_error("unsupported mixed pointer index formats")
+            })?;
         for index in &indices {
-            self.prepare_index(index, kind, 0)?;
+            self.prepare_index(index, 0)?;
         }
         let Some(mut index) = indices.first().cloned() else {
-            return Ok(kind.zero());
+            return Ok(kind.literal(0));
         };
         for next in &indices[1..] {
-            let (sum, guard) = self.index_sum(index.clone(), next.clone(), kind)?;
-            self.apply(integer_application(
+            let (sum, guard) = self.index_sum(&index, next)?;
+            self.law(
                 &format!("{}_pointer_add_associate_{}", self.pointee, kind.name()),
-                vec![chain.base.clone(), index.clone(), next.clone()],
-                vec![guard],
-            ))?;
+                vec![
+                    chain.base.spelling.clone(),
+                    index.spelling.clone(),
+                    next.spelling.clone(),
+                ],
+                &[guard],
+            )?;
             index = sum;
             if self.proof.focused_discharged() {
                 return Ok(index);
             }
         }
-        self.known(equality(
-            chain.original.clone(),
-            add(chain.base.clone(), index.clone()),
-        ))?;
+        self.known(chain.original.equal_to(&self.shifted(&chain.base, &index)?))?;
         Ok(index)
     }
 }
@@ -355,14 +520,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let (Some(a), Some(b)) = (chain(input, left), chain(input, right)) else {
+        let Some((a, b)) = chains(input, goal, left, right) else {
             return Ok(None);
         };
         if ![&a, &b].into_iter().any(|c| {
             c.indices.len() > 1
                 || c.indices.iter().any(|index| {
                     matches!(
-                        index,
+                        &index.spelling,
                         E::Add(..) | E::ProgramExpression(ProgramExpression::Add(..))
                     )
                 })
@@ -396,9 +561,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_pointer_translation_using");
-        if !input.goal().is_some_and(is_pointer_equation) {
+        let Some(goal) = input.goal().filter(|goal| is_pointer_equation(goal)) else {
             return Ok(None);
-        }
+        };
         let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
@@ -408,47 +573,35 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let (Ok(left_value), Ok(right_value)) = (
-            input.capture_program_argument(left),
-            input.capture_program_argument(right),
-        ) else {
+        let Some((left, right)) = chains(input, goal, left, right) else {
             return Ok(None);
         };
-        if !scalar_pointer(&left_value) || !scalar_pointer(&right_value) {
-            return Ok(None);
-        }
-        let (Some(left), Some(right)) = (chain(input, left), chain(input, right)) else {
-            return Ok(None);
-        };
-        if let (Some((condition, true)), [a], [b]) = (
-            input.goal().and_then(|goal| match goal {
-                Proposition::ConditionIs(condition, true) => Some((condition, true)),
-                _ => None,
-            }),
-            left.indices.as_slice(),
-            right.indices.as_slice(),
-        ) && crate::kernel::proof::fact_reasoning::pointer_projection_source(condition).is_some()
-            && let Some(index) = [a, b].into_iter().find(|index| {
-                input
-                    .capture_program_argument(index)
-                    .is_ok_and(|value| value.machine_word(MachineIntegerType::UInt64).is_some())
-            })
+        if let (Proposition::ConditionIs(condition, true), [a], [b]) =
+            (goal, left.indices.as_slice(), right.indices.as_slice())
+            && crate::kernel::proof::fact_reasoning::pointer_projection_source(condition).is_some()
+            && let Some(index) = [a, b]
+                .into_iter()
+                .find(|index| index.kind == Index::Unsigned)
+            && let Some(observed) = index.observed()
         {
-            let bound = SyntaxProposition::Comparison {
-                left: observe(index.clone()),
-                operator: ComparisonOperator::LessEqual,
-                right: surface_signed_integer_literal(&BigInt::from(i32::MAX)),
-            };
-            let scope = input.driver().open_have(bound)?;
+            let bound = CitedPremise::integer_bound(
+                &observed.term,
+                observed.surface,
+                BigInt::from(i32::MAX),
+                true,
+            );
+            let scope = input
+                .driver()
+                .open_have_kernel(bound.kernel, bound.spelling)?;
             if let Some(closed) = scope.driver().try_integer_composition_using(sources)? {
                 let proof = closed.join()?.driver().apply_step(ProofStep::CloseByFact)?;
                 return Ok(proof.focused_discharged().then_some(proof));
             }
         }
-        let Some(pointee) = pointee_name(&left_value) else {
+        let Some(pointee) = pointee_name(&left.original.pointer) else {
             return Ok(None);
         };
-        if pointee_name(&right_value) != Some(pointee) {
+        if pointee_name(&right.original.pointer) != Some(pointee) {
             return Ok(None);
         }
         let mut relations = Vec::new();
@@ -465,13 +618,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 operator: ComparisonOperator::Equal,
                 right,
             } = source
-                && let (Ok(a), Ok(b)) = (
-                    input.capture_program_argument(left),
-                    input.capture_program_argument(right),
-                )
-                && scalar_pointer(&a)
-                && scalar_pointer(&b)
-                && let (Some(a), Some(b)) = (chain(input, left), chain(input, right))
+                && let Some((a, b)) = chains(input, kernel, left, right)
             {
                 relations.push((a, b));
             }
@@ -482,23 +629,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .chain(relations.iter().flat_map(|(a, b)| [a, b]))
         {
             for index in &c.indices {
-                let value = input.capture_program_argument(index)?;
-                let next = match value.value().written_machine() {
-                    Some((MachineIntegerType::Int32, word))
-                        if word.written_input_view().word32_constant().is_some() =>
-                    {
-                        None
-                    }
-                    Some((MachineIntegerType::Int32, _)) => Some(Index::Signed),
-                    Some((MachineIntegerType::UInt64, _)) => Some(Index::Unsigned),
-                    _ => return Ok(None),
-                };
-                if let Some(next) = next {
-                    if kind.is_some_and(|kind| kind != next) {
-                        return Ok(None);
-                    }
-                    kind = Some(next);
+                if index.signed_literal().is_some() {
+                    continue;
                 }
+                if kind.is_some_and(|kind| kind != index.kind) {
+                    return Ok(None);
+                }
+                kind = Some(index.kind);
             }
         }
         let kind = kind.unwrap_or(Index::Signed);
@@ -517,17 +654,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if emitter.proof.focused_discharged() {
                 return Ok(Some(emitter.proof.clone()));
             }
-            let normalized_left = add(left.base.clone(), c.clone());
-            let normalized_right = add(right.base.clone(), d.clone());
-            if emitter.proof.capture_program_argument(&normalized_left)?
-                == emitter.proof.capture_program_argument(&normalized_right)?
+            if emitter.shifted(&left.base, &c)?.pointer == emitter.shifted(&right.base, &d)?.pointer
             {
-                emitter.apply(ProofStep::CloseByFact)?;
+                emitter.close()?;
                 return Ok(Some(emitter.proof.clone()));
             }
-            if emitter.proof.capture_program_argument(&left.base)?
-                == emitter.proof.capture_program_argument(&right.base)?
-            {
+            if left.base.pointer == right.base.pointer {
                 relations.push((
                     Chain {
                         original: left.base.clone(),
@@ -543,41 +675,39 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             for (a, b) in relations {
                 for (a, b) in [(a.clone(), b.clone()), (b, a)] {
-                    if emitter.proof.capture_program_argument(&a.base)?
-                        != emitter.proof.capture_program_argument(&left.base)?
-                        || emitter.proof.capture_program_argument(&b.base)?
-                            != emitter.proof.capture_program_argument(&right.base)?
-                    {
+                    if a.base.pointer != left.base.pointer || b.base.pointer != right.base.pointer {
                         continue;
                     }
                     let a = emitter.normalize(&a, kind)?;
                     let b = emitter.normalize(&b, kind)?;
-                    let relation = equality(
-                        add(left.base.clone(), a.clone()),
-                        add(right.base.clone(), b.clone()),
-                    );
-                    emitter.known(relation.clone())?;
-                    let delta = equality(
-                        sub(observe(c.clone()), observe(a.clone())),
-                        sub(observe(d.clone()), observe(b.clone())),
-                    );
-                    emitter.arithmetic(delta.clone())?;
+                    let start = emitter.sources.len();
+                    let relation = emitter
+                        .shifted(&left.base, &a)?
+                        .equal_to(&emitter.shifted(&right.base, &b)?);
+                    let relation = emitter.known(relation)?;
+                    let left_delta = emitter
+                        .observe(&c)?
+                        .sum_or_difference(emitter.observe(&a)?, true);
+                    let right_delta = emitter
+                        .observe(&d)?
+                        .sum_or_difference(emitter.observe(&b)?, true);
+                    let delta = emitter.arithmetic(left_delta.equal_to(&right_delta))?;
                     let mut premises = vec![relation, delta];
-                    premises.extend(CitedPremise::spellings(&emitter.sources));
-                    emitter.apply(integer_application(
+                    premises.extend_from_slice(&emitter.sources[..start]);
+                    emitter.law(
                         &format!("{}_pointer_translate_{}", emitter.pointee, kind.name()),
                         vec![
-                            left.base.clone(),
-                            right.base.clone(),
-                            a,
-                            b,
-                            c.clone(),
-                            d.clone(),
+                            left.base.spelling.clone(),
+                            right.base.spelling.clone(),
+                            a.spelling,
+                            b.spelling,
+                            c.spelling.clone(),
+                            d.spelling.clone(),
                         ],
-                        premises,
-                    ))?;
+                        &premises,
+                    )?;
                     if !emitter.proof.focused_discharged() {
-                        emitter.apply(ProofStep::CloseByFact)?;
+                        emitter.close()?;
                     }
                     return Ok(Some(emitter.proof.clone()));
                 }
