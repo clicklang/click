@@ -711,7 +711,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_equality_from
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	driver	6
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	close_refuted_fact	2
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	try_direct_logical_closure	1
-src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::apply_signed_interval_composition	driver	27
+src/surface/proof/smart_closures/signed_intervals.rs	mixed	::prove_rewritten_claim	driver	3
+src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::apply_signed_interval_composition	driver	14
 src/surface/proof/smart_closures/integer_composition.rs	mixed	::run_scope	driver	4
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	driver	5
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	try_integer_algebra	1
@@ -804,8 +805,8 @@ src/surface/proof/smart_closures/pointer_offsets.rs	search	ProofSearch::try_poin
 src/surface/proof/smart_closures/pointer_offsets.rs	search	ProofSearch::try_pointer_translation_closure	try_pointer_translation_using	1
 src/surface/proof/smart_closures/specialized.rs	search	ProofSearch::apply_specialized_composition	known_bridge_using	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	known_bridge_using	1
-src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_bounded_observation_identity_using	driver	11
-src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_bounded_observation_identity_using	try_integer_composition_using	2
+src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_bounded_observation_identity_using	driver	6
+src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_bounded_observation_identity_using	try_integer_composition_using	1
 src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_interval_fact_using	try_bounded_observation_identity_using	1
 src/surface/proof/smart_closures/specialized.rs	search	ProofSearch::apply_specialized_composition	try_bounded_observation_identity_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_bounded_observation_identity_using	1
@@ -819,7 +820,7 @@ src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_int
 src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::prove_open_integer_fact	try_int32_add_sub_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_signed_interval_using	try_int32_add_sub_using	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_int32_add_sub_using	try_int32_add_sub_using	1
-src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_native_integer_bound	driver	8
+src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_native_integer_bound	driver	5
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_native_integer_bound	try_native_integer_bound	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_signed_interval_using	try_native_integer_bound	1
 src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::prove_open_integer_fact	try_native_integer_bound	1
@@ -828,7 +829,7 @@ src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::apply_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_logical_leaf	try_conditional_bound_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_logical_closure	try_direct_logical_leaf	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_structural_closure_inner_impl	try_direct_logical_leaf	1
-src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_signed_countdown_using	driver	8
+src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::try_signed_countdown_using	driver	4
 src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::prove_open_integer_fact	try_signed_countdown_using	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_signed_countdown_using	try_signed_countdown_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_intrinsic_sum_bound	driver	10

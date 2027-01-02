@@ -1721,7 +1721,7 @@ pub(in crate::surface::proof) enum LinearScriptDecline {
 pub(super) struct SignedComposition<'p> {
     plan: SignedIntervalPlan,
     // Same indices as the emitted plan, including its reordered premises.
-    // Only retain terms supplied by the plan or built from typed children.
+    // Every interval has the actual root chosen by the planner.
     roots: Vec<Option<crate::kernel::KernelTerm>>,
     premises: &'p [(Proposition, SyntaxProposition)],
 }
@@ -2132,6 +2132,7 @@ impl<'a> Proof<'a> {
                     left,
                     right,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalIntersect {
                     left: r(*left),
                     right: r(*right),
@@ -2152,9 +2153,8 @@ impl<'a> Proof<'a> {
                     term: machine_term,
                     ..
                 } => {
-                    // The selected premise can be written as ordinary range
-                    // bounds. The generated `defined(term)` is independently
-                    // lowered and matched to that complete premise by the checker.
+                    // The selected premise can be ordinary range bounds.
+                    // Keep its index so the proof can cite that same evidence.
                     premise_pairs.get(*index)?;
                     SignedArithmeticStep::DefinedPremise {
                         index: *index,
@@ -2166,6 +2166,7 @@ impl<'a> Proof<'a> {
                     right,
                     defined,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalAdd {
                     left: r(*left),
                     right: r(*right),
@@ -2176,6 +2177,7 @@ impl<'a> Proof<'a> {
                     left,
                     right,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalAddBounded {
                     left: r(*left),
                     right: r(*right),
@@ -2186,6 +2188,7 @@ impl<'a> Proof<'a> {
                     right,
                     defined,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalSubtract {
                     left: r(*left),
                     right: r(*right),
@@ -2197,6 +2200,7 @@ impl<'a> Proof<'a> {
                     right,
                     defined,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalMultiply {
                     left: r(*left),
                     right: r(*right),
@@ -2209,6 +2213,7 @@ impl<'a> Proof<'a> {
                     addend,
                     divisor,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalRemainderAdd {
                     operand: r(*operand),
                     remainder: r(*remainder),
@@ -2221,6 +2226,7 @@ impl<'a> Proof<'a> {
                     divisor,
                     defined,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalRemainder {
                     operand: r(*operand),
                     divisor: *divisor,
@@ -2232,6 +2238,7 @@ impl<'a> Proof<'a> {
                     shift,
                     defined,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalShiftLeft {
                     operand: r(*operand),
                     shift: *shift,
@@ -2242,6 +2249,7 @@ impl<'a> Proof<'a> {
                     operand,
                     shift,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalArithmeticShiftRight {
                     operand: r(*operand),
                     shift: *shift,
@@ -2251,6 +2259,7 @@ impl<'a> Proof<'a> {
                     operand,
                     mask,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalBitwiseAnd {
                     operand: r(*operand),
                     mask: *mask,
@@ -2261,6 +2270,7 @@ impl<'a> Proof<'a> {
                     source,
                     destination,
                     result,
+                    ..
                 } => SignedArithmeticStep::IntervalNarrowedCast {
                     operand: r(*operand),
                     source: *source,
@@ -2310,45 +2320,21 @@ impl<'a> Proof<'a> {
                     result: native_conclusion(surface_goal.clone(), claim),
                 },
             };
-            let operation = |op, left, right| {
-                let a = roots[r(left)].clone()?;
-                let b = roots[r(right)].clone()?;
-                Some(crate::kernel::KernelTerm::machine_binary_shared(
-                    MachineIntegerType::Int32,
-                    op,
-                    [a, b],
-                ))
-            };
             let root = match node {
                 SignedArithmeticNode::IntervalAtom { term, .. }
                 | SignedArithmeticNode::IntervalFromAffine { term, .. }
                 | SignedArithmeticNode::IntervalFromAffineDirect { term, .. }
-                | SignedArithmeticNode::DefinedPremise { term, .. } => Some(term.clone()),
-                SignedArithmeticNode::IntervalIntersect { left, .. } => roots[r(*left)].clone(),
-                // A definedness reference supplies the result term only
-                // when it names a DefinedPremise. When the operand bounds
-                // alone exclude overflow, subtraction and multiplication
-                // use the left interval as the evidence instead.
-                SignedArithmeticNode::IntervalAdd { defined, .. }
-                | SignedArithmeticNode::IntervalSubtract { defined, .. }
-                | SignedArithmeticNode::IntervalMultiply { defined, .. }
-                    if matches!(
-                        plan.nodes[*defined],
-                        SignedArithmeticNode::DefinedPremise { .. }
-                    ) =>
-                {
-                    roots[r(*defined)].clone()
-                }
-                SignedArithmeticNode::IntervalAddBounded { left, right, .. }
-                | SignedArithmeticNode::IntervalAdd { left, right, .. } => {
-                    operation(MachineBinaryOp::Add, *left, *right)
-                }
-                SignedArithmeticNode::IntervalSubtract { left, right, .. } => {
-                    operation(MachineBinaryOp::Subtract, *left, *right)
-                }
-                SignedArithmeticNode::IntervalMultiply { left, right, .. } => {
-                    operation(MachineBinaryOp::Multiply, *left, *right)
-                }
+                | SignedArithmeticNode::IntervalIntersect { term, .. }
+                | SignedArithmeticNode::IntervalAdd { term, .. }
+                | SignedArithmeticNode::IntervalAddBounded { term, .. }
+                | SignedArithmeticNode::IntervalSubtract { term, .. }
+                | SignedArithmeticNode::IntervalMultiply { term, .. }
+                | SignedArithmeticNode::IntervalRemainderAdd { term, .. }
+                | SignedArithmeticNode::IntervalRemainder { term, .. }
+                | SignedArithmeticNode::IntervalShiftLeft { term, .. }
+                | SignedArithmeticNode::IntervalArithmeticShiftRight { term, .. }
+                | SignedArithmeticNode::IntervalBitwiseAnd { term, .. }
+                | SignedArithmeticNode::IntervalNarrowedCast { term, .. } => Some(term.clone()),
                 _ => None,
             };
             roots.push(root);

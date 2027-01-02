@@ -1,10 +1,9 @@
 //! Guarded quotient translations through the ordinary truncation library.
 use super::*;
 use crate::kernel::{
-    IntegerComparisonOperator as Op, IntegerNode, IntegerTerm, KernelIntegerOperator as Bin,
-    SharedIntegerTerm,
+    IntegerComparisonOperator as Op, IntegerNode, KernelIntegerOperator as Bin, SharedIntegerTerm,
 };
-use integer_composition::{add, less_equal, literal, multiply, relation};
+use integer_composition::{add, less_equal, literal, multiply, quotient, relation};
 
 /// A candidate for n / divisor = x / d + k, in either orientation or
 /// summand order. Inspect the checked equality, including the divisor
@@ -44,16 +43,6 @@ fn candidates(goal: Option<&Proposition>) -> Vec<Shift> {
         }
     }
     result
-}
-
-fn quotient(n: Operand, d: Operand) -> Operand {
-    Operand {
-        term: IntegerTerm::TruncatingQuotient(n.term, d.term).into(),
-        surface: SyntaxTerm::Call {
-            name: "truncating_quotient".into(),
-            arguments: vec![n.surface, d.surface].into(),
-        },
-    }
 }
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {

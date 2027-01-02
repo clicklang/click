@@ -128,6 +128,26 @@ pub(super) fn multiply(a: Operand, b: Operand) -> Operand {
     }
 }
 
+pub(super) fn quotient(n: Operand, d: Operand) -> Operand {
+    Operand {
+        term: IntegerTerm::TruncatingQuotient(n.term, d.term).into(),
+        surface: SyntaxTerm::Call {
+            name: "truncating_quotient".into(),
+            arguments: vec![n.surface, d.surface].into(),
+        },
+    }
+}
+
+pub(super) fn remainder(n: Operand, d: Operand) -> Operand {
+    Operand {
+        term: IntegerTerm::TruncatingRemainder(n.term, d.term).into(),
+        surface: SyntaxTerm::Call {
+            name: "truncating_remainder".into(),
+            arguments: vec![n.surface, d.surface].into(),
+        },
+    }
+}
+
 pub(super) fn negate(value: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Negate(value.term).into(),
