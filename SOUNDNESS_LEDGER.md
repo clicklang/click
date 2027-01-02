@@ -5450,3 +5450,4 @@ generated in resource bodies. Speed not measured.
 - 01-02 02:30 (real): my checks on p-jn 1d21c34872 (7c3ea74cba + master 2bffe6d289): Clippy 0, 700 files no difference, fact-stability 0, raise-lower 71, all also on master. Waits for 14's gate and 23.
 - 01-02 05:29 (real): 23 CLEARS 7c3ea74cba (147,750 programs, 0 false, 0 lost); PR opened with auto-merge.
 - 01-02 05:50 (real): #8374 MERGED (master 9cb01da321). 20 prepares 432 on it (no landing before the user's yes).
+- 01-02 09:45 (real): row 432 d7d26b14b3 + master ea18f5a78f (p-432 40b543d394): 704 files no difference, 3 new mdtests pass that master refuses, fact-stability 0, raise-lower 72 (all on master); Clippy fails only on master's own test lines, fixed in p-m (3 lines; PR text pr-clippy-tests). READY, waits for the user's yes.
