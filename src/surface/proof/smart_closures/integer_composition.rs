@@ -1767,7 +1767,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let driver = proof.driver();
         let scope = match fact.into() {
             SelectedFact::Kernel(kernel, spelling) => driver.open_have_kernel(
-                negation(kernel),
+                crate::surface::proof::surface_lowering::lowered_negation(kernel.clone()),
                 SyntaxProposition::Not(Box::new(spelling.clone())),
             )?,
             SelectedFact::Surface(spelling) => {

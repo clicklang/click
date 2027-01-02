@@ -34,25 +34,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 continue;
             };
-            // A native consequent is spelled by the observations it compares,
-            // so the step reads the same fact wherever arithmetic is Integer.
-            let surface_consequent =
-                super::smart_closures::observed_native_arithmetic(consequent, &surface_consequent);
-            let Some(with_guard) =
-                crate::surface::proof::ProofSearch::prove_guard(search_input, &surface_guard)?
+            let Some((with_guard, evidence)) = crate::surface::proof::ProofSearch::prove_guard(
+                search_input,
+                guard,
+                &surface_guard,
+            )?
             else {
                 continue;
             };
-            let fact = SyntaxProposition::Implies(
-                Box::new(surface_guard.clone()),
-                Box::new(surface_consequent.clone()),
-            );
-            let Some(extracted) = attempt::candidate_outcome(with_guard.driver().apply_step(
-                ProofStep::ApplyFactUsing {
-                    fact,
-                    premises: vec![surface_guard.clone()],
-                },
-            ))?
+            let fact = CitedPremise {
+                kernel: implication.clone(),
+                spelling: SyntaxProposition::Implies(
+                    Box::new(surface_guard),
+                    Box::new(surface_consequent.clone()),
+                ),
+            };
+            let Some(extracted) = attempt::candidate_outcome(
+                with_guard
+                    .driver()
+                    .apply_cited_fact(&fact, Some(&[evidence])),
+            )?
             else {
                 continue;
             };
@@ -137,15 +138,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(proved) = proved else {
                 continue;
             };
-            let with_guard = proved.join().ok()?;
+            let (with_guard, evidence) = proved.join_cited().ok()?;
             let surface_consequent =
                 super::smart_closures::observed_native_arithmetic(consequent, surface_consequent);
             let extracted = with_guard
                 .driver()
-                .apply_step(ProofStep::ApplyFactUsing {
-                    fact: surface.clone(),
-                    premises: vec![surface_guard.as_ref().clone()],
-                })
+                .apply_cited_fact(premise, Some(&[evidence]))
                 .ok()?;
             if extracted.focused_discharged() {
                 return Some(extracted);
@@ -198,18 +196,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// is already available.
     pub(in crate::surface::proof) fn prove_guard(
         search_input: &Proof<'a>,
+        guard: &Proposition,
         surface_guard: &SyntaxProposition,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
+    ) -> Result<Option<(Proof<'a>, CitedPremise)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prove_guard");
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(surface_guard.clone()))?
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(guard.clone(), surface_guard.clone()),
+        )?
         else {
             return Ok(None);
         };
         let Some(proved) = (scope).driver().try_solve_closure()? else {
             return Ok(None);
         };
-        attempt::candidate_outcome(proved.join())
+        attempt::candidate_outcome(proved.join_cited())
     }
 }

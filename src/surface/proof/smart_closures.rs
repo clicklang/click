@@ -35,7 +35,6 @@ use crate::surface::checking::{ArithmeticEngine, ArithmeticPlan, plan_arithmetic
 use crate::surface::checking::{IntegerRefutation, machine_observations, refute_integer_goal};
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use proof_object::collect_surface_conjunct_leaves;
 
 fn integer_application(
     name: &str,
@@ -878,10 +877,9 @@ type SpellingCache = std::cell::RefCell<
     std::collections::BTreeMap<Proposition, Option<(Proposition, SyntaxProposition)>>,
 >;
 
-/// A premise cited by an arithmetic step: the checked fact the proof holds
-/// and the spelling a certificate writes for it. A written `deduce(...)`
-/// lowers its spelling once; a closer that holds the fact pairs it with its
-/// spelling directly, and nothing lowers that spelling again.
+/// A premise paired with the source spelling used in a certificate.
+/// Resolve a written citation once. A search already holding the kernel
+/// proposition supplies it directly. The consumer checks its availability.
 #[derive(Clone, Debug)]
 pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) kernel: Proposition,
@@ -950,6 +948,29 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// Split only the conjunctions explicitly present in the source.
+    /// One atom may itself denote several kernel conditions. Keep those
+    /// conditions together with the one spelling that states them.
+    fn written_conjuncts(&self) -> Option<Vec<Self>> {
+        let mut pending = vec![(&self.kernel, &self.spelling)];
+        let mut leaves = Vec::new();
+        while let Some((kernel, spelling)) = pending.pop() {
+            if let SyntaxProposition::And(l, r) = spelling {
+                let Proposition::And(left, right) = kernel else {
+                    return None;
+                };
+                pending.push((right, r));
+                pending.push((left, l));
+            } else {
+                leaves.push(Self {
+                    kernel: kernel.clone(),
+                    spelling: spelling.clone(),
+                });
+            }
+        }
+        Some(leaves)
+    }
+
     /// Reverse both halves together. A spelling alone cannot tell whether
     /// the equality has a second, replayable kernel orientation.
     pub(in crate::surface::proof) fn reversed_equality(&self) -> Option<Self> {
@@ -2323,10 +2344,10 @@ impl<'a> Proof<'a> {
     /// Sequential checked `have` steps and `close()` keep the certificate
     /// shallow without changing the kernel goal or its grouping. Reification
     /// is presentation only: every leaf must lower back to the exact goal.
-    pub(in crate::surface::proof) fn wide_conjunction_surfaces(
+    pub(in crate::surface::proof) fn wide_conjunction_leaves(
         &self,
-    ) -> Option<Vec<SyntaxProposition>> {
-        self.conjunction_leaf_surfaces(9)
+    ) -> Option<Vec<(&Proposition, SyntaxProposition)>> {
+        self.conjunction_leaves(9)
     }
 
     pub(in crate::surface::proof) fn bundle_written_forms(
@@ -2368,18 +2389,18 @@ impl<'a> Proof<'a> {
     /// least `min_leaves` leaves and every leaf is spelled so that it lowers
     /// back to that leaf. A loop's invariant bundle is closed member by
     /// member through these at any width, as a function's `ensures` are.
-    pub(in crate::surface::proof) fn conjunction_leaf_surfaces(
+    pub(in crate::surface::proof) fn conjunction_leaves(
         &self,
         min_leaves: usize,
-    ) -> Option<Vec<SyntaxProposition>> {
-        self.conjunction_leaf_surfaces_with_written(min_leaves, &mut None)
+    ) -> Option<Vec<(&Proposition, SyntaxProposition)>> {
+        self.conjunction_leaves_with_written(min_leaves, &mut None)
     }
 
-    pub(in crate::surface::proof) fn conjunction_leaf_surfaces_with_written(
+    pub(in crate::surface::proof) fn conjunction_leaves_with_written(
         &self,
         min_leaves: usize,
         cached_written: &mut Option<BundleWrittenForms>,
-    ) -> Option<Vec<SyntaxProposition>> {
+    ) -> Option<Vec<(&Proposition, SyntaxProposition)>> {
         let mut pending = vec![self.goal()?];
         let mut leaves = Vec::new();
         while let Some(goal) = pending.pop() {
@@ -2481,16 +2502,14 @@ impl<'a> Proof<'a> {
             form
         }
         let mut matched = BTreeMap::new();
-        let mut surfaces = vec![None; leaves.len()];
-        for (position, goal) in leaves.iter().enumerate().rev() {
-            let member = written_form(self, goal, need_ranking, cached_written, &mut matched);
-            surfaces[position] = Some(match member {
-                Some(surface) => surface,
-                None => self.synthesized_bundle_member_surface(goal)?,
-            });
+        let mut members = Vec::with_capacity(leaves.len());
+        for goal in leaves.into_iter().rev() {
+            let surface = written_form(self, goal, need_ranking, cached_written, &mut matched)
+                .or_else(|| self.synthesized_bundle_member_surface(goal))?;
+            members.push((goal, surface));
         }
-        let surfaces = surfaces.into_iter().collect::<Option<Vec<_>>>()?;
-        Some(surfaces)
+        members.reverse();
+        Some(members)
     }
 
     /// Spell a refutation's cited premises and type ranges. A cited fact
@@ -2581,7 +2600,56 @@ impl<'a> Proof<'a> {
     }
 }
 
+/// Form both orders from *one* Integer reading. The observation format
+/// determines the terms and their casts, even for an equality whose
+/// native carrier admits both signed and unsigned readings.
+pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[CitedPremise; 2]> {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let equality = |claim: &Proposition| match claim.written_integer_comparison()? {
+        (Op::Equal, operands, true) => Some(operands),
+        _ => None,
+    };
+    let [left, right] = if let Some((format, CompareRelation::Equal, [a, b], true)) =
+        goal.machine_comparison_operands()
+        && format.bits() == 32
+    {
+        // Word32 keeps the order's format. A 64-bit equality instead
+        // uses a common carrier, even for an unsigned literal. Let the
+        // kernel recover its admitted observations below.
+        [a.observe(format)?.into(), b.observe(format)?.into()]
+    } else {
+        equality(goal).or_else(|| {
+            crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
+                .iter()
+                .find_map(equality)
+        })?
+    };
+    let mut operands = ArithmeticOperands::new(proof);
+    let mut bound = |a, b| operands.observed_claim(Op::LessEqual, [a, b]);
+    Some([bound(left.clone(), right.clone())?, bound(right, left)?])
+}
+
 impl ArithmeticOperands<'_, '_> {
+    /// A new order is stated as an ordinary comparison. Preserve the
+    /// carrier chosen by the operands when constructing that claim.
+    fn observed_claim(
+        &mut self,
+        operator: crate::kernel::IntegerComparisonOperator,
+        [left, right]: [crate::kernel::SharedIntegerTerm; 2],
+    ) -> Option<CitedPremise> {
+        let spelling = SyntaxProposition::Comparison {
+            left: self.spelling(&left)?,
+            operator: operator.into(),
+            right: self.spelling(&right)?,
+        };
+        Some(CitedPremise {
+            kernel: CitedPremise::integer_relation(operator, left, right),
+            spelling,
+        })
+    }
+
+    /// An existing Integer reading is already the planner's input. Keep it
+    /// intact, even if its spelling also has a native interpretation.
     fn comparison(&mut self, proposition: &Proposition) -> Option<SyntaxProposition> {
         use crate::kernel::IntegerComparisonOperator as Op;
         let (operator, [left, right], truth) = proposition.written_integer_comparison()?;
@@ -5510,7 +5578,8 @@ mod native_observation_tests {
 
     pub(super) fn with_goal(source: &str, test: impl FnOnce(&Proof<'_>, &[CitedPremise])) {
         use crate::surface::proof::pure_theorems::{
-            lower_pure_theorem_proposition, pure_theorem_context, theorem_requirement_propositions,
+            lower_pure_theorem_proposition_with_integer_values, pure_theorem_context,
+            theorem_requirement_propositions,
         };
         let file = crate::surface::parse(source).unwrap();
         let theorem = &file.theorem_definitions()[0];
@@ -5522,10 +5591,11 @@ mod native_observation_tests {
         let Ensure::Proposition(surface) = theorem.ensures()[0].ensure() else {
             unreachable!()
         };
-        let goal = lower_pure_theorem_proposition(
+        let goal = lower_pure_theorem_proposition_with_integer_values(
             theorem.name(),
             surface,
             context.contract_environment(),
+            &context.integer_values,
             &context.point,
             definitions,
         )
@@ -5590,6 +5660,38 @@ mod native_observation_tests {
     }
 
     #[test]
+    fn introduced_conjuncts_keep_their_kernel_readings_and_source_order() {
+        with_goal(
+            "theorem guards(x: int32, y: int32, z: int32) {
+                ensures (x == y and y == z) implies x == z;
+            }",
+            |root, _| {
+                let Some(Proposition::Implies(guard, _)) = root.goal() else {
+                    unreachable!()
+                };
+                let surface = root.goal_spelling().unwrap();
+                let antecedent = CitedPremise {
+                    kernel: guard.as_ref().clone(),
+                    spelling: surface_implication_antecedent(&surface).unwrap(),
+                };
+                let introduced = root.driver().apply_step(ProofStep::Intro).unwrap();
+                let (facts, count) = count_lowerings(|| antecedent.written_conjuncts().unwrap());
+                assert_eq!(count, 0);
+                assert_eq!(facts.len(), 2);
+                for fact in &facts {
+                    let replayed = introduced
+                        .lower_surface_proposition(&fact.spelling, "introduced conjunct")
+                        .unwrap();
+                    assert_eq!(replayed, fact.kernel);
+                }
+                let mut mismatched = antecedent;
+                mismatched.kernel = facts[1].kernel.clone();
+                assert!(mismatched.written_conjuncts().is_none());
+            },
+        );
+    }
+
+    #[test]
     fn upper_bound_split_does_not_read_the_introduced_bound_again() {
         with_goal(
             "theorem bounded(x: int32, y: int32) {
@@ -5603,10 +5705,7 @@ mod native_observation_tests {
                 let bound = &premises[0];
                 assert!(kernel_upper_bound_split_candidate(&bound.kernel).is_some());
                 let (result, count) = count_lowerings(|| {
-                    ProofSearch::try_upper_bound_split_closure(
-                        root,
-                        std::slice::from_ref(&bound.spelling),
-                    )
+                    ProofSearch::try_upper_bound_split_closure(root, std::slice::from_ref(bound))
                 });
                 assert!(result.unwrap().is_none());
                 assert_eq!(count, 0);
@@ -5639,6 +5738,64 @@ mod native_observation_tests {
                 ));
             },
         );
+    }
+
+    #[test]
+    fn opposite_orders_share_one_reading_and_replay_without_changing_width() {
+        for ty in ["Integer", "int32", "uint32", "int64", "uint64"] {
+            with_goal(
+                &format!("theorem sides(x: {ty}, y: {ty}) {{ ensures x == y; }}"),
+                |root, _| {
+                    let (orders, count) =
+                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    let [forward, reverse] = orders.unwrap();
+                    assert_eq!(count, 0);
+                    let operands = |order: &Proposition| {
+                        order.written_integer_comparison().or_else(||
+                            crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(order)
+                            .first()?.written_integer_comparison()
+                        ).unwrap().1
+                    };
+                    let [a, b] = operands(&forward.kernel);
+                    let [c, d] = operands(&reverse.kernel);
+                    assert_eq!([a, b], [d, c]);
+                    for order in [forward, reverse] {
+                        let replay = root
+                            .lower_surface_proposition(&order.spelling, "replay order")
+                            .unwrap();
+                        assert_eq!(
+                            order.kernel,
+                            replay,
+                            "{ty}: {:?} from {:?}",
+                            order.spelling,
+                            root.goal()
+                        );
+                    }
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn wide_equality_bounds_keep_the_literals_written_sign() {
+        for (ty, zero) in [("uint64", "0u64"), ("int64", "0i64")] {
+            with_goal(
+                &format!(
+                    "theorem zero(x: {ty}) {{ requires x <= {zero}; requires {zero} <= x; ensures x == {zero}; }}"
+                ),
+                |root, _| {
+                    let (orders, count) =
+                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    assert_eq!(count, 0);
+                    for order in orders.unwrap() {
+                        let replay = root
+                            .lower_surface_proposition(&order.spelling, "replay literal order")
+                            .unwrap();
+                        assert_eq!(order.kernel, replay, "{ty}: {:?}", order.spelling);
+                    }
+                },
+            );
+        }
     }
 
     #[test]
