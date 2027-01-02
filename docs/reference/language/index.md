@@ -3048,7 +3048,12 @@ and [observe the bag](https://github.com/clicklang/click/blob/master/mdtests/cou
 
 Suppose every `cell(p)` owns `*p`. At contract entry, holding both
 `owns bag(p, n);` and `owns *p;` implies `n == 0`. Even one cell would
-overlap the independently owned integer. An explicit premise
+overlap the independently owned integer. Replacing `owns *p;` with
+[`views *p;`](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_view.md)
+gives the same result because the caller must supply that view separately.
+An owner's own read access does not count as a separate view. Two
+[views may overlap](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_view_only.md).
+An explicit premise
 `requires separate(bag(p, n), memory(*p));` also suffices when it names
 the exact nonempty range required by the cell. Storage that the cell
 [may omit](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_empty.md)

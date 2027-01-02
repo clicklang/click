@@ -132,10 +132,17 @@ pub fn admit_declared_entry_resources(
     // All unconditional leaves are now present, regardless of clause order.
     // A conditional child contributed no bytes to this partition, so it
     // cannot exclude itself or a second conditional child.
+    let declared_views = std::cell::LazyCell::new(|| DeclaredViews::new(written, assumptions));
     for (member, source) in conditional {
         if let Some(unit) =
             OwnedFootprintDerivation::new(definitions, &state, assumptions).unit_footprint(&member)
-            && (unit.excluded_by(&partition, definitions, &state, assumptions) == Ok(true)
+            && (unit.excluded_by(
+                &partition,
+                declared_views.as_ref(),
+                definitions,
+                &state,
+                assumptions,
+            ) == Ok(true)
                 || unit.excluded_by_separation(
                     written[source].fact.resource(),
                     definitions,
@@ -150,6 +157,32 @@ pub fn admit_declared_entry_resources(
         }
     }
     Ok((descriptions, quantity_bounds))
+}
+
+/// Borrow bindings are installed later. Index only written memory views,
+/// before normalization can join adjacent clauses or add owner observations.
+/// This index never supplies resources to the execution state.
+pub(super) struct DeclaredViews(ResourceContext);
+
+impl DeclaredViews {
+    fn new(written: &[CheckedResourceFact], assumptions: &PureFactContext) -> Option<Self> {
+        let mut views = written
+            .iter()
+            .filter_map(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                clause.fact.memory_view_range().map(|_| clause.fact.clone())
+            })
+            .peekable();
+        views.peek()?;
+        let index = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(views);
+        Some(Self(index))
+    }
+
+    pub(super) fn overlaps(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        self.0
+            .intersecting_memory_view(range, assumptions)
+            .is_some()
+    }
 }
 
 /// Only raw entry descriptions need their leaves admitted. A framed
