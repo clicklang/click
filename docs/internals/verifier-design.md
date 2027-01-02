@@ -397,18 +397,24 @@ registered return claim on the contract judgment selected for that path.
 Completing a group uses the same judgments, even if earlier steps in the
 group have established additional facts.
 
-The build boundary rejects new direct uses of the proposition lowering,
-spelling probe, written citation and untyped `have` APIs in `ProofSearch`
-and its planner modules. Submitting a written proposition step for checking
-counts even in a driver helper, whether the constructor appears in the call
-or in a simple local binding. The boundary also tracks submissions of
-linear scripts and transport sequences. Submitting a generated script
-counts even in a helper outside search. Constructing a step for printing
-is allowed. There are no exemptions for lowering in search. The source
-check does not follow arbitrary control flow or function results. Review
-helpers that assemble steps and keep generated proof plans typed until
-expansion. In particular, keep the kernel-selected order of arithmetic
-premises. A printed comparison cannot identify a fact across states.
+Search submits only argument-free primitive steps directly: close by
+fact, introduce a binder, enumerate, or execute the next statement.
+Use a checked operation for everything else. For example, carry a
+selected existential witness with its sort and spelling, split the
+current conjunction to prove its two bounds, and retry a statement
+with the selected contract. Do not build a written instruction and
+hand it back to the driver for checking.
+
+The build boundary rejects direct uses of proposition lowering,
+spelling probes, written citations and untyped `have` APIs in search.
+It rejects unrecognized step submissions there, including a step
+returned by a helper. A driver can dispatch the original script.
+The check also tracks direct submissions of constructed steps in
+driver helpers and generated scripts outside search. Constructing
+steps for printing is allowed. This syntactic check cannot follow
+arbitrary control flow, so review the typed interfaces as well. Keep
+the kernel-selected order of arithmetic premises. A printed comparison
+cannot identify a fact across states.
 
 When a range proof establishes the entire membership implication, retain
 that completed proof once and check its application to the range guard.

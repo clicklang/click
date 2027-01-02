@@ -1441,8 +1441,11 @@ impl<'a> Proof<'a> {
                 self.open_named_instance(resource, &outcome.core.state)?
             }
             OpenTarget::Composite(resource) => {
-                let (transition, preserve_exposed_body) =
-                    self.open_outcome_composite(resource, resource, &[], ResourceBodyAccess::Open)?;
+                let (transition, preserve_exposed_body) = self.open_outcome_composite(
+                    &UnfoldHead::written(resource.clone(), resource),
+                    &[],
+                    ResourceBodyAccess::Open,
+                )?;
                 (
                     transition,
                     OpenResourceRestoration::Declared {
@@ -2962,10 +2965,11 @@ impl<'a> Proof<'a> {
     /// rewrite always uses that instance's identity.
     pub(super) fn try_unfold_instance_by_arguments(
         &self,
-        resource: &ResourceClause,
-        source_resource: &ResourceClause,
+        head: &mut UnfoldHead<'_>,
         witness_names: &[(String, String)],
     ) -> Result<Option<CheckedFocusedTransition>, ClickError> {
+        let resource = &head.resolved;
+        let source_resource = head.source;
         let ResourceClause::Declared {
             name, arguments, ..
         } = resource
@@ -3001,15 +3005,20 @@ impl<'a> Proof<'a> {
         }
 
         let assumptions = self.facts().assumptions();
-        let requested = lower_resource_clause_at_current_locals_with_entry_and_assumptions(
-            resource,
-            view.parameter_binding,
-            view.fixed_state.pre_state,
-            state,
-            view.fixed_state.result,
-            assumptions,
-            view.spec_definitions,
-        )?;
+        if head.selected.is_none() {
+            head.selected = Some(
+                lower_resource_clause_at_current_locals_with_entry_and_assumptions(
+                    resource,
+                    view.parameter_binding,
+                    view.fixed_state.pre_state,
+                    state,
+                    view.fixed_state.result,
+                    assumptions,
+                    view.spec_definitions,
+                )?,
+            );
+        }
+        let requested = head.selected.as_ref().expect("selected above");
         let Resource::Composite { arguments, .. } = requested.resource() else {
             return Ok(None);
         };
@@ -3036,7 +3045,7 @@ impl<'a> Proof<'a> {
         if matching.next().is_some()
             || state
                 .resources()
-                .directly_supporting_fact(&requested, assumptions)
+                .directly_supporting_fact(requested, assumptions)
                 .is_some()
             || state
                 .resources()
@@ -3114,10 +3123,11 @@ impl<'a> Proof<'a> {
 
     pub(super) fn apply_execution_resource_unfold(
         &self,
-        resource: &ResourceClause,
-        source_resource: &ResourceClause,
+        mut head: UnfoldHead<'_>,
         names: &[(String, String)],
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        let resource = &head.resolved;
+        let source_resource = head.source;
         if let ResourceClause::Named { binding, .. } = resource {
             return self.apply_instance_rewrite(binding, resource, true, None, names, false);
         }
@@ -3138,15 +3148,12 @@ impl<'a> Proof<'a> {
                 .step_error("resource `unfold` must run before execution reaches function exit"));
         }
         let before_facts = self.facts().clone();
-        // An argument only the function's entry holds, `old(self.slot)`, is
-        // its entry value: the unfold lowers its clause at the current state.
-        let resource = &self.with_entry_arguments_resolved(resource, context, &execution)?;
+        self.capture_unfold_arguments(&mut head, context, &execution)?;
         let checked = if member {
             open_composite_resource_for_proof(
                 context.resource_environment,
                 Some((context.function, execution.core.reached_state())),
-                resource,
-                source_resource,
+                &head,
                 context.parameter_binding(),
                 (*execution.core.state).clone(),
                 self.facts().clone(),
@@ -3159,8 +3166,7 @@ impl<'a> Proof<'a> {
             unfold_composite_resource_for_proof(
                 context.resource_environment,
                 Some((context.function, execution.core.reached_state())),
-                resource,
-                source_resource,
+                &head,
                 context.parameter_binding(),
                 (*execution.core.state).clone(),
                 self.facts().clone(),
@@ -3205,49 +3211,48 @@ impl<'a> Proof<'a> {
         })
     }
 
-    /// `resource` with each `old(...)` argument replaced by its value at the
-    /// function's entry, lowered once with the entry state so a later
-    /// lowering at the current state reads the same value.
-    fn with_entry_arguments_resolved(
+    /// A selected application supplies every value for the body substitutions.
+    /// A written application only needs capture here for an entry read.
+    /// Preserve the clause itself for the evidence in either case.
+    fn capture_unfold_arguments(
         &self,
-        resource: &ResourceClause,
+        head: &mut UnfoldHead<'_>,
         context: &ExecutionProofContext<'_>,
         execution: &ExecutionProofState,
-    ) -> Result<ResourceClause, ClickError> {
-        let ResourceClause::Declared { arguments, .. } = resource else {
-            return Ok(resource.clone());
+    ) -> Result<(), ClickError> {
+        let ResourceClause::Declared { arguments, .. } = &head.resolved else {
+            return Ok(());
         };
-        if !arguments
-            .iter()
-            .any(|argument| matches!(argument, SyntaxTerm::Old(_)))
-        {
-            return Ok(resource.clone());
+        if head.selected.is_none() {
+            if !arguments
+                .iter()
+                .any(|argument| matches!(argument, SyntaxTerm::Old(_)))
+            {
+                return Ok(());
+            }
+            let Some(entry) = context.constants.function_entry_state.as_ref() else {
+                return Ok(());
+            };
+            head.selected = Some(
+                crate::surface::lowering::lower_resource_clause_at_current_locals_with_entry_and_assumptions(
+                    &head.resolved,
+                    context.parameter_binding(),
+                    entry,
+                    &execution.core.state,
+                    None,
+                    self.facts().assumptions(),
+                    context.spec_definitions,
+                )?,
+            );
         }
-        let Some(entry) = context.constants.function_entry_state.as_ref() else {
-            return Ok(resource.clone());
-        };
-        let lowered =
-            crate::surface::lowering::lower_resource_clause_at_current_locals_with_entry_and_assumptions(
-                resource,
-                context.parameter_binding(),
-                entry,
-                &execution.core.state,
-                None,
-                self.facts().assumptions(),
-                context.spec_definitions,
-            )?;
-        let Resource::Composite {
+        let Some(Resource::Composite {
             arguments: values, ..
-        } = lowered.resource()
+        }) = head.selected.as_ref().map(ResourceFact::resource)
         else {
-            return Ok(resource.clone());
+            return Ok(());
         };
-        let mut resolved = resource.clone();
-        if let ResourceClause::Declared { arguments, .. } = &mut resolved {
+        if let ResourceClause::Declared { arguments, .. } = &mut head.resolved {
             for (index, argument) in arguments.iter_mut().enumerate() {
-                if !matches!(argument, SyntaxTerm::Old(_)) {
-                    continue;
-                }
                 let captured = match values.stored_field(index) {
                     Some(StoredResourceField::Program(value)) => ProgramExpression::value(value),
                     Some(StoredResourceField::Input(AlgebraicValue::Program(value))) => {
@@ -3258,7 +3263,7 @@ impl<'a> Proof<'a> {
                 *argument = SyntaxTerm::ProgramExpression(captured);
             }
         }
-        Ok(resolved)
+        Ok(())
     }
 
     /// Construct the fold successor; the driver owns its obligation proofs.
@@ -3427,17 +3432,16 @@ impl<'a> Proof<'a> {
     /// the explicit resource operand; retain the original surface step.
     pub(super) fn apply_outcome_resource_unfold(
         &self,
-        resource: &ResourceClause,
-        source_resource: &ResourceClause,
+        head: &UnfoldHead<'_>,
         names: &[(String, String)],
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        let resource = &head.resolved;
         if let ResourceClause::Named { binding, .. } = resource {
             return self.apply_instance_rewrite(binding, resource, true, None, names, false);
         }
         let member = self.member_body(resource, true)?;
         self.open_outcome_composite(
-            resource,
-            source_resource,
+            head,
             names,
             if member {
                 ResourceBodyAccess::Open
@@ -3450,8 +3454,7 @@ impl<'a> Proof<'a> {
 
     fn open_outcome_composite(
         &self,
-        resource: &ResourceClause,
-        source_resource: &ResourceClause,
+        head: &UnfoldHead<'_>,
         names: &[(String, String)],
         access: ResourceBodyAccess,
     ) -> Result<(CheckedFocusedTransition, bool), ClickError> {
@@ -3475,8 +3478,7 @@ impl<'a> Proof<'a> {
         let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
             Some((context.function, &before)),
-            resource,
-            source_resource,
+            head,
             context.parameter_binding(),
             (*before).clone(),
             normal_outcome_result(goal),
@@ -3493,7 +3495,7 @@ impl<'a> Proof<'a> {
         if access == ResourceBodyAccess::Finalize {
             self.bind_composite_unfold_projections(
                 &mut locals,
-                source_resource,
+                head.source,
                 names,
                 &checked.witnesses,
             );

@@ -746,7 +746,7 @@ src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::appl
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	close_refuted_fact	2
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	try_direct_logical_closure	1
 src/surface/proof/smart_closures/signed_intervals.rs	mixed	::prove_rewritten_claim	driver	3
-src/surface/proof/smart_closures/integer_composition.rs	mixed	::run_scope	driver	4
+src/surface/proof/smart_closures/integer_composition.rs	mixed	::run_scope	driver	6
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	driver	5
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::close_refuted_fact	try_integer_algebra	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_solve_closure	1
@@ -1045,6 +1045,7 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce_from	try_deduce	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	apply_cited_arithmetic	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::reveal_function	driver	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::unfold_selected_resource	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::equality_by_bounds	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::arithmetic	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::known	driver	1

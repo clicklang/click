@@ -7728,18 +7728,50 @@ pub fn checked_owned_resource_count_lower_bound(
     owned: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> Option<Proposition> {
-    // The entry ledger records a minimum at entry. A later opening can
-    // reveal more members of that population. Each independently owned
-    // unit witnesses the current total, with no change to the ledger.
-    let current = state.tracks_authority_member(owned)
-        && state.resources().holds_member_quantity(owned, assumptions);
-    if !current && !state.resources().satisfies_fact(owned, assumptions) {
-        return None;
+    observe_owned_population(state, owned, assumptions)?.bound
+}
+
+/// A count read at the observation site. The coefficient is a lower
+/// bound only with the corresponding ledger evidence. The spelling of
+/// zero <= count is useful even when no new bound was established.
+pub(super) struct ObservedPopulation {
+    count: KernelTerm,
+    pub(super) bound: Option<Proposition>,
+}
+
+impl ObservedPopulation {
+    pub(super) fn names_member_count(
+        &self,
+        state: &ExecutionState,
+        member: &Resource,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        read_member_count(state, member, assumptions).is_some_and(|(count, _)| self.count == count)
     }
-    let ResourceFact::Own(_, quantity) = owned else {
-        return None;
-    };
-    let (name, arguments) = match owned.resource() {
+
+    pub(super) fn nonnegative_claim(&self) -> Proposition {
+        let zero = KernelTerm::int32_literal(0);
+        Proposition::condition_is(
+            crate::kernel::machine_integer::comparison::stored_logical_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&zero),
+                    MachineOperandView::Shared(&self.count),
+                ],
+                false,
+            ),
+            true,
+        )
+    }
+}
+
+fn read_member_count(
+    state: &ExecutionState,
+    member: &Resource,
+    assumptions: &PureFactContext,
+) -> Option<(KernelTerm, PureFactContext)> {
+    let (name, arguments) = match member {
         Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
             return None;
         }
@@ -7790,6 +7822,26 @@ pub fn checked_owned_resource_count_lower_bound(
         };
         KernelTerm::retained_machine_operand(MachineIntegerType::Int32, count)
     };
+    Some((count, checked_facts))
+}
+
+pub(super) fn observe_owned_population(
+    state: &ExecutionState,
+    owned: &ResourceFact,
+    assumptions: &PureFactContext,
+) -> Option<ObservedPopulation> {
+    // The entry ledger records a minimum at entry. A later opening can
+    // reveal more members of that population. Each independently owned
+    // unit witnesses the current total, with no change to the ledger.
+    let current = state.tracks_authority_member(owned)
+        && state.resources().holds_member_quantity(owned, assumptions);
+    if !current && !state.resources().satisfies_fact(owned, assumptions) {
+        return None;
+    }
+    let ResourceFact::Own(_, quantity) = owned else {
+        return None;
+    };
+    let (count, checked_facts) = read_member_count(state, owned.resource(), assumptions)?;
     let conclusion = Proposition::condition_is(
         crate::kernel::machine_integer::comparison::stored_logical_comparison(
             MachineIntegerType::Int32,
@@ -7808,7 +7860,7 @@ pub fn checked_owned_resource_count_lower_bound(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
                 [
-                    count,
+                    count.clone(),
                     KernelTerm::retained_machine_operand(
                         MachineIntegerType::Int32,
                         quantity.operand_view(),
@@ -7819,10 +7871,13 @@ pub fn checked_owned_resource_count_lower_bound(
             true,
         );
         if !checked_facts.proves_exact(&reversed) {
-            return None;
+            return Some(ObservedPopulation { count, bound: None });
         }
     }
-    Some(conclusion)
+    Some(ObservedPopulation {
+        count,
+        bound: Some(conclusion),
+    })
 }
 
 pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<Proposition> {
@@ -7848,22 +7903,19 @@ pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<P
     Some(Proposition::condition_is(condition, true))
 }
 
-/// Certifies the nonnegativity invariant carried by an owned declared-resource
-/// coefficient in a concrete ghost state.
-pub fn prove_owned_resource_quantity_nonnegative(
+/// Check the selected owner's coefficient once. Its fact and the
+/// derivation kept by the execution proof refer to the same operand.
+pub(super) fn checked_owned_quantity(
     state: &ExecutionState,
     owned: &ResourceFact,
-    claimed: &Proposition,
     assumptions: &PureFactContext,
-) -> Option<Theorem> {
+) -> Option<(Proposition, Theorem)> {
     if !state.resources().satisfies_fact(owned, assumptions) {
         return None;
     }
-    let conclusion = owned_quantity_nonnegative_claim(owned)?;
-    if claimed != &conclusion {
-        return None;
-    }
-    theorem_from_exact_context_fact(assumptions, conclusion)
+    let fact = owned_quantity_nonnegative_claim(owned)?;
+    let derivation = theorem_from_exact_context_fact(assumptions, fact.clone())?;
+    Some((fact, derivation))
 }
 
 /// Whether two states agree on population body access and on the families

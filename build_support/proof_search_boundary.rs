@@ -68,6 +68,7 @@ fn is_search_lowering_target(target: &str) -> bool {
         || target.starts_with("lower_fixed_state_proposition")
         || target.starts_with("lower_pure_theorem_proposition")
         || target.starts_with("lower_stated_proposition")
+        || target.starts_with("lower_resource_clause")
         || matches!(
             target,
             "driver.try_deduce"
@@ -108,10 +109,17 @@ fn is_search_lowering_target(target: &str) -> bool {
         )
 }
 
-// Printing a certificate can construct written steps. Submitting one
-// directly for checking crosses the same boundary as an explicit lowering.
-// Only inspect the outer constructor so a typed step can carry a proof.
-fn submitted_proposition(step: &syn::Expr) -> Option<&'static str> {
+// Constructing written steps for expansion is fine. Search can only
+// submit primitive instructions with no written arguments. A driver
+// may also dispatch the caller's script, but cannot manufacture a
+// written instruction and immediately submit it for checking.
+#[derive(Clone, Copy)]
+enum SubmittedStep {
+    Primitive,
+    Written(&'static str),
+}
+
+fn submitted_step(step: &syn::Expr) -> Option<SubmittedStep> {
     let path = match step {
         syn::Expr::Call(call) => {
             let syn::Expr::Path(path) = call.func.as_ref() else {
@@ -120,11 +128,27 @@ fn submitted_proposition(step: &syn::Expr) -> Option<&'static str> {
             &path.path
         }
         syn::Expr::Struct(step) => &step.path,
-        syn::Expr::Paren(group) => return submitted_proposition(&group.expr),
-        syn::Expr::Group(group) => return submitted_proposition(&group.expr),
+        syn::Expr::Path(path) => &path.path,
+        syn::Expr::Paren(group) => return submitted_step(&group.expr),
+        syn::Expr::Group(group) => return submitted_step(&group.expr),
         _ => return None,
     };
-    match path.segments.last()?.ident.to_string().as_str() {
+    let kind = match path.segments.last()?.ident.to_string().as_str() {
+        "CloseByFact" | "Step" | "Intro" | "Enumerate"
+            if path
+                .segments
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|s| s.ident == "ProofStep") =>
+        {
+            return Some(SubmittedStep::Primitive);
+        }
+        "Both" => Some("apply_step(Both)"),
+        "Witness" => Some("apply_step(Witness)"),
+        "UnfoldResource" | "UnfoldWitnesses" => Some("apply_step(UnfoldResource)"),
+        "ObserveResource" | "ObserveSubject" => Some("apply_step(Observe)"),
+        "ApplyTheorem" => Some("apply_step(ApplyTheorem)"),
         "have" | "have_applied" | "Have" => Some("apply_step(Have)"),
         "Reveal" => Some("apply_step(Reveal)"),
         "LetSatisfy" => Some("apply_step(LetSatisfy)"),
@@ -137,7 +161,8 @@ fn submitted_proposition(step: &syn::Expr) -> Option<&'static str> {
         "ApplyPlannedTheorem" | "integer_application" => Some("apply_step(ApplyPlannedTheorem)"),
         "ArithmeticUsing" => Some("apply_step(ArithmeticUsing)"),
         _ => None,
-    }
+    };
+    kind.map(SubmittedStep::Written)
 }
 
 #[derive(Default)]
@@ -146,7 +171,7 @@ struct Inventory {
     function: String,
     owner: String,
     // Direct constructors assigned to simple locals in the current block.
-    local_steps: Vec<(String, Option<&'static str>)>,
+    local_steps: Vec<(String, Option<SubmittedStep>)>,
     edges: BTreeMap<(String, String, String), usize>,
     errors: Vec<String>,
 }
@@ -155,9 +180,9 @@ impl Inventory {
         self.search_module || matches!(self.owner.as_str(), "ProofSearch" | "ProofDriver")
     }
 
-    fn step_kind(&self, step: &syn::Expr) -> Option<&'static str> {
+    fn step_kind(&self, step: &syn::Expr) -> Option<SubmittedStep> {
         match step {
-            syn::Expr::Path(path) => {
+            syn::Expr::Path(path) if path.path.get_ident().is_some() => {
                 let id = path.path.get_ident()?;
                 self.local_steps
                     .iter()
@@ -168,25 +193,35 @@ impl Inventory {
             syn::Expr::MethodCall(call) if call.method == "clone" && call.args.is_empty() => {
                 self.step_kind(&call.receiver)
             }
-            _ => submitted_proposition(step),
+            _ => submitted_step(step),
         }
     }
 
     fn submission(&mut self, method: &syn::Ident, step: Option<&syn::Expr>) {
-        // A driver helper building a written step on the planner's behalf
-        // crosses the same boundary as a direct submission in search.
-        if self.checks_submissions()
-            && matches!(
-                method.to_string().as_str(),
-                "apply" | "apply_step" | "apply_step_then_close"
-            )
-            && let Some(target) = step.and_then(|expr| self.step_kind(expr))
-        {
-            *self
-                .edges
-                .entry((self.owner.clone(), self.function.clone(), target.to_owned()))
-                .or_default() += 1;
+        if !self.checks_submissions() {
+            return;
         }
+        let method = method.to_string();
+        if !matches!(
+            method.as_str(),
+            "apply" | "apply_step" | "apply_step_then_close"
+        ) {
+            return;
+        }
+        let target = match step.and_then(|expr| self.step_kind(expr)) {
+            Some(SubmittedStep::Primitive) => return,
+            Some(SubmittedStep::Written(target)) => target,
+            // A helper result is opaque. Require a typed operation even
+            // when the constructor is hidden in another function.
+            None if method != "apply" && (self.search_module || self.owner == "ProofSearch") => {
+                "apply_step(unclassified)"
+            }
+            None => return,
+        };
+        *self
+            .edges
+            .entry((self.owner.clone(), self.function.clone(), target.to_owned()))
+            .or_default() += 1;
     }
 
     fn record(&mut self, target: &str) {

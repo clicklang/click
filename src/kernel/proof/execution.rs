@@ -2787,6 +2787,8 @@ pub struct PreparedResourceObservation {
     event: CheckedResourceObservation,
     before_facts: PureFactStore,
     allowed: Vec<Proposition>,
+    quantity: Option<(Proposition, Theorem)>,
+    population: Option<crate::kernel::api::ObservedPopulation>,
     body: Option<ObservedResourceBody>,
 }
 
@@ -2800,6 +2802,23 @@ struct ObservedResourceBody {
 }
 
 impl PreparedResourceObservation {
+    pub fn population_lower_bound(&self) -> Option<&Proposition> {
+        self.population.as_ref()?.bound.as_ref()
+    }
+
+    /// A spelling target for an entry fact, never a new premise.
+    pub fn population_nonnegative_claim(&self) -> Option<Proposition> {
+        Some(self.population.as_ref()?.nonnegative_claim())
+    }
+
+    /// The selected coefficient is nonnegative. Borrow its checked fact
+    /// and the derivation to retain together, before consuming the event.
+    pub fn owned_quantity(&self) -> Option<(&Proposition, &Theorem)> {
+        self.quantity
+            .as_ref()
+            .map(|(fact, derivation)| (fact, derivation))
+    }
+
     pub fn state(&self) -> &ExecutionState {
         &self.event.after_state
     }
@@ -2830,6 +2849,12 @@ impl PreparedResourceObservation {
             .introduced_since(&self.before_facts)
             .ok_or("resource observation facts do not descend from the input facts")?;
         let mut allowed = self.allowed;
+        if let Some(population) = self.population {
+            allowed.extend(population.bound);
+        }
+        if let Some((quantity, _)) = self.quantity {
+            allowed.push(quantity);
+        }
         if let Some(body) = self.body {
             let assumptions = self.before_facts.assumptions();
             allowed.extend(body.containment);
@@ -2875,8 +2900,16 @@ impl CheckedResourceObservation {
         derivations: &PersistentOrderedSet<Theorem>,
         call_events: &CheckedCallEvents,
     ) -> Result<Self, &'static str> {
-        Self::prepare(function, before_state, before_facts, observed, call_events)?
-            .finish(after_facts, derivations)
+        // These fixtures request the selected resource itself, without an alias.
+        Self::prepare(
+            function,
+            before_state,
+            before_facts,
+            observed,
+            observed,
+            call_events,
+        )?
+        .finish(after_facts, derivations)
     }
 
     pub fn prepare(
@@ -2884,6 +2917,7 @@ impl CheckedResourceObservation {
         before_state: &ExecutionState,
         before_facts: &PureFactStore,
         observed: &ResourceFact,
+        requested: &ResourceFact,
         call_events: &CheckedCallEvents,
     ) -> Result<PreparedResourceObservation, &'static str> {
         // Only an authorized family has a population count to observe; any
@@ -2897,7 +2931,22 @@ impl CheckedResourceObservation {
                 .is_ordinary_abstract_family(name),
             _ => true,
         };
-        let mut count_facts = Vec::new();
+        let quantity = if observed.is_own() {
+            if requested.owned_quantity_stored() != observed.owned_quantity_stored() {
+                return Err("kernel rejected the quantity witness for observation");
+            }
+            Some(
+                crate::kernel::api::checked_owned_quantity(
+                    before_state,
+                    observed,
+                    before_facts.assumptions(),
+                )
+                .ok_or("count observation has no checked bound derivation")?,
+            )
+        } else {
+            None
+        };
+        let mut population = None;
         if counted {
             let crate::kernel::Resource::Composite { name, .. } = observed.resource() else {
                 return Err("count observation requires an owned declared member");
@@ -2905,7 +2954,7 @@ impl CheckedResourceObservation {
             let definition = function
                 .proof_composite_resource_definition(name)
                 .ok_or("the observed definition is not registered on the function")?;
-            let bound = crate::kernel::api::checked_owned_resource_count_lower_bound(
+            population = crate::kernel::api::observe_owned_population(
                 before_state,
                 observed,
                 before_facts.assumptions(),
@@ -2915,20 +2964,29 @@ impl CheckedResourceObservation {
             let shows_body = !definition.contains().is_empty()
                 && observed.is_own()
                 && observed.has_proven_positive_quantity(before_facts.assumptions());
-            if bound.is_none() && !shows_body {
+            if population.as_ref().and_then(|p| p.bound.as_ref()).is_none() && !shows_body {
+                if observed.is_own() && population.is_none() {
+                    return Err(
+                        "cannot observe the total because count(...) requires owning authority for that population",
+                    );
+                }
                 return Err("count observation lacks member ownership or count authority");
             }
-            let nonnegative = crate::kernel::api::owned_quantity_nonnegative_claim(observed)
-                .ok_or("count observation requires owned member quantity")?;
-            crate::kernel::api::prove_owned_resource_quantity_nonnegative(
-                before_state,
-                observed,
-                &nonnegative,
-                before_facts.assumptions(),
-            )
-            .ok_or("count observation has no checked bound derivation")?;
-            count_facts.extend(bound);
-            count_facts.push(nonnegative);
+            // An alias in the written application must name the same
+            // ledger count. The usual identical operands need no second read.
+            if requested.resource() != observed.resource()
+                && let Some(count) = &population
+                && !count.names_member_count(
+                    before_state,
+                    requested.resource(),
+                    before_facts.assumptions(),
+                )
+            {
+                return Err("count observation does not match its checked ledger bound");
+            }
+            if quantity.is_none() {
+                return Err("count observation requires owned member quantity");
+            }
             if !shows_body {
                 return Ok(PreparedResourceObservation {
                     event: Self {
@@ -2937,7 +2995,9 @@ impl CheckedResourceObservation {
                         definition: None,
                     },
                     before_facts: before_facts.clone(),
-                    allowed: count_facts,
+                    allowed: Vec::new(),
+                    quantity,
+                    population,
                     body: None,
                 });
             }
@@ -3140,7 +3200,6 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
-        allowed.extend(count_facts);
         let witnesses = crate::kernel::functions::PrivateResourceWitnesses::new(
             anonymous_witnesses,
             [observed.resource()],
@@ -3194,6 +3253,8 @@ impl CheckedResourceObservation {
             },
             before_facts: before_facts.clone(),
             allowed,
+            quantity,
+            population,
             body: Some(ObservedResourceBody {
                 declared: ResourceContext::new_with_equalities(assumptions)
                     .unchecked_with_facts(raw_children),
