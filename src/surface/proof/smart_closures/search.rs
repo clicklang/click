@@ -594,7 +594,10 @@ const MAX_WRITE_FREE_TRANSPORT_REGIONS: usize = 32;
 /// order. At most three 0-or-1 terms fit in int32 regardless of their guards.
 /// Observe the uncast sums with `to_integer` so the checked arithmetic leaf
 /// can compute the equality without treating the outer native casts as atoms.
-fn observed_reordered_indicator_sum(surface: &SyntaxProposition) -> Option<SyntaxProposition> {
+fn observed_reordered_indicator_sum(
+    goal: &Proposition,
+    surface: &SyntaxProposition,
+) -> Option<CitedPremise> {
     fn indicator_count(mut value: &SyntaxTerm) -> Option<usize> {
         fn literal(expression: &SyntaxTerm, value: u32) -> bool {
             match expression {
@@ -650,15 +653,12 @@ fn observed_reordered_indicator_sum(surface: &SyntaxProposition) -> Option<Synta
         return None;
     }
 
-    let observe = |expression: Box<SyntaxTerm>| SyntaxTerm::Call {
-        name: "to_integer".into(),
-        arguments: vec![*expression].into(),
+    let (format @ MachineIntegerType::Int32, CompareRelation::Equal, [a, b], true) =
+        goal.machine_comparison_operands()?
+    else {
+        return None;
     };
-    Some(SyntaxProposition::Comparison {
-        left: observe(left),
-        operator: ComparisonOperator::Equal,
-        right: observe(right),
-    })
+    Some(Operand::observe(a, format, &left)?.equal_to(&Operand::observe(b, format, &right)?))
 }
 
 /// The base of a written element address. Raising can spell one as either
@@ -4510,7 +4510,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         check_verification_deadline()?;
-        let law = match copied.value_type {
+        let law = match copied.source.value_type {
             ProgramType::Number(crate::kernel::NumericType::Integer(format))
                 if format.is_signed() =>
             {
@@ -4544,7 +4544,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             surface_synthesis::synthesize_value_in_bytes(
                 bytes.clone(),
                 copied.offset,
-                copied.value_type,
+                copied.source.value_type,
             )
         };
         let (Some((copy_address, _)), Some((source_address, source_value))) =
@@ -4584,7 +4584,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             }
         };
-        let Some(scope) = attempt::candidate_outcome(search_input.driver().open_have(of_source))?
+        let Some(kernel) = copied.source_goal(goal, side) else {
+            return Ok(None);
+        };
+        let Some(scope) =
+            attempt::candidate_outcome(search_input.driver().open_have_kernel(kernel, of_source))?
         else {
             return Ok(None);
         };
@@ -4594,7 +4598,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(mut proof) = attempt::candidate_outcome(closed.join())? else {
             return Ok(None);
         };
-        let width = u64::from(copied.value_type.byte_width());
+        let width = u64::from(copied.source.value_type.byte_width());
         let whole = copied.offset == 0
             && matches!(bytes, SyntaxTerm::ProgramExpression(end) if *end
                 == crate::kernel::program_expression::uint64_literal(width));
@@ -4664,7 +4668,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(surface) = surface else {
             return Ok(None);
         };
-        let observed = observed_reordered_indicator_sum(&surface);
+        let observed = observed_reordered_indicator_sum(&resolved, &surface);
         let Some(scope) =
             attempt::candidate_outcome(search_input.driver().open_have_kernel(resolved, surface))?
         else {
@@ -4681,11 +4685,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             closed
         } else if let Some(observed) = observed
-            && let Some(established) = attempt::candidate_outcome(
-                driver.apply_step(have(observed, vec![ProofStep::CloseByFact])),
+            && let Some((body, _)) =
+                attempt::candidate_outcome(scope.body().driver().have_by_fact(observed))?
+            && let Some(closed) = attempt::candidate_outcome(
+                driver
+                    .with_checked_body(body)
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact),
             )?
-            && let Some(closed) =
-                attempt::candidate_outcome(established.driver().apply_step(ProofStep::CloseByFact))?
         {
             closed
         } else {

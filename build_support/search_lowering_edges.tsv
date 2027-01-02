@@ -32,7 +32,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_appl
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_bounded_arithmetic_closure	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_bounded_arithmetic_closure	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_bounded_arithmetic_closure	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_copied_value	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_exact_float_bound_transfer	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_float_bound_weakening	apply_step(ApplyPlannedTheorem)	1
@@ -46,7 +45,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordi
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Rewrite)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stored_value_goal	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
 src/surface/proof/smart_closures/signed_intervals.rs	search-lowering	ProofSearch::apply_signed_interval_composition	open_have	1
 src/surface/proof/smart_closures/specialized.rs	search-lowering	ProofSearch::apply_specialized_composition	open_have	1

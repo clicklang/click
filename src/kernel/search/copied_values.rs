@@ -22,7 +22,8 @@ pub struct CopiedValue {
     pub copy_is_left: bool,
     /// How many bytes into each range the value starts.
     pub offset: u64,
-    pub value_type: ProgramType,
+    /// The read at the original snapshot, including the selected byte offset.
+    pub source: GoalRead,
 }
 
 /// One typed read a goal is about: where, at which address and as what type.
@@ -30,6 +31,49 @@ pub struct GoalRead {
     pub point: ProgramPoint,
     pub address: Address,
     pub value_type: ProgramType,
+}
+
+impl CopiedValue {
+    /// Propose the same obligation at the source of this copy. A comparison
+    /// retains its other operand verbatim. The caller still has to prove the
+    /// proposed statement before applying the byte representation laws.
+    pub fn source_goal(&self, goal: &Proposition, side: Option<usize>) -> Option<Proposition> {
+        let GoalRead {
+            point,
+            address,
+            value_type,
+        } = &self.source;
+        let Some(side) = side else {
+            let Proposition::MemoryReadDefined { .. } = goal else {
+                return None;
+            };
+            return Some(Proposition::MemoryReadDefined {
+                at: point.id(),
+                memory: point.seen_memory().memory().clone(),
+                point: point.path_link().clone(),
+                pointer: address.clone(),
+                value_type: *value_type,
+            });
+        };
+        let (format, relation, [a, b], true) = goal.machine_comparison_operands()? else {
+            return None;
+        };
+        let kind = LoadKind::of_type(*value_type)?;
+        if LoadKind::of_type(format.program_type()) != Some(kind) {
+            return None;
+        }
+        let source = crate::kernel::canonical_read_at(point, address, kind).producer(format);
+        let read = MachineOperandView::Shared(&source);
+        let words = match side {
+            0 => [read, b],
+            1 => [a, read],
+            _ => return None,
+        };
+        Some(Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::machine_compare(format, relation, words),
+            true,
+        ))
+    }
 }
 
 impl GoalRead {
@@ -115,11 +159,26 @@ pub fn copied_value(
                 {
                     return None;
                 }
+                let original = ExecutionValue::Shared(source.pointer.clone());
+                let base = original.pointer()?.address();
+                let address = if offset == 0 {
+                    base.clone()
+                } else {
+                    let index = crate::kernel::KernelTerm::machine_word(
+                        crate::kernel::MachineIntegerType::UInt64,
+                        u128::from(offset),
+                    );
+                    base.offset_by_typed_elements(MachineOperandView::Shared(&index), 1, true, true)
+                };
                 Some(CopiedValue {
                     equality: fact.clone(),
                     copy_is_left,
                     offset,
-                    value_type: read.value_type,
+                    source: GoalRead {
+                        point: source.point.clone(),
+                        address,
+                        value_type: read.value_type,
+                    },
                 })
             })
         })

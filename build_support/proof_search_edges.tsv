@@ -548,7 +548,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_statement_step_with_retries	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_statement_step_with_retries	retry_statement_after_refusal	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_statement_step_with_retries	retry_statement_keeping_store_cells	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_stored_value_goal	driver	4
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_stored_value_goal	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_stored_value_goal	proposed_surface_goal	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_stored_value_goal	try_solve_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_and_solve_closure	try_solve_closure_with_facts	2
