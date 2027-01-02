@@ -1360,31 +1360,11 @@ impl PartialEq for WrittenOperand<'_> {
     }
 }
 impl<'a> WrittenOperand<'a> {
-    fn bits32(self) -> Option<u32> {
-        self.0.written_input_view().written_word32()
-    }
-
     // A specific certificate literal requires the exact carrier and all
     // written bits, unlike the low-word reading used for arithmetic.
     fn is_int32(self, value: u32) -> bool {
         self.0.written_input_view().written_literal_bits()
             == Some((MachineIntegerType::Int32, u128::from(value)))
-    }
-
-    /// Match the result of the written int32 addition constructor with a
-    /// right operand of one. It folds a literal and cancels (x - 1) + 1.
-    fn is_int32_successor_of(self, base: Self) -> bool {
-        if let Some(bits) = base.bits32() {
-            return self.is_int32(bits.wrapping_add(1));
-        }
-        if let Some([value, subtrahend]) =
-            base.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-            && subtrahend.is_int32(1)
-        {
-            return self == value;
-        }
-        self.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)
-            .is_some_and(|[value, amount]| value == base && amount.is_int32(1))
     }
 
     fn binary(self, format: MachineIntegerType, operator: MachineBinaryOp) -> Option<[Self; 2]> {
@@ -2459,7 +2439,7 @@ mod shared_goal_spelling_tests {
         ] {
             let root = crate::kernel::KernelTerm::written_machine_literal(format, bits);
             let operand = WrittenOperand((&root).into());
-            assert_eq!(operand.bits32(), Some(1));
+            assert_eq!(operand.0.written_input_view().written_word32(), Some(1));
             assert_eq!(operand.is_int32(1), exact);
             assert!(!root.has_cached_machine_leaf());
         }
