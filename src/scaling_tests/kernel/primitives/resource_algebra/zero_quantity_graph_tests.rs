@@ -153,7 +153,7 @@ fn containment_of_a_symbolic_unit_ignores_other_quantity_facts() {
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 child.containment_in(parent.resource(), &[], &state, &facts)
             });
-            assert!(result.is_none());
+            assert!(matches!(result, Some(Proposition::Implies(_, _))));
             work
         });
         assert!(samples[0] > 0, "{samples:?}");
