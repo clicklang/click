@@ -35,6 +35,24 @@ fn range_observations(
     ])
 }
 
+fn restrict_view(parent: ResourceSubject, child: ResourceSubject) -> TheoremApplication {
+    TheoremApplication {
+        name: "click::separation::viewable_restrict".into(),
+        arguments: [parent, child]
+            .into_iter()
+            .map(|resource| SyntaxTerm::Resource(Box::new(resource)))
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+/// An explicit deduction uses its listed facts. During ordinary solve,
+/// the context may also close an endpoint before arithmetic search.
+enum ViewPremises<'p> {
+    Selected(&'p [CitedPremise]),
+    Recorded(&'p [CitedPremise]),
+}
+
 /// Look only at the relation and its two operand roots. In particular, a
 /// failed probe before CloseByFact must not raise or lower the whole goal.
 fn conditional_disequality(goal: &Proposition) -> Option<(Proposition, [Proposition; 2])> {
@@ -13254,39 +13272,42 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(Some(proof));
         }
-        let written = CitedPremise::spellings(cited);
-        let premises = written.as_slice();
-        if let (Some(source_fact), Some(target_fact)) = (source_fact, search_input.goal())
-            && let Some((steps, narrow_range)) =
-                viewability_restriction_steps(source, target, premises)
+        // Both transport entry points already focus the requested target.
+        // A matching containment citation discharges the restriction directly;
+        // the range case uses the same endpoint planner as selected deduction.
+        if source != target
+            && let (Some(fact), Some(goal)) = (source_fact, search_input.goal())
+            && let Some(parent) = viewability_resource(source)
+            && let Some(child) = viewability_resource(target)
+            && let Some(view) = cited
+                .iter()
+                .find(|p| p.kernel == *fact && p.spelling == *source)
+            && let (
+                Proposition::ResourceViewable { memory: left, .. }
+                | Proposition::MemoryLoadable { memory: left, .. },
+                Proposition::ResourceViewable { memory: right, .. }
+                | Proposition::MemoryLoadable { memory: right, .. },
+            ) = (fact, goal)
+            && left == right
         {
-            let same_state = match (source_fact, target_fact) {
-                (
-                    Proposition::MemoryLoadable {
-                        memory: left,
-                        wide: false,
-                        ..
-                    },
-                    Proposition::MemoryLoadable {
-                        memory: right,
-                        wide: false,
-                        ..
-                    },
-                ) if narrow_range => left == right,
-                (
-                    Proposition::ResourceViewable { memory: left, .. }
-                    | Proposition::MemoryLoadable { memory: left, .. },
-                    Proposition::ResourceViewable { memory: right, .. }
-                    | Proposition::MemoryLoadable { memory: right, .. },
-                ) if !narrow_range => left == right,
-                _ => false,
-            };
-            if same_state
-                && let Some(proof) = attempt::candidate_outcome(
-                    search_input
-                        .driver()
-                        .apply_ordinary_transport_steps(target, steps),
-                )?
+            if let Some(containment) = cited.iter().find(|p| {
+                matches!(&p.spelling, SyntaxProposition::Contains { parent: a, child: b }
+                    if a == &parent && b == &child)
+            }) && let Some(closed) = Self::apply_discovered_theorem(
+                search_input,
+                restrict_view(parent, child),
+                None,
+                &[view.clone(), containment.clone()],
+            )? {
+                return Ok(Some(closed));
+            }
+            if matches!(fact, Proposition::MemoryLoadable { wide: false, .. })
+                && matches!(goal, Proposition::MemoryLoadable { wide: false, .. })
+                && let Some(proof) = Self::try_selected_viewability_containment(
+                    search_input,
+                    std::slice::from_ref(view),
+                    ViewPremises::Selected(cited),
+                )
             {
                 return Ok(Some(proof));
             }
@@ -14121,7 +14142,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Some(closed) = Self::try_single_theorem_using(search_input, &surfaces, &cited) {
             return Some(closed);
         }
-        if let Some(closed) = Self::try_deduce_before_arithmetic(search_input, &surfaces, &cited) {
+        if let Some(closed) = Self::try_deduce_before_arithmetic(search_input, &cited) {
             return Some(closed);
         }
         // This step records the premises as written and spells them itself.
@@ -14504,7 +14525,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// source enumeration belongs only to the unrestricted smart tactic.
     pub(in crate::surface::proof) fn try_ordinary_viewability_restriction_closure(
         search_input: &Proof<'a>,
-        selected: Option<&[SyntaxProposition]>,
+        selected: Option<&[CitedPremise]>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_ordinary_viewability_restriction_closure");
@@ -14514,19 +14535,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let goal_spelling = search_input.goal_spelling();
         let target = goal_spelling.as_ref()?;
         // Reject other goal shapes before selecting any ambient premises.
-        let SyntaxProposition::Loadable { segment } = target else {
+        let SyntaxProposition::Loadable {
+            segment: target_segment,
+        } = target
+        else {
             return None;
         };
-        let ContractSegmentSurface::Range { .. } = &segment.surface else {
+        let ContractSegmentSurface::Range { .. } = &target_segment.surface else {
             return None;
         };
         // The goal's own range may be held as written; then nothing is
         // narrowed. This asks for that one permission in the current state.
-        if segment.state == ContractSegmentState::Current {
+        if target_segment.state == ContractSegmentState::Current {
             let observed = search_input
                 .driver()
                 .apply_step(ProofStep::ObserveResource(ResourceClause::ViewMemory(
-                    segment.clone(),
+                    target_segment.clone(),
                 )))
                 .and_then(|proof| {
                     if proof.focused_discharged() {
@@ -14542,7 +14566,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
         }
         let recorded;
-        let surfaces = match selected {
+        let evidence = match selected {
             Some(selected) => selected,
             None => {
                 let maps = [
@@ -14561,19 +14585,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 )
                             })
                             .map(|atom| {
-                                map.recorded_requirement_surface(atom)
-                                    .expect(
-                                        "requirement atoms retain their enclosing source clause",
-                                    )
-                                    .clone()
+                                let (spelling, kernel) = map
+                                    .recorded_requirement(atom)
+                                    .expect("a recorded atom retains its enclosing clause");
+                                CitedPremise {
+                                    kernel: kernel.clone(),
+                                    spelling: spelling.clone(),
+                                }
                             })
                     })
                     .collect::<Vec<_>>();
                 &recorded
             }
         };
-        for recorded_source in surfaces {
-            let mut source = recorded_source;
+        for recorded_source in evidence {
+            let mut source = &recorded_source.spelling;
             while let SyntaxProposition::At { proposition, .. } = source {
                 source = proposition;
             }
@@ -14589,7 +14615,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 segment: segment.clone(),
             };
             let prepared = (|| {
-                let scope = search_input.driver().open_have(source.clone())?;
+                let driver = search_input.driver();
+                let scope = if selected.is_some() && recorded_source.spelling == source {
+                    // The caller already resolved a current citation. A past
+                    // descriptor, in contrast, needs a new current observation.
+                    driver.open_have_kernel(recorded_source.kernel.clone(), source)?
+                } else {
+                    driver.open_have(source)?
+                };
                 let close =
                     |scope: &ProofScope<'a>| scope.driver().apply_step(ProofStep::CloseByFact);
                 let scope = close(&scope).or_else(|_| {
@@ -14598,24 +14631,42 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     ))?;
                     close(&observed)
                 })?;
-                scope.join()
+                scope.join_cited()
             })();
-            let Ok(prepared) = prepared else {
+            let Ok((prepared, view)) = prepared else {
                 continue;
             };
             if prepared.is_complete() || prepared.focused_discharged() {
                 return Some(prepared);
             }
-            let mut premises = surfaces.to_vec();
-            premises.push(source.clone());
+            let mut cited = evidence.to_vec();
+            cited.push(view.clone());
+            let source = &view.spelling;
+            let premises = CitedPremise::spellings(&cited);
             let goals = if *wide {
-                rebased_viewability_restriction_steps(&source, target, &premises)
-                    .or_else(|| native_viewability_restriction_steps(&source, target, &premises))
+                rebased_viewability_restriction_steps(source, target, &premises)
             } else {
-                computed_viewability_restriction_steps(&source, target, &premises)
-                    .or_else(|| native_viewability_restriction_steps(&source, target, &premises))
+                computed_viewability_restriction_steps(source, target, &premises)
             };
             let Some(goals) = goals else {
+                // Native subranges and selected containment are the same proof.
+                // Keep the current view and its evidence through the alias and bounds.
+                if let SyntaxProposition::Loadable { segment: parent } = source
+                    && source != target
+                    && has_direct_endpoints(parent)
+                    && has_direct_endpoints(target_segment)
+                    && let Some(done) = Self::try_selected_viewability_containment(
+                        &prepared,
+                        std::slice::from_ref(&view),
+                        if selected.is_none() {
+                            ViewPremises::Recorded(&cited)
+                        } else {
+                            ViewPremises::Selected(&cited)
+                        },
+                    )
+                {
+                    return Some(done);
+                }
                 continue;
             };
             let candidate = goals
@@ -14670,10 +14721,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// endpoint comparisons separately and apply the range containment law.
     fn try_selected_viewability_containment(
         search_input: &Proof<'a>,
-        selected: &[CitedPremise],
+        sources: &[CitedPremise],
+        premises: ViewPremises<'_>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_viewability_containment");
+        let derive = |scope: ProofScope<'a>| {
+            let driver = scope.driver();
+            let closed = match premises {
+                ViewPremises::Selected(selected) => driver.try_deduce_from(selected)?,
+                ViewPremises::Recorded(recorded) => driver
+                    .apply_step(ProofStep::CloseByFact)
+                    .ok()
+                    .or_else(|| driver.try_deduce_from(recorded))?,
+            };
+            closed.join_cited().ok()
+        };
         let goal_spelling = search_input.goal_spelling();
         let SyntaxProposition::Loadable {
             segment: target_segment,
@@ -14682,7 +14745,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return None;
         };
         let child = ResourceSubject::Memory(target_segment.clone());
-        for cited in selected {
+        for cited in sources {
             let mut descriptor = &cited.spelling;
             while let SyntaxProposition::At { proposition, .. } = descriptor {
                 descriptor = proposition;
@@ -14826,11 +14889,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         true,
                     );
                     let scope = current.driver().open_have_kernel(kernel, equality).ok()?;
-                    let (next, fact) = scope
-                        .driver()
-                        .try_deduce_from(selected)?
-                        .join_cited()
-                        .ok()?;
+                    let (next, fact) = derive(scope)?;
                     current = next;
                     Some(fact)
                 } else {
@@ -14842,11 +14901,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .driver()
                         .open_have_kernel(bound.kernel, bound.spelling)
                         .ok()?;
-                    let (next, fact) = scope
-                        .driver()
-                        .try_deduce_from(selected)?
-                        .join_cited()
-                        .ok()?;
+                    let (next, fact) = derive(scope)?;
                     current = next;
                     bounds.push(fact);
                 }
@@ -14876,14 +14931,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             if let Ok(Some(closed)) = Self::apply_discovered_theorem(
                 &prepared,
-                TheoremApplication {
-                    name: "click::separation::viewable_restrict".into(),
-                    arguments: [parent, child.clone()]
-                        .into_iter()
-                        .map(|resource| SyntaxTerm::Resource(Box::new(resource)))
-                        .collect::<Vec<_>>()
-                        .into(),
-                },
+                restrict_view(parent, child.clone()),
                 None,
                 &[source, containment],
             ) {
@@ -15024,10 +15072,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .ok()??;
                     Self::apply_discovered_theorem(
                         &current,
-                        TheoremApplication {
-                            name: "click::separation::viewable_restrict".into(),
-                            arguments: vec![resource(joined), resource(child)].into(),
-                        },
+                        restrict_view(joined, child),
                         None,
                         &[joined_view, containment],
                     )
@@ -15043,7 +15088,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     pub(in crate::surface::proof) fn try_deduce_before_arithmetic(
         search_input: &Proof<'a>,
-        surfaces: &[SyntaxProposition],
         cited: &[CitedPremise],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
@@ -15087,12 +15131,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Some(closed);
         }
         if let Some(proof) =
-            Self::try_ordinary_viewability_restriction_closure(search_input, Some(surfaces))
+            Self::try_ordinary_viewability_restriction_closure(search_input, Some(cited))
         {
             return Some(proof);
         }
         let selected = cited;
-        if let Some(proof) = Self::try_selected_viewability_containment(search_input, selected) {
+        if let Some(proof) = Self::try_selected_viewability_containment(
+            search_input,
+            selected,
+            ViewPremises::Selected(selected),
+        ) {
             return Some(proof);
         }
         // An overflow guard can raise as a conjunction of exact bounds.
@@ -15290,9 +15338,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let scalar_observation = goal_spelling
             .as_ref()
             .is_some_and(|surface| !signed_intervals::has_retained_read_source(surface))
-            && !surfaces
+            && !cited
                 .iter()
-                .any(signed_intervals::has_retained_read_source)
+                .any(|premise| signed_intervals::has_retained_read_source(&premise.spelling))
             && crate::kernel::proof::integer_arithmetic::integer_affine_machine_values(goal)
                 .iter()
                 .any(|value| value.ty().bits() == 32);
@@ -15362,7 +15410,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         // With no cited conditions the local Integer laws still apply,
         // including distribution of a product over sums.
-        let unconditional = surfaces.is_empty() && goal.written_integer_comparison().is_some();
+        let unconditional = cited.is_empty() && goal.written_integer_comparison().is_some();
         if unconditional
             || crate::kernel::proof::fact_reasoning::is_single_normalization_condition(goal)
             || !crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(goal).is_empty()
@@ -15686,16 +15734,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .iter()
                 .map(CitedPremise::from_pair)
                 .collect::<Vec<_>>();
-            let selected = premise_pairs
-                .iter()
-                .map(|(_, surface)| surface.clone())
-                .collect::<Vec<_>>();
             if let Some(proof) =
-                Self::try_ordinary_viewability_restriction_closure(search_input, Some(&selected))
+                Self::try_ordinary_viewability_restriction_closure(search_input, Some(&sources))
                     .or_else(|| {
                         Self::try_local_viewability_preservation(search_input, goal, &sources)
                     })
-                    .or_else(|| Self::try_selected_viewability_containment(search_input, &sources))
+                    .or_else(|| {
+                        Self::try_selected_viewability_containment(
+                            search_input,
+                            &sources,
+                            ViewPremises::Selected(&sources),
+                        )
+                    })
                     .or_else(|| Self::try_joined_viewability_ranges(search_input, &sources))
             {
                 return Some(proof);

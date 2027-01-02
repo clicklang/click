@@ -545,30 +545,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step(ProofStep::CloseByFact)
     }
 
-    /// Apply an ordinary derivation to its named target. Auxiliary transports
-    /// use the same `have` scope as a written proof; no transport node remains.
-    /// A target that is the focused goal, as search names it by raising the
-    /// goal, is proved in place.
-    pub(in crate::surface::proof) fn apply_ordinary_transport_steps(
-        &self,
-        target: &SyntaxProposition,
-        steps: Vec<ProofStep>,
-    ) -> Result<Proof<'a>, ClickError> {
-        if self.proof.goal_spelling().as_ref() == Some(target) {
-            let mut current = self.proof.clone();
-            for step in steps {
-                if current.focused_discharged() && matches!(step, ProofStep::CloseByFact) {
-                    continue;
-                }
-                current = current.driver().apply_step(step)?;
-            }
-            return Ok(current);
-        }
-        let certificate = ProofCertificate::from_steps(steps)
-            .expect("ordinary transport steps form a certificate");
-        self.apply_have_step(target, &certificate)
-    }
-
     pub(in crate::surface::proof) fn apply_step_without_outcome_wrapping(
         &self,
         step: ProofStep,

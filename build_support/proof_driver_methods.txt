@@ -98,7 +98,6 @@ close_loop_entry
 close_bundle_member_by_solve
 observe_step
 observe_step_result
-apply_ordinary_transport_steps
 apply_fact_application
 try_float_bound_link
 try_preserve_selected_fact

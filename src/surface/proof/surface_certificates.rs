@@ -1200,7 +1200,7 @@ pub(super) fn resource_descriptor_rewrite_steps(
     Some(steps)
 }
 
-fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubject> {
+pub(super) fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubject> {
     match proposition {
         SyntaxProposition::Loadable { segment }
             if segment.state == ContractSegmentState::Current =>
@@ -1234,167 +1234,6 @@ pub(super) fn separation_index_arguments(mut arguments: Vec<SyntaxTerm>) -> Vec<
         *first = SyntaxTerm::MachineContext(InterfaceType::Int32, Box::new(first.clone()));
     }
     arguments
-}
-
-/// Ordinary proof of a selected viewability restriction. This visits only
-/// written descriptors and premises; no state, history, or ambient facts.
-pub(super) fn viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<(Vec<ProofStep>, bool)> {
-    if source == target || !premises.contains(source) {
-        return None;
-    }
-    let parent = viewability_resource(source)?;
-    let child = viewability_resource(target)?;
-    if let (ResourceSubject::Memory(parent_segment), ResourceSubject::Memory(child_segment)) =
-        (&parent, &child)
-    {
-        let range_base = |segment: &ContractSegment| match &segment.surface {
-            ContractSegmentSurface::Range { base, .. }
-            | ContractSegmentSurface::RecordRange { base, .. } => Some(base.clone()),
-            _ => None,
-        };
-        if let (Some(parent_base), Some(child_base)) =
-            (range_base(parent_segment), range_base(child_segment))
-            && parent_base != child_base
-        {
-            let equality = SyntaxProposition::Comparison {
-                left: child_base,
-                operator: ComparisonOperator::Equal,
-                right: parent_base.clone(),
-            };
-            if !premises.contains(&equality) {
-                return None;
-            }
-            let mut segment = child_segment.clone();
-            segment.base = parent_segment.base.clone();
-            match &mut segment.surface {
-                ContractSegmentSurface::Range { base, .. }
-                | ContractSegmentSurface::RecordRange { base, .. } => *base = parent_base,
-                _ => unreachable!(),
-            }
-            let intermediate = SyntaxProposition::Loadable { segment };
-            let (steps, narrow_range) =
-                viewability_restriction_steps(source, &intermediate, premises)?;
-            return Some((
-                vec![
-                    ProofStep::Have {
-                        name: None,
-                        proposition: intermediate,
-                        proof: Box::new(
-                            ProofCertificate::from_steps(steps).expect("ordinary view restriction"),
-                        ),
-                    },
-                    ProofStep::Rewrite(equality),
-                    ProofStep::CloseByFact,
-                ],
-                narrow_range,
-            ));
-        }
-    }
-    let containment = SyntaxProposition::Contains {
-        parent: parent.clone(),
-        child: child.clone(),
-    };
-    let mut steps = Vec::new();
-    let mut narrow_range = false;
-    if !premises.contains(&containment) {
-        let (ResourceSubject::Memory(parent), ResourceSubject::Memory(child)) = (&parent, &child)
-        else {
-            return None;
-        };
-        if parent.state != child.state {
-            return None;
-        }
-        fn endpoints(segment: &ContractSegment) -> Option<(&SyntaxTerm, &SyntaxTerm, &SyntaxTerm)> {
-            match &segment.surface {
-                ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::RecordRange {
-                    base, start, end, ..
-                } => Some((base, start, end)),
-                _ => None,
-            }
-        }
-        let (base, lo, hi) = endpoints(parent)?;
-        let (child_base, inner_lo, inner_hi) = endpoints(child)?;
-        // Different rows of a global array can share a lowered base while
-        // their offsets live in the lowered bounds. The subrange application
-        // below uses written endpoints, so it must also use one written base.
-        if base != child_base {
-            return None;
-        }
-        let bounds = [(lo, inner_lo), (inner_lo, inner_hi), (inner_hi, hi)].map(|(left, right)| {
-            SyntaxProposition::Comparison {
-                left: left.clone(),
-                operator: ComparisonOperator::LessEqual,
-                right: right.clone(),
-            }
-        });
-        // Constant endpoint comparisons close by computation with `close()`.
-        // Nonconstant bounds still have to be explicitly selected by planning.
-        for bound in &bounds {
-            if premises.contains(bound) {
-                continue;
-            }
-            let SyntaxProposition::Comparison { left, right, .. } = bound else {
-                unreachable!()
-            };
-            let literal = |value: &SyntaxTerm| {
-                matches!(
-                    value,
-                    SyntaxTerm::IntegerLiteral(_)
-                        | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
-                )
-            };
-            if !literal(left) || !literal(right) {
-                return None;
-            }
-            steps.push(ProofStep::Have {
-                name: None,
-                proposition: bound.clone(),
-                proof: Box::new(
-                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-                        .expect("constant comparison is an ordinary known step"),
-                ),
-            });
-        }
-        narrow_range = true;
-        steps.push(ProofStep::Have {
-            name: None,
-            proposition: containment.clone(),
-            proof: Box::new(
-                ProofCertificate::from_steps(vec![
-                    ProofStep::ApplyPlannedTheorem {
-                        application: TheoremApplication {
-                            name: "click::separation::contains_subrange".into(),
-                            arguments: separation_index_arguments(
-                                [base, lo, hi, inner_lo, inner_hi].map(Clone::clone).into(),
-                            )
-                            .into(),
-                        },
-                        premises: bounds.to_vec(),
-                    },
-                    ProofStep::CloseByFact,
-                ])
-                .expect("ordinary theorem application is a certificate step"),
-            ),
-        });
-    }
-    steps.push(ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: "click::separation::viewable_restrict".into(),
-            arguments: vec![
-                SyntaxTerm::Resource(Box::new(parent)),
-                SyntaxTerm::Resource(Box::new(child)),
-            ]
-            .into(),
-        },
-        premises: vec![source.clone(), containment],
-    });
-    steps.push(ProofStep::CloseByFact);
-    Some((steps, narrow_range))
 }
 
 /// A displaced view is first restricted to the offset, then rebased, then
@@ -1568,40 +1407,6 @@ pub(super) fn rebased_viewability_restriction_steps(
     Some(goals)
 }
 
-/// Plan an element-range restriction whose kernel view has a native byte
-/// count. The ordinary resource laws perform the element-width scaling;
-/// planning only proves the written endpoint bounds.
-pub(super) fn native_viewability_restriction_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<(SyntaxProposition, Vec<ProofStep>)>> {
-    let requirements = viewability_restriction_requirements(source, target)?;
-    let mut cited = premises.to_vec();
-    let mut goals = Vec::new();
-    for requirement in requirements {
-        if cited.contains(&requirement) {
-            continue;
-        }
-        let step = if matches!(
-            &requirement,
-            SyntaxProposition::Comparison {
-                operator: ComparisonOperator::Equal,
-                ..
-            }
-        ) {
-            ProofStep::CloseByFact
-        } else {
-            ProofStep::ArithmeticUsing(cited.clone())
-        };
-        goals.push((requirement.clone(), vec![step]));
-        cited.push(requirement);
-    }
-    let (steps, _) = viewability_restriction_steps(source, target, &cited)?;
-    goals.push((target.clone(), steps));
-    Some(goals)
-}
-
 /// Plan a narrow range with one computed upper endpoint through the explicit
 /// signed operation identity. Search applies these steps under its budget;
 /// replay retains the resulting arithmetic steps and library steps.
@@ -1760,36 +1565,12 @@ pub(super) fn computed_viewability_restriction_steps(
     Some(steps)
 }
 
-/// The explicit alias and endpoint facts needed by the ordinary subrange law.
-/// Planning proves these; the driver only consumes the selected facts.
-pub(super) fn viewability_restriction_requirements(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-) -> Option<Vec<SyntaxProposition>> {
-    if source == target {
-        return None;
-    }
-    let ResourceSubject::Memory(parent) = viewability_resource(source)? else {
-        return None;
+/// A computed endpoint may need an explicit bridge between the exact
+/// integer expression and the machine argument of a subrange theorem.
+pub(super) fn has_direct_endpoints(segment: &ContractSegment) -> bool {
+    let Some((_, lo, hi)) = segment.surface_range() else {
+        return false;
     };
-    let ResourceSubject::Memory(child) = viewability_resource(target)? else {
-        return None;
-    };
-    if parent.state != child.state {
-        return None;
-    }
-    let endpoints = |segment: ContractSegment| match segment.surface {
-        ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::RecordRange {
-            base, start, end, ..
-        } => Some((base, start, end)),
-        _ => None,
-    };
-    let (base, lo, hi) = endpoints(parent)?;
-    let (child_base, inner_lo, inner_hi) = endpoints(child)?;
-    // Computed endpoints have mathematical Integer semantics in a range,
-    // while a machine-typed theorem argument can denote a wrapping operation.
-    // Those need an explicit operation-identity bridge, not just order bounds.
     let direct = |bound: &SyntaxTerm| {
         matches!(
             bound,
@@ -1806,29 +1587,7 @@ pub(super) fn viewability_restriction_requirements(
                 )
         )
     };
-    if ![&lo, &hi, &inner_lo, &inner_hi].into_iter().all(direct) {
-        return None;
-    }
-    let mut requirements = Vec::new();
-    if base != child_base {
-        requirements.push(SyntaxProposition::Comparison {
-            left: child_base,
-            operator: ComparisonOperator::Equal,
-            right: base,
-        });
-    }
-    for (left, right) in [
-        (lo, inner_lo.clone()),
-        (inner_lo, inner_hi.clone()),
-        (inner_hi, hi),
-    ] {
-        requirements.push(SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessEqual,
-            right,
-        });
-    }
-    Some(requirements)
+    direct(lo) && direct(hi)
 }
 
 fn signed_order<T>(
