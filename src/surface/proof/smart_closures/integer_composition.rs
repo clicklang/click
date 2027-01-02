@@ -1389,7 +1389,7 @@ pub(super) fn observed_argument(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
 /// A name for a computed word does not evaluate the computation again.
 /// Descend only through operations actually written in the argument. A
 /// state selector on the whole expression also selects its operands.
-fn written_arithmetic_operands(
+pub(super) fn written_arithmetic_operands(
     expression: &SyntaxTerm,
     format: MachineIntegerType,
     operation: crate::kernel::MachineBinaryOp,

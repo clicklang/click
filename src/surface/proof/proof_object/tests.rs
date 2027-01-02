@@ -6831,7 +6831,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         let retained_refined = refined.clone();
         let rejected = refined
             .driver()
-            .apply_ordinary_transport_steps(&missing, vec![ProofStep::CloseByFact]);
+            .apply_step(known_have_step(missing.clone()));
         assert!(rejected.is_err());
         assert!(refined.state.shares_state_with(&retained_refined.state));
         if size == 16 {
@@ -6879,7 +6879,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         let before = fact_node_allocations();
         let transported = refined
             .driver()
-            .apply_ordinary_transport_steps(&source, vec![ProofStep::CloseByFact])
+            .apply_step(known_have_step(source.clone()))
             .expect("the exact ambient fact should verify");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
@@ -11188,7 +11188,7 @@ fn execution_transport_forks_without_copying_unrelated_state() {
         let retained_root = root.clone();
         let successor = root
             .driver()
-            .apply_ordinary_transport_steps(&surface, vec![ProofStep::CloseByFact])
+            .apply_step(known_have_step(surface.clone()))
             .expect("the exact ambient fact should verify");
 
         assert!(root.state.shares_state_with(&retained_root.state));
@@ -15360,7 +15360,7 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
         );
         let transported = root
             .driver()
-            .apply_ordinary_transport_steps(&surface, vec![ProofStep::CloseByFact])
+            .apply_step(known_have_step(surface.clone()))
             .unwrap();
         assert!(matches!(
             transported.certificate().steps(),
