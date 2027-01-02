@@ -1098,13 +1098,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let Some(region) = input.premise_fixed_state_view().and_then(|view| {
-            let storage = input
-                .facts()
-                .assumptions()
-                .alignment_storage_address(pointer)?;
-            view.fixed_state.recorded_states.allocation_result(&storage)
-        }) else {
+        let Some(storage) = input
+            .facts()
+            .assumptions()
+            .alignment_storage_address(pointer)
+        else {
+            return Ok(None);
+        };
+        let Some(region) = input
+            .premise_fixed_state_view()
+            .and_then(|view| view.fixed_state.recorded_states.allocation_result(&storage))
+        else {
             return Ok(None);
         };
         let goal_spelling = input.goal_spelling();
@@ -1122,8 +1126,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             operator: ComparisonOperator::Equal,
             right: E::RegionAllocation(region),
         };
+        let equality = CitedPremise {
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::address_equal(pointer, &storage),
+                true,
+            ),
+            spelling: equality,
+        };
         let Some(rewritten) =
-            attempt::candidate_outcome(input.driver().apply_step(ProofStep::Rewrite(equality)))?
+            attempt::candidate_outcome(input.driver().apply_cited_rewrite(&equality))?
         else {
             return Ok(None);
         };

@@ -53,34 +53,49 @@ fn integer_parts(proposition: &Proposition) -> Option<[crate::kernel::SharedInte
 
 /// `a == b` for a goal `(a as T) == (b as T)`, or for the `to_integer` of
 /// both conversions, which it proves by congruence.
-fn equality_before_common_conversion(goal: &SyntaxProposition) -> Option<SyntaxProposition> {
-    let SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    } = goal
-    else {
-        return None;
+fn equality_before_common_conversion(proof: &Proof<'_>) -> Option<CitedPremise> {
+    fn operands([left, right]: [MachineOperandView<'_>; 2]) -> Option<Proposition> {
+        let (_, a, to, left) = left.cast()?;
+        let (_, b, other, right) = right.cast()?;
+        if to != other {
+            return None;
+        }
+        // Removing the common cast can change the width of the
+        // comparison. Keep the source formats through integer promotion.
+        let format = crate::kernel::machine_integer::conversion::usual_arithmetic_format(a, b)?;
+        let promote = |value: MachineOperandView<'_>, source| {
+            let word = value.try_retain(source)?;
+            Some(if source == format {
+                word
+            } else {
+                word.cast_operand(format)
+            })
+        };
+        let left = promote(left, a)?;
+        let right = promote(right, b)?;
+        Some(Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                CompareRelation::Equal.fact_format(format),
+                CompareRelation::Equal,
+                [left.operand_view(), right.operand_view()],
+            ),
+            true,
+        ))
+    }
+    let goal = proof.goal()?;
+    let kernel = if let Some((_, CompareRelation::Equal, values, true)) =
+        goal.machine_comparison_operands()
+    {
+        operands(values)?
+    } else {
+        let (Op::Equal, [a, b], true) = goal.written_integer_comparison()? else {
+            return None;
+        };
+        let (a, b) = (a.machine()?, b.machine()?);
+        operands([a.operand_view(), b.operand_view()])?
     };
-    let observed = (
-        integer_composition::observed_argument(left),
-        integer_composition::observed_argument(right),
-    );
-    let (left, right) = match &observed {
-        (Some(left), Some(right)) => (left, right),
-        _ => (left, right),
-    };
-    let converted = |term: &SyntaxTerm| match term {
-        SyntaxTerm::CUnary {
-            op: CUnaryOp::Cast(CastShape { target_type, .. }),
-            operand,
-            ..
-        } => Some((*target_type, operand.as_ref().clone())),
-        _ => None,
-    };
-    let (left_type, left) = converted(left)?;
-    let (right_type, right) = converted(right)?;
-    (left_type == right_type).then(|| eq(left, right))
+    let spelling = proof.structural_proposition_candidate(&kernel)?;
+    Some(CitedPremise { kernel, spelling })
 }
 
 fn number(value: impl Into<BigInt>) -> SyntaxTerm {
@@ -1223,15 +1238,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
         }
-        if let Some(operands) = proof
-            .goal_spelling()
-            .as_ref()
-            .and_then(equality_before_common_conversion)
+        if let Some(operands) = equality_before_common_conversion(&proof)
             && let Some(closed) = attempt::candidate_outcome(
                 proof
                     .driver()
-                    .apply_step(have(operands, vec![ProofStep::CloseByFact]))
-                    .and_then(|stated| stated.driver().apply_step(ProofStep::CloseByFact)),
+                    .have_by_fact(operands)
+                    .and_then(|(stated, _)| stated.driver().apply_step(ProofStep::CloseByFact)),
             )?
         {
             return Ok(Some(closed));

@@ -880,18 +880,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn close_from_separated_range(
         input: &Proof<'a>,
         target: &SyntaxProposition,
-        source: &SyntaxProposition,
+        source: &CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_from_separated_range");
         let close = || input.driver().apply_step(ProofStep::CloseByFact);
-        let SyntaxProposition::Separate { left, right } = source else {
+        let (
+            Proposition::ResourceSeparate { left: a, right: b },
+            SyntaxProposition::Separate { left, right },
+        ) = (&source.kernel, &source.spelling)
+        else {
             return close();
         };
-        let (fp, parent, reverse) = match (left, right) {
-            (fp @ ResourceSubject::Footprint(_), parent) => (fp, parent, false),
-            (parent, fp @ ResourceSubject::Footprint(_)) => (fp, parent, true),
+        let footprint_first = match (a.as_ref(), b.as_ref()) {
+            (Resource::Footprint(_), Resource::Memory(_)) => true,
+            (Resource::Memory(_), Resource::Footprint(_)) => false,
             _ => return close(),
+        };
+        let left = CitedResource::new(a, left);
+        let right = CitedResource::new(b, right);
+        let Some(view) = input.premise_fixed_state_view() else {
+            return close();
         };
         let indexed_cell = |read: &SyntaxTerm| {
             let indexed = offset_read_as_index(read);
@@ -921,59 +930,50 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             _ => None,
         };
         let Some(cell) = cell else { return close() };
-        let (a, b) = if reverse { (&cell, fp) } else { (fp, &cell) };
-        let exact = SyntaxProposition::Separate {
-            left: a.clone(),
-            right: b.clone(),
-        };
-        let contains = SyntaxProposition::Contains {
-            parent: parent.clone(),
-            child: cell.clone(),
-        };
-        let Some(element) = Self::indexed_containment_step(&contains) else {
-            return close();
+        // This cell is the only new descriptor. Keep the exact footprint
+        // and range supplied by the indexed separation.
+        let cell = CitedResource::capture(input, view, cell)?;
+        let (a, b) = if footprint_first {
+            (&left, &cell)
+        } else {
+            (&cell, &right)
         };
         let mut proof = input.clone();
         let mut premises = vec![source.clone()];
-        for (parent, child) in [(left, a), (right, b)] {
-            let premise = SyntaxProposition::Contains {
-                parent: parent.clone(),
-                child: child.clone(),
+        for premise in [left.contains(a), right.contains(b)] {
+            let Some((application, cited)) = Self::indexed_containment_step(&premise) else {
+                return close();
             };
-            let scope = proof.driver().open_have(premise.clone())?;
+            let scope = proof
+                .driver()
+                .open_have_kernel(premise.kernel, premise.spelling)?;
             let closed = if let Some(closed) = scope.driver().try_direct_logical_closure()? {
                 closed
             } else {
-                let step = if parent == fp {
-                    Self::indexed_containment_step(&premise).expect("reflexive containment")
-                } else {
-                    element.clone()
+                let Some(body) =
+                    Self::apply_discovered_theorem(scope.body(), application, None, &cited)?
+                else {
+                    return close();
                 };
-                scope.driver().apply_step_then_close(step)?
+                scope.driver().with_checked_body(body)
             };
-            proof = closed.join()?;
-            premises.push(premise);
+            let (next, citation) = closed.join_cited()?;
+            proof = next;
+            premises.push(citation);
         }
         let application = TheoremApplication {
             name: "click::separation::separate_restrict".into(),
-            arguments: [left, right, a, b]
-                .into_iter()
-                .map(|r| SyntaxTerm::Resource(Box::new(r.clone())))
-                .collect::<Vec<_>>()
-                .into(),
+            arguments: vec![
+                left.argument(),
+                right.argument(),
+                a.argument(),
+                b.argument(),
+            ]
+            .into(),
         };
-        let separated = proof
-            .driver()
-            .open_have(exact)?
-            .driver()
-            .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
-                application,
-                premises,
-            })?;
-        separated
-            .join()?
-            .driver()
-            .apply_step(ProofStep::CloseByFact)
+        let (proof, _) =
+            prove_generated_claim(&proof, a.separate(b), Some((application, premises)))?;
+        proof.driver().apply_step(ProofStep::CloseByFact)
     }
 
     /// Reuse the footprint index rather than guessing the protected range
@@ -1016,11 +1016,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .get_or_init(|| input.structural_proposition_candidate(goal))
                 .as_ref()
         };
-        let attempt = |surface: &SyntaxProposition| {
+        let attempt = |source: &CitedPremise| {
             let Some(target) = target() else {
                 return Ok(None);
             };
-            attempt::candidate_outcome(Self::close_from_separated_range(input, target, surface))
+            attempt::candidate_outcome(Self::close_from_separated_range(input, target, source))
         };
         if let Some(cited) = listed {
             for premise in cited {
@@ -1062,7 +1062,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     },
                 )
                 .is_ok()
-                    && let Some(closed) = attempt(&premise.spelling)?
+                    && let Some(closed) = attempt(premise)?
                 {
                     return Ok(Some(closed));
                 }
@@ -1099,8 +1099,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             right: ResourceSubject::Footprint(_),
                             ..
                         }
-                    ) && let Some(closed) = attempt(surface)?
-                    {
+                    ) && let Some(closed) = attempt(&CitedPremise {
+                        kernel: fact.clone(),
+                        spelling: surface.clone(),
+                    })? {
                         return Ok(Some(closed));
                     }
                 }
@@ -3316,7 +3318,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         crate::surface::proof::ProofSearch::prove_product_bound_from_ranges(
                             &proof,
                             [(left, spelled_left), (right, spelled_right)],
-                            bound,
+                            endpoint,
                             target,
                             is_lower,
                         )?
@@ -3434,7 +3436,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn prove_product_bound_from_ranges(
         search_input: &Proof<'a>,
         operands: [(&crate::kernel::SharedIntegerTerm, &SyntaxTerm); 2],
-        bound: &SyntaxProposition,
+        bound: &CitedPremise,
         target: &num_bigint::BigInt,
         lower: bool,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -3462,20 +3464,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let mut proof = search_input.clone();
         let mut premises = Vec::with_capacity(4);
-        for ((_, spelled), (min, max)) in operands.iter().zip(&ranges) {
-            for range_bound in [
-                SyntaxProposition::Comparison {
-                    left: surface_signed_integer_literal(min),
-                    operator: ComparisonOperator::LessEqual,
-                    right: (**spelled).clone(),
-                },
-                SyntaxProposition::Comparison {
-                    left: (**spelled).clone(),
-                    operator: ComparisonOperator::LessEqual,
-                    right: surface_signed_integer_literal(max),
-                },
-            ] {
-                let scope = proof.driver().open_have(range_bound.clone())?;
+        for ((value, spelled), (min, max)) in operands.into_iter().zip(ranges) {
+            for (bound, upper) in [(min, false), (max, true)] {
+                let range = CitedPremise::integer_bound(value, spelled.clone(), bound, upper);
+                let scope = proof
+                    .driver()
+                    .open_have_kernel(range.kernel, range.spelling)?;
                 let closed = match scope.driver().try_direct_logical_closure()? {
                     Some(closed) => Some(closed),
                     None => scope
@@ -3485,12 +3479,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Some(closed) = closed else {
                     return Ok(None);
                 };
-                proof = closed.join()?;
-                premises.push(range_bound);
+                let (next, checked) = closed.join_cited()?;
+                proof = next;
+                premises.push(checked);
             }
         }
-        let scope = proof.driver().open_have(bound.clone())?;
-        let premises = scope.body().cite_premises(&premises, "range bound")?;
+        let scope = proof
+            .driver()
+            .open_have_kernel(bound.kernel.clone(), bound.spelling.clone())?;
         let closed = scope.driver().try_product_bound_using(&premises)?;
         let Some(closed) = closed else {
             return Ok(None);
@@ -10285,11 +10281,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let closed = if index == 0 {
                         scope.driver().try_direct_logical_closure()?
                     } else if indexed_read
-                        && let Some(step) = Self::indexed_containment_step(&premise.spelling)
-                        && let Some(closed) =
-                            attempt::candidate_outcome(scope.driver().apply_step_then_close(step))?
+                        && let Some((application, cited)) = Self::indexed_containment_step(premise)
+                        && let Some(body) =
+                            Self::apply_discovered_theorem(scope.body(), application, None, &cited)?
                     {
-                        Some(closed)
+                        Some(scope.driver().with_checked_body(body))
                     } else {
                         scope
                             .driver()

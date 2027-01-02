@@ -8,18 +8,12 @@ src/surface/proof/smart_closures.rs	search-lowering	Proof::requirement_surface	l
 src/surface/proof/smart_closures.rs	search-lowering	Proof::written_states_requirement	lower_surface_goal	1
 src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_if_lowered	lower_surface_goal	1
 src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_observed	open_have	1
-src/surface/proof/smart_closures/address_words.rs	search-lowering	ProofSearch::try_recorded_allocation_alignment	apply_step(Rewrite)	1
-src/surface/proof/smart_closures/machine_bridges.rs	search-lowering	ProofSearch::try_conditional_bridge_using	apply_step(Have)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::arithmetic	open_have	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::index_sum	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::known	open_have	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::normalize	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch::try_pointer_translation_using	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch::try_pointer_translation_using	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::close_from_separated_range	apply_step(ApplyPlannedTheorem)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::close_from_separated_range	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prove_product_bound_from_ranges	cite_premises	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prove_product_bound_from_ranges	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	open_have	1
@@ -27,7 +21,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordi
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
-src/surface/proof/smart_closures/signed_intervals.rs	search-lowering	ProofSearch::apply_signed_interval_composition	open_have	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	open_have_as_written	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_have_step	1

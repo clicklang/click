@@ -1998,22 +1998,28 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let math_old = integer_composition::remainder(x.clone(), d.clone());
                     let math_new = integer_composition::remainder(native_sum.clone(), d.clone());
                     let mut observations = Vec::new();
-                    for (dividend, native, result, mathematical) in [
-                        (base, old_remainder, &old, &math_old),
-                        (sum, term.clone(), &new, &math_new),
+                    // IntervalRemainderAdd has a positive int32 literal
+                    // divisor. The native zero and MIN / -1 cases therefore
+                    // close by computation for both remainders. Only the
+                    // original read and the new sum can have a domain here.
+                    let Some(root) = interval_root(&certificate.nodes[*operand]) else {
+                        return Ok(None);
+                    };
+                    let read = CitedPremise::read_domain(
+                        MachineOperandView::Shared(root),
+                        MachineIntegerType::Int32,
+                        &base,
+                    );
+                    let Some(addition) = CitedPremise::signed_sum_domain(dividend, &sum) else {
+                        return Ok(None);
+                    };
+                    for (dividend, guard, result, mathematical) in [
+                        (base, read, &old, &math_old),
+                        (sum, Some(addition), &new, &math_new),
                     ] {
-                        // Definedness describes the original C operation,
-                        // which can have a different domain from its result.
-                        // Check each new obligation once and keep that citation.
-                        let mut guards = Vec::with_capacity(3);
-                        for expression in [dividend.clone(), native] {
-                            let guard = SyntaxProposition::Defined { expression };
-                            let (next, checked) = proof
-                                .driver()
-                                .open_have(guard)?
-                                .driver()
-                                .apply_step(ProofStep::CloseByFact)?
-                                .join_cited()?;
+                        let mut guards = Vec::with_capacity(2);
+                        if let Some(guard) = guard {
+                            let (next, checked) = proof.driver().have_by_fact(guard)?;
                             proof = next;
                             guards.push(checked);
                         }
