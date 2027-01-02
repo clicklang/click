@@ -2701,6 +2701,7 @@ fn execution_have_indexes_only_its_delta_and_scales_with_history() {
         .open_have(reflexive(3000))
         .expect("outer have opens");
     let inner = outer
+        .body()
         .driver()
         .open_have(reflexive(3001))
         .expect("nested have opens");
@@ -8852,8 +8853,9 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
             .expect("the typed equality evidence should recover both Surface premises");
         let planned = plan_explicit_le_and_not_lt_implies_eq(&kernel_equality, &recorded)
             .expect("the typed equality evidence should select the named theorem");
-        let planned_certificate = ProofCertificate::from_proof_tactics(&planned)
-            .expect("the named equality theorem should form a simple certificate");
+        let checked = crate::surface::proof::ProofSearch::check_atomic_plan(&pure_root, planned)
+            .expect("the named theorem should close from its two selected facts");
+        let planned_certificate = checked.certificate();
         let planned_closed = pure_root
             .driver()
             .try_authoritative_linear_script(&planned_certificate.to_proof_tactics())
@@ -11030,12 +11032,14 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
             .begin_open(resource.clone(), 0)
             .expect("the held marker should open");
         let rejected = scope
+            .body()
             .driver()
             .open_have(reflexive.clone())
             .expect("the open scope should begin a rejected proposition subproof");
         assert!(rejected.driver().apply_step(ProofStep::Step).is_err());
         assert!(rejected.body().certificate().steps().is_empty());
         let nested = scope
+            .body()
             .driver()
             .open_have(reflexive.clone())
             .expect("the open scope should begin a proposition subproof")
@@ -11083,6 +11087,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
             .begin_open(resource.clone(), 0)
             .expect("the retained root should open a sibling scope");
         let sibling_nested = sibling_scope
+            .body()
             .driver()
             .open_have(reflexive.clone())
             .expect("the sibling should begin its own nested proof")

@@ -4,6 +4,7 @@ atomic_derivation_premises
 available_rewrite_equality
 available_surface_fact
 close_refuted_fact
+check_atomic_plan
 check_typed_atomic_solve_candidate
 composition_context
 compositions_only

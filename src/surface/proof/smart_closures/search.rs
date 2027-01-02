@@ -13939,14 +13939,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if cited.len() == 2
             && let Some(goal) = search_input.goal()
             && signed_nonstrict_parts(goal).is_some()
-            && let Some(tactics) = plan_explicit_predecessor_upper_bound(
+            && let Some(plan) = plan_explicit_predecessor_upper_bound(
                 goal,
                 &cited
                     .iter()
                     .map(|premise| (premise.kernel.clone(), premise.spelling.clone()))
                     .collect::<Vec<_>>(),
             )
-            && let Ok(Some(closed)) = driver.try_generated_linear_script(&tactics)
+            && let Some(closed) = Self::check_atomic_plan(search_input, plan)
             && closed.focused_discharged()
         {
             return Some(closed);
@@ -15386,10 +15386,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             || crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
                 .is_some();
         let typed_first = signed_order || arithmetic_domain;
-        if let Some(tactics) = plan_explicit_predecessor_upper_bound(goal, &premise_pairs)
-            .or_else(|| plan_explicit_le_and_not_lt_implies_eq(goal, &premise_pairs))
-            && matches!(tactics.first(), Some(ProofTactic::PlannedStep(_)))
-            && let Ok(Some(closed)) = proof.driver().try_generated_linear_script(&tactics)
+        if let Some(plan @ AtomicPlan::Theorem { .. }) =
+            plan_explicit_predecessor_upper_bound(goal, &premise_pairs)
+                .or_else(|| plan_explicit_le_and_not_lt_implies_eq(goal, &premise_pairs))
+            && let Some(closed) = Self::check_atomic_plan(&proof, plan)
             && closed.focused_discharged()
         {
             return Some(closed);
@@ -15807,89 +15807,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Some(proof);
             }
         }
-        let tactics = recorded_signed_order_pairs(derivation, premise_pairs)
-            .and_then(|ordered| plan_recorded_signed_order_path(goal, &ordered))
-            .or_else(|| {
-                let ordered = recorded_wide_order_pairs(derivation, premise_pairs)?;
-                plan_recorded_wide_order_path(&ordered)
-            })
+
+        let plan = recorded_arithmetic_pairs(derivation, premise_pairs)
+            .map(AtomicPlan::Arithmetic)
             .or_else(|| plan_recorded_bitvector_equality_path(goal, derivation, premise_pairs))
-            .or_else(|| {
-                if !derivation.is_int32_pinned_constant_equality() {
-                    return None;
-                }
-                let kernels = premise_pairs
-                    .iter()
-                    .map(|(premise, _)| premise.clone())
-                    .collect::<Vec<_>>();
-                plan_arithmetic(ArithmeticEngine::SignedInt32, goal, &kernels)
-                    .and_then(ArithmeticPlan::signed_int32)?;
-                Some(vec![ProofTactic::ArithmeticUsing(
-                    premise_pairs.iter().map(|(_, p)| p.clone()).collect(),
-                )])
-            })
-            .or_else(|| plan_recorded_pointer_alignment(goal, derivation, premise_pairs))
-            .or_else(|| plan_recorded_pointer_word(goal, derivation, premise_pairs))
+            .or_else(|| plan_recorded_pointer(goal, derivation, premise_pairs))
             .or_else(|| {
                 let recorded =
                     recorded_load_address_congruence_path_pairs(derivation, premise_pairs)?;
                 plan_recorded_load_address_congruence(goal, derivation, &recorded)
             })
             .or_else(|| plan_pointer_advanced_load_equality(goal, premise_pairs))
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_increment_upper_bound_step()?.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_upper_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_increment_constant_upper_bound_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_constant_upper_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_increment_strictly_increases_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_strictly_increases(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_one_plus_strictly_increases_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_one_plus_strictly_increases(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_increment_below_max_is_defined_premise()?],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_below_max_is_defined(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_one_plus_below_max_is_defined_premise()?],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_one_plus_below_max_is_defined(goal, &recorded)
-            })
             .or_else(|| {
                 let (first, second) = derivation.int32_nonnegative_add_within_max_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, false)?;
@@ -15901,75 +15829,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let (first, second) =
                     derivation.int32_nonnegative_subtract_within_value_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, false)?;
-                plan_explicit_nonnegative_subtract_within_value_is_defined(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) = derivation.int32_increment_lower_bound_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_lower_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) =
-                    derivation.int32_increment_greater_equal_lower_bound_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_lower_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) =
-                    derivation.int32_increment_strict_greater_lower_bound_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_strict_greater_lower_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) =
-                    derivation.int32_increment_strict_greater_from_strict_lower_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_strict_greater_from_strict_lower(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) = derivation.int32_increment_preserves_order_steps()?;
-                let recorded = recorded_premise_pairs(
-                    [first.premise(), second.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_increment_preserves_order(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_positive_predecessor_is_nonnegative_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_positive_predecessor_is_nonnegative(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_positive_predecessor_strictly_decreases_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_positive_predecessor_strictly_decreases(goal, &recorded)
+
+                Some(AtomicPlan::Difference(
+                    recorded.iter().map(CitedPremise::from_pair).collect(),
+                ))
             })
             .or_else(|| {
                 let (first, second) =
@@ -16000,168 +15863,125 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 plan_recorded_int32_equal_one_predecessor(goal, derivation, &recorded)
             })
             .or_else(|| {
-                let recorded = recorded_int32_one_le_predecessor_is_nonnegative_pairs(
-                    derivation,
-                    premise_pairs,
-                )
-                .or_else(|| {
-                    recorded_int32_one_le_predecessor_strictly_decreases_pairs(
-                        derivation,
-                        premise_pairs,
-                    )
-                })?;
-                plan_explicit_one_le_predecessor(goal, &recorded)
-            })
-            .or_else(|| {
                 let (first, second) = derivation.int32_le_and_not_lt_implies_equality_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, true)?;
                 plan_explicit_le_and_not_lt_implies_eq(goal, &recorded)
             })
-            .or_else(|| {
-                let (first, second) = derivation.int32_ge_and_not_gt_implies_equality_premises()?;
-                let recorded = recorded_premise_pairs([first, second], premise_pairs, true)?;
-                plan_explicit_ge_and_not_gt_implies_eq(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_positive_is_nonnegative_step()?.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_positive_is_nonnegative(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation.int32_successor_le_implies_lt_step()?.premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_successor_le_implies_lt(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_constant_lower_bound_weakening_step()?
-                        .premise()],
-                    premise_pairs,
-                    false,
-                )?;
-                plan_explicit_le_transitive_constant_lower(goal, &recorded)
-            })
-            .or_else(|| {
-                let recorded = recorded_premise_pairs(
-                    [derivation
-                        .int32_negated_strict_successor_bound_step()?
-                        .premise()],
-                    premise_pairs,
-                    true,
-                )?;
-                plan_explicit_negated_strict_successor_bound(goal, &recorded)
-            })
-            .or_else(|| {
-                let (first, second) = derivation.int32_le_and_neq_implies_strict_premises()?;
-                let recorded = recorded_premise_pairs([first, second], premise_pairs, true)?;
-                plan_explicit_le_and_neq_implies_lt(goal, &recorded)
-            })
-            .or_else(|| {
-                let kernels = premise_pairs
-                    .iter()
-                    .map(|(premise, _)| premise.clone())
-                    .collect::<Vec<_>>();
-                crate::surface::checking::arithmetic_plans(goal, &kernels, true).next()?;
-                Some(vec![ProofTactic::ArithmeticUsing(
-                    premise_pairs.iter().map(|(_, p)| p.clone()).collect(),
-                )])
-            });
-        let Some(tactics) = tactics else {
-            if matches!(goal, Proposition::MemoryLoadable { .. }) {
-                attempt::record_search_note(
-                    "solve view certificate planning",
-                    "no source certificate plan was produced from the resolved derivation premises",
-                );
-            }
-            return None;
-        };
-        // An arithmetic tail is a recipe for ordinary composition, not a retained proof step.
-        if let Some(ProofTactic::ArithmeticUsing(listed)) = tactics.last() {
-            let base = if tactics.len() == 1 {
-                search_input.clone()
-            } else {
-                search_input
-                    .driver()
-                    .try_generated_linear_script(&tactics[..tactics.len() - 1])
-                    .ok()??
-            };
-            let pairs = listed
-                .iter()
-                .map(|surface| {
-                    premise_pairs
-                        .iter()
-                        .find(|(_, written)| written == surface)
-                        .cloned()
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let goal_spelling = base.goal_spelling();
-            let Some(surface_goal) = goal_spelling.as_ref() else {
-                let current = base.goal()?;
-                let spelled = spell_signed_goal(current, &pairs)?;
-                let scope = base
-                    .driver()
-                    .open_have_kernel(current.clone(), spelled)
-                    .ok()?;
-                scope.body().goal_spelling()?;
-                let selected = pairs
-                    .iter()
-                    .map(CitedPremise::from_pair)
-                    .collect::<Vec<_>>();
-                let closed = scope.driver().try_deduce_from(&selected)?;
-                return closed
-                    .join()
-                    .ok()?
-                    .driver()
-                    .apply_step(ProofStep::CloseByFact)
-                    .ok();
-            };
-            let kernels = pairs.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
-            for plan in crate::surface::checking::arithmetic_plans(goal, &kernels, true) {
-                let candidate = match plan {
-                    ArithmeticPlan::IntegerAffine(plan) => {
-                        Self::apply_integer_composition(&base, &plan, &pairs, surface_goal, &[])
-                            .ok()
-                            .flatten()
-                    }
-                    ArithmeticPlan::SignedInt32(plan) => {
-                        Self::apply_signed_interval_composition(&base, &plan, &pairs, surface_goal)
-                            .ok()
-                            .flatten()
-                    }
-                    ArithmeticPlan::Special(plan) => {
-                        Self::apply_specialized_composition(&base, &plan, &pairs)
-                            .ok()
-                            .flatten()
-                    }
-                };
-                if candidate.is_some() {
-                    return candidate;
+            .unwrap_or_else(|| AtomicPlan::Arithmetic(premise_pairs.to_vec()));
+        let checked = Self::check_atomic_plan(search_input, plan);
+        if checked.is_none() && matches!(goal, Proposition::MemoryLoadable { .. }) {
+            attempt::record_search_note(
+                "solve view certificate checking",
+                "the resolved derivation did not yield a checked viewability proof",
+            );
+        }
+        checked
+    }
+
+    /// The driver checks the selected kernel inputs. Only the retained
+    /// certificate needs the surface spellings.
+    pub(in crate::surface::proof) fn check_atomic_plan(
+        input: &Proof<'a>,
+        plan: AtomicPlan,
+    ) -> Option<Proof<'a>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("check_atomic_plan");
+        let proof = match plan {
+            AtomicPlan::Theorem {
+                application,
+                premises,
+            } => input
+                .driver()
+                .apply_cited_planned_theorem(application, &premises)
+                .ok()?,
+            AtomicPlan::Rewrites(rewrites) => {
+                let mut proof = input.clone();
+                for equality in &rewrites {
+                    proof = proof.driver().apply_cited_rewrite(equality).ok()?;
                 }
+                proof
             }
-            return None;
+            AtomicPlan::Difference(premises) => {
+                return Self::try_signed_definedness_bounds(
+                    input,
+                    crate::kernel::SignedDefinedWidth::Int32,
+                    premises,
+                )
+                .ok()
+                .flatten();
+            }
+            AtomicPlan::WithFact { claim, proof, then } => {
+                let scope = input
+                    .driver()
+                    .open_have_kernel(claim.kernel, claim.spelling)
+                    .ok()?;
+                let proved = Self::check_atomic_plan(scope.body(), *proof)?;
+                let joined = scope.driver().with_checked_body(proved).join().ok()?;
+                return Self::check_atomic_plan(&joined, *then);
+            }
+            AtomicPlan::Arithmetic(pairs) => {
+                let base = input;
+                let goal = base.goal()?;
+                let goal_spelling = base.goal_spelling();
+                let Some(surface_goal) = goal_spelling.as_ref() else {
+                    let current = base.goal()?;
+                    let spelled = spell_signed_goal(current, &pairs)?;
+                    let scope = base
+                        .driver()
+                        .open_have_kernel(current.clone(), spelled)
+                        .ok()?;
+                    scope.body().goal_spelling()?;
+                    let selected = pairs
+                        .iter()
+                        .map(CitedPremise::from_pair)
+                        .collect::<Vec<_>>();
+                    let closed = scope.driver().try_deduce_from(&selected)?;
+                    return closed
+                        .join()
+                        .ok()?
+                        .driver()
+                        .apply_step(ProofStep::CloseByFact)
+                        .ok();
+                };
+                let kernels = pairs.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
+                for plan in crate::surface::checking::arithmetic_plans(goal, &kernels, true) {
+                    let candidate = match plan {
+                        ArithmeticPlan::IntegerAffine(plan) => {
+                            Self::apply_integer_composition(base, &plan, &pairs, surface_goal, &[])
+                                .ok()
+                                .flatten()
+                        }
+                        ArithmeticPlan::SignedInt32(plan) => {
+                            Self::apply_signed_interval_composition(
+                                base,
+                                &plan,
+                                &pairs,
+                                surface_goal,
+                            )
+                            .ok()
+                            .flatten()
+                        }
+                        ArithmeticPlan::Special(plan) => {
+                            Self::apply_specialized_composition(base, &plan, &pairs)
+                                .ok()
+                                .flatten()
+                        }
+                    };
+                    if candidate.is_some() {
+                        return candidate;
+                    }
+                }
+                return None;
+            }
+        };
+        if proof.focused_discharged() {
+            return Some(proof);
         }
-        // The planner selects only Surface-expressible explicit operations.
-        // Apply those through the same recursive Proof driver used by
-        // authoritative source scripts; the plan is evidence input, not an
-        // independently interpreted semantic certificate.
-        let checked = search_input.driver().try_generated_linear_script(&tactics);
-        if matches!(goal, Proposition::MemoryLoadable { .. })
-            && let Err(error) = &checked
-        {
-            attempt::record_search_note("solve view certificate checking", error.raw_summary());
-        }
-        let proof = attempt::candidate_outcome(checked)
+        proof
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
             .ok()
-            .flatten()
-            .flatten()?;
-        proof.focused_discharged().then_some(proof)
+            .filter(|closed| closed.focused_discharged())
     }
 
     /// Applies one statement step, retaining one newly proved non-load

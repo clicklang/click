@@ -1,4 +1,1 @@
 src/surface/proof/proof_object/scope.rs	search-lowering	Proof::finish_generated_intro	try_generated_linear_script	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::check_typed_atomic_solve_candidate	try_generated_linear_script	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_deduce	try_generated_linear_script	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_deduce_before_arithmetic	try_generated_linear_script	1
