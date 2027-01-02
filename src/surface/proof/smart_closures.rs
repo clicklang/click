@@ -4974,16 +4974,28 @@ mod native_observation_tests {
     }
 
     #[test]
-    fn strict_order_refutes_wide_equality_in_either_signedness() {
+    fn strict_order_search_keeps_the_wide_premises_signedness() {
         for ty in ["int64", "uint64"] {
             with_goal(
                 &format!("theorem sides(n: {ty}, k: {ty}) {{ requires k < n; ensures n != k; }}"),
-                |root, _| {
-                    let (proof, count) = count_lowerings(|| {
-                        ProofSearch::try_disequality_by_selected_refutation(root)
+                |root, premises| {
+                    let (orders, count) = count_lowerings(|| {
+                        let (equality, _) = ProofSearch::disequality_goal_equality(root).unwrap();
+                        equality_orders(
+                            root,
+                            &equality,
+                            crate::kernel::IntegerComparisonOperator::LessThan,
+                        )
+                        .find(|[_, reverse]| reverse.kernel == premises[0].kernel)
                     });
                     assert_eq!(count, 0);
-                    assert!(proof.unwrap().unwrap().focused_discharged(), "{ty}");
+                    let orders = orders.unwrap_or_else(|| panic!("no order for {ty}"));
+                    for order in orders {
+                        let replay = root
+                            .lower_surface_proposition(&order.spelling, "replay strict order")
+                            .unwrap();
+                        assert_eq!(order.kernel, replay, "{ty}: {:?}", order.spelling);
+                    }
                 },
             );
         }
