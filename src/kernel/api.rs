@@ -144,6 +144,14 @@ pub use contract_certification::*;
 mod algebraic_cases;
 pub(in crate::kernel) use algebraic_cases::algebraic_constructor_case_equations;
 pub use algebraic_cases::algebraic_constructor_cases;
+
+impl Proposition {
+    /// Project the proposed equations of matching checked constructors in
+    /// field order. This supplies subgoals only. Each one still needs proof.
+    pub fn constructor_field_equalities(&self) -> Option<Vec<Proposition>> {
+        super::assumptions::algebraic_constructor_field_equalities(self)
+    }
+}
 use contract_certification::contract_resource_condition_cases;
 #[cfg(any(test, feature = "test-support"))]
 use contract_certification::prove_symbolic_program_function_verification_paths;

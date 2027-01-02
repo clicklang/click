@@ -155,7 +155,7 @@ fn retain<'a>(proof: Proof<'a>, claim: CitedPremise) -> Result<Proof<'a>, ClickE
     if proof.facts().contains(&claim.kernel) {
         return Ok(proof);
     }
-    prove_integer_claim(&proof, claim, None).map(|(proof, _)| proof)
+    prove_generated_claim(&proof, claim, None).map(|(proof, _)| proof)
 }
 
 fn order_law(name: &str, arguments: Vec<SyntaxTerm>) -> TheoremApplication {
@@ -176,7 +176,7 @@ fn weaken<'a>(proof: Proof<'a>, link: &mut Bound) -> Result<Proof<'a>, ClickErro
         "int32_le_of_lt",
         vec![link.left.spelling.clone(), link.right.spelling.clone()],
     );
-    prove_integer_claim(&proof, claim, Some((law, vec![premise]))).map(|(proof, _)| proof)
+    prove_generated_claim(&proof, claim, Some((law, vec![premise]))).map(|(proof, _)| proof)
 }
 
 /// Compose the already selected path in one direction. A statement's lower
@@ -256,7 +256,7 @@ fn retain_bounds<'a>(
                     right.right.spelling.clone(),
                 ],
             );
-            (proof, _) = prove_integer_claim(
+            (proof, _) = prove_generated_claim(
                 &proof,
                 claim,
                 Some((law, vec![left.claim(), right.claim()])),

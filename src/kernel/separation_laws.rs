@@ -3,7 +3,9 @@
 use super::prelude::*;
 use crate::kernel::proof::term_rewrite::TermRewrite;
 
-fn distinct_indices(
+/// The premise of the element law, on the selected index words in
+/// their original format. Its construction does not establish it.
+pub fn distinct_element_indices(
     format: MachineIntegerType,
     i: MachineOperandView<'_>,
     j: MachineOperandView<'_>,
@@ -58,7 +60,7 @@ fn under_distinct_nearby_indices(
     conclusion: Proposition,
 ) -> Theorem {
     let premises = [
-        distinct_indices(format, i, j),
+        distinct_element_indices(format, i, j),
         spans_one_address_space(format, width, j, i, 1),
         spans_one_address_space(format, width, i, j, 1),
     ];

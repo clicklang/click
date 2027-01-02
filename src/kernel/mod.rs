@@ -106,12 +106,12 @@ mod separation_laws;
 pub use resource_conjunction::ResourceConjunction;
 pub(crate) use separation_laws::resource_viewable;
 pub use separation_laws::{
-    observe_memory_view, prove_resource_law, prove_viewable_restrict, prove_viewable_star,
-};
-pub use separation_laws::{
-    prove_separation_adjacent_ranges, prove_separation_contains_element,
+    distinct_element_indices, prove_separation_adjacent_ranges, prove_separation_contains_element,
     prove_separation_distinct_elements, prove_separation_elements, prove_separation_rebase,
     prove_separation_restrict, prove_separation_subrange,
+};
+pub use separation_laws::{
+    observe_memory_view, prove_resource_law, prove_viewable_restrict, prove_viewable_star,
 };
 mod loops;
 pub mod machine_integer;

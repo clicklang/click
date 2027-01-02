@@ -2,185 +2,118 @@
 //! Plans select explicit inputs; only ordinary steps establish their results.
 use super::*;
 
-fn multiply(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Multiply(Box::new(a), Box::new(b))
-}
+use crate::kernel::proof::arithmetic_special::{SpecialArithmeticNode, SpecialArithmeticPlan};
 
-/// Select one mathematical distributivity rewrite in written source. Native
-/// observations, calls, reads and other opaque expressions are never opened.
-fn distribution(expression: &SyntaxTerm) -> Option<(SyntaxTerm, SyntaxTerm)> {
-    use SyntaxTerm as E;
-    match expression {
-        E::Add(a, b) | E::Subtract(a, b) | E::Multiply(a, b) => {
-            if let Some(step) = distribution(a).or_else(|| distribution(b)) {
-                return Some(step);
-            }
-            if !matches!(expression, E::Multiply(..)) {
-                return None;
-            }
-            for (sum, factor, left) in [(a, b, true), (b, a, false)] {
-                let (p, q, subtract) = match sum.as_ref() {
-                    E::Add(p, q) => (p, q, false),
-                    E::Subtract(p, q) => (p, q, true),
-                    _ => continue,
-                };
-                let product = |x: &E| {
-                    if left {
-                        multiply(x.clone(), factor.as_ref().clone())
-                    } else {
-                        multiply(factor.as_ref().clone(), x.clone())
-                    }
-                };
-                let (u, v) = (Box::new(product(p)), Box::new(product(q)));
-                return Some((
-                    expression.clone(),
-                    if subtract {
-                        E::Subtract(u, v)
-                    } else {
-                        E::Add(u, v)
-                    },
-                ));
-            }
-            None
+/// Look at the mathematical spine only. A native observation, call or
+/// memory read is a single operand here, regardless of how it is printed.
+pub(super) fn needs_distribution(operands: [crate::kernel::SharedIntegerTerm; 2]) -> bool {
+    use crate::kernel::{IntegerNode, KernelIntegerOperator as Op};
+    let mut pending = Vec::from(operands);
+    let mut seen = std::collections::HashSet::new();
+    while let Some(term) = pending.pop() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return false;
         }
-        E::Negate(inner) => distribution(inner),
-        E::At {
-            selector,
-            expression,
-        } => distribution(expression).map(|(a, b)| {
-            (
-                E::At {
-                    selector: selector.clone(),
-                    expression: Box::new(a),
-                },
-                E::At {
-                    selector: selector.clone(),
-                    expression: Box::new(b),
-                },
-            )
-        }),
-        E::Old(inner) => {
-            distribution(inner).map(|(a, b)| (E::Old(Box::new(a)), E::Old(Box::new(b))))
+        if !seen.insert(term.id()) {
+            continue;
         }
-        _ => None,
+        match term.node() {
+            IntegerNode::Binary(Op::Multiply, a, b) => {
+                if [&a, &b].iter().any(|term| {
+                    matches!(term.node(), IntegerNode::Binary(Op::Add | Op::Subtract, ..))
+                }) {
+                    return true;
+                }
+                pending.extend([a, b]);
+            }
+            IntegerNode::Binary(Op::Add | Op::Subtract, a, b) => pending.extend([a, b]),
+            IntegerNode::Negate(a) => pending.push(a),
+            _ => {}
+        }
     }
+    false
 }
 
-pub(super) fn needs_distribution(goal: &SyntaxProposition) -> bool {
-    matches!(goal, SyntaxProposition::Comparison {left,right,..}
-        if distribution(left).is_some() || distribution(right).is_some())
+/// The rule's indices address the original selection. Project the pairs
+/// together in rule order, including a relation that precedes its bounds.
+fn selected(
+    pairs: &[(Proposition, SyntaxProposition)],
+    indices: impl IntoIterator<Item = usize>,
+) -> Option<Vec<CitedPremise>> {
+    indices
+        .into_iter()
+        .map(|index| pairs.get(index).map(CitedPremise::from_pair))
+        .collect()
 }
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn apply_specialized_composition(
         proof: &Proof<'a>,
-        plan: &SpecializedCompositionPlan<(Proposition, SyntaxProposition)>,
+        plan: &SpecialArithmeticPlan,
+        pairs: &[(Proposition, SyntaxProposition)],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("apply_specialized_composition");
-        // Current specialized plans consist of one primitive rule. This is a
-        // syntax adapter for that planner, not an interpreter for authored
-        // compatibility certificates.
+        // One primitive rule, planned for the current goal. Its result
+        // already is the focus, so there is no intermediate goal to open.
         let [node] = plan.nodes.as_slice() else {
             return Ok(None);
         };
         use SpecialArithmeticNode::*;
-        let (indices, result, polynomial) = match node {
-            IntegerCastIdentity { bounds, result } | UnsignedSumBound { bounds, result } => {
-                (bounds.clone(), result, false)
-            }
-            IntegerPolynomialIdentity { result, .. } => (Vec::new(), result, true),
+        let Some(premises) = (match node {
+            IntegerCastIdentity { bounds, .. }
+            | UnsignedSumBound { bounds, .. }
+            | SignedDefined { bounds, .. } => selected(pairs, bounds.iter().copied()),
             PointerTranslation {
-                relation,
-                bounds,
-                result,
-            } => (
-                std::iter::once(*relation)
-                    .chain(bounds.iter().copied())
-                    .collect(),
-                result,
-                false,
-            ),
-            PointerAlignment { premise, result } => {
-                (premise.iter().copied().collect(), result, false)
+                relation, bounds, ..
             }
-            PointerWordEquality {
+            | PointerWordEquality {
                 relation,
-                alignments,
-                result,
-            } => (
-                std::iter::once(*relation)
-                    .chain(alignments.iter().copied())
-                    .collect(),
-                result,
-                false,
+                alignments: bounds,
+                ..
+            } => selected(
+                pairs,
+                std::iter::once(*relation).chain(bounds.iter().copied()),
             ),
-            PointerWordFromAlignment { alignments, result } => (alignments.clone(), result, false),
-            FloatReflexive { finite, result }
-            | FloatBound {
-                premise: finite,
-                result,
-            } => (vec![*finite], result, false),
-            SignedDefined { width, .. } => {
-                let premises = plan.premises.iter().map(CitedPremise::from_pair).collect();
-                return Self::try_signed_definedness_bounds(proof, *width, premises);
+            PointerAlignment { premise, .. } => selected(pairs, premise.iter().copied()),
+            PointerWordFromAlignment { alignments, .. } => {
+                selected(pairs, alignments.iter().copied())
             }
-        };
-        let Some(premises) = indices
-            .iter()
-            .map(|i| plan.premises.get(*i).map(CitedPremise::from_pair))
-            .collect::<Option<Vec<_>>>()
-        else {
+            FloatReflexive { finite, .. } => selected(pairs, [*finite]),
+            // The interval planner supplies the explicit laws for this route.
+            FloatBound { .. } => return Ok(None),
+        }) else {
             return Ok(None);
         };
-        if matches!(node, PointerTranslation { .. }) {
-            return Self::try_pointer_translation_using(proof, &premises);
-        }
-        if matches!(node, UnsignedSumBound { .. }) {
-            return Self::try_widened_unsigned_sum_using(proof, &premises);
-        }
-        if matches!(node, IntegerCastIdentity { .. }) {
-            if proof
-                .goal()
-                .is_some_and(crate::surface::planning::solve::computes_with_known)
-                || Self::known_bridge_using(proof, &premises)?
-            {
-                return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
+        match node {
+            PointerTranslation { .. } => Self::try_pointer_translation_using(proof, &premises),
+            PointerAlignment { .. }
+            | PointerWordEquality { .. }
+            | PointerWordFromAlignment { .. } => Self::try_address_words_using(proof, &premises),
+            UnsignedSumBound { .. } => Self::try_widened_unsigned_sum_using(proof, &premises),
+            SignedDefined { width, .. } => {
+                Self::try_signed_definedness_bounds(proof, *width, premises)
             }
-            return attempt::candidate_outcome(Self::try_bounded_observation_identity_using(
-                proof, &premises,
-            ))
-            .map(Option::flatten);
-        }
-        let scope = proof.driver().open_have(result.clone())?;
-        if matches!(node, FloatReflexive { .. }) {
-            if !Self::known_bridge_using(scope.body(), &premises)? {
-                return Ok(None);
+            IntegerCastIdentity { .. } | FloatReflexive { .. } => {
+                let cast = matches!(node, IntegerCastIdentity { .. });
+                if (cast
+                    && proof
+                        .goal()
+                        .is_some_and(crate::surface::planning::solve::computes_with_known))
+                    || Self::known_bridge_using(proof, &premises)?
+                {
+                    return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
+                }
+                if cast {
+                    return attempt::candidate_outcome(
+                        Self::try_bounded_observation_identity_using(proof, &premises),
+                    )
+                    .map(Option::flatten);
+                }
+                Ok(None)
             }
-            let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
-            return Ok(Some(
-                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
-            ));
+            FloatBound { .. } => Ok(None),
         }
-        if matches!(
-            node,
-            PointerAlignment { .. } | PointerWordEquality { .. } | PointerWordFromAlignment { .. }
-        ) && let Some(closed) = scope.driver().try_address_words_using(&premises)?
-        {
-            return Ok(Some(
-                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
-            ));
-        }
-        if polynomial {
-            let Some(closed) = scope.driver().try_integer_algebra()? else {
-                return Ok(None);
-            };
-            return Ok(Some(
-                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
-            ));
-        }
-
-        Ok(None)
     }
 }
 
@@ -188,6 +121,30 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 mod tests {
     use crate::surface::without_implicit_solve;
     use crate::surface::*;
+
+    #[test]
+    fn selected_indices_keep_the_original_premise_and_spelling() {
+        let pair = |name: &str| {
+            (
+                crate::kernel::Proposition::Predicate {
+                    name: name.to_owned(),
+                    arguments: Vec::new(),
+                },
+                SyntaxProposition::PredicateCall {
+                    name: name.to_owned(),
+                    arguments: Vec::new().into(),
+                },
+            )
+        };
+        let pairs = [pair("unused"), pair("bound"), pair("relation")];
+        let cited = super::selected(&pairs, [2, 1]).unwrap();
+        assert_eq!(cited.len(), 2);
+        for (item, index) in cited.iter().zip([2, 1]) {
+            assert_eq!(item.kernel, pairs[index].0);
+            assert_eq!(item.spelling, pairs[index].1);
+        }
+        assert!(super::selected(&pairs, [1, 3]).is_none());
+    }
 
     fn replay(parameters: &str, requirements: &str, goal: &str, listed: &str) {
         let source = format!(

@@ -7,65 +7,160 @@ use crate::kernel::proof::arithmetic_special::{
 };
 use crate::kernel::{FloatBinaryOperator, KernelFloatType};
 
-fn literal(format: KernelFloatType, bits: u64) -> SyntaxTerm {
-    SyntaxTerm::ProgramExpression(match format {
-        KernelFloatType::Float32 => crate::kernel::program_expression::float32_literal(bits as u32),
-        KernelFloatType::Float64 => crate::kernel::program_expression::float64_literal(bits),
-    })
+use crate::kernel::{ComparisonOperator as FloatOrder, FloatOperandView, KernelTerm};
+
+/// Keep the actual operand of the ordered comparison. Its spelling can
+/// hide a cast, a literal carrier, a saved read or a reversed comparison.
+#[derive(Clone, Debug)]
+pub(super) struct FloatOperand {
+    format: KernelFloatType,
+    root: KernelTerm,
+    pub(super) spelling: SyntaxTerm,
 }
 
-fn finite(expression: &SyntaxTerm) -> SyntaxProposition {
-    SyntaxProposition::FloatClassification {
-        expression: expression.clone(),
-        classification: syntax::CFloatClassification::Finite,
+impl FloatOperand {
+    pub(super) fn ordered(
+        source: &CitedPremise,
+        format: KernelFloatType,
+    ) -> Option<(Self, Self, bool)> {
+        let Proposition::ConditionIs(condition, true) = &source.kernel else {
+            return None;
+        };
+        let (width, op, [left, right]) = condition.operand_view().float_comparison()?;
+        if width != format {
+            return None;
+        }
+        use crate::kernel::ComparisonOperator::*;
+        let (left, right, strict) = match op {
+            LessEqual | LessThan => (left, right, op == LessThan),
+            GreaterEqual | GreaterThan => (right, left, op == GreaterThan),
+            _ => return None,
+        };
+        let comparison = surface_comparison_with_anchored_operands(&source.spelling);
+        let (a, b) = if strict {
+            surface_strict_parts(&comparison)?
+        } else {
+            surface_nonstrict_parts(&comparison)?
+        };
+        let operand = |FloatOperandView::Shared(root): FloatOperandView<'_>, spelling| Self {
+            format,
+            root: root.clone(),
+            spelling,
+        };
+        Some((operand(left, a), operand(right, b), strict))
     }
-}
 
-fn less(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxProposition {
-    SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::LessThan,
-        right,
+    pub(super) fn literal(format: KernelFloatType, bits: u64) -> Self {
+        Self {
+            format,
+            root: format.literal_from_bits(bits),
+            spelling: SyntaxTerm::ProgramExpression(match format {
+                KernelFloatType::Float32 => {
+                    crate::kernel::program_expression::float32_literal(bits as u32)
+                }
+                KernelFloatType::Float64 => {
+                    crate::kernel::program_expression::float64_literal(bits)
+                }
+            }),
+        }
     }
-}
 
-fn at_most(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxProposition {
-    SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::LessEqual,
-        right,
+    fn condition(root: KernelTerm, spelling: SyntaxProposition) -> CitedPremise {
+        CitedPremise {
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::from_root(root)
+                    .expect("a floating-point predicate is Boolean"),
+                true,
+            ),
+            spelling,
+        }
+    }
+
+    pub(super) fn finite(&self) -> CitedPremise {
+        Self::condition(
+            KernelTerm::float_classify(
+                self.format,
+                crate::kernel::FloatClassification::Finite,
+                self.root.clone(),
+            )
+            .expect("operand has the selected float width"),
+            SyntaxProposition::FloatClassification {
+                expression: self.spelling.clone(),
+                classification: syntax::CFloatClassification::Finite,
+            },
+        )
+    }
+
+    pub(super) fn compare(&self, operator: FloatOrder, other: &Self) -> CitedPremise {
+        let spelling = super::super::surface_synthesis::surface_float_comparison(
+            operator,
+            self.spelling.clone(),
+            other.spelling.clone(),
+        );
+        Self::condition(
+            KernelTerm::float_compare(
+                self.format,
+                operator,
+                [self.root.clone(), other.root.clone()],
+            )
+            .expect("operands have the selected float width"),
+            spelling,
+        )
+    }
+
+    pub(super) fn less(&self, right: &Self) -> CitedPremise {
+        self.compare(FloatOrder::LessThan, right)
+    }
+
+    pub(super) fn at_most(&self, right: &Self) -> CitedPremise {
+        self.compare(FloatOrder::LessEqual, right)
+    }
+
+    fn corner(&self, operator: FloatBinaryOperator, right: &Self) -> Self {
+        let (a, b) = (
+            Box::new(self.spelling.clone()),
+            Box::new(right.spelling.clone()),
+        );
+        Self {
+            format: self.format,
+            root: KernelTerm::float_binary(
+                self.format,
+                operator,
+                [self.root.clone(), right.root.clone()],
+            )
+            .expect("corner operands have the selected float width"),
+            spelling: match operator {
+                FloatBinaryOperator::Multiply => SyntaxTerm::Multiply(a, b),
+                FloatBinaryOperator::Divide => SyntaxTerm::Divide(a, b),
+                _ => unreachable!("finite product or quotient"),
+            },
+        }
     }
 }
 
 fn corner_order(
     operator: FloatBinaryOperator,
     plan: &FloatBoundWeakening,
-    left: &SyntaxTerm,
-    right: &SyntaxTerm,
-) -> SyntaxProposition {
-    let (left, right) = (Box::new(left.clone()), Box::new(right.clone()));
-    let corner = match operator {
-        FloatBinaryOperator::Multiply => SyntaxTerm::Multiply(left, right),
-        FloatBinaryOperator::Divide => SyntaxTerm::Divide(left, right),
-        _ => unreachable!("finite product or quotient"),
-    };
-    let bound = literal(plan.format, plan.actual_endpoint);
-    let (left, right) = if plan.lower {
-        (bound, corner)
+    left: &FloatOperand,
+    right: &FloatOperand,
+) -> CitedPremise {
+    let corner = left.corner(operator, right);
+    let bound = FloatOperand::literal(plan.format, plan.actual_endpoint);
+    if plan.lower {
+        bound.at_most(&corner)
     } else {
-        (corner, bound)
-    };
-    at_most(left, right)
+        corner.at_most(&bound)
+    }
 }
 
-type ResolvedIntervalBound = (SyntaxProposition, (SyntaxTerm, SyntaxTerm));
+type ResolvedIntervalBound = (CitedPremise, (FloatOperand, FloatOperand));
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {
-    fn resolve_float_interval_bound(
+    pub(super) fn resolve_float_interval_bound(
         input: &Proof<'a>,
         bound: &Proposition,
         introduced_facts: &[CitedPremise],
-    ) -> Option<SyntaxProposition> {
+    ) -> Option<CitedPremise> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("resolve_float_interval_bound");
         Self::resolve_solve_premises_unmeasured(
@@ -73,8 +168,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             std::slice::from_ref(bound),
             introduced_facts,
         )
-        .and_then(|mut pairs| pairs.pop().map(|(_, surface)| surface))
-        .or_else(|| input.structural_proposition_candidate(bound))
+        .and_then(|mut pairs| {
+            pairs
+                .pop()
+                .map(|(kernel, spelling)| CitedPremise { kernel, spelling })
+        })
+        .or_else(|| {
+            input
+                .structural_proposition_candidate(bound)
+                .map(|spelling| CitedPremise {
+                    kernel: bound.clone(),
+                    spelling,
+                })
+        })
     }
 
     fn prepare_float_interval_bounds<const N: usize>(
@@ -88,24 +194,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut proof = input.clone();
         let mut resolved = Vec::with_capacity(N);
         for bound in bounds {
-            let surface = if let Some(tighter) = tighter_float_interval_bound(bound) {
-                let Some((retained, surface)) =
+            let citation = if let Some(tighter) = tighter_float_interval_bound(bound) {
+                let Some((retained, citation)) =
                     Self::retain_float_adjacent_bound(&proof, &tighter)?
                 else {
                     return Ok(None);
                 };
                 proof = retained;
-                surface
+                citation
             } else {
-                let Some(surface) =
+                let Some(citation) =
                     Self::resolve_float_interval_bound(&proof, bound, introduced_facts)
                 else {
                     return Ok(None);
                 };
-                surface
+                citation
             };
             let Some((retained, premise, left, right)) =
-                Self::prepare_float_bound(&proof, format, surface)?
+                Self::prepare_float_bound(&proof, format, citation)?
             else {
                 return Ok(None);
             };
@@ -118,46 +224,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         )))
     }
 
-    fn try_apply_float_interval_bound(
+    pub(super) fn try_apply_float_interval_bound(
         input: &Proof<'a>,
         plan: &FloatBoundWeakening,
         name: &str,
         arguments: Vec<SyntaxTerm>,
-        premises: Vec<SyntaxProposition>,
+        premises: Vec<CitedPremise>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_apply_float_interval_bound");
-        let Some(intermediate) = input.structural_proposition_candidate(&plan.intermediate) else {
-            return Ok(None);
+        let application = TheoremApplication {
+            name: format!("click::float_order::{name}"),
+            arguments: arguments.into(),
         };
-        let Some(proof) =
-            Self::try_retain_float_interval_fact(input, &intermediate, name, arguments, premises)?
-        else {
-            return Ok(None);
-        };
-        Self::try_float_bound_weakening(&proof, plan, intermediate)
-    }
-
-    fn try_retain_float_interval_fact(
-        input: &Proof<'a>,
-        intermediate: &SyntaxProposition,
-        name: &str,
-        arguments: Vec<SyntaxTerm>,
-        premises: Vec<SyntaxProposition>,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_retain_float_interval_fact");
-        let application = ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: format!("click::float_order::{name}"),
-                arguments: arguments.into(),
-            },
-            premises,
-        };
-        attempt::candidate_outcome(input.driver().apply_step(have(
-            intermediate.clone(),
-            vec![application, ProofStep::CloseByFact],
-        )))
+        Self::try_intermediate_float_bound(input, plan, Some((application, premises)))
     }
 
     pub(in crate::surface::proof) fn try_rounded_integer_cast(
@@ -183,56 +263,86 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let value = if plan.lower { right } else { left };
         let value = super::super::wide_arithmetic::observed(&value).unwrap_or(value);
-        let observation = super::super::wide_arithmetic::to_integer(&value);
-        let integer_endpoint = |n: &BigInt| {
-            super::super::surface_synthesis::integer_typed_expression(
-                surface_signed_integer_literal(n),
+        let Proposition::ConditionIs(condition, truth) = source else {
+            return Ok(None);
+        };
+        let Some(ordered_source) =
+            crate::kernel::machine_integer::comparison::comparison_field_view(
+                condition.producer_view(),
+                *truth,
             )
+        else {
+            return Ok(None);
+        };
+        let source_type = endpoint.format();
+        let Some(observation) = Operand::observe(
+            ordered_source.operands[usize::from(plan.lower)].operand_view(),
+            source_type,
+            &value,
+        ) else {
+            return Ok(None);
         };
         let native_endpoint = SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::checked_integer_literal(endpoint),
         );
-        let source_type = endpoint.format();
         let endpoint = endpoint.to_integer();
-        let ordered = |endpoint: SyntaxTerm| {
+        let ordered = |n: &BigInt| {
+            let mut edge = integer_composition::literal(n);
+            edge.surface = super::super::surface_synthesis::integer_typed_expression(
+                surface_signed_integer_literal(n),
+            );
             if plan.lower {
-                [endpoint, observation.clone()]
+                [edge, observation.clone()]
             } else {
-                [observation.clone(), endpoint]
+                [observation.clone(), edge]
             }
         };
-        let [left, right] = ordered(integer_endpoint(&endpoint));
-        let inclusive = at_most(left, right);
-        let proof_steps = if strict {
+        let [left, right] = ordered(&endpoint);
+        let inclusive = integer_composition::less_equal(&left, &right);
+        let Some(mut scope) = attempt::candidate_outcome(
+            input
+                .driver()
+                .open_have_kernel(inclusive.kernel, inclusive.spelling),
+        )?
+        else {
+            return Ok(None);
+        };
+        if strict && !scope.is_complete() {
             let (original, law) = if plan.lower {
                 (endpoint - 1, "add_one_le_of_lt")
             } else {
                 (endpoint + 1, "le_sub_one_of_lt")
             };
-            let [left, right] = ordered(integer_endpoint(&original));
-            let strict = less(left.clone(), right.clone());
-            vec![
-                have(strict.clone(), vec![ProofStep::CloseByFact]),
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: format!("click::integer::{law}"),
-                        arguments: vec![left, right].into(),
-                    },
-                    premises: vec![strict],
-                },
-                ProofStep::CloseByFact,
-            ]
-        } else {
-            vec![ProofStep::CloseByFact]
-        };
-        let Some(proof) = attempt::candidate_outcome(
-            input
-                .driver()
-                .apply_step(have(inclusive.clone(), proof_steps)),
-        )?
-        else {
-            return Ok(None);
-        };
+            let [left, right] = ordered(&original);
+            let strict = integer_composition::relation(
+                &left,
+                crate::kernel::IntegerComparisonOperator::LessThan,
+                &right,
+            );
+            let Some((body, strict)) =
+                attempt::candidate_outcome(scope.body().driver().have_by_fact(strict))?
+            else {
+                return Ok(None);
+            };
+            let (law, premises) =
+                integer_composition::integer_law(law, vec![left, right], vec![strict]);
+            let Some(body) = attempt::candidate_outcome(
+                body.driver().apply_cited_planned_theorem(law, &premises),
+            )?
+            else {
+                return Ok(None);
+            };
+            scope = scope.driver().with_checked_body(body);
+        }
+        if !scope.is_complete() {
+            let Some(closed) =
+                attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
+            else {
+                return Ok(None);
+            };
+            scope = closed;
+        }
+        let (proof, inclusive) = scope.join_cited()?;
         let arguments = if plan.lower {
             vec![native_endpoint, value]
         } else {
@@ -274,9 +384,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let [lower, upper] = premises.as_slice() else {
             unreachable!("both finite endpoints were established");
         };
-        let (Some((lo, x)), Some((_, hi))) = (
-            surface_nonstrict_parts(&surface_comparison_with_anchored_operands(lower)),
-            surface_nonstrict_parts(&surface_comparison_with_anchored_operands(upper)),
+        let (Some((lo, x, false)), Some((_, hi, false))) = (
+            FloatOperand::ordered(lower, format),
+            FloatOperand::ordered(upper, format),
         ) else {
             return Ok(None);
         };
@@ -284,14 +394,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             KernelFloatType::Float32 => "click::float_order::float32_finite_between",
             KernelFloatType::Float64 => "click::float_order::float64_finite_between",
         };
-        let step = ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: name.into(),
-                arguments: vec![x, lo.clone(), hi.clone()].into(),
-            },
-            premises: vec![lower.clone(), upper.clone(), finite(&lo), finite(&hi)],
+        let application = TheoremApplication {
+            name: name.into(),
+            arguments: vec![x.spelling, lo.spelling.clone(), hi.spelling.clone()].into(),
         };
-        attempt::candidate_outcome(proof.driver().apply_step_then_close(step))
+        Self::apply_discovered_theorem(
+            &proof,
+            application,
+            None,
+            &[lower.clone(), upper.clone(), lo.finite(), hi.finite()],
+        )
     }
 
     pub(in crate::surface::proof) fn try_float_zero_product_bound(
@@ -313,18 +425,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(finite_x) = input.structural_proposition_candidate(&classification) else {
             return Ok(None);
         };
-        let premises = vec![first, second, finite(&lo), finite(&hi)];
+        let premises = vec![first, second, lo.finite(), hi.finite()];
         let name = match format {
             KernelFloatType::Float32 => "float32_finite_between",
             KernelFloatType::Float64 => "float64_finite_between",
         };
-        let Some(proof) = Self::try_retain_float_interval_fact(
+        let application = TheoremApplication {
+            name: format!("click::float_order::{name}"),
+            arguments: vec![x.spelling, lo.spelling, hi.spelling].into(),
+        };
+        let claim = CitedPremise {
+            kernel: classification,
+            spelling: finite_x,
+        };
+        let Some((proof, _)) = attempt::candidate_outcome(prove_generated_claim(
             &proof,
-            &finite_x,
-            name,
-            vec![x, lo, hi],
-            premises,
-        )?
+            claim,
+            Some((application, premises)),
+        ))?
         else {
             return Ok(None);
         };
@@ -347,17 +465,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let upper = literal(plan.format, upper);
-        let square_bound = |endpoint: &SyntaxTerm| SyntaxProposition::Comparison {
-            left: SyntaxTerm::Multiply(Box::new(endpoint.clone()), Box::new(endpoint.clone())),
-            operator: ComparisonOperator::LessEqual,
-            right: upper.clone(),
+        let upper = FloatOperand::literal(plan.format, upper);
+        let square_bound = |endpoint: &FloatOperand| {
+            endpoint
+                .corner(FloatBinaryOperator::Multiply, endpoint)
+                .at_most(&upper)
         };
         let premises = vec![
             first,
             second,
-            finite(&lo),
-            finite(&hi),
+            lo.finite(),
+            hi.finite(),
             square_bound(&lo),
             square_bound(&hi),
         ];
@@ -365,7 +483,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             KernelFloatType::Float32 => "float32_square_interval",
             KernelFloatType::Float64 => "float64_square_interval",
         };
-        Self::try_apply_float_interval_bound(&proof, &plan, name, vec![x, lo, hi, upper], premises)
+        Self::try_apply_float_interval_bound(
+            &proof,
+            &plan,
+            name,
+            vec![x.spelling, lo.spelling, hi.spelling, upper.spelling],
+            premises,
+        )
     }
 
     pub(in crate::surface::proof) fn try_positive_float_product_bound(
@@ -384,20 +508,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let zero = literal(plan.format, 0);
+        let zero = FloatOperand::literal(plan.format, 0);
         let premises = vec![
             first,
             second,
-            finite(&a),
-            finite(&b),
-            less(zero.clone(), a.clone()),
-            less(zero, b.clone()),
+            a.finite(),
+            b.finite(),
+            zero.less(&a),
+            zero.less(&b),
         ];
         let name = match plan.format {
             KernelFloatType::Float32 => "float32_positive_product_lower",
             KernelFloatType::Float64 => "float64_positive_product_lower",
         };
-        Self::try_apply_float_interval_bound(&proof, &plan, name, vec![x, y, a, b], premises)
+        Self::try_apply_float_interval_bound(
+            &proof,
+            &plan,
+            name,
+            vec![x.spelling, y.spelling, a.spelling, b.spelling],
+            premises,
+        )
     }
 
     pub(in crate::surface::proof) fn try_float_corner_bound(
@@ -428,32 +558,25 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             second,
             third,
             fourth,
-            finite(&a),
-            finite(&b),
-            finite(&c),
-            finite(&d),
+            a.finite(),
+            b.finite(),
+            c.finite(),
+            d.finite(),
         ];
         use FloatBinaryOperator::{Divide, Multiply};
-        let advanced = if operator == Divide {
-            let zero = literal(plan.format, 0);
-            let sign = SyntaxProposition::Or(
-                Box::new(less(zero.clone(), b.clone())),
-                Box::new(less(d.clone(), zero)),
-            );
-            // Selected applications cite the disjunction itself. Retain it
-            // even when the two literal comparisons decide its truth.
-            let Some(proof) = attempt::candidate_outcome(
-                proof
-                    .driver()
-                    .apply_step(have(sign.clone(), vec![ProofStep::CloseByFact])),
-            )?
+        let proof = if operator == Divide {
+            let zero = FloatOperand::literal(plan.format, 0);
+            // Cite the checked disjunction even if the literal order decides it.
+            let sign = zero.less(&b).either(d.less(&zero));
+            let Some((proof, sign)) =
+                attempt::candidate_outcome(proof.driver().have_by_fact(sign))?
             else {
                 return Ok(None);
             };
             premises.push(sign);
-            Some(proof)
+            proof
         } else {
-            None
+            proof
         };
         for (left, right) in [(&a, &b), (&a, &d), (&c, &b), (&c, &d)] {
             premises.push(corner_order(operator, &plan, left, right));
@@ -469,12 +592,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             (Divide, KernelFloatType::Float64, false) => "float64_quotient_upper",
             _ => unreachable!("finite product or quotient"),
         };
-        let bound = literal(plan.format, plan.actual_endpoint);
+        let bound = FloatOperand::literal(plan.format, plan.actual_endpoint);
         Self::try_apply_float_interval_bound(
-            advanced.as_ref().unwrap_or(&proof),
+            &proof,
             &plan,
             name,
-            vec![x, y, a, b, c, d, bound],
+            vec![
+                x.spelling,
+                y.spelling,
+                a.spelling,
+                b.spelling,
+                c.spelling,
+                d.spelling,
+                bound.spelling,
+            ],
             premises,
         )
     }
@@ -492,116 +623,90 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let plan = &reciprocal.weakening;
-        let comparison = surface_comparison_with_anchored_operands(source_surface);
-        let parts = if reciprocal.strict_source {
-            surface_strict_parts(&comparison)
-        } else {
-            surface_nonstrict_parts(&comparison)
+        let source = CitedPremise {
+            kernel: source.clone(),
+            spelling: source_surface.clone(),
         };
-        let Some((left, right)) = parts else {
+        let Some((left, right, strict)) = FloatOperand::ordered(&source, plan.format) else {
             return Ok(None);
         };
-        let (source_bound, divisor) = if reciprocal.divisor_lower_bound {
-            (left.clone(), right.clone())
+        let (original, divisor) = if reciprocal.divisor_lower_bound {
+            (&left, &right)
         } else {
-            (right.clone(), left.clone())
+            (&right, &left)
         };
-        let bound = reciprocal.minimum_positive_endpoint.map_or_else(
-            || source_bound.clone(),
-            |endpoint| literal(plan.format, endpoint),
-        );
         let float = match plan.format {
             KernelFloatType::Float32 => "float32",
             KernelFloatType::Float64 => "float64",
         };
-        let zero = literal(plan.format, 0);
-        let mut proof = input.clone();
-        let premise = if reciprocal.strict_source {
-            let (nonstrict, law, arguments, premises) =
-                if reciprocal.minimum_positive_endpoint.is_some() {
+        let zero = FloatOperand::literal(plan.format, 0);
+        let (proof, premise, bound) = if strict {
+            let (claim, law, premises, bound) =
+                if let Some(bits) = reciprocal.minimum_positive_endpoint {
+                    let bound = FloatOperand::literal(plan.format, bits);
                     (
-                        at_most(bound.clone(), divisor.clone()),
+                        bound.at_most(divisor),
                         "strictly_positive_minimum",
-                        vec![source_bound.clone(), divisor.clone()],
-                        vec![
-                            SyntaxProposition::PredicateCall {
-                                name: "ieee_eq".into(),
-                                arguments: vec![source_bound, zero.clone()].into(),
-                            },
-                            source_surface.clone(),
-                        ],
+                        vec![original.compare(FloatOrder::Equal, &zero), source],
+                        bound,
                     )
                 } else {
                     (
-                        at_most(left.clone(), right.clone()),
+                        left.at_most(&right),
                         "lt_to_le",
-                        vec![left, right],
-                        vec![source_surface.clone()],
+                        vec![source],
+                        original.clone(),
                     )
                 };
-            let application = ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: format!("click::float_order::{float}_{law}"),
-                    arguments: arguments.into(),
-                },
-                premises,
+            let application = TheoremApplication {
+                name: format!("click::float_order::{float}_{law}"),
+                arguments: vec![left.spelling.clone(), right.spelling.clone()].into(),
             };
-            let Some(next) = attempt::candidate_outcome(proof.driver().apply_step(have(
-                nonstrict.clone(),
-                vec![application, ProofStep::CloseByFact],
-            )))?
+            let Some((proof, premise)) = attempt::candidate_outcome(prove_generated_claim(
+                input,
+                claim,
+                Some((application, premises)),
+            ))?
             else {
                 return Ok(None);
             };
-            proof = next;
-            nonstrict
+            (proof, premise, bound)
         } else {
-            source_surface.clone()
+            (input.clone(), source, original.clone())
         };
-        let numerator = literal(plan.format, reciprocal.numerator);
+        let numerator = FloatOperand::literal(plan.format, reciprocal.numerator);
         let direction = if plan.lower { "lower" } else { "upper" };
         if reciprocal.uses_positive_law {
             let premises = vec![
-                finite(&numerator),
-                less(zero.clone(), numerator.clone()),
-                less(zero, bound.clone()),
+                numerator.finite(),
+                zero.less(&numerator),
+                zero.less(&bound),
                 premise,
             ];
             return Self::try_apply_float_interval_bound(
                 &proof,
                 plan,
                 &format!("{float}_reciprocal_{direction}"),
-                vec![numerator, divisor, bound],
+                vec![numerator.spelling, divisor.spelling.clone(), bound.spelling],
                 premises,
             );
         }
-
-        let sign = SyntaxProposition::Or(
-            Box::new(SyntaxProposition::And(
-                Box::new(less(zero.clone(), bound.clone())),
-                Box::new(at_most(bound.clone(), divisor.clone())),
-            )),
-            Box::new(SyntaxProposition::And(
-                Box::new(less(bound.clone(), zero.clone())),
-                Box::new(at_most(divisor.clone(), bound.clone())),
-            )),
-        );
-        let Some(proof) = attempt::candidate_outcome(
-            proof
-                .driver()
-                .apply_step(have(sign.clone(), vec![ProofStep::CloseByFact])),
-        )?
+        let sign = zero
+            .less(&bound)
+            .both(bound.at_most(divisor))
+            .either(bound.less(&zero).both(divisor.at_most(&bound)));
+        let Some((proof, sign)) = attempt::candidate_outcome(proof.driver().have_by_fact(sign))?
         else {
             return Ok(None);
         };
-        let endpoint = literal(plan.format, plan.actual_endpoint);
+        let endpoint = FloatOperand::literal(plan.format, plan.actual_endpoint);
         let zero_bound = if plan.lower {
-            at_most(endpoint.clone(), zero)
+            endpoint.at_most(&zero)
         } else {
-            at_most(zero, endpoint.clone())
+            zero.at_most(&endpoint)
         };
         let premises = vec![
-            finite(&numerator),
+            numerator.finite(),
             sign,
             zero_bound,
             corner_order(FloatBinaryOperator::Divide, plan, &numerator, &bound),
@@ -610,7 +715,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             &proof,
             plan,
             &format!("{float}_bounded_reciprocal_{direction}"),
-            vec![numerator, divisor, bound, endpoint],
+            vec![
+                numerator.spelling,
+                divisor.spelling.clone(),
+                bound.spelling,
+                endpoint.spelling,
+            ],
             premises,
         )
     }

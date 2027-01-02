@@ -756,10 +756,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let successor = integer_composition::add(lower.clone(), literal(&BigInt::one()));
                 let proof = (|| {
                     let (proof, bound) =
-                        prove_integer_claim(input, less_equal(&successor, &upper), None)?;
+                        prove_generated_claim(input, less_equal(&successor, &upper), None)?;
                     let strict_bound = relation(&lower, Op::LessThan, &upper);
                     let law = integer_law("lt_of_add_one_le", vec![lower, upper], vec![bound]);
-                    let (proof, _) = prove_integer_claim(&proof, strict_bound, Some(law))?;
+                    let (proof, _) = prove_generated_claim(&proof, strict_bound, Some(law))?;
                     proof.driver().apply_step(ProofStep::CloseByFact)
                 })();
                 return attempt::candidate_outcome(proof);
@@ -828,7 +828,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             let granted = relation(&left, Op::LessThan, &right);
             let proof = (|| {
-                let (observed, granted) = prove_integer_claim(input, granted, None)?;
+                let (observed, granted) = prove_generated_claim(input, granted, None)?;
                 // The instantiated law retains its arithmetic endpoint.
                 // Rewrite the printed literal to that exact expression.
                 let rewritten = if let Some(adjustment) = adjustment {
@@ -985,12 +985,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             });
             if intrinsic == Some(&endpoint) {
-                (proof, _) = prove_integer_claim(&proof, target, None)?;
+                (proof, _) = prove_generated_claim(&proof, target, None)?;
                 continue;
             }
             let granted;
             let premises = if let Some(intrinsic) = intrinsic {
-                let (next, fact) = prove_integer_claim(&proof, bound(intrinsic), None)?;
+                let (next, fact) = prove_generated_claim(&proof, bound(intrinsic), None)?;
                 proof = next;
                 granted = [fact];
                 &granted[..]
@@ -1006,7 +1006,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             proof = closed.join()?;
         }
         if let Some(comparison) = observed {
-            let (next, comparison) = prove_integer_claim(&proof, comparison, None)?;
+            let (next, comparison) = prove_generated_claim(&proof, comparison, None)?;
             proof = next;
             // C promotes a signed narrow result to uint32 when comparing it
             // with its unsigned source. That promotion preserves the value
@@ -1043,7 +1043,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         endpoint.clone(),
                         upper,
                     );
-                    (proof, _) = prove_integer_claim(&proof, source_bound, None)?;
+                    (proof, _) = prove_generated_claim(&proof, source_bound, None)?;
                     let bound =
                         CitedPremise::integer_bound(&observed, result.clone(), endpoint, upper);
                     proof = proof
@@ -1063,7 +1063,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     kernel: CitedPremise::integer_relation(Op::Equal, value.into(), observed),
                     spelling: eq(to_integer(&native_uint32_split_operand(native)), result),
                 };
-                (proof, _) = prove_integer_claim(&proof, same, None)?;
+                (proof, _) = prove_generated_claim(&proof, same, None)?;
             }
         }
         proof.driver().apply_step(ProofStep::CloseByFact).map(Some)
@@ -1243,8 +1243,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             name: format!("click::integer::{law}"),
             arguments: vec![a.surface, b.surface, c.surface, d.surface].into(),
         };
-        let (proof, combined) = prove_integer_claim(input, combined, Some((application, sources)))?;
-        let (proof, weakened) = prove_integer_claim(&proof, weakened, None)?;
+        let (proof, combined) =
+            prove_generated_claim(input, combined, Some((application, sources)))?;
+        let (proof, weakened) = prove_generated_claim(&proof, weakened, None)?;
         let ordered = if lower {
             [weakened, combined]
         } else {
@@ -1451,7 +1452,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 surface: to_integer(&written_current),
             };
             let positive = relation(&zero, Op::LessThan, &previous);
-            let (proof, positive) = prove_integer_claim(input, positive, None)?;
+            let (proof, positive) = prove_generated_claim(input, positive, None)?;
             let step = less_equal(
                 &integer_composition::add(zero.clone(), one.clone()),
                 &previous,
@@ -1461,9 +1462,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 vec![zero.clone(), previous.clone()],
                 vec![positive],
             );
-            let (proof, _) = prove_integer_claim(&proof, step, Some(law))?;
-            let (proof, lower) = prove_integer_claim(&proof, less_equal(&one, &previous), None)?;
-            let (proof, unit) = prove_integer_claim(&proof, less_equal(&amount, &one), None)?;
+            let (proof, _) = prove_generated_claim(&proof, step, Some(law))?;
+            let (proof, lower) = prove_generated_claim(&proof, less_equal(&one, &previous), None)?;
+            let (proof, unit) = prove_generated_claim(&proof, less_equal(&amount, &one), None)?;
             let exact = less_equal(
                 &integer_composition::subtract(one.clone(), one.clone()),
                 &difference,
@@ -1473,9 +1474,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 vec![one.clone(), previous, one, amount],
                 vec![lower, unit],
             );
-            let (proof, _) = prove_integer_claim(&proof, exact, Some(law))?;
+            let (proof, _) = prove_generated_claim(&proof, exact, Some(law))?;
             let identity = relation(&observed, Op::Equal, &difference);
-            let (proof, identity) = prove_integer_claim(&proof, identity, None)?;
+            let (proof, identity) = prove_generated_claim(&proof, identity, None)?;
             let bound = less_equal(&zero, &observed);
             let proof = proof
                 .driver()
@@ -1988,30 +1989,37 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     else {
                         return Ok(None);
                     };
-                    let (next, positive) = prove_integer_claim(&next, less_equal(&one, &d), None)?;
+                    let (next, positive) =
+                        prove_generated_claim(&next, less_equal(&one, &d), None)?;
                     let (next, nonzero) =
-                        prove_integer_claim(&next, relation(&d, Op::NotEqual, &zero), None)?;
+                        prove_generated_claim(&next, relation(&d, Op::NotEqual, &zero), None)?;
                     proof = next;
 
                     let math_old = integer_composition::remainder(x.clone(), d.clone());
                     let math_new = integer_composition::remainder(native_sum.clone(), d.clone());
                     let mut observations = Vec::new();
-                    for (dividend, native, result, mathematical) in [
-                        (base, old_remainder, &old, &math_old),
-                        (sum, term.clone(), &new, &math_new),
+                    // IntervalRemainderAdd has a positive int32 literal
+                    // divisor. The native zero and MIN / -1 cases therefore
+                    // close by computation for both remainders. Only the
+                    // original read and the new sum can have a domain here.
+                    let Some(root) = interval_root(&certificate.nodes[*operand]) else {
+                        return Ok(None);
+                    };
+                    let read = CitedPremise::read_domain(
+                        MachineOperandView::Shared(root),
+                        MachineIntegerType::Int32,
+                        &base,
+                    );
+                    let Some(addition) = CitedPremise::signed_sum_domain(dividend, &sum) else {
+                        return Ok(None);
+                    };
+                    for (dividend, guard, result, mathematical) in [
+                        (base, read, &old, &math_old),
+                        (sum, Some(addition), &new, &math_new),
                     ] {
-                        // Definedness describes the original C operation,
-                        // which can have a different domain from its result.
-                        // Check each new obligation once and keep that citation.
-                        let mut guards = Vec::with_capacity(3);
-                        for expression in [dividend.clone(), native] {
-                            let guard = SyntaxProposition::Defined { expression };
-                            let (next, checked) = proof
-                                .driver()
-                                .open_have(guard)?
-                                .driver()
-                                .apply_step(ProofStep::CloseByFact)?
-                                .join_cited()?;
+                        let mut guards = Vec::with_capacity(2);
+                        if let Some(guard) = guard {
+                            let (next, checked) = proof.driver().have_by_fact(guard)?;
                             proof = next;
                             guards.push(checked);
                         }
@@ -2022,7 +2030,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             arguments: vec![dividend, d.surface.clone()].into(),
                         };
                         let (next, checked) =
-                            prove_integer_claim(&proof, identity, Some((law, guards)))?;
+                            prove_generated_claim(&proof, identity, Some((law, guards)))?;
                         proof = next;
                         observations.push(checked);
                     }
@@ -2049,7 +2057,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         vec![x.clone(), d.clone()],
                         vec![nonzero.clone()],
                     );
-                    let (next, original) = prove_integer_claim(&proof, original, Some(law))?;
+                    let (next, original) = prove_generated_claim(&proof, original, Some(law))?;
                     let shifted_product = multiply(translated_q.clone(), d.clone());
                     let distributed = add(product, multiply(shift.clone(), d.clone()));
                     let expanded = relation(&shifted_product, Op::Equal, &distributed);
@@ -2058,7 +2066,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         vec![q, shift, d.clone()],
                         vec![nonzero.clone()],
                     );
-                    let (next, expanded) = prove_integer_claim(&next, expanded, Some(law))?;
+                    let (next, expanded) = prove_generated_claim(&next, expanded, Some(law))?;
                     let rhs = add(reconstructed.clone(), k.clone());
                     let law = integer_law(
                         "equal_add",
@@ -2066,10 +2074,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         vec![original, nonzero.clone()],
                     );
                     let (next, _) =
-                        prove_integer_claim(&next, relation(&n, Op::Equal, &rhs), Some(law))?;
+                        prove_generated_claim(&next, relation(&n, Op::Equal, &rhs), Some(law))?;
                     let collected = add(distributed, add(math_old, adjustment));
                     let (next, algebra) =
-                        prove_integer_claim(&next, relation(&collected, Op::Equal, &rhs), None)?;
+                        prove_generated_claim(&next, relation(&collected, Op::Equal, &rhs), None)?;
                     let reconstruction =
                         relation(&n, Op::Equal, &add(shifted_product, residue.clone()));
                     let (next, reconstruction) = prove_rewritten_claim(
@@ -2102,7 +2110,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         vec![n, d, translated_q, residue.clone()],
                         guards,
                     );
-                    let (next, _) = prove_integer_claim(&proof, mathematical, Some(law))?;
+                    let (next, _) = prove_generated_claim(&proof, mathematical, Some(law))?;
                     let (next, translated) = prove_rewritten_claim(
                         &next,
                         relation(&new, Op::Equal, &residue),

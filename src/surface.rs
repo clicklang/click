@@ -10470,66 +10470,6 @@ pub enum SignedArithmeticStep {
     },
 }
 
-/// Premise indices refer to the selected inputs in this plan. A surface
-/// plan stores spellings. During search, select the checked propositions
-/// and their spellings together so renumbering cannot separate them.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpecializedCompositionPlan<P = SyntaxProposition> {
-    pub premises: Vec<P>,
-    pub nodes: Vec<SpecialArithmeticNode>,
-    pub conclusion: usize,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SpecialArithmeticNode {
-    IntegerPolynomialIdentity {
-        bounds: Vec<usize>,
-        result: SyntaxProposition,
-    },
-    IntegerCastIdentity {
-        bounds: Vec<usize>,
-        result: SyntaxProposition,
-    },
-    UnsignedSumBound {
-        bounds: Vec<usize>,
-        result: SyntaxProposition,
-    },
-    PointerTranslation {
-        relation: usize,
-        bounds: Vec<usize>,
-        result: SyntaxProposition,
-    },
-    PointerAlignment {
-        premise: Option<usize>,
-        result: SyntaxProposition,
-    },
-    PointerWordEquality {
-        relation: usize,
-        alignments: Vec<usize>,
-        result: SyntaxProposition,
-    },
-    PointerWordFromAlignment {
-        alignments: Vec<usize>,
-        result: SyntaxProposition,
-    },
-    FloatBound {
-        premise: usize,
-        result: SyntaxProposition,
-    },
-    FloatReflexive {
-        finite: usize,
-        result: SyntaxProposition,
-    },
-    /// `defined(left + right)` or `defined(left - right)` over `int32`
-    /// (`int32_defined`) or `int64` (`int64_defined`), from the operands'
-    /// width ranges and the listed constant bounds.
-    SignedDefined {
-        width: crate::kernel::SignedDefinedWidth,
-        bounds: Vec<usize>,
-        result: SyntaxProposition,
-    },
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProofAssertion {
     Fact(SyntaxProposition),
