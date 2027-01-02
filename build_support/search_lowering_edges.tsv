@@ -22,10 +22,6 @@ src/surface/proof/smart_closures/float_intervals.rs	search-lowering	ProofSearch:
 src/surface/proof/smart_closures/float_intervals.rs	search-lowering	ProofSearch::try_float_reciprocal_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/float_intervals.rs	search-lowering	ProofSearch::try_retain_float_interval_fact	apply_step(Have)	1
 src/surface/proof/smart_closures/float_intervals.rs	search-lowering	ProofSearch::try_rounded_integer_cast	apply_step(Have)	1
-src/surface/proof/smart_closures/integer_algebra.rs	search-lowering	Algebra::law	lower_cited_surface_proposition	1
-src/surface/proof/smart_closures/integer_algebra.rs	search-lowering	Algebra::record	lower_cited_surface_proposition	1
-src/surface/proof/smart_closures/integer_algebra.rs	search-lowering	ProofSearch::try_integer_algebra	lower_cited_surface_proposition	1
-src/surface/proof/smart_closures/integer_algebra.rs	search-lowering	ProofSearch::try_integer_algebra	open_have	1
 src/surface/proof/smart_closures/machine_bridges.rs	search-lowering	ProofSearch::try_conditional_bridge_using	apply_step(Have)	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::arithmetic	open_have	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	Emitter::index_sum	apply_step(ApplyPlannedTheorem)	1
