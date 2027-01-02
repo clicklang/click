@@ -12536,9 +12536,12 @@ fn empty_execution_branch_joins_checked_proof_arms_at_the_shared_frontier() {
             &theorem_environment,
         );
         let before = fact_node_allocations();
-        let (split, record) = root
-            .split_focused_execution_branch()
-            .expect("symbolic condition should open two sibling arms");
+        let (result, readings) = crate::surface::lowering::count_clause_elaborations(|| {
+            root.split_focused_execution_branch()
+        });
+        let (split, record) = result.expect("symbolic condition should open two sibling arms");
+        assert_eq!(readings, 1, "the arms share the condition's operand types");
+        assert!(record.condition_facts.iter().all(Option::is_some));
         assert!(record.arm_id(true).is_some());
         assert!(record.arm_id(false).is_some());
         let joined = split

@@ -2965,6 +2965,22 @@ impl Clone for SyntaxProposition {
     }
 }
 
+fn negate_click_proposition(proposition: &SyntaxProposition) -> SyntaxProposition {
+    match proposition {
+        SyntaxProposition::Comparison {
+            left,
+            operator,
+            right,
+        } if let Some(operator) = operator.complement() => SyntaxProposition::Comparison {
+            left: left.clone(),
+            operator,
+            right: right.clone(),
+        },
+        SyntaxProposition::Not(body) => body.as_ref().clone(),
+        proposition => SyntaxProposition::Not(Box::new(proposition.clone())),
+    }
+}
+
 fn clone_click_proposition_atom(proposition: &SyntaxProposition) -> SyntaxProposition {
     match proposition {
         SyntaxProposition::Value(expression) => SyntaxProposition::Value(expression.clone()),
