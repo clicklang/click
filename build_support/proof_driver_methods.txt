@@ -33,7 +33,6 @@ finish_have_step
 finish_range_witness
 apply_theorem_application
 apply_induction_application
-apply_theorem_at_returned_outcome
 close_scope_with_body_fact_proof
 close_with_unsigned_lemma
 complete_fixed_state_obligations

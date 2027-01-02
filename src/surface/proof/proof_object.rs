@@ -3664,6 +3664,54 @@ impl<'a> Proof<'a> {
         )
     }
 
+    /// A checked theorem application and a checked defining equation
+    /// can justify subsequent return operations. Complete each exact
+    /// proposition against the input branch, before any fact from this
+    /// step was published. All conclusions of one application have the
+    /// same evidence, even when two conclusions imply each other.
+    fn retain_checked_return_facts(
+        &self,
+        mut transition: CheckedFocusedTransition,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() else {
+            return Ok(transition);
+        };
+        let original = &self.focused_branch().expect("focused outcome").state;
+        let next = transition
+            .branch
+            .as_mut()
+            .ok_or_else(|| self.step_error("return fact must leave its outcome open"))?;
+        let execution = next
+            .state
+            .execution
+            .as_mut()
+            .ok_or_else(|| self.step_error("return fact lost its execution evidence"))?;
+        let execution = Arc::make_mut(execution);
+        for fact in &transition.checked_facts {
+            let root = KernelProofObject::root(
+                self.state().locals().clone(),
+                OpenBranch::new(
+                    Obligation::Proposition(PropositionObligation::at_outcome(
+                        fact.clone(),
+                        PropositionPresentation::default(),
+                        goal.data.clone(),
+                    )),
+                    original.clone(),
+                ),
+            );
+            let completion = root
+                .publish_checked_result(self.state().locals().clone(), None, Vec::new(), Vec::new())
+                .map_err(|_| self.step_error("checked fact lost its proposition judgment"))?
+                .completed_proposition()
+                .ok_or_else(|| self.step_error("checked fact did not close its proposition"))?;
+            execution
+                .core
+                .record_return_proposition(goal.path_index, completion, &original.facts)
+                .map_err(|message| self.step_error(message))?;
+        }
+        Ok(transition)
+    }
+
     fn publish_checked_transition(
         &self,
         transition: CheckedFocusedTransition,

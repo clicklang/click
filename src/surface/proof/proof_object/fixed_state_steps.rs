@@ -1170,6 +1170,7 @@ impl<'a> Proof<'a> {
         transition: CheckedFocusedTransition,
         application: TheoremApplication,
     ) -> Result<Self, ClickError> {
+        let transition = self.retain_checked_return_facts(transition)?;
         let state = self.publish_checked_transition(transition)?;
         Ok(Self {
             site: self.site.clone(),
