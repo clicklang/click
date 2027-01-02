@@ -11179,10 +11179,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
                 pair => pair,
             };
-            let Some(scope) = attempt::candidate_outcome(
-                proof.driver().open_have_kernel(instance, surface_instance),
-            )?
-            else {
+            // In a theorem, substitution is the complete interpretation.
+            // In an execution state, a concrete index can select a different
+            // version point from the quantified read. Check that concrete
+            // statement as written, just as the emitted `have` will be.
+            let driver = proof.driver();
+            let opened = match proof.context.as_ref() {
+                ProofContext::Pure(_) => driver.open_have_kernel(instance, surface_instance),
+                _ => driver.open_have(surface_instance),
+            };
+            let Some(scope) = attempt::candidate_outcome(opened)? else {
                 return Ok(None);
             };
             let Some(scope) = (scope).driver().try_solve_closure()? else {

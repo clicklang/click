@@ -2611,10 +2611,11 @@ pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[
     };
     let [left, right] = if let Some((format, CompareRelation::Equal, [a, b], true)) =
         goal.machine_comparison_operands()
-        && matches!(format.bits(), 32 | 64)
+        && format.bits() == 32
     {
-        // Both signs can read the same bit equality, but only one gives
-        // the order written by these operands. Observe at the goal's format.
+        // Word32 keeps the order's format. A 64-bit equality instead
+        // uses a common carrier, even for an unsigned literal. Let the
+        // kernel recover its admitted observations below.
         [a.observe(format)?.into(), b.observe(format)?.into()]
     } else {
         equality(goal).or_else(|| {
@@ -5769,6 +5770,28 @@ mod native_observation_tests {
                             order.spelling,
                             root.goal()
                         );
+                    }
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn wide_equality_bounds_keep_the_literals_written_sign() {
+        for (ty, zero) in [("uint64", "0u64"), ("int64", "0i64")] {
+            with_goal(
+                &format!(
+                    "theorem zero(x: {ty}) {{ requires x <= {zero}; requires {zero} <= x; ensures x == {zero}; }}"
+                ),
+                |root, _| {
+                    let (orders, count) =
+                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    assert_eq!(count, 0);
+                    for order in orders.unwrap() {
+                        let replay = root
+                            .lower_surface_proposition(&order.spelling, "replay literal order")
+                            .unwrap();
+                        assert_eq!(order.kernel, replay, "{ty}: {:?}", order.spelling);
                     }
                 },
             );

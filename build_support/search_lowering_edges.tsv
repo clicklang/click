@@ -85,6 +85,7 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_dist
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_element_law	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_entry_existential_closure	apply_step(Reveal)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_exact_float_bound_transfer	apply_step(Have)	1
+src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_float_bound_weakening	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_float_scale_bound	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_footprint_observation	lower_surface_proposition	1
