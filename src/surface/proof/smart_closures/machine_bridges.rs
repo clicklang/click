@@ -54,7 +54,7 @@ fn integer_parts(proposition: &Proposition) -> Option<[crate::kernel::SharedInte
 /// `a == b` for a goal `(a as T) == (b as T)`, or for the `to_integer` of
 /// both conversions, which it proves by congruence.
 fn equality_before_common_conversion(proof: &Proof<'_>) -> Option<CitedPremise> {
-    fn operands([left, right]: [MachineOperandView<'_>; 2]) -> Option<Proposition> {
+    let operands = |[left, right]: [MachineOperandView<'_>; 2]| {
         let (_, a, to, left) = left.cast()?;
         let (_, b, other, right) = right.cast()?;
         if to != other {
@@ -71,31 +71,35 @@ fn equality_before_common_conversion(proof: &Proof<'_>) -> Option<CitedPremise> 
                 word.cast_operand(format)
             })
         };
+        // Raise each operand at its own type. Equality uses one signedness
+        // for both views of a word, which can hide the type of a conditional.
+        let spelling = eq(
+            proof.machine_operand_spelling(left)?,
+            proof.machine_operand_spelling(right)?,
+        );
         let left = promote(left, a)?;
         let right = promote(right, b)?;
-        Some(Proposition::condition_is(
+        let kernel = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 CompareRelation::Equal.fact_format(format),
                 CompareRelation::Equal,
                 [left.operand_view(), right.operand_view()],
             ),
             true,
-        ))
-    }
+        );
+        Some(CitedPremise { kernel, spelling })
+    };
+
     let goal = proof.goal()?;
-    let kernel = if let Some((_, CompareRelation::Equal, values, true)) =
-        goal.machine_comparison_operands()
-    {
-        operands(values)?
+    if let Some((_, CompareRelation::Equal, values, true)) = goal.machine_comparison_operands() {
+        operands(values)
     } else {
         let (Op::Equal, [a, b], true) = goal.written_integer_comparison()? else {
             return None;
         };
         let (a, b) = (a.machine()?, b.machine()?);
-        operands([a.operand_view(), b.operand_view()])?
-    };
-    let spelling = proof.structural_proposition_candidate(&kernel)?;
-    Some(CitedPremise { kernel, spelling })
+        operands([a.operand_view(), b.operand_view()])
+    }
 }
 
 fn number(value: impl Into<BigInt>) -> SyntaxTerm {
