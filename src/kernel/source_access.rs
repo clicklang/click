@@ -30,15 +30,16 @@ impl StatementAssignSource {
         assigned: &BindingName,
     ) -> Option<ExecutionPureFact> {
         let source = self.0.as_ref()?;
-        if assigned.named() != Some(source.child.as_ref()) {
+        // The source names a spelling. The assignment names a declaration.
+        // Only the declaration visible at this point can supply the event.
+        if after.locals.resolve_binding(&source.child.as_ref().into()) != *assigned {
             return None;
         }
         let ProgramValue::Pointer(parent) = before.locals.get(&source.parent)?.native_payload()?
         else {
             return None;
         };
-        let ProgramValue::Pointer(child) = after.locals.get(&source.child)?.native_payload()?
-        else {
+        let ProgramValue::Pointer(child) = after.locals.get(assigned)?.native_payload()? else {
             return None;
         };
         if parent.address() != child.address() || parent.program_type() != child.program_type() {
@@ -400,6 +401,29 @@ mod tests {
         assert!(
             source
                 .completed(&before, &after, &("other").into())
+                .is_none()
+        );
+        let declaration = |function: &str| {
+            BindingName::from(LocalBindingId::new(
+                LocalFunctionId::new(None, function.into()),
+                false,
+                0,
+                Some("child".into()),
+            ))
+        };
+        let named = declaration("borrow");
+        let child = after
+            .locals
+            .get("child")
+            .unwrap()
+            .native_payload()
+            .unwrap()
+            .clone();
+        let scoped = before.clone().with_local(&named, child);
+        assert!(source.completed(&before, &scoped, &named).is_some());
+        assert!(
+            source
+                .completed(&before, &scoped, &declaration("other"))
                 .is_none()
         );
         assert!(

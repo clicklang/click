@@ -9,12 +9,13 @@
 //! embedded struct, else as a literal the parser reads, `(struct pair){ .x = a, .y = b }` in C and
 //! `crate_name::Pair { x: a, y: b }` in Rust.
 
+use super::{AlgebraicTypeApplication, AlgebraicTypeDefinition, InterfaceType, SyntaxTerm};
+use crate::languages::interface::{RecordLayout, RecordProduct};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-// Keep a program place's field snapshot in the same private namespace
-// for every language. An inline product, e.g. a Rust enum payload, may
-// already use the record's source type name for its logical carrier.
+// A struct with no imported datatype gets a private snapshot type. A
+// program that already uses the record inline supplies its constructor.
 const STRUCT_PREFIX: &str = "struct ";
 
 pub(in crate::surface) fn type_name(record: &str) -> String {
@@ -45,6 +46,92 @@ impl StructValue {
 
     pub(in crate::surface) fn fields(&self) -> &[String] {
         &self.fields
+    }
+}
+
+/// A record place and a literal denote the same ordered application.
+/// An imported product keeps its declared type arguments and field order,
+/// independently of the order in which the compiler laid out the object.
+#[derive(Clone)]
+pub(in crate::surface) struct Constructor {
+    pub application: AlgebraicTypeApplication,
+    pub variant: String,
+    pub fields: Arc<[String]>,
+}
+
+impl Constructor {
+    fn imported(product: &RecordProduct) -> Option<Self> {
+        Some(Self {
+            application: AlgebraicTypeApplication::of_enum_interface_type(
+                InterfaceType::Parameter(product.value_type),
+            )?,
+            variant: product.variant.clone(),
+            fields: product.fields.clone(),
+        })
+    }
+
+    fn snapshot(name: String, value: &StructValue) -> Self {
+        Self {
+            application: AlgebraicTypeApplication::concrete(name.clone()),
+            variant: name,
+            fields: value.fields.clone(),
+        }
+    }
+
+    pub(super) fn apply(self, arguments: Vec<SyntaxTerm>) -> SyntaxTerm {
+        SyntaxTerm::AlgebraicConstructor {
+            algebraic_type: self.application,
+            variant: self.variant,
+            arguments,
+        }
+    }
+}
+
+/// The parser and the elaborator resolve a record against the same two
+/// indexes. A type already carried as a value has a declared product.
+/// Other records have the private datatype recorded when first read.
+pub(super) struct RecordValues<'a> {
+    pub layouts: &'a BTreeMap<String, RecordLayout>,
+    pub types: &'a BTreeMap<String, AlgebraicTypeDefinition>,
+}
+
+impl RecordValues<'_> {
+    pub fn constructor(&self, record: &str) -> Result<Constructor, String> {
+        crate::instrumentation::record_deterministic_work(1);
+        let layout = self
+            .layouts
+            .get(record)
+            .ok_or_else(|| format!("unknown struct declaration `{record}`"))?;
+        if let Some(product) = layout.product() {
+            Constructor::imported(product)
+        } else {
+            let name = type_name(record);
+            self.types
+                .get(&name)
+                .and_then(AlgebraicTypeDefinition::struct_value)
+                .map(|value| Constructor::snapshot(name, value))
+        }
+        .ok_or_else(|| format!("missing value type for record `{record}`"))
+    }
+
+    /// Read the declared fields in constructor order, at their actual
+    /// offsets. Embedded records are values under the same rule.
+    pub fn read(&self, place: SyntaxTerm, record: &str) -> Result<SyntaxTerm, String> {
+        let constructor = self.constructor(record)?;
+        let layout = &self.layouts[record];
+        crate::instrumentation::record_deterministic_work(constructor.fields.len());
+        let mut arguments = Vec::with_capacity(constructor.fields.len());
+        for name in constructor.fields.iter() {
+            let field = layout
+                .field(name)
+                .ok_or_else(|| format!("unknown record field `{name}`"))?;
+            let access = super::parser::record_field_read(&place, name, field)?;
+            arguments.push(match field.interface_type().struct_name() {
+                Some(nested) => self.read(access, nested)?,
+                None => access,
+            });
+        }
+        Ok(constructor.apply(arguments))
     }
 }
 

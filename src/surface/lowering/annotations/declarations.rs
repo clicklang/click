@@ -177,7 +177,6 @@ impl Declarations<'_> {
         let Some(source) = name.named() else {
             return name;
         };
-        let declared = (self.source_bindings.as_ref()).and_then(|bindings| bindings.get(source));
         let (state, elsewhere) = match read {
             ReadPoint::Current(state) => (state, false),
             ReadPoint::Recorded(state) => (state, state.is_some()),
@@ -186,11 +185,26 @@ impl Declarations<'_> {
         if let Some(binding) = state.and_then(|state| state.locals().visible_declaration(source)) {
             return binding.clone();
         }
+        // A fixed-state proof captures the current value of a local whose
+        // spelling the earlier state does not bind. Resolve its declaration
+        // in the same scope, including frontends with no statement bindings.
+        let captured = if elsewhere {
+            self.local_type_state
+                .and_then(|state| state.locals().visible_declaration(source))
+        } else {
+            None
+        };
+        let declared = captured.or_else(|| {
+            self.source_bindings
+                .as_ref()?
+                .get(source)
+                .map(|(_, binding)| binding)
+        });
         match declared {
             // The state read elsewhere is before this position's declaration,
             // so the name is the parameter or global it hides, if it hides one.
             Some(_) if elsewhere && self.declared_outside_body(source) => name,
-            Some((_, binding)) => binding.clone(),
+            Some(binding) => binding.clone(),
             None => name,
         }
     }

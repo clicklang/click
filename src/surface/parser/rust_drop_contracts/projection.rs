@@ -112,7 +112,6 @@ impl Operations<'_> {
                 let [variant] = declaration.variants.as_slice() else {
                     return Err(error_at(position, "expected a record product"));
                 };
-                work(variant.fields.len());
                 Selection::Product {
                     contract: child(ty, false),
                     datatype: declaration
@@ -121,11 +120,7 @@ impl Operations<'_> {
                         .unwrap_or(&declaration.name)
                         .clone(),
                     variant: variant.name.clone(),
-                    fields: if variant.field_names.is_empty() {
-                        (0..variant.fields.len()).map(|i| i.to_string()).collect()
-                    } else {
-                        variant.field_names.clone()
-                    },
+                    fields: variant.declared_field_names(),
                 }
             } else if let Some(method) = method {
                 let resource = match self.ownership.transfer(&ty) {
