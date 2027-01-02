@@ -2,16 +2,29 @@
 //! declarations. Arguments, evidence, read points and checked propositions
 //! belong to individual applications and are never stored here.
 use super::*;
-use crate::surface::lowering::{ClauseRef, StatementClause, StatementParameters};
+use crate::surface::lowering::{ClauseRef, DefinitionClause, StatementClause, StatementParameters};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 type Specializations = HashMap<(String, generics::TypeSubstitution), Arc<Statement>>;
 
+/// A constructor inspected by the leading matches of a definition. The
+/// input position names either an argument or a field of an earlier match.
+/// The shape never includes the values of the fields.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(in crate::surface::proof) struct Constructor {
+    pub(in crate::surface::proof) position: usize,
+    pub(in crate::surface::proof) ty: AlgebraicTypeApplication,
+    pub(in crate::surface::proof) variant: String,
+}
+
+type Equations = HashMap<(String, Vec<Constructor>), Arc<DefinitionClause>>;
+
 pub(in crate::surface::proof) struct TheoremScope<'a> {
     pub(in crate::surface::proof) environment: &'a TheoremEnvironment,
     definitions: SpecDefinitions<'a>,
     statements: Mutex<Specializations>,
+    equations: Mutex<Equations>,
 }
 
 impl<'a> TheoremScope<'a> {
@@ -23,6 +36,7 @@ impl<'a> TheoremScope<'a> {
             environment,
             definitions,
             statements: Mutex::default(),
+            equations: Mutex::default(),
         }
     }
 
@@ -45,6 +59,26 @@ impl<'a> TheoremScope<'a> {
         let statement = Arc::new(Statement::new(definition));
         entry.insert(Arc::clone(&statement));
         Ok(statement)
+    }
+
+    /// Each use chooses its constructor arms from the written arguments.
+    /// Elaborate that arm once in the definition's own scope. Memory and
+    /// evidence remain local to the proof that opened this invocation.
+    pub(in crate::surface::proof) fn equation(
+        &self,
+        name: &str,
+        path: Vec<Constructor>,
+        prepare: impl FnOnce(&[Constructor], SpecDefinitions<'_>) -> Result<DefinitionClause, String>,
+    ) -> Result<Arc<DefinitionClause>, String> {
+        use std::collections::hash_map::Entry;
+        let mut equations = self.equations.lock().expect("function definitions");
+        match equations.entry((name.to_owned(), path)) {
+            Entry::Occupied(slot) => Ok(slot.get().clone()),
+            Entry::Vacant(slot) => {
+                let clause = Arc::new(prepare(&slot.key().1, self.definitions)?);
+                Ok(slot.insert(clause).clone())
+            }
+        }
     }
 
     pub(super) fn elaborate<'c>(

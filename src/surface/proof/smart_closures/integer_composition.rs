@@ -1,7 +1,6 @@
 //! Ordinary proofs of the composition fragment of Integer arithmetic plans.
 //! Node results use flat linear forms over the original source operands. A
 //! node never embeds another node's source tree, even when the plan is a DAG.
-use super::fact_projection::SelectedFact;
 use super::*;
 use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
 use crate::kernel::{
@@ -96,7 +95,7 @@ fn literal_spelling(value: &BigInt) -> SyntaxTerm {
     }
     surface_signed_integer_literal(value)
 }
-fn literal(value: &BigInt) -> Operand {
+pub(super) fn literal(value: &BigInt) -> Operand {
     Operand {
         term: IntegerTerm::constant(value.clone()).into(),
         surface: literal_spelling(value),
@@ -121,14 +120,34 @@ pub(super) fn subtract(a: Operand, b: Operand) -> Operand {
     }
 }
 
-fn multiply(a: Operand, b: Operand) -> Operand {
+pub(super) fn multiply(a: Operand, b: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Multiply(a.term, b.term).into(),
         surface: SyntaxTerm::Multiply(Box::new(a.surface), Box::new(b.surface)),
     }
 }
 
-fn negate(value: Operand) -> Operand {
+pub(super) fn quotient(n: Operand, d: Operand) -> Operand {
+    Operand {
+        term: IntegerTerm::TruncatingQuotient(n.term, d.term).into(),
+        surface: SyntaxTerm::Call {
+            name: "truncating_quotient".into(),
+            arguments: vec![n.surface, d.surface].into(),
+        },
+    }
+}
+
+pub(super) fn remainder(n: Operand, d: Operand) -> Operand {
+    Operand {
+        term: IntegerTerm::TruncatingRemainder(n.term, d.term).into(),
+        surface: SyntaxTerm::Call {
+            name: "truncating_remainder".into(),
+            arguments: vec![n.surface, d.surface].into(),
+        },
+    }
+}
+
+pub(super) fn negate(value: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Negate(value.term).into(),
         surface: SyntaxTerm::Negate(Box::new(value.surface)),
@@ -136,25 +155,33 @@ fn negate(value: Operand) -> Operand {
 }
 
 #[derive(Clone)]
-struct Comparison {
-    left: Operand,
-    operator: Op,
-    right: Operand,
+pub(super) struct Comparison {
+    pub(super) left: Operand,
+    pub(super) operator: Op,
+    pub(super) right: Operand,
 }
 
 impl Comparison {
+    /// The selected proposition fixes the relation, direction and carrier.
+    /// Use its recorded source only to name the corresponding operands.
+    pub(super) fn of_fact(fact: &CitedPremise) -> Option<Self> {
+        let selected = reading(&fact.kernel)?;
+        let named = observed_native_surface_comparison(&fact.kernel, &fact.spelling);
+        let ordered = canonical_surface(&named)?;
+        integer_surface_ordered_parts(&ordered)?;
+        Some(selected.comparison(&ordered))
+    }
+
     fn sides(&self) -> (Operand, Operand) {
         (self.left.clone(), self.right.clone())
     }
 
     fn kernel(&self) -> Proposition {
-        let (condition, truth) =
-            crate::kernel::machine_integer::comparison::retained_integer_comparison(
-                self.operator,
-                self.left.term.clone(),
-                self.right.term.clone(),
-            );
-        Proposition::condition_is(condition, truth)
+        CitedPremise::integer_relation(
+            self.operator,
+            self.left.term.clone(),
+            self.right.term.clone(),
+        )
     }
 
     fn spelling(&self) -> SyntaxProposition {
@@ -165,7 +192,7 @@ impl Comparison {
         )
     }
 
-    fn cited(self) -> CitedPremise {
+    pub(super) fn cited(self) -> CitedPremise {
         CitedPremise {
             kernel: self.kernel(),
             spelling: comparison_spelling(self.left.surface, self.operator, self.right.surface),
@@ -181,8 +208,33 @@ fn compare(left: Operand, equal: bool, right: Operand) -> Comparison {
     }
 }
 
+pub(super) fn integer_law(
+    name: &str,
+    arguments: Vec<Operand>,
+    premises: Vec<CitedPremise>,
+) -> (TheoremApplication, Vec<CitedPremise>) {
+    (
+        TheoremApplication {
+            name: format!("click::integer::{name}"),
+            arguments: arguments
+                .into_iter()
+                .map(|arg| arg.surface)
+                .collect::<Vec<_>>()
+                .into(),
+        },
+        premises,
+    )
+}
+
+pub(super) fn relation(left: &Operand, operator: Op, right: &Operand) -> CitedPremise {
+    CitedPremise {
+        kernel: CitedPremise::integer_relation(operator, left.term.clone(), right.term.clone()),
+        spelling: comparison_spelling(left.surface.clone(), operator, right.surface.clone()),
+    }
+}
+
 pub(super) fn less_equal(left: &Operand, right: &Operand) -> CitedPremise {
-    compare(left.clone(), false, right.clone()).cited()
+    relation(left, Op::LessEqual, right)
 }
 
 fn comparison_spelling(a: SyntaxTerm, op: Op, b: SyntaxTerm) -> SyntaxProposition {
@@ -511,9 +563,10 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
     }
 }
 
-/// Native equalities and promoted comparisons can have more than one exact
-/// Integer reading. Use the carrier selected by the plan's named result.
-fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Option<Reading> {
+/// Enumerate the kernel's Integer carriers for a cited fact, including
+/// native comparisons under negation. Keep the original comparison when
+/// it already has an Integer carrier.
+fn integer_readings(proposition: &Proposition) -> Vec<Proposition> {
     let mut source = proposition;
     let mut negative = false;
     while let Proposition::Not(inner) = source {
@@ -529,15 +582,31 @@ fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Op
     let readings =
         crate::kernel::machine_integer::comparison::integer_readings_with_promotions(&native);
     if readings.is_empty() {
-        return (integer_affine_claim(proposition).as_ref() == Some(claim))
-            .then(|| reading(proposition))
-            .flatten();
+        vec![proposition.clone()]
+    } else {
+        readings
     }
+}
+
+/// Native equalities and promoted comparisons can have more than one exact
+/// Integer reading. Use the carrier selected by the plan's named result.
+fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Option<Reading> {
+    let readings = integer_readings(proposition);
     readings.iter().find_map(|proposition| {
         (integer_affine_claim(proposition).as_ref() == Some(claim))
             .then(|| reading(proposition))
             .flatten()
     })
+}
+
+/// Order planners use kernel operands for matching. The citation's
+/// original spelling is kept separately for the theorem application.
+pub(super) fn less_equal_readings(
+    proposition: &Proposition,
+) -> impl Iterator<Item = (SharedIntegerTerm, SharedIntegerTerm)> {
+    integer_readings(proposition)
+        .into_iter()
+        .filter_map(|p| integer_less_equal_parts(&p))
 }
 
 /// The operands `(a, b)` of an Integer order goal read as `a <= b`: a
@@ -1320,7 +1389,7 @@ pub(super) fn observed_argument(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
 /// A name for a computed word does not evaluate the computation again.
 /// Descend only through operations actually written in the argument. A
 /// state selector on the whole expression also selects its operands.
-fn written_arithmetic_operands(
+pub(super) fn written_arithmetic_operands(
     expression: &SyntaxTerm,
     format: MachineIntegerType,
     operation: crate::kernel::MachineBinaryOp,
@@ -1387,6 +1456,24 @@ fn written_arithmetic_operands(
         });
     }
     Some(children)
+}
+
+impl CitedPremise {
+    /// Domain of the operation actually evaluated by this expression.
+    /// A local holding a previous sum does not evaluate that sum again.
+    pub(in crate::surface::proof) fn signed_sum_domain(
+        operand: MachineOperandView<'_>,
+        expression: &SyntaxTerm,
+    ) -> Option<Self> {
+        use crate::kernel::MachineBinaryOp::{Add, Subtract};
+        let (format, Add | Subtract, _) = operand.binary()? else {
+            return None;
+        };
+        if !crate::kernel::machine_integer::representation::files_definedness(format) {
+            return None;
+        }
+        machine_domains(operand, None, Some(expression.clone())).next()
+    }
 }
 
 /// A law can observe a load directly, or evaluate a signed expression
@@ -1546,7 +1633,7 @@ pub(super) fn read_domains(
     Ok(domains)
 }
 
-fn operand_domains(
+pub(super) fn operand_domains(
     mut operands: Vec<(SharedIntegerTerm, &SyntaxTerm)>,
 ) -> Result<Vec<CitedPremise>, ClickError> {
     use KernelIntegerOperator as Arithmetic;
@@ -1755,9 +1842,9 @@ pub(super) fn note_refusal(message: impl Into<String>) {
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Close an impossible branch by establishing the selected fact's
     /// opposite. Only the written comparison enters the algebra planner.
-    pub(in crate::surface::proof) fn close_refuted_fact<'p>(
+    pub(in crate::surface::proof) fn close_refuted_fact(
         proof: &Proof<'a>,
-        fact: impl Into<SelectedFact<'p>>,
+        fact: &CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_refuted_fact");
@@ -1765,15 +1852,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return proof.driver().apply_step(ProofStep::CloseByFact);
         }
         let driver = proof.driver();
-        let scope = match fact.into() {
-            SelectedFact::Kernel(kernel, spelling) => driver.open_have_kernel(
-                negation(kernel),
-                SyntaxProposition::Not(Box::new(spelling.clone())),
-            )?,
-            SelectedFact::Surface(spelling) => {
-                driver.open_have(SyntaxProposition::Not(Box::new(spelling.clone())))?
-            }
-        };
+        let scope = driver.open_have_kernel(
+            crate::surface::proof::surface_lowering::lowered_negation(fact.kernel.clone()),
+            SyntaxProposition::Not(Box::new(fact.spelling.clone())),
+        )?;
         let proved =
             match attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))? {
                 Some(closed) => closed,
@@ -1888,10 +1970,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 Step::Have(Box::new(impossible.clone()), vec![substitution]),
                 &[],
             )?;
-            let equal_done = Self::close_refuted_fact(
-                &refuted,
-                SelectedFact::Kernel(&impossible.kernel, &impossible.spelling),
-            )?;
+            let equal_done = Self::close_refuted_fact(&refuted, &impossible)?;
             let unequal_done = equal_done
                 .focus_branch(ids[1])?
                 .driver()
@@ -1919,7 +1998,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if normalizes_context_free(&Proposition::Not(Box::new(kernel.clone())))
                 && let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
                     proof,
-                    SelectedFact::Kernel(kernel, surface),
+                    &CitedPremise {
+                        kernel: kernel.clone(),
+                        spelling: surface.clone(),
+                    },
                 ))?
             {
                 return Ok(Some(closed));
@@ -2511,10 +2593,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(branch);
             }
             match &refuted_fact {
-                Some(fact) => Self::close_refuted_fact(
-                    &branch,
-                    SelectedFact::Kernel(&fact.kernel, &fact.spelling),
-                ),
+                Some(fact) => Self::close_refuted_fact(&branch, &fact),
                 None => branch.driver().apply_step(ProofStep::CloseByFact),
             }
         };

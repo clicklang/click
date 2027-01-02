@@ -4,6 +4,7 @@ use crate::surface::proof::driver::ProofDriver;
 use crate::surface::proof::driver::branching::{
     ArmResult, Departures, LiveArm, ScriptStep, interpret_arms, interpret_script,
 };
+use crate::surface::proof::smart_closures::CitedPremise;
 
 use crate::kernel::proof::{
     PropositionIdentityKey, proposition_identity_key, proposition_with_canonical_binders,
@@ -1099,18 +1100,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let mut search = attempt::search_scope("written deduce");
                     let (selected, checks) =
                         crate::surface::proof_diagnostics::capture_check_observations(|| {
-                            proof.driver().try_deduce(&deduce.premises)
+                            proof.driver().select_deduction(&deduce.premises)
                         });
                     check_verification_deadline()?;
-                    let Some(closed) = selected else {
+                    let Ok((Some(closed), _)) = selected else {
                         // Preserve arithmetic's own refusal alongside theorem
                         // discovery: it says why the listed
                         // premises fall short, as `arithmetic() using`
                         // reported it.
-                        let arithmetic = match proof
-                            .driver()
-                            .apply_step(ProofStep::ArithmeticUsing(deduce.premises.clone()))
-                        {
+                        let arithmetic = match selected.and_then(|(_, premises)| {
+                            proof.driver().apply_cited_arithmetic(&premises)
+                        }) {
                             Err(error) => {
                                 // The reason without its location prefix,
                                 // which the report already gives.
@@ -1406,16 +1406,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// certificate, and keeps it as a fact.
     pub(in crate::surface::proof) fn have_by_integer_arithmetic(
         &self,
-        conclusion: SyntaxProposition,
-        premises: Vec<SyntaxProposition>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let driver_proof = self.proof;
-        driver_proof
+        conclusion: CitedPremise,
+        premises: &[CitedPremise],
+    ) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+        let scope = self.open_have_kernel(conclusion.kernel, conclusion.spelling)?;
+        scope
             .driver()
-            .apply_step(super::wide_arithmetic::have(
-                conclusion,
-                vec![ProofStep::ArithmeticUsing(premises)],
-            ))
+            .apply_cited_arithmetic(premises)?
+            .join_cited()
     }
 
     /// Applies one uint32 lemma and closes the goal with its conclusion.
@@ -1423,18 +1421,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         name: &str,
         arguments: Vec<SyntaxTerm>,
-        premise: SyntaxProposition,
+        premise: CitedPremise,
     ) -> Option<Proof<'a>> {
         let driver_proof = self.proof;
-        let applied = driver_proof
-            .driver()
-            .apply_step(ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
+        let applied = self
+            .apply_cited_planned_theorem(
+                TheoremApplication {
                     name: name.to_string(),
                     arguments: arguments.into(),
                 },
-                premises: vec![premise],
-            })
+                &[premise],
+            )
             .ok()?;
         // Discharge the focused goal from the lemma's conclusion. Sibling
         // goals in the same loop bundle can remain open.

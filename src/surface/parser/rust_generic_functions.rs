@@ -24,6 +24,7 @@ use crate::languages::rust::standard_library::LoanObserver;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+mod declarations;
 mod returned;
 use returned::LoanContracts;
 
@@ -206,6 +207,7 @@ pub(super) fn write_returned_loans(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
     loans: &BTreeMap<String, crate::languages::rust::LoanResult>,
+    declarations: &crate::languages::rust::LoanDeclarations,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>), ClickError> {
     use crate::languages::rust::standard_library;
     if loans.is_empty() {
@@ -219,7 +221,7 @@ pub(super) fn write_returned_loans(
         crate::instrumentation::record_deterministic_work(1);
         if depth == 0
             && is_ident(source.get(at), "fn")
-            && let Some((name, mut open)) = function_path(&source, at)
+            && let Some((name, open)) = function_path(&source, at)
         {
             if standard_library::is_library_generic(&name) {
                 if let Some((_, block)) = block_at(&source, at)?
@@ -228,22 +230,15 @@ pub(super) fn write_returned_loans(
                     return Err(error_at(position, "duplicate library function"));
                 }
             } else if let Some(loan) = loans.get(&name)
-                && loan.contract_bindings().next().is_some()
+                && let Some((open, close, body)) = declarations::header(&source, open)
             {
-                if matches!(source.get(open), Some((Token::LessThan, _))) {
-                    let Some(close) = matching(&source, open) else {
-                        continue;
-                    };
-                    open = close + 1;
-                }
-                if matches!(source.get(open), Some((Token::LParen, _)))
-                    && let Some(close) = matching(&source, open)
-                    && let Some(body) = (close + 1..source.len())
-                        .find(|&i| matches!(source[i].0, Token::LBrace | Token::Semicolon))
-                        .filter(|&i| source[i].0 == Token::LBrace)
-                {
-                    heads.push((body, open, close, loan));
-                }
+                heads.push((
+                    body,
+                    open,
+                    close,
+                    loan,
+                    declarations.get(&name).and_then(Option::as_ref),
+                ));
             }
         }
         match token {
@@ -262,7 +257,7 @@ pub(super) fn write_returned_loans(
     );
     let mut output = Vec::with_capacity(source.len());
     let mut next = 0;
-    for (body, open, close, result) in heads {
+    for (body, open, close, result, prepared) in heads {
         output.extend_from_slice(&source[next..=body]);
         next = body + 1;
         let position = &source[body].1;
@@ -273,6 +268,24 @@ pub(super) fn write_returned_loans(
             .into();
         let end = matching(&source, body)
             .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
+        let (written, spans) = declarations::read(&source, body, end, &parameters)?;
+        if prepared != written.as_ref() {
+            return Err(error_at(
+                position,
+                "returned loan declaration differs from the prepared Rust import",
+            ));
+        }
+        if written.is_none()
+            && position
+                .origin
+                .as_ref()
+                .is_some_and(|o| o.filename.ends_with(".interface.click"))
+        {
+            return Err(error_at(
+                position,
+                "missing returned loan declaration in the interface (expected `loan result from ...;`)",
+            ));
+        }
         let clauses = split_clauses(&source[body + 1..end]);
         let stated = rust_reference_authority::StatedAuthority::read(&clauses);
         // Sibling projections share the exact input view, including
@@ -318,6 +331,10 @@ pub(super) fn write_returned_loans(
                 }
                 output.push((Token::Semicolon, position.clone()));
             }
+        }
+        for span in spans {
+            output.extend_from_slice(&source[next..span.start]);
+            next = span.end;
         }
     }
     output.extend_from_slice(&source[next..]);

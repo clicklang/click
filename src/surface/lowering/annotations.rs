@@ -19,6 +19,22 @@ fn pointee_less_step_refusal(
     }
 }
 
+/// Constructor fields, like function parameters, have a declared type.
+/// Bind a null literal at that type when the field becomes a local slot.
+pub(in crate::surface) fn definition_argument_value<'a>(
+    argument: &'a SyntaxTerm,
+    declared: &ClickType,
+) -> std::borrow::Cow<'a, SyntaxTerm> {
+    if let Some(ty) = declared.interface_type()
+        && crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
+    {
+        return std::borrow::Cow::Owned(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::typed_pointer(crate::kernel::Address::null(), ty.to_kernel_type()),
+        )));
+    }
+    std::borrow::Cow::Borrowed(argument)
+}
+
 pub(super) fn typed_let_program_value(
     value: SpecExpression,
     click_type: Option<&ClickType>,
@@ -295,7 +311,8 @@ pub(in crate::surface) fn count_clause_elaborations<T>(
 }
 
 pub(in crate::surface) use elaborator::{
-    ClauseRef, ElaboratedProofClause, StatementClause, StatementParameters, elaborate_proof_clause,
+    ClauseRef, DefinitionClause, ElaboratedProofClause, StatementClause, StatementParameters,
+    elaborate_proof_clause,
 };
 use typing_environment::{PointInputs, TypingEnvironment};
 #[cfg(test)]
@@ -2380,6 +2397,118 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     opaque_click_functions: BTreeSet<String>,
     declarations: FixedStateDeclarations,
 ) -> Result<SpecProposition, String> {
+    // Names and embedded variables are properties of the clause. The
+    // values those names denote, and the producer to reserve against, are
+    // properties of this instantiation.
+    let written;
+    let captures = match clause.captures() {
+        Some(captures) => captures,
+        None => {
+            written = ClauseCaptures::of(clause.source());
+            &written
+        }
+    };
+    let (mut lowerer, context) = proof_elaboration_scope(
+        captures,
+        pointer_types,
+        bound_array_memories,
+        entry_state,
+        current_type_state,
+        entry_values,
+        current_values,
+        algebraic_values,
+        integer_values,
+        result,
+        retained_states,
+        spec_definitions,
+        opaque_click_functions,
+        declarations,
+    )?;
+    match clause.typed() {
+        Some(bound) => {
+            let context = clause.bind_arguments(&mut lowerer, context)?;
+            lowerer.lower_elaborated_proof_clause(bound, &context)
+        }
+        None => lowerer.click_proposition_to_spec_proposition(clause.source(), &context),
+    }
+}
+
+/// Capture one descriptor as a term in the caller's scope. In particular,
+/// all arguments see the same bindings, even if the theorem swaps two names.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::surface) fn elaborate_fixed_state_resource_argument(
+    argument: &SyntaxTerm,
+    pointer_types: BTreeMap<String, ProgramType>,
+    entry_state: &ExecutionState,
+    current_type_state: &ExecutionState,
+    entry_values: ProgramValueBindings,
+    current_values: ProgramValueBindings,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    result: Option<FixedStateResult<'_>>,
+    retained_states: &RecordedStates,
+    spec_definitions: SpecDefinitions<'_>,
+    declarations: FixedStateDeclarations,
+) -> Result<crate::kernel::SpecResource, String> {
+    let SyntaxTerm::Resource(subject) = argument else {
+        return Err("expected a Resource argument".into());
+    };
+    let mut captures = BTreeSet::new();
+    collect_contract_expression_referenced_bindings(argument, &mut captures);
+    let (mut lowerer, context) = proof_elaboration_scope(
+        &ClauseCaptures::from_bindings(captures),
+        pointer_types,
+        BTreeMap::new(),
+        entry_state,
+        current_type_state,
+        entry_values,
+        current_values,
+        algebraic_values,
+        integer_values,
+        result,
+        retained_states,
+        spec_definitions,
+        BTreeSet::new(),
+        declarations,
+    )?;
+    lowerer.binder_scope(|lowerer| {
+        let declarations = lowerer.declarations();
+        let scope = declared_scope::DeclaredScope::of_context(
+            &declarations,
+            &context,
+            lowerer.retained_states,
+        );
+        let descriptor = lowerer.with_elaborator(|elaborator| {
+            let typing = TypingEnvironment::in_scope(&scope);
+            elaborator
+                .surface_resource(subject, &typing)
+                .ok_or_else(|| {
+                    elaborator
+                        .surface_resource_refusal(subject, &typing)
+                        .unwrap_or_else(|| "cannot elaborate resource".into())
+                })
+        })?;
+        lowerer.lower_surface_resource(&descriptor, &context)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn proof_elaboration_scope<'a>(
+    captures: &ClauseCaptures,
+    pointer_types: BTreeMap<String, ProgramType>,
+    bound_array_memories: BTreeMap<String, SpecPoint>,
+    entry_state: &'a ExecutionState,
+    current_type_state: &'a ExecutionState,
+    entry_values: ProgramValueBindings,
+    current_values: ProgramValueBindings,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    result: Option<FixedStateResult<'_>>,
+    retained_states: &'a RecordedStates,
+    spec_definitions: SpecDefinitions<'a>,
+    opaque_click_functions: BTreeSet<String>,
+    declarations: FixedStateDeclarations,
+) -> Result<(AnnotationLowerer<'a>, SpecElaborationContext), String> {
     let (mut lowerer, context) = fixed_state_elaboration(
         pointer_types,
         bound_array_memories,
@@ -2412,17 +2541,6 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         context.values.insert(name.clone(), value.clone().into());
     }
     context.proof_local_values = declarations.local_values;
-    // Names and embedded variables are properties of the clause. The
-    // values those names denote, and the producer to reserve against, are
-    // properties of this instantiation.
-    let written;
-    let captures = match clause.typed() {
-        Some(clause) => &clause.captures,
-        None => {
-            written = ClauseCaptures::of(clause.source());
-            &written
-        }
-    };
     for variable in &captures.variables {
         if variable.producer() == Some(lowerer.quantifier_producer) {
             lowerer.next_quantifier_variable = lowerer.next_quantifier_variable.max(
@@ -2464,10 +2582,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
             );
         }
     }
-    match clause.typed() {
-        Some(bound) => lowerer.lower_elaborated_proof_clause(bound, &context),
-        None => lowerer.click_proposition_to_spec_proposition(clause.source(), &context),
-    }
+    Ok((lowerer, context))
 }
 
 /// How a contract `let`'s value binds at a theorem's fixed state, from the
@@ -2654,6 +2769,10 @@ impl ClauseCaptures {
     fn of(proposition: &SyntaxProposition) -> Self {
         let mut captures = BTreeSet::<QuantifierCapture>::new();
         collect_click_proposition_referenced_bindings(proposition, &mut captures);
+        Self::from_bindings(captures)
+    }
+
+    fn from_bindings(captures: BTreeSet<QuantifierCapture>) -> Self {
         let mut names = BTreeSet::new();
         let mut variables = Vec::new();
         for capture in captures {
@@ -4545,6 +4664,7 @@ struct LoopLoweringRecord {
     bindings_empty_after: bool,
 }
 
+#[cfg(test)]
 pub(in crate::surface) fn lower_integer_arithmetic_proposition(
     proposition: &SyntaxProposition,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -4610,6 +4730,7 @@ pub(in crate::surface) fn lower_contract_integer_to_spec(
 }
 
 /// Lower one mathematical comparison directly from its typed common operands.
+#[cfg(test)]
 pub(in crate::surface) fn lower_surface_integer_comparison(
     left: &SyntaxTerm,
     operator: ComparisonOperator,
@@ -6252,7 +6373,6 @@ impl AnnotationLowerer<'_> {
                     identity,
                     access,
                 )?;
-                crate::kernel::record_transport_field(instance, index);
                 instance
                     .fields()
                     .get(index)
@@ -6317,7 +6437,6 @@ impl AnnotationLowerer<'_> {
                 "`shadowed({depth}, {owner})` is read by one of its own fields"
             ));
         }
-        crate::kernel::record_transport_field(instance, access.field_index);
         instance
             .fields()
             .get(access.field_index)
@@ -6363,7 +6482,6 @@ impl AnnotationLowerer<'_> {
             return None;
         }
         let instance = current.retired_resource_instance(identity)?;
-        crate::kernel::record_transport_field(instance, access.field_index);
         instance
             .fields()
             .get(access.field_index)

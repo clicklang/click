@@ -2,7 +2,7 @@
 use super::*;
 use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
-use crate::surface::proof::smart_closures::SelectedPremises;
+use crate::surface::proof::smart_closures::CitedPremise;
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn close_return_scope(
@@ -52,23 +52,12 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Ok(search(&self.proof.body)?.map(|body| self.proof.replacing_body(body)))
     }
 
-    pub(in crate::surface::proof) fn try_ordinary_fact_transport(
-        &self,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        premises: &[SyntaxProposition],
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| {
-            ProofSearch::try_ordinary_fact_transport(body, source, target, premises)
-        })
-    }
-
     pub(in crate::surface::proof) fn try_preserve_selected_fact(
         &self,
         conclusion: &SyntaxProposition,
-        source: SyntaxProposition,
+        sources: &[CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_preserve_selected_fact(body, conclusion, source))
+        self.search_body(|body| ProofSearch::try_preserve_selected_fact(body, conclusion, sources))
     }
 
     pub(in crate::surface::proof) fn try_struct_field_equality(
@@ -274,14 +263,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         next
     }
 
-    /// Run the definition planner on the current nested proof.
-    pub(in crate::surface::proof) fn plan_function_definition(
-        &self,
-        application: &ClickFunctionApplication,
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_reveal_function_for_goal(body, None, application))
-    }
-
     /// [`ProofDriver::apply_cited_rewrite`] inside the nested body.
     pub(in crate::surface::proof) fn apply_cited_rewrite(
         &self,
@@ -482,19 +463,17 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
 
     pub(in crate::surface::proof) fn try_deduce_from(
         &self,
-        premises: SelectedPremises<'_>,
+        premises: &[CitedPremise],
     ) -> Option<ProofScope<'a>> {
         let body = ProofSearch::try_deduce(&self.proof.body, premises)?;
         Some(self.proof.replacing_body(body))
     }
 
-    pub(in crate::surface::proof) fn try_solve_closure_with_surfaces(
+    pub(in crate::surface::proof) fn try_solve_closure_with_facts(
         &self,
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| {
-            ProofSearch::try_solve_closure_with_surfaces(body, introduced_surfaces)
-        })
+        self.search_body(|body| ProofSearch::try_solve_closure_with_facts(body, introduced_facts))
     }
 
     pub(in crate::surface::proof) fn try_indexed_separation_restriction(
@@ -511,6 +490,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Checks a source body after its enclosing driver has selected Proof as
     /// the authority for this scope. Explicit failures remain checked errors
     /// through every nested scope and logical arm.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn try_authoritative_linear_script(
         &self,
         tactics: &[ProofTactic],
@@ -545,22 +525,28 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
-    /// Read authored premises at the instruction boundary. An unresolved
-    /// list can still be interpreted by a written theorem application.
     pub(in crate::surface::proof) fn try_deduce(
         &self,
         surfaces: &[SyntaxProposition],
     ) -> Option<Proof<'a>> {
+        self.select_deduction(surfaces).ok()?.0
+    }
+
+    /// Read every authored premise at the instruction boundary. On a miss
+    /// the diagnostic arithmetic check needs the same citations. An invalid
+    /// citation is already a refusal, with its own diagnostic.
+    pub(in crate::surface::proof) fn select_deduction(
+        &self,
+        surfaces: &[SyntaxProposition],
+    ) -> Result<(Option<Proof<'a>>, Vec<CitedPremise>), ClickError> {
         if crate::surface::proof::implicit_solve_scope::checked_only() {
             crate::instrumentation::replay_forbids_discovery("deduce");
-            return None;
+            return Err(self
+                .proof
+                .step_error("checked-only verification forbids deduction search"));
         }
-        let premises = self.proof.cite_premises(surfaces, "deduce premise");
-        let selected = match &premises {
-            Ok(cited) => SelectedPremises::Cited(cited),
-            Err(_) => SelectedPremises::Written(surfaces),
-        };
-        ProofSearch::try_deduce(self.proof, selected)
+        let premises = self.proof.cite_premises(surfaces, "deduce premise")?;
+        Ok((ProofSearch::try_deduce(self.proof, &premises), premises))
     }
 
     /// Open a generated have, preserving its native arithmetic presentation.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::surface::proof::smart_closures::CitedPremise;
 use std::sync::Arc;
 
 fn record_preservation_points(
@@ -160,7 +161,7 @@ fn record_loop_entry_invariants(
     invariant_surfaces: &[SyntaxProposition],
     preservation: &crate::kernel::LoopPreservationContext,
     statement_index: usize,
-) -> Result<Vec<SyntaxProposition>, ClickError> {
+) -> Result<Vec<Option<CitedPremise>>, ClickError> {
     if invariant_surfaces.len() != preservation.invariant_propositions().len() {
         return Err(ClickError::new(
             "loop-head invariant results do not align with declared clauses",
@@ -171,8 +172,10 @@ fn record_loop_entry_invariants(
         .zip(preservation.invariant_propositions())
         // A spelling that selects different propositions on different
         // paths cannot name any one of them after the join.
-        .filter_map(|(surface, kernel)| kernel.as_ref().map(|kernel| (surface, kernel)))
         .map(|(surface, kernel)| {
+            let Some(kernel) = kernel else {
+                return Ok(None);
+            };
             let anchored = surface_at_program_point(
                 surface,
                 &ProgramPointRef {
@@ -181,7 +184,10 @@ fn record_loop_entry_invariants(
                 },
             )?;
             surface_propositions.record_lowering(&anchored, kernel)?;
-            Ok(anchored)
+            Ok(Some(CitedPremise {
+                kernel: kernel.clone(),
+                spelling: anchored,
+            }))
         })
         .collect()
 }
@@ -1350,6 +1356,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             // Generated back-edge proofs use the invariant's written
             // bindings from the loop's lexical scope.
             declared_invariant_surfaces: declared_invariant_surfaces.clone(),
+            written_forms: Arc::default(),
             loop_head_premises: Vec::new(),
             binders: preservation.binders().to_vec(),
             binder_names: Arc::new({
@@ -1400,12 +1407,18 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         .iter()
         .map(|surface| (*surface).clone())
         .collect::<Vec<_>>();
-    loop_head_premises.extend(record_loop_entry_invariants(
+    let entry_invariants = record_loop_entry_invariants(
         &mut surface_propositions,
         &invariant_surfaces,
         preservation,
         loop_body_statement_index,
-    )?);
+    )?;
+    loop_head_premises.extend(
+        entry_invariants
+            .iter()
+            .flatten()
+            .map(|fact| fact.spelling.clone()),
+    );
     if let Some(loop_condition) = loop_condition
         && let Ok(lowered) = lower_fixed_state_proposition(
             &loop_condition,
@@ -1498,18 +1511,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         &mut unfinished,
         None,
     )?;
-    let invariant_premise_surfaces = invariant_surfaces
-        .iter()
-        .map(|surface| {
-            surface_at_program_point(
-                surface,
-                &ProgramPointRef {
-                    region: CodeRegionRef::Region(loop_body_statement_index),
-                    kind: ProgramPointKind::Entry,
-                },
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let mut closers = vec![None; leaves.len()];
     let mut final_exit_candidates = Vec::new();
     let mut early_exits = Vec::new();
@@ -1668,16 +1669,22 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         if is_terminal_return_exit || is_early_exit {
             // Nothing is closed on an exit path, so nothing is planned here.
         } else if !has_retained_invariant_body && region_solve.is_some() {
-            if declared_invariant_surfaces.len() != invariant_checks.len() {
+            if declared_invariant_surfaces.len() != invariant_checks.len()
+                || entry_invariants.len() != invariant_checks.len()
+            {
                 return Err(leaf.step_error(
                     "surface invariants do not align with the lowered invariant bundle",
                 ));
             }
+            let mut introduced = Vec::new();
             for (index, invariant) in declared_invariant_surfaces.iter().enumerate() {
+                // Keep declaration positions when a path-dependent member
+                // has no common entry fact. It cannot move a later one up.
+                if let Some(entry) = &entry_invariants[index] {
+                    introduced.push(entry.clone());
+                }
                 let scope = leaf.driver().open_have(invariant.clone())?;
-                let Some(proved) = (scope)
-                    .driver()
-                    .try_solve_closure_with_surfaces(&invariant_premise_surfaces[..=index])?
+                let Some(proved) = (scope).driver().try_solve_closure_with_facts(&introduced)?
                 else {
                     continue;
                 };

@@ -36,6 +36,21 @@ theorem written_negation(k: int64, j: int64) {
     requires k < j;
     ensures not (k == j);
 }
+
+theorem reverse_signed(n: int64, k: int64) {
+    requires k < n;
+    ensures n != k;
+}
+
+theorem reverse_unsigned(n: uint64, k: uint64) {
+    requires k < n;
+    ensures n != k;
+}
+
+theorem widened_length(len: int32) {
+    requires 9 <= len;
+    ensures len as uint64 != 0u64;
+}
 ```
 
 ```expect

@@ -373,6 +373,13 @@ If a proof changes execution state, instantiate the claim at that state
 and check its requirements there. Equality of printed text never licenses
 reuse across states.
 
+Resolve the full premise list of `deduce` in the driver, even when the
+first premise matches the goal. An unresolved citation fails at that
+boundary. Search takes a slice of checked citations. A theorem used as a
+bridge contributes its checked conclusions to the next application,
+including conclusions already present in the proof. The delta of new
+facts is insufficient for this purpose.
+
 A clause has a lexical scope and can have many execution states. Keep the
 source and its typed bindings together (`StatementClause` and `ClauseRef`).
 Resolve names, formal types, captured variables and the set of reads when
@@ -392,13 +399,14 @@ group have established additional facts.
 
 The build boundary rejects new direct uses of the proposition lowering,
 spelling probe, written citation and untyped `have` APIs in `ProofSearch`
-and its planner modules. It also checks written proposition steps submitted
-directly to the driver, including `apply_step(have(...))` and
-`apply_step(ProofStep::Rewrite(...))`. Constructing a step for printing
-is allowed. The remaining callers in `build_support/search_lowering_edges.tsv`
-are migration work. Remove their entries as they migrate. The check covers
-named dependencies and direct submissions. Review indirect dispatch through
-variables, generated scripts and helpers separately.
+and its planner modules. Submitting a written proposition step for checking
+counts even in a driver helper, whether the constructor appears in the call
+or in a simple local binding. The boundary also tracks submissions of
+linear scripts and transport sequences. Constructing a step for printing
+is allowed. Remove entries from `build_support/search_lowering_edges.tsv`
+as their callers migrate. This source check does not follow arbitrary
+control flow or function results. Review helpers that assemble steps and
+keep generated proof plans typed until expansion.
 
 When a search proves an intermediate claim, keep its checked citation.
 For a generated `have`, use `open_have_kernel` if the claim and all its
@@ -409,6 +417,15 @@ Use `join_cited` to pass the result directly to a rewrite, theorem application
 or arithmetic step. Even a redundant proof of an existing fact has a claim.
 A citation identifies that claim. The consumer still checks its availability
 in the current scope.
+
+Pass introduced premises to nested search as `CitedPremise` values.
+An assumption, a projected conjunct and an iteration-entry invariant each
+retain the proposition the branch received. When a search selects an
+implication, keep its source and its guards through `apply_cited_fact`.
+An absent evidence list permits the ordinary check against the branch.
+An explicit list, including an empty one, restricts that check to its
+entries and what the kernel can compute. A failed application leaves the
+original scope available to other candidates.
 
 Discover conditionals in typed operands. Use the conditional's own type
 for its arm equations, even under a cast or Integer observation. Inspect a

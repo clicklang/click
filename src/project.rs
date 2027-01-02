@@ -153,6 +153,7 @@ pub struct Project {
     optimization: COptimization,
     units: BTreeMap<String, Unit>,
     interfaces: BTreeSet<String>,
+    rust_loans: rust_import::LoanDeclarations,
 }
 
 struct SelectedSource<'a> {
@@ -277,11 +278,16 @@ impl Project {
             optimization,
             units,
             interfaces: BTreeSet::new(),
+            rust_loans: Default::default(),
         })
     }
 
     pub fn set_interfaces(&mut self, interfaces: BTreeSet<String>) {
         self.interfaces = interfaces;
+    }
+
+    pub fn set_rust_loans(&mut self, declarations: rust_import::LoanDeclarations) {
+        self.rust_loans = declarations;
     }
 
     /// The project root: the directory of the project file.
@@ -407,6 +413,7 @@ impl Project {
             .clone();
         Ok(rust_import::UnitConfig {
             interfaces: self.interfaces.clone(),
+            loan_declarations: self.rust_loans.clone(),
             unit_name: name.to_string(),
             project_file: self.file.clone(),
             unit_digest: self.unit_digest(name)?,

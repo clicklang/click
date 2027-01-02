@@ -71,8 +71,8 @@ Three examples pin down where to enforce this.
   the caller cannot conclude that a write updates slot zero. Any inferred
   slot on which the caller relies must be part of the exported contract.
 
-The [audit](generics-audit.md#what-the-caller-knows) records where the
-current importer falls short. For each change, apply the
+The [audit](generics-audit.md#what-the-caller-knows) records the original
+failures and their regression tests. For each change, apply the
 [same caller tests](../docs/internals/feature-playbook.md#testing-a-call-boundary)
 before extending the set of supported types.
 
@@ -210,8 +210,11 @@ selected implementation for `Flag`. An unrelated instance such as
 `Maybe<Flag>` can itself call that helper without introducing a cycle.
 Calling the helper on the enclosing value again is a genuine cycle.
 This analysis checks declarations. A proof of a program call uses the
-selected contract. The [interface comparison](generics-audit.md#what-survives-moving-a-destructor-contract)
-shows where Rust import still loses a dependency needed to select it.
+selected contract. Rust [links the program contracts](../src/surface/parser/rust_interfaces.rs)
+of the entry and its imports before selecting instances. A generic
+contract keeps its lexical bindings and its declaring interface. The
+selected type can come from the caller and its [consuming operation](generics-audit.md#what-survives-moving-a-destructor-contract)
+from another import or the library.
 
 In Rust the compiler selects the consuming operation before a nominal
 owner and a borrowed pointer can acquire the same logical representation.
@@ -576,13 +579,25 @@ declarations to resolved methods. The [Click interfaces](../library/rust/borrowe
 specify what that companion restores. [ReturnedLoan](../src/languages/rust/loans.rs)
 binds these operations to a receiver, argument expressions and a
 `LoanProjection`. The projection follows a path through the result or
-recovers all the components of one product. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
-composes those bindings at each definition. Call lowering uses the
-contract and the resolved description. For a local wrapper the importer
-still needs the definition to obtain that description. An
-[opaque interface](generics-audit.md#what-the-caller-knows) can lose it.
-The MIR blocks that open a loan and retire unused siblings stay in the
-definition.
+recovers all the components of one product.
+
+**Publish the opening with the function.** The clause
+`loan result from Vec::index_mut(v, (start + skip) + 1usize);`
+names a contract and binds its inputs to the wrapper's parameter
+positions. [Import](../src/languages/rust/standard_library/openings.rs)
+instantiates the catalog signatures even when the compiler saw no
+library call. [Resolution](../src/languages/rust/lowering/returned_loans/declarations.rs)
+uses the signature to check access, select the result projection and
+attach the opening's expiry. Only the resulting typed description and
+ordinary contract travel to a caller.
+
+Without a published declaration a local definition can still infer its
+loan. An interface must supply it. Selecting the implementation for
+verification compares its actual origin with the fixed description and
+checks the resources and value promises. MIR blocks that open the loan
+and retire unused siblings stay in the definition. In particular, a
+wrapper's body cannot silently add an intact ownership transfer to the
+public contract.
 
 **Separate where a reference lives from where it came from.** In
 [`find_mut`](charon-trial/structural-loans/slots.rs), the origin is still

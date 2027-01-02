@@ -52,9 +52,7 @@ impl MissedObligation {
 
 thread_local! {
     static IN_BUNDLE_AND_DESCENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static BUNDLE_WRITTEN_FORMS: std::cell::RefCell<
-        Option<Option<super::super::smart_closures::BundleWrittenForms>>,
-    > = const { std::cell::RefCell::new(None) };
+
 }
 
 struct BundleAndDescentGuard(bool);
@@ -68,33 +66,6 @@ impl BundleAndDescentGuard {
 impl Drop for BundleAndDescentGuard {
     fn drop(&mut self) {
         IN_BUNDLE_AND_DESCENT.with(|flag| flag.set(self.0));
-    }
-}
-
-struct BundleWrittenFormsGuard(bool);
-
-impl BundleWrittenFormsGuard {
-    fn enter() -> Self {
-        let owned = BUNDLE_WRITTEN_FORMS.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            if slot.is_none() {
-                *slot = Some(None);
-                true
-            } else {
-                false
-            }
-        });
-        Self(owned)
-    }
-}
-
-impl Drop for BundleWrittenFormsGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            BUNDLE_WRITTEN_FORMS.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
-        }
     }
 }
 
@@ -197,7 +168,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn plan_invariant_bundle_closure(
         &self,
     ) -> Result<Option<Proof<'a>>, ClickError> {
-        let _written_guard = BundleWrittenFormsGuard::enter();
         let proof = self.proof;
         let result = self.plan_invariant_bundle_member_closure();
         // A search refusal must retain the member it was checking, too. Keep
@@ -680,11 +650,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let Some(spelling) = driver_proof.requirement_surface(requirement, &step)? else {
                     continue;
                 };
-                let mut leaves = Vec::new();
-                super::proof_object::collect_surface_conjunct_leaves(
-                    &spelling.surface,
-                    &mut leaves,
-                );
+                let Some(leaves) = spelling.checked_conjuncts() else {
+                    continue;
+                };
                 for leaf in &leaves {
                     if let Some(next) =
                         crate::surface::proof::ProofSearch::retain_signed_order_bounds(
@@ -950,27 +918,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let ranking_measures = boundary.map_or(bundle.ranking_measures.as_slice(), |boundary| {
             boundary.required_ranking_measures(&bundle.ranking_measures)
         });
-        let closure_context = if ranking_measures.len() == bundle.ranking_measures.len() {
-            driver_proof.context.clone()
-        } else {
-            let mut context = context.with_tactic_index(context.tactic_index);
-            let bundle = Arc::make_mut(&mut context.constants)
-                .invariant_body_context
-                .as_mut()
-                .expect("closure owns its bundle");
-            let bundle = Arc::make_mut(bundle);
+        let mut closure = context.with_tactic_index(context.tactic_index);
+        let bundle = Arc::make_mut(&mut closure.constants)
+            .invariant_body_context
+            .as_mut()
+            .expect("closure owns its bundle");
+        let bundle = Arc::make_mut(bundle);
+        if ranking_measures.len() != bundle.ranking_measures.len() {
             bundle.ranking_measures.clear();
             bundle.ranking_surfaces.clear();
-            Arc::new(ProofContext::Execution(context))
-        };
-        let ProofContext::Execution(closure) = closure_context.as_ref() else {
-            unreachable!("closure has an execution context");
-        };
-        let bundle = closure
-            .constants
-            .invariant_body_context
-            .as_deref()
-            .expect("closure owns its bundle");
+        }
         // The C branches this path took, recorded when it took them. They are
         // read here, before the bundle scope opens, so the closer names this
         // path's decisions and no sibling arm's.
@@ -1018,37 +975,25 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .state
             .open_prepared_invariant_body(
                 edge,
-                &bundle.ranking_measures,
-                |goal, introductions| {
-                    let both_children = if introductions.len() == 2
-                        && bundle.checks.len() == 2
-                        && bundle.declared_invariant_surfaces.len() == 2
-                    {
-                        match goal {
-                            Proposition::And(left, right) => Some(std::sync::Arc::new([
-                                BothChildPresentation {
-                                    kernel: left.as_ref().clone(),
-                                    surface: bundle.declared_invariant_surfaces.first().cloned(),
-                                    introductions: introductions[0]
-                                        .clone()
-                                        .unwrap_or_else(|| std::sync::Arc::new(Vec::new())),
-                                },
-                                BothChildPresentation {
-                                    kernel: right.as_ref().clone(),
-                                    surface: bundle.declared_invariant_surfaces.get(1).cloned(),
-                                    introductions: introductions[1]
-                                        .clone()
-                                        .unwrap_or_else(|| std::sync::Arc::new(Vec::new())),
-                                },
-                            ])),
-                            _ => None,
+                ranking_measures,
+                |goal, introductions, measures| {
+                    bundle.written_forms = Arc::new(back_edge_spellings(
+                        bundle, edge.declared_readings(), measures,
+                        &execution.presentation.recorded_states,
+                    ));
+                    // Selection by position alone confuses read conditions
+                    // with declared invariants and misses the shifted count.
+                    let both_children = match (goal, introductions) {
+                        (Proposition::And(left, right), [first, second]) => {
+                            let child = |kernel: &Proposition, introductions: &Option<Arc<crate::kernel::LoweringIntroductions>>| BothChildPresentation {
+                                kernel: kernel.clone(),
+                                surface: bundle.written_forms.spelling(kernel).cloned(),
+                                introductions: introductions.clone().unwrap_or_default(),
+                            };
+                            Some(Arc::new([child(left, first), child(right, second)]))
                         }
-                    } else {
-                        None
+                        _ => None,
                     };
-                    // The whole bundle's spelling names each quantified
-                    // member's binder as its invariant wrote it; the surface
-                    // is validated by lowering wherever a proof relies on it.
                     let presentation_timing = crate::instrumentation::OperationTiming::new(
                         "surface", "close invariants", "close invariants: source presentation",
                     );
@@ -1077,6 +1022,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             )
             .map_err(|message| driver_proof.step_error(message))?;
         drop(prepare_timing);
+        let closure_context = Arc::new(ProofContext::Execution(closure));
+        let ProofContext::Execution(closure) = closure_context.as_ref() else {
+            unreachable!("closure has an execution context");
+        };
+        let bundle = closure
+            .constants
+            .invariant_body_context
+            .as_deref()
+            .expect("closure owns its bundle");
         let root = Proof {
             site: driver_proof.site.clone(),
             context: closure_context.clone(),
@@ -1273,23 +1227,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // Introduce the guard prefix before spelling a leaf's `have` so a
         // guarded member does not re-lower all earlier invariants inside
         // `open_have(g1 implies ... implies body)` only to strip them again.
-        // A member is recognized by its kernel goal: the bundle's declared
-        // clauses, lowered once, compared up to binder names.
-        let mut local_forms = None;
-        let mut is_declared_member = |proof: &Proof<'a>| {
-            let Some(goal) = proof.goal() else {
-                return false;
-            };
-            BUNDLE_WRITTEN_FORMS.with(|cell| {
-                let mut slot = cell.borrow_mut();
-                let written = match slot.as_mut() {
-                    Some(cached) => cached,
-                    None => &mut local_forms,
-                };
-                written
-                    .get_or_insert_with(|| proof.bundle_written_forms(false))
-                    .contains_implication_member(goal)
-            })
+        let is_declared_member = |proof: &Proof<'a>| {
+            proof
+                .execution_context()
+                .and_then(|context| context.constants.invariant_body_context.as_deref())
+                .and_then(|bundle| bundle.written_forms.spelling(proof.goal()?))
+                .is_some()
         };
         if matches!(goal, Proposition::Implies(_, _)) && !is_declared_member(driver_proof) {
             // Later invariant declarations can have a long prefix of guards
@@ -1366,27 +1309,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
             found
         };
-        let leaf_surfaces = if !checked_only
+        let leaves = if !checked_only
             && !(in_and_descent && is_and)
             && !has_guarded_conjunct
             && !IN_BUNDLE_MEMBER_HAVE.with(std::cell::Cell::get)
         {
-            let mut cached =
-                BUNDLE_WRITTEN_FORMS.with(|cell| cell.borrow_mut().as_mut().and_then(Option::take));
-            let surfaces = driver_proof.conjunction_leaf_surfaces_with_written(1, &mut cached);
-            BUNDLE_WRITTEN_FORMS.with(|cell| {
-                if let Some(slot) = cell.borrow_mut().as_mut() {
-                    *slot = cached;
-                }
-            });
-            surfaces
+            driver_proof.conjunction_leaves(1)
         } else {
             None
         };
-        if let Some(surfaces) = leaf_surfaces {
+        if let Some(leaves) = leaves {
             let mut proof = driver_proof.clone();
-            for surface in surfaces {
-                let nested = proof.driver().open_have(surface)?;
+            for (leaf, surface) in leaves {
+                let nested = proof.driver().open_have_kernel(leaf.clone(), surface)?;
                 let _and_guard = BundleAndDescentGuard::set(false);
                 let previous = IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.replace(true));
                 let closed = nested.driver().plan_invariant_bundle_closure();
@@ -1401,10 +1336,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             {
                 return Ok(Some(closed));
             }
-            // A member's `have` publishes its written spelling as lowered,
-            // which can differ from the kernel member in form, as a
-            // quantified read projected at the back edge does. The bundle
-            // then closes member by member from those facts.
+            // If the whole bundle does not close as a single fact, close
+            // each conjunct using the members just established.
             let _and_guard = BundleAndDescentGuard::set(false);
             let previous = IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.replace(true));
             let closed = proof.driver().plan_invariant_bundle_closure();

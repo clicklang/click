@@ -1,6 +1,7 @@
 //! Parse a trusted Rust interface header once. Use binder positions for type
 //! identity so companion contracts can use different parameter names.
 use super::{Backing, Handle, Loan, Name};
+use crate::languages::rust::charon::EnumInstances;
 use crate::languages::rust::schema::Type;
 use std::collections::BTreeMap;
 
@@ -69,6 +70,34 @@ impl Shape {
 
     fn word(&self) -> bool {
         matches!(self, Self::Named(name, args) if name == "usize" && args.is_empty())
+    }
+
+    /// Instantiate the actual library header, even when the Rust import
+    /// has no call to the method. In particular, keep an optional reference
+    /// distinct from an owning payload with the same machine representation.
+    fn at(&self, element: &Type, enums: &mut EnumInstances) -> Option<Type> {
+        let mut child = |shape: &Shape| shape.at(element, enums);
+        match self {
+            Self::Reference { mutable, target } => Some(Type::Reference {
+                mutable: *mutable,
+                pointee: Box::new(child(target)?),
+            }),
+            Self::Tuple(fields) => Some(Type::Tuple {
+                components: fields.iter().map(child).collect::<Option<_>>()?,
+            }),
+            Self::Named(_, _) if self.word() => Some(Type::Usize),
+            Self::Named(name, _) if self.unary().and_then(super::super::handle).is_some() => {
+                Some(Type::Borrowed {
+                    constructor: name.clone(),
+                    element: Box::new(element.clone()),
+                })
+            }
+            Self::Named(name, args) if self.unary().is_none() => {
+                let arguments = args.iter().map(child).collect::<Option<_>>()?;
+                enums.library(name, arguments)
+            }
+            _ => self.owned(element),
+        }
     }
 
     /// An owner operation can move the type argument itself or wrap it
@@ -158,6 +187,23 @@ impl Declaration {
             None => Type::Unit,
         };
         Some((&self.parameters[0], parameter.owned(argument)?, result))
+    }
+
+    pub(in crate::languages::rust::standard_library) fn opening_signature(
+        &self,
+        element: &Type,
+        enums: &mut EnumInstances,
+    ) -> Option<(Vec<Type>, Type)> {
+        if self.generics != 1 {
+            return None;
+        }
+        Some((
+            self.types
+                .iter()
+                .map(|ty| ty.at(element, enums))
+                .collect::<Option<_>>()?,
+            self.result.as_ref()?.at(element, enums)?,
+        ))
     }
 
     pub(super) fn cleanup(&self, owner: &str) -> bool {

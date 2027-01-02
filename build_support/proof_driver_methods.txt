@@ -19,6 +19,12 @@ search_body
 apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
+apply_cited_fact
+apply_cited_instance
+apply_cited_obtain
+apply_cited_reveal
+ensure_focused_goal
+record_checked_step
 apply_cited_rewrite
 apply_cited_uintn
 apply_unsigned_comparison
@@ -48,6 +54,7 @@ open_grouped_claim
 open_have
 open_have_as_written
 open_have_kernel
+have_by_fact
 open_have_with_presentation
 open_have_with_requirements
 open_source_have
@@ -74,6 +81,7 @@ try_direct_structural_closure_with_quantified
 try_execute_to_exit
 try_execute_until
 try_generated_linear_script
+select_deduction
 try_deduce
 try_deduce_from
 try_index_disequality_closure
@@ -82,18 +90,17 @@ try_selected_arithmetic_without_identities
 try_signed_definedness_closure
 try_solve_closure
 try_solve_closure_after_logical_miss
-try_solve_closure_with_surfaces
+try_solve_closure_with_facts
 with_proved_lowering_requirements
 split_outcome_paths
 plan_invariant_bundle_closure
 close_loop_entry
 close_bundle_member_by_solve
 observe_step
-apply_ordinary_transport_steps
+observe_step_result
 apply_fact_application
 try_float_bound_link
 try_preserve_selected_fact
-try_ordinary_fact_transport
 try_intrinsic_sum_bound
 try_integer_composition_using
 try_product_bound_using
@@ -112,5 +119,5 @@ call_value_plan
 try_signed_definedness_bounds
 try_indexed_separation_restriction
 try_struct_field_equality
-plan_function_definition
+reveal_function
 refusal_of_failed_preparation

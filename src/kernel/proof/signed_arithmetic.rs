@@ -228,6 +228,9 @@ pub(crate) fn narrowed_word_cast(
 }
 
 /// One topologically ordered local derivation node.
+/// Every interval node retains the exact machine term selected by the
+/// planner. Its children explain the bounds. Recombining their terms can
+/// lose a conversion, a selected read or the original operation format.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SignedArithmeticNode {
     Premise {
@@ -291,6 +294,7 @@ pub enum SignedArithmeticNode {
         upper: i64,
     },
     IntervalIntersect {
+        term: crate::kernel::KernelTerm,
         left: usize,
         right: usize,
         result: SignedArithmeticInterval,
@@ -308,6 +312,7 @@ pub enum SignedArithmeticNode {
         term: crate::kernel::KernelTerm,
     },
     IntervalAdd {
+        term: crate::kernel::KernelTerm,
         left: usize,
         right: usize,
         defined: usize,
@@ -317,17 +322,20 @@ pub enum SignedArithmeticNode {
     /// child intervals therefore establish definedness without requiring a
     /// separate source-level overflow proposition.
     IntervalAddBounded {
+        term: crate::kernel::KernelTerm,
         left: usize,
         right: usize,
         result: SignedArithmeticInterval,
     },
     IntervalSubtract {
+        term: crate::kernel::KernelTerm,
         left: usize,
         right: usize,
         defined: usize,
         result: SignedArithmeticInterval,
     },
     IntervalMultiply {
+        term: crate::kernel::KernelTerm,
         left: usize,
         right: usize,
         defined: usize,
@@ -336,6 +344,7 @@ pub enum SignedArithmeticNode {
     /// Remainder after a bounded addition, using a checked interval for the
     /// original remainder. Both the original and resulting dividends are nonnegative.
     IntervalRemainderAdd {
+        term: crate::kernel::KernelTerm,
         operand: usize,
         remainder: usize,
         addend: i32,
@@ -343,23 +352,27 @@ pub enum SignedArithmeticNode {
         result: SignedArithmeticInterval,
     },
     IntervalRemainder {
+        term: crate::kernel::KernelTerm,
         operand: usize,
         divisor: i32,
         defined: usize,
         result: SignedArithmeticInterval,
     },
     IntervalShiftLeft {
+        term: crate::kernel::KernelTerm,
         operand: usize,
         shift: i32,
         defined: usize,
         result: SignedArithmeticInterval,
     },
     IntervalArithmeticShiftRight {
+        term: crate::kernel::KernelTerm,
         operand: usize,
         shift: i32,
         result: SignedArithmeticInterval,
     },
     IntervalBitwiseAnd {
+        term: crate::kernel::KernelTerm,
         operand: usize,
         mask: u32,
         // Bitwise-and is total for signed int32 values.  UB-sensitive work
@@ -373,6 +386,7 @@ pub enum SignedArithmeticNode {
     /// it has the operand's interval and, as affine evidence, the operand's
     /// affine form.
     IntervalNarrowedCast {
+        term: crate::kernel::KernelTerm,
         operand: usize,
         source: crate::kernel::MachineIntegerType,
         destination: crate::kernel::MachineIntegerType,

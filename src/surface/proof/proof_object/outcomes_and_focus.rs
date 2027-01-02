@@ -1496,9 +1496,7 @@ fn describe_last_statement_site(
 /// spelling; a retained Proof may carry the equivalent exit state as its most
 /// recent outcome_evidence marker. Outcomes and mid-execution judgments
 /// anchor their premises by this one law.
-pub(in crate::surface::proof) fn frontier_premise_anchor(
-    execution: &ExecutionProofState,
-) -> Option<ProgramPointRef> {
+fn frontier_premise_anchor(execution: &ExecutionProofState) -> Option<ProgramPointRef> {
     let anchor = execution
         .presentation
         .surface_record

@@ -1,4 +1,4 @@
-//! Discovery over Surface proof presentations; semantic state remains in ProofObject.
+//! Carry selected machine operands into exact Integer arithmetic.
 use super::*;
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {
@@ -9,7 +9,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// stopped it.
     pub(in crate::surface::proof) fn try_wide_arithmetic_using(
         search_input: &Proof<'a>,
-        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        surface_premises: &[CitedPremise],
     ) -> Result<Proof<'a>, Option<String>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_wide_arithmetic_using");
@@ -62,7 +62,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             relation_parts(proposition)
                 .and_then(|(lower, upper, ..)| literal_carrier(&lower).or(literal_carrier(&upper)))
         };
-        let goal_spelling = search_input.goal_spelling();
         let stated = surface_premises
             .iter()
             .find_map(|premise| Carrier::of(&premise.kernel))
@@ -107,7 +106,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn wide_arithmetic_with(
         search_input: &Proof<'a>,
         carrier: Carrier,
-        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        surface_premises: &[CitedPremise],
     ) -> Result<Proof<'a>, Option<String>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("wide_arithmetic_with");
@@ -123,44 +122,40 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A goal written the other way round, `n > i` or `not (i < n)`, is
         // the bridge's order read from the other side: prove it that way
         // round, then close the written goal from it.
+        let goal_lower = carrier.typed_literals(&goal_lower);
+        let goal_upper = carrier.typed_literals(&goal_upper);
+        let goal = BridgeComparison::new(
+            search_input.goal().ok_or(None)?,
+            carrier,
+            &goal_lower,
+            &goal_upper,
+            goal_relation,
+        )
+        .ok_or(None)?;
         if !goal_forward {
-            let forward = relate(
-                carrier.typed_literals(&goal_lower),
-                carrier.typed_literals(&goal_upper),
-                goal_relation,
-            );
             return search_input
                 .driver()
-                .apply_step(have(
-                    forward,
-                    vec![ProofStep::ArithmeticUsing(
-                        crate::surface::proof::smart_closures::CitedPremise::spellings(
-                            surface_premises,
-                        ),
-                    )],
-                ))
+                .open_have_kernel(goal.forward.kernel, goal.forward.spelling)
+                .and_then(|scope| scope.driver().apply_cited_arithmetic(surface_premises))
+                .and_then(|scope| scope.join())
                 .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact))
                 .map_err(|error| Some(error.raw_summary().to_string()));
         }
 
-        let goal_lower = carrier.typed_literals(&goal_lower);
-        let goal_upper = carrier.typed_literals(&goal_upper);
         let mut proof = search_input.clone();
         // The Integer facts established so far, each an exact premise of
         // the Integer steps that follow.
         let mut facts = Vec::new();
         // What is still to be carried to Integer: a listed order premise,
         // or a sum or difference to observe term by term.
-        enum Pending {
-            Premise(SyntaxProposition, SyntaxTerm, SyntaxTerm, Relation),
-            Operation(SyntaxTerm),
+        enum Pending<'p> {
+            Premise(&'p CitedPremise, Box<BridgeComparison<'p>>),
+            Operation(Box<WideOperation>),
         }
         let mut pending = Vec::new();
-        let mut operations = Vec::new();
-        let mut atoms = Vec::new();
-        let literal = |text: &str| SyntaxTerm::IntegerLiteral(text.to_string());
+        let mut inputs = WideInputs::default();
         for cited in surface_premises {
-            let kernel = cited.kernel.clone();
+            let kernel = &cited.kernel;
             let premise = &cited.spelling;
             let equality = kernel.machine_comparison_kind()
                 == Some((MachineIntegerType::Int64, CompareRelation::Equal, true));
@@ -169,22 +164,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // `next = i + 1`. It needs no bridge, since both observations
             // are one term, but the sum it names is still to be observed.
             if kernel
-                == Proposition::condition_is(
+                == &Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )
                 && let Some((left, right, Relation::Equal, _)) = relation_parts(premise)
             {
-                for side in [
-                    &carrier.typed_literals(&left),
-                    &carrier.typed_literals(&right),
-                ] {
-                    collect_operations(side, &mut operations);
-                    collect_atoms(side, &mut atoms);
-                }
+                inputs.identity(search_input, carrier, &left, &right);
                 continue;
             }
-            if Carrier::of_order_goal(&kernel) != Some(carrier) && !equality {
+            if Carrier::of_order_goal(kernel) != Some(carrier) && !equality {
                 // An Integer premise is used as it is written. One that
                 // compares exact observations still names the sums it
                 // observes, which are carried to Integer as a native
@@ -192,15 +181,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if compares_observations(premise)
                     && let Some((left, right, ..)) = native_relation_parts(premise)
                 {
-                    for side in [
+                    inputs.comparison(
+                        kernel,
+                        carrier,
                         &carrier.typed_literals(&left),
                         &carrier.typed_literals(&right),
-                    ] {
-                        collect_operations(side, &mut operations);
-                        collect_atoms(side, &mut atoms);
-                    }
+                    );
                 }
-                facts.push(premise.clone());
+                facts.push(cited.clone());
                 continue;
             }
             let (lower, upper, relation, _) = native_relation_parts(premise).ok_or(None)?;
@@ -209,50 +197,49 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // An order written the other way round, `i > 0` or `not (i <
             // n)`, is carried below by first restating it the bridge's way
             // round, which `close()` closes from the listed fact.
-            collect_operations(&lower, &mut operations);
-            collect_operations(&upper, &mut operations);
-            collect_atoms(&lower, &mut atoms);
-            collect_atoms(&upper, &mut atoms);
-            pending.push(Pending::Premise(premise.clone(), lower, upper, relation));
+            if !search_input
+                .facts()
+                .listed_premise_available(kernel, &[], false)
+            {
+                return Err(Some(format!(
+                    "arithmetic requires an unavailable exact premise: `{}`",
+                    spell(premise)
+                )));
+            }
+            let bridge =
+                BridgeComparison::new(kernel, carrier, &lower, &upper, relation).ok_or(None)?;
+            inputs.operands(bridge.operands, carrier, &lower, &upper);
+            pending.push(Pending::Premise(cited, Box::new(bridge)));
         }
-        collect_operations(&goal_lower, &mut operations);
-        collect_operations(&goal_upper, &mut operations);
-        collect_atoms(&goal_lower, &mut atoms);
-        collect_atoms(&goal_upper, &mut atoms);
+        inputs.operands(goal.operands, carrier, &goal_lower, &goal_upper);
         // A value's observation is in its type's range. A sum bounded only
         // by another value, `i + 1` under `i < length`, is shown not to wrap
         // or overflow from that, with no bound on `length` listed, and so is
         // `i - 1` under `0 < i`. One application per value written, and only
         // where a sum or difference could need it, or an equality: `n <= 0`
         // leaves `n == 0` because no `uint64` is below zero.
-        if !operations.is_empty() || goal_relation == Relation::Equal {
-            let (minimum, maximum) = carrier.range();
-            for atom in &atoms {
-                let lower = order(literal(&minimum), to_integer(atom), false);
-                let upper = order(to_integer(atom), literal(&maximum), false);
-                let Ok(next) = proof
-                    .driver()
-                    .apply_step(have(lower.clone(), vec![type_range(lower.clone())]))
-                    .and_then(|proof| {
-                        proof
-                            .driver()
-                            .apply_step(have(upper.clone(), vec![type_range(upper.clone())]))
-                    })
-                else {
-                    continue;
-                };
-                proof = next;
-                facts.push(lower);
-                facts.push(upper);
+        // A range is new evidence. Retain what each completed step proved,
+        // even when neither endpoint added a new fact to the context.
+        let type_range = |proof: &Proof<'a>, atom: &Operand| -> Result<_, ClickError> {
+            let [lower, upper] = atom.clone().range(carrier.machine_type());
+            let (next, lower) = proof.driver().have_by_fact(lower)?;
+            let (next, upper) = next.driver().have_by_fact(upper)?;
+            Ok((next, [lower, upper]))
+        };
+        if !inputs.operations.is_empty() || goal_relation == Relation::Equal {
+            for atom in &inputs.atoms {
+                if let Ok((next, bounds)) = type_range(&proof, atom) {
+                    proof = next;
+                    facts.extend(bounds);
+                }
             }
         }
-        pending.extend(operations.into_iter().map(Pending::Operation));
-
-        // Each item is tried against the facts so far, and the passes repeat
-        // while one succeeds: a sum is observed once the facts keep it in
-        // range, and a premise over a signed sum once that sum is defined.
-        // At most one pass per item, so the attempts are quadratic in the
-        // listed premises and the operations written in them.
+        pending.extend(
+            inputs
+                .operations
+                .into_iter()
+                .map(|op| Pending::Operation(Box::new(op))),
+        );
         let mut stuck = None;
         while !pending.is_empty() {
             let mut remaining = Vec::new();
@@ -261,69 +248,40 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             stuck = None;
             for item in pending {
                 let attempt = match &item {
-                    Pending::Premise(premise, lower, upper, relation) => {
-                        // The carry below is `close()`, whose refusal
-                        // would name the observed reading rather than the
-                        // listed premise the proof lacks.
-                        let available = search_input
-                            .lower_surface_proposition(premise, "arithmetic premise")
-                            .is_ok_and(|lowered| {
-                                search_input
-                                    .facts()
-                                    .listed_premise_available(&lowered, &[], false)
-                            });
-                        if !available {
-                            return Err(Some(format!(
-                                "arithmetic requires an unavailable exact premise: `{}`",
-                                spell(premise)
-                            )));
-                        }
-                        let observed = relate(to_integer(lower), to_integer(upper), *relation);
-                        // Equal values have equal observations: rewriting
-                        // by the premise leaves an identity.
-                        // A negated order is first stated as the order it
-                        // is, which is the same fact to the kernel.
-                        let stated = relate(lower.clone(), upper.clone(), *relation);
-                        // A premise written over exact observations is
-                        // already that order, in the spelling that reads it.
-                        let restated = if premise != &stated && !compares_observations(premise) {
+                    Pending::Premise(premise, bridge) => {
+                        let close = |proof: &Proof<'a>, claim: &CitedPremise| {
                             proof
                                 .driver()
-                                .apply_step(have(stated.clone(), vec![ProofStep::CloseByFact]))
+                                .open_have_kernel(claim.kernel.clone(), claim.spelling.clone())?
+                                .driver()
+                                .apply_step(ProofStep::CloseByFact)?
+                                .join()
+                        };
+                        let restated = if premise.spelling != bridge.forward.spelling
+                            && !compares_observations(&premise.spelling)
+                        {
+                            close(&proof, &bridge.forward)
                         } else {
                             Ok(proof.clone())
                         };
-                        // A comparison of exact observations is the native
-                        // comparison of their carriers, so the Integer
-                        // order is the stated premise itself.
-                        let carried = vec![ProofStep::CloseByFact];
                         restated
-                            .and_then(|proof| {
-                                proof.driver().apply_step(have(observed.clone(), carried))
-                            })
-                            .map(|proof| (proof, observed))
+                            .and_then(|proof| close(&proof, &bridge.observation))
+                            .map(|proof| (proof, bridge.observation.clone()))
                             .map_err(|error| {
                                 format!(
                                     "the premise `{}` could not be carried to Integer order: {}",
-                                    spell(premise),
+                                    spell(&premise.spelling),
                                     error.raw_summary()
                                 )
                             })
                     }
                     Pending::Operation(operation) => {
-                        let (left, right, subtract) = match operation {
-                            SyntaxTerm::Add(left, right) => (left, right, false),
-                            SyntaxTerm::Subtract(left, right) => (left, right, true),
-                            _ => unreachable!("only sums and differences are collected"),
-                        };
-                        let exact = if subtract {
-                            SyntaxTerm::Subtract(
-                                Box::new(to_integer(left)),
-                                Box::new(to_integer(right)),
-                            )
-                        } else {
-                            SyntaxTerm::Add(Box::new(to_integer(left)), Box::new(to_integer(right)))
-                        };
+                        let WideOperation {
+                            spelling: operation,
+                            observed,
+                            exact,
+                            domain,
+                        } = operation.as_ref();
                         let out_of_range = |guard: &SyntaxProposition| {
                             format!(
                                 "the listed premises do not show that `{}` stays within {ty} (`{}`); {article} {ty} sum or difference that may leave its range is not the sum or difference of its operands",
@@ -331,17 +289,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 spell(guard)
                             )
                         };
-                        let prove = |proof: &Proof<'a>, proposition: &SyntaxProposition| {
+                        let prove = |proof: &Proof<'a>, proposition: &CitedPremise| {
                             proof
                                 .driver()
-                                .apply_step(have(
-                                    proposition.clone(),
-                                    vec![ProofStep::ArithmeticUsing(facts.clone())],
-                                ))
+                                .open_have_kernel(
+                                    proposition.kernel.clone(),
+                                    proposition.spelling.clone(),
+                                )
+                                .and_then(|scope| scope.driver().apply_cited_arithmetic(&facts))
+                                .and_then(|scope| scope.join())
                                 .map_err(|error| {
                                     format!(
                                         "{}: {}",
-                                        out_of_range(proposition),
+                                        out_of_range(&proposition.spelling),
                                         error.raw_summary()
                                     )
                                 })
@@ -350,42 +310,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         // bounds: an unsigned sum does not exceed the type,
                         // an unsigned difference does not go below zero, and
                         // a signed operation is then defined.
-                        let (minimum, maximum) = carrier.range();
-                        let lower = order(literal(&minimum), exact.clone(), false);
-                        let upper = order(exact.clone(), literal(&maximum), false);
+                        let [lower, upper] = exact.clone().range(carrier.machine_type());
                         let bounded = prove(&proof, &lower).and_then(|proof| prove(&proof, &upper));
                         // Both bounds of a signed operation's exact value
                         // are its definedness, which they now file as a
                         // fact. Where an operand is itself a sum, being
                         // defined also says that sum is, which is a fact by
                         // now, and `close()` joins the two.
-                        let bounded = match carrier {
-                            Carrier::UInt64 | Carrier::UInt32 => bounded,
-                            Carrier::Int64 => bounded.and_then(|proof| {
-                                let defined = SyntaxProposition::Defined {
-                                    expression: operation.clone(),
-                                };
+                        let bounded = match domain {
+                            None => bounded,
+                            Some(domain) => bounded.and_then(|proof| {
                                 proof
                                     .driver()
-                                    .apply_step(have(defined, vec![ProofStep::CloseByFact]))
+                                    .have_by_fact(domain.clone())
+                                    .map(|(proof, _)| proof)
                                     .map_err(|error| {
-                                        format!("{}: {}", out_of_range(&upper), error.raw_summary())
+                                        format!(
+                                            "{}: {}",
+                                            out_of_range(&upper.spelling),
+                                            error.raw_summary()
+                                        )
                                     })
                             }),
                         };
                         bounded.and_then(|proof| {
-                            let equation = SyntaxProposition::Comparison {
-                                left: to_integer(operation),
-                                operator: ComparisonOperator::Equal,
-                                right: exact.clone(),
-                            };
                             proof
                                 .driver()
-                                .apply_step(have(
-                                    equation.clone(),
-                                    vec![operation_identity(lower, upper, equation.clone())],
-                                ))
-                                .map(|proof| (proof, equation))
+                                .have_by_fact(observed.equal_to(exact))
                                 .map_err(|error| {
                                     format!(
                                         "`{}` could not be observed term by term: {}",
@@ -407,24 +358,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         // otherwise need the ranges of every operand.
                         if matches!(carrier, Carrier::UInt64 | Carrier::UInt32)
                             && let Pending::Operation(operation) = &item
+                            && let Ok((next, bounds)) = type_range(&proof, &operation.observed)
                         {
-                            let (minimum, maximum) = carrier.range();
-                            let lower = order(literal(&minimum), to_integer(operation), false);
-                            let upper = order(to_integer(operation), literal(&maximum), false);
-                            if let Ok(next) = proof
-                                .driver()
-                                .apply_step(have(lower.clone(), vec![type_range(lower.clone())]))
-                                .and_then(|proof| {
-                                    proof.driver().apply_step(have(
-                                        upper.clone(),
-                                        vec![type_range(upper.clone())],
-                                    ))
-                                })
-                            {
-                                proof = next;
-                                facts.push(lower);
-                                facts.push(upper);
-                            }
+                            proof = next;
+                            facts.extend(bounds);
                         }
                     }
                     Err(reason) => {
@@ -456,28 +393,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             })
         });
 
-        let observed_goal = relate(
-            to_integer(&goal_lower),
-            to_integer(&goal_upper),
-            goal_relation,
-        );
-        proof = proof.driver().apply_step(have(
-                observed_goal.clone(),
-                vec![ProofStep::ArithmeticUsing(facts)],
-            ))
+        let observed_goal = goal.observation;
+        proof = proof.driver().open_have_kernel(observed_goal.kernel, observed_goal.spelling.clone())
+            .and_then(|scope| scope.driver().apply_cited_arithmetic(&facts))
+            .and_then(|scope| scope.join())
             .map_err(|error| {
                 Some(match &uncarried {
                     Some(reason) => format!("{reason}: {}", error.raw_summary()),
                     None => format!(
                         "the goal's Integer reading `{}` does not follow from the listed premises' Integer readings by one Integer arithmetic step, which combines a pair of order premises and at most one more taken whole; state an intermediate fact with `have` first: {}",
-                        spell(&observed_goal),
+                        spell(&observed_goal.spelling),
                         error.raw_summary()
                     ),
                 })
             })?;
         // The observed goal is the native goal's own form, so the fact just
         // proved closes it.
-        let _ = (goal_lower, goal_upper);
         let applied = proof
             .driver()
             .apply_step(ProofStep::CloseByFact)

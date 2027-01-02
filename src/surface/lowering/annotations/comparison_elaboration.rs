@@ -2679,7 +2679,7 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Lower an elaborated resource subject.
-    fn lower_surface_resource(
+    pub(super) fn lower_surface_resource(
         &mut self,
         resource: &crate::surface::SurfaceResource,
         environment: &SpecElaborationContext,
@@ -2961,7 +2961,7 @@ impl AnnotationLowerer<'_> {
 
     /// The context of a `let`'s body: `name` holds the lowered value,
     /// shadowing it in every carrier.
-    fn let_body_environment(
+    pub(super) fn let_body_environment(
         &mut self,
         name: &SurfaceBinder,
         value: &crate::surface::SurfaceLetValue,
@@ -5159,7 +5159,7 @@ impl Elaborator<'_> {
     /// Elaborate a let in a native operand and recover the local type
     /// used for its body. An Integer binding can occur in an Integer
     /// subterm of that body.
-    fn native_let_value(
+    pub(super) fn native_let_value(
         &self,
         value: &SyntaxTerm,
         click_type: Option<&ClickType>,
@@ -6305,7 +6305,7 @@ impl Elaborator<'_> {
     /// The reason lowering refuses a resource elaboration does not type,
     /// where elaboration knows it: saved memory whose base has a known
     /// type that is no pointer.
-    fn surface_resource_refusal(
+    pub(super) fn surface_resource_refusal(
         &self,
         subject: &ResourceSubject,
         typing: &TypingEnvironment<'_>,

@@ -2898,7 +2898,7 @@ fn contract_closing_goal<'a>(
         ) = &reason
             && let Some(claim) = claim
             && let Ensure::Proposition(surface) = claim.clause().ensure()
-            && let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            && let FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } =
                 outcome
             && let Some(detail) = crate::surface::diagnostics::describe_unheld_contract_field(
                 surface, state, pre_state,
@@ -3889,16 +3889,11 @@ fn apply_post_execution_arithmetic_using<'a>(
                     .step_error("post-execution Integer arithmetic needs an ordinary composition"))
             }
             ArithmeticPlan::SignedInt32(plan) => {
-                let certificate = focused
-                    .signed_plan_to_surface(&plan, &pairs, surface_goal)
-                    .ok_or_else(|| {
-                        focused.step_error(
-                            "post-execution signed arithmetic step could not be transcribed",
-                        )
-                    })?;
                 return crate::surface::proof::ProofSearch::apply_signed_interval_composition(
                     focused,
-                    &certificate,
+                    &plan,
+                    &pairs,
+                    surface_goal,
                 )?
                 .ok_or_else(|| {
                     focused.step_error(

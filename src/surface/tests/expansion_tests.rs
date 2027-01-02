@@ -19358,6 +19358,23 @@ fn indexed_expressions_expand_through_range_separation() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay separation of a retained cell across an abstract call"]
+fn kept_range_precedes_selection_of_its_cell() {
+    let (source, sources) =
+        mdtest_sources("mdtests/an_element_read_before_a_call_is_read_again_after_it.md");
+    let sources = crate::source::source_refs(&sources);
+    let claim =
+        crate::surface::claim_labels::claim(&source, &sources, "ensures result == old(a[i]);");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    let (before_cell, _) = expanded
+        .split_once("memory(a[i])")
+        .expect("separate the cell");
+    assert!(before_cell.contains("[0..n]))"), "{expanded}");
+    replay_expanded_claim(&source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expand and replay indexed reads in comparisons with literals"]
 fn indexed_reads_in_literal_comparisons_expand_through_store_preservation() {
     let (source, sources) = mdtest_sources("mdtests/indexed_reads_in_literal_comparisons.md");
@@ -26766,19 +26783,34 @@ fn ambiguous_view_bucket_search_expands_to_selected_transport() {
     )
     .expect("the selected view should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
+    // The concrete span closes directly. The containment and the
+    // restriction must use the same selected parent throughout.
+    let parent = ["data[0..2]", "data[0..3]"]
+        .into_iter()
+        .find(|parent| expanded.contains(&format!("have viewable({parent})")))
+        .expect("the proof should name one of the two covering views");
+    let ranges = format!("memory({parent}), memory(data[0..1])");
     assert!(
-        expanded.contains("contains_subrange(data, (0 : int32),"),
+        expanded.contains(&format!("have contains({ranges})")),
         "{expanded}"
     );
-    assert!(expanded.contains("viewable_restrict"), "{expanded}");
+    assert!(
+        expanded.contains(&format!("viewable_restrict({ranges})")),
+        "{expanded}"
+    );
     assert!(!expanded.contains("using {"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    without_implicit_solve(|| verify_click_theorems(&expanded))
-        .expect("explicit transport must check without the implicit search");
-    let missing = expanded
-        .replace("requires viewable(data[0..2]);", "")
-        .replace("requires viewable(data[0..3]);", "");
-    assert!(without_implicit_solve(|| verify_click_theorems(&missing)).is_err());
+    // An explicit close can search for a different restriction if only
+    // implicit solving is disabled. Check this exact certificate.
+    let replay = |text: &str| {
+        crate::surface::without_proof_search(|| {
+            verify_click_theorems(text).map_err(|error| error.report())
+        })
+    };
+    replay(&expanded).expect("the restriction must check without search");
+    let missing = expanded.replace(&format!("requires viewable({parent});"), "");
+    assert_ne!(missing, expanded);
+    assert!(replay(&missing).is_err());
 }
 
 #[test]
@@ -28491,6 +28523,28 @@ fn aliased_element_viewability_expands_with_containment() {
     );
     assert!(!expanded.contains("transport("), "{expanded}");
     replay_expanded_claim(source, &expanded, &sources, &selected_claim).unwrap();
+}
+
+#[test]
+fn revealing_a_constructor_keeps_the_pointer_type_for_null_and_named_fields() {
+    let source = r#"
+        spec enum BoxPtr { Item(int32*) }
+        function unbox(value: BoxPtr) -> int32* {
+            match value { BoxPtr::Item(p) => p, }
+        }
+        theorem rebind(p: int32*) {
+            ensures unbox(BoxPtr::Item(0)) == 0 by {
+                reveal(unbox(BoxPtr::Item(0)));
+                close();
+            }
+            ensures unbox(BoxPtr::Item(p)) == p by {
+                reveal(unbox(BoxPtr::Item(p)));
+                close();
+            }
+        }
+    "#;
+    crate::surface::without_implicit_solve(|| crate::surface::verify_c_sources(source, &[]))
+        .unwrap();
 }
 
 #[test]

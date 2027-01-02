@@ -213,6 +213,7 @@ impl Type {
         };
         let mut borrowed = false;
         for component in components {
+            crate::instrumentation::record_deterministic_work(1);
             if component.slice_handle().is_some()
                 || matches!(component, Type::Reference { .. } if !component.is_wide_reference())
                 || matches!(component, Type::Enum { .. })

@@ -1,6 +1,8 @@
 //! Proof script orchestration; explicit operations remain on Proof.
+use super::local_predicate_unfold::PredicateExpansion;
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
+use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Checks one explicit proof step and atomically returns the checked
@@ -50,6 +52,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         written: bool,
         apply: impl FnOnce(ProofStep) -> Result<Proof<'a>, ClickError>,
     ) -> Result<Proof<'a>, ClickError> {
+        self.observe_step_result(step, written, |step| apply(step).map(|proof| (proof, ())))
+            .map(|(proof, ())| proof)
+    }
+
+    /// A caller may also need the checked result of this particular step.
+    /// Return it alongside the successor, without adding a transient slot
+    /// to every execution state or searching the successor's facts.
+    fn observe_step_result<T>(
+        &self,
+        step: ProofStep,
+        written: bool,
+        apply: impl FnOnce(ProofStep) -> Result<(Proof<'a>, T), ClickError>,
+    ) -> Result<(Proof<'a>, T), ClickError> {
         let driver_proof = self.proof;
         let read_checkpoint = crate::surface::proof_trace::enabled_for(driver_proof.claim_label())
             .then(|| {
@@ -83,7 +98,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 None => error,
             }
         });
-        let result = result.and_then(|next| {
+        let result = result.and_then(|(next, output)| {
             // A tactic may construct its resource result under temporary
             // assumptions. Commit its occurrence delta to the checked branch
             // once, while the input and output states are both available.
@@ -100,9 +115,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             {
                 return Err(driver_proof.attach_transport_budget_diagnostic(error, &next));
             }
-            Ok(next)
+            Ok((next, output))
         });
-        if let Ok(next) = &result
+        if let Ok((next, _)) = &result
             && crate::surface::proof_trace::enabled_for(driver_proof.claim_label())
             && !Arc::ptr_eq(&driver_proof.node, &next.node)
         {
@@ -115,13 +130,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 read_checkpoint.as_ref(),
             );
         }
-        if let Ok(next) = &result
+        if let Ok((next, _)) = &result
             && crate::surface::proof::raise_lower_census::enabled()
             && !Arc::ptr_eq(&driver_proof.node, &next.node)
         {
             driver_proof.record_raise_lower_census(next, tactic, written);
         }
-        if let Ok(next) = &result
+        if let Ok((next, _)) = &result
             && audits_step
             && !Arc::ptr_eq(&driver_proof.node, &next.node)
         {
@@ -153,12 +168,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .driver()
                 .apply_step_with_origin(step, Some(origin));
         }
-        if driver_proof.focused_discharged() {
-            return Err(driver_proof.step_error(format!(
-                "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
-                proof_step_source_name(&step)
-            )));
-        }
+        self.ensure_focused_goal(&step)?;
 
         // A witness for several binders instantiates them in the order
         // written and is recorded as the one step that was written.
@@ -276,15 +286,35 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step_without_outcome_wrapping(step)
     }
 
+    fn ensure_focused_goal(&self, step: &ProofStep) -> Result<(), ClickError> {
+        if self.proof.focused_discharged() {
+            return Err(self.proof.step_error(format!(
+                "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
+                proof_step_source_name(step)
+            )));
+        }
+        Ok(())
+    }
+
+    /// Attach the spelling to the checked successor, on the branch that
+    /// supplied the evidence. The step is never interpreted here.
+    fn record_checked_step(&self, step: ProofStep, state: KernelProofHandle) -> Proof<'a> {
+        let proof = self.proof;
+        Proof {
+            site: proof.site.clone(),
+            context: proof.context.clone(),
+            state,
+            node: ProofNode::step_child(&proof.node, proof.focused_branch_id(), Arc::new(step)),
+        }
+    }
+
     /// Search already lowered these citations. Keep exactly their
     /// spellings in the certificate and pass their typed identities once.
     pub(in crate::surface::proof) fn apply_cited_uintn(
         &self,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        premises: &[CitedPremise],
     ) -> Result<Proof<'a>, ClickError> {
-        let step = ProofStep::CheckUintn(
-            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
-        );
+        let step = ProofStep::CheckUintn(CitedPremise::spellings(premises));
         self.observe_step(step, false, |step| {
             self.apply_unsigned_comparison(step, premises)
         })
@@ -293,7 +323,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     fn apply_unsigned_comparison(
         &self,
         step: ProofStep,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        premises: &[CitedPremise],
     ) -> Result<Proof<'a>, ClickError> {
         let proof = self.proof;
         let claims = premises
@@ -304,11 +334,126 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .state
             .apply_uintn(&claims)
             .map_err(|msg| proof.step_error(msg))?;
-        Ok(Proof {
-            site: proof.site.clone(),
-            context: proof.context.clone(),
-            state,
-            node: ProofNode::step_child(&proof.node, proof.focused_branch_id(), Arc::new(step)),
+        Ok(self.record_checked_step(step, state))
+    }
+
+    /// Instantiate the definition in this proof state, including any
+    /// evaluation requirements of its arguments. Return the checked equation
+    /// even when it was already available before the reveal.
+    pub(in crate::surface::proof) fn reveal_function(
+        &self,
+        application: &ClickFunctionApplication,
+        point: Option<&ProgramPointSelector>,
+    ) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+        let call = SyntaxProposition::PredicateCall {
+            name: application.name.clone(),
+            arguments: application.arguments.clone(),
+        };
+        let target = match point {
+            Some(selector) => SyntaxProposition::At {
+                selector: selector.clone(),
+                proposition: Box::new(call),
+            },
+            None => call,
+        };
+        let proof = self.apply_step(ProofStep::Reveal(target))?;
+        let missing = || {
+            self.proof
+                .step_error("the function reveal did not produce its defining equation")
+        };
+        let kernel = proof.checked_facts().first().ok_or_else(missing)?;
+        let equation = CitedPremise {
+            kernel: kernel.clone(),
+            spelling: proof.revealed_equation(kernel).ok_or_else(missing)?.clone(),
+        };
+        Ok((proof, equation))
+    }
+
+    /// A reveal of the selected application produces both its body and the
+    /// implication used to fold it. Neither one is selected again by name.
+    pub(in crate::surface::proof) fn apply_cited_reveal(
+        &self,
+        source: &CitedPremise,
+    ) -> Result<(Proof<'a>, PredicateExpansion), ClickError> {
+        let step = ProofStep::Reveal(source.spelling.clone());
+        self.observe_step_result(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let (transition, expansion) = self
+                .proof
+                .reveal_selected_predicate(&source.spelling, &source.kernel)?;
+            let state = self.proof.publish_checked_transition(transition)?;
+            Ok((self.record_checked_step(step, state), expansion))
+        })
+    }
+
+    /// Choose one witness and return exactly the body the kernel opened.
+    pub(in crate::surface::proof) fn apply_cited_obtain(
+        &self,
+        source: &CitedPremise,
+        name: String,
+        ty: ClickType,
+    ) -> Result<(Proof<'a>, Proposition), ClickError> {
+        let step = ProofStep::LetSatisfy(ProofLetSatisfy {
+            bindings: vec![(name, Some(ty))],
+            proposition: source.spelling.clone(),
+        });
+        self.observe_step_result(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let ProofStep::LetSatisfy(binding) = &step else {
+                unreachable!()
+            };
+            let prepared = self
+                .proof
+                .prepare_opening_with(binding, || Ok(source.kernel.clone()))?;
+            let [(body, _, _)] = prepared.opened.as_slice() else {
+                return Err(self
+                    .proof
+                    .step_error("expected one checked existential opening"));
+            };
+            let transition = self.proof.attach_opening(binding, &prepared)?;
+            let state = self.proof.publish_checked_transition(transition)?;
+            Ok((self.record_checked_step(step, state), body.clone()))
+        })
+    }
+
+    /// Replay names the universal. The planner has its kernel proposition.
+    pub(in crate::surface::proof) fn apply_cited_instance(
+        &self,
+        source: &CitedPremise,
+        argument: &SyntaxTerm,
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::Instantiate {
+            quantified: source.spelling.clone(),
+            arguments: vec![argument.clone()],
+        };
+        self.observe_step(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let state = self.proof.instantiate_selected(source, argument)?;
+            Ok(self.record_checked_step(step, state))
+        })
+    }
+
+    /// The implication and the selected evidence have already been read.
+    /// Keep the difference between applying from scope and applying from a
+    /// (possibly empty) explicit list. The kernel checks availability here.
+    pub(in crate::surface::proof) fn apply_cited_fact(
+        &self,
+        fact: &CitedPremise,
+        selected: Option<&[CitedPremise]>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = match selected {
+            Some(premises) => ProofStep::ApplyFactUsing {
+                fact: fact.spelling.clone(),
+                premises: CitedPremise::spellings(premises),
+            },
+            None => ProofStep::ApplyFact(fact.spelling.clone()),
+        };
+        self.observe_step(step, false, |step| {
+            let proof = self.proof;
+            self.ensure_focused_goal(&step)?;
+            let state =
+                proof.check_implication(&fact.kernel, selected.map(SelectedPremises::Cited))?;
+            Ok(self.record_checked_step(step, state))
         })
     }
 
@@ -317,19 +462,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// which are not lowered again.
     pub(in crate::surface::proof) fn apply_cited_arithmetic(
         &self,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        premises: &[CitedPremise],
     ) -> Result<Proof<'a>, ClickError> {
-        let step = ProofStep::ArithmeticUsing(
-            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
-        );
+        let step = ProofStep::ArithmeticUsing(CitedPremise::spellings(premises));
         self.observe_step(step, false, |step| {
             let driver_proof = self.proof;
-            if driver_proof.focused_discharged() {
-                return Err(driver_proof.step_error(format!(
-                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
-                    proof_step_source_name(&step)
-                )));
-            }
+            self.ensure_focused_goal(&step)?;
             crate::surface::proof::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
         })
     }
@@ -339,7 +477,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// which is not lowered again.
     pub(in crate::surface::proof) fn apply_cited_rewrite(
         &self,
-        premise: &crate::surface::proof::smart_closures::CitedPremise,
+        premise: &CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
         // A citation can stand for a whole fact. A printed rewrite needs
         // the two operands of the equality in the current proof context.
@@ -356,58 +494,45 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let step = ProofStep::Rewrite(spelling.clone());
         self.observe_step(step, false, |step| {
             let driver_proof = self.proof;
-            if driver_proof.focused_discharged() {
-                return Err(driver_proof.step_error(format!(
-                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
-                    proof_step_source_name(&step)
-                )));
-            }
-            let mut transition =
+            self.ensure_focused_goal(&step)?;
+            let transition =
                 driver_proof.apply_cited_rewrite_transition(&spelling, &premise.kernel)?;
-            // As for a written `rewrite`: the cited proposition's state
-            // context changed, so no source-epoch projection survives it.
-            transition.clear_existential_projection();
             let state = driver_proof.publish_checked_transition(transition)?;
-            Ok(Proof {
-                site: driver_proof.site.clone(),
-                context: driver_proof.context.clone(),
-                state,
-                node: ProofNode::step_child(
-                    &driver_proof.node,
-                    driver_proof.focused_branch_id(),
-                    Arc::new(step),
-                ),
-            })
+            Ok(self.record_checked_step(step, state))
         })
     }
 
-    /// A planned theorem application on premises the caller already holds as
-    /// checked facts. It is observed and recorded as the planned `apply ...
-    /// using` of their spellings, which are not lowered again. At a returned
-    /// function outcome the application is proved through its conclusions'
-    /// `have` scopes, which replay the recorded step.
+    /// Keep the application as one step. On a returned path each checked
+    /// conclusion also carries the pre-application evidence for a later fold.
     pub(in crate::surface::proof) fn apply_cited_planned_theorem(
         &self,
         application: TheoremApplication,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        premises: &[CitedPremise],
     ) -> Result<Proof<'a>, ClickError> {
         let step = ProofStep::ApplyPlannedTheorem {
             application,
-            premises: crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+            premises: CitedPremise::spellings(premises),
         };
         self.observe_step(step, false, |step| {
             let driver_proof = self.proof;
-            if driver_proof.focused_discharged() {
-                return Err(driver_proof.step_error(format!(
-                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
-                    proof_step_source_name(&step)
-                )));
-            }
-            driver_proof.driver().apply_planned_theorem_step(
-                step,
-                crate::surface::proof::smart_closures::SelectedPremises::Cited(premises),
-            )
+            self.ensure_focused_goal(&step)?;
+            driver_proof
+                .driver()
+                .apply_planned_theorem_step(step, SelectedPremises::Cited(premises))
         })
+    }
+
+    /// Establish a generated claim at this proof site with the ordinary
+    /// closer. Return the checked citation even for an already known claim.
+    pub(in crate::surface::proof) fn have_by_fact(
+        &self,
+        claim: CitedPremise,
+    ) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+        let mut scope = self.open_have_kernel(claim.kernel, claim.spelling)?;
+        if !scope.is_complete() {
+            scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
+        }
+        scope.join_cited()
     }
 
     /// Check a planner's selected step, then close its goal with the indexed closer.
@@ -418,30 +543,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         self.apply_step(step)?
             .driver()
             .apply_step(ProofStep::CloseByFact)
-    }
-
-    /// Apply an ordinary derivation to its named target. Auxiliary transports
-    /// use the same `have` scope as a written proof; no transport node remains.
-    /// A target that is the focused goal, as search names it by raising the
-    /// goal, is proved in place.
-    pub(in crate::surface::proof) fn apply_ordinary_transport_steps(
-        &self,
-        target: &SyntaxProposition,
-        steps: Vec<ProofStep>,
-    ) -> Result<Proof<'a>, ClickError> {
-        if self.proof.goal_spelling().as_ref() == Some(target) {
-            let mut current = self.proof.clone();
-            for step in steps {
-                if current.focused_discharged() && matches!(step, ProofStep::CloseByFact) {
-                    continue;
-                }
-                current = current.driver().apply_step(step)?;
-            }
-            return Ok(current);
-        }
-        let certificate = ProofCertificate::from_steps(steps)
-            .expect("ordinary transport steps form a certificate");
-        self.apply_have_step(target, &certificate)
     }
 
     pub(in crate::surface::proof) fn apply_step_without_outcome_wrapping(
@@ -509,9 +610,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ProofStep::CheckTerminationCallbacks => Some(
                 driver_proof.apply_termination_check(crate::kernel::TerminationCheck::Callbacks),
             ),
-            ProofStep::ApplyFact(fact) => Some(driver_proof.apply_fact_from_scope(fact)),
-            ProofStep::ApplyFactUsing { fact, premises } => {
-                Some(driver_proof.apply_fact_using(fact, premises))
+            ProofStep::ApplyFact(fact) | ProofStep::ApplyFactUsing { fact, .. } => {
+                let fact = driver_proof.lower_cited_surface_proposition(fact, "`apply` fact")?;
+                let selected = match &step {
+                    ProofStep::ApplyFactUsing { premises, .. } => {
+                        Some(SelectedPremises::Written(premises))
+                    }
+                    _ => None,
+                };
+                Some(driver_proof.check_implication(&fact, selected))
             }
             ProofStep::CloseByFact => Some(driver_proof.apply_close_by_fact()),
             ProofStep::ArithmeticUsing(_) => {
@@ -535,26 +642,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if let Some(successor) = checked_proposition_successor {
             let successor = successor?;
             let evidence_step = replay_binder.map(ProofStep::IntroBinder).unwrap_or(step);
-            return Ok(Proof {
-                site: driver_proof.site.clone(),
-                context: driver_proof.context.clone(),
-                state: successor,
-                node: ProofNode::step_child(
-                    &driver_proof.node,
-                    driver_proof.focused_branch_id(),
-                    Arc::new(evidence_step),
-                ),
-            });
+            return Ok(self.record_checked_step(evidence_step, successor));
         }
 
         if let ProofStep::ApplyPlannedTheorem { premises, .. } = &step {
             let premises = premises.clone();
-            return driver_proof.driver().apply_planned_theorem_step(
-                step,
-                crate::surface::proof::smart_closures::SelectedPremises::Written(&premises),
-            );
+            return driver_proof
+                .driver()
+                .apply_planned_theorem_step(step, SelectedPremises::Written(&premises));
         }
-        let mut transition = match &step {
+        let transition = match &step {
             ProofStep::Induct {
                 parameter,
                 hypothesis,
@@ -610,13 +707,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .step_error("this proof step has not yet migrated to the checked `Proof` API")),
         }?;
 
-        // A rewrite changes the cited proposition's state
-        // context. Do not let a source-epoch projection survive that
-        // boundary and accidentally make a later citation look current.
-        if matches!(step, ProofStep::Rewrite(_)) {
-            transition.clear_existential_projection();
-        }
-
         if matches!(step, ProofStep::Witness(_))
             && driver_proof
                 .goal()
@@ -626,16 +716,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         }
 
         let state = driver_proof.publish_checked_transition(transition)?;
-        Ok(Proof {
-            site: driver_proof.site.clone(),
-            context: driver_proof.context.clone(),
-            state,
-            node: ProofNode::step_child(
-                &driver_proof.node,
-                driver_proof.focused_branch_id(),
-                Arc::new(step),
-            ),
-        })
+        Ok(self.record_checked_step(step, state))
     }
 
     /// The instantiated range is bounds AND body. Discharge the first
@@ -697,7 +778,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     fn apply_planned_theorem_step(
         &self,
         step: ProofStep,
-        premises: crate::surface::proof::smart_closures::SelectedPremises<'_>,
+        premises: SelectedPremises<'_>,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         let ProofStep::ApplyPlannedTheorem { application, .. } = step else {

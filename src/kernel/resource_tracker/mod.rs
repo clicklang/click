@@ -1044,7 +1044,7 @@ pub fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
 /// The scalar cells a proposition reads outside any quantifier, each with the
 /// kind it is read as. An operand of another shape contributes none, so a
 /// caller may only learn less from a missing cell.
-pub(in crate::kernel) fn scalar_cells_read_by(fact: &Proposition) -> Vec<(Address, LoadKind)> {
+pub fn scalar_cells_read_by(fact: &Proposition) -> Vec<(Address, LoadKind)> {
     let mut reads = Vec::new();
     match fact {
         Proposition::And(left, right)

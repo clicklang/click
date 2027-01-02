@@ -1,6 +1,7 @@
 //! References and borrowed iterators can forward a loan and its expiry.
 //! Trace copies, reborrows and range conversions, then resolve the call chain
 //! once per definition/instance. A crate item's name never grants a loan.
+mod declarations;
 mod inputs;
 mod products;
 mod repack;
@@ -73,7 +74,15 @@ pub(super) struct FunctionIndex<'a> {
 }
 
 impl<'a> FunctionIndex<'a> {
+    #[cfg(test)]
     pub fn new(export: &'a RustExport) -> Result<Self, String> {
+        Self::with_declarations(export, &Default::default())
+    }
+
+    pub(super) fn with_declarations(
+        export: &'a RustExport,
+        declarations: &super::super::LoanDeclarations,
+    ) -> Result<Self, String> {
         let carriers = carriers(export);
         let mut index = Self {
             shapes: Shapes::new(export, &carriers),
@@ -102,25 +111,51 @@ impl<'a> FunctionIndex<'a> {
                     .insert(f.name.clone(), Resolution::new(LoanResult::Whole(origin)));
             }
         }
+        // Fix the interface before resolving any callers or local defaults.
+        let mut definitions = Vec::new();
+        let mut inferred = Vec::new();
         for f in &export.functions {
-            if (matches!(
-                f.return_type,
-                Type::Reference { .. } | Type::Borrowed { .. }
-            ) || f.return_type.loan_fields().is_some()
-                || index.carries_loan(&f.return_type))
+            let declaration = declarations.get(&f.name);
+            if let Some(Some(openings)) = declaration {
+                let claim = index
+                    .declare(f, openings)
+                    .map_err(|e| located(&export.logical_source, f, e))?;
+                index.returns.insert(f.name.clone(), claim);
+                if f.mir.is_some() {
+                    definitions.push(f);
+                }
+            } else if f.core_method.is_none()
                 && !f.return_type.is_wide_reference()
-                && f.core_method.is_none()
-                && !index.returns.contains_key(&f.name)
+                && (matches!(
+                    f.return_type,
+                    Type::Reference { .. } | Type::Borrowed { .. }
+                ) || f.return_type.loan_fields().is_some()
+                    || index.carries_loan(&f.return_type))
             {
-                index.resolve(f).map_err(|error| {
-                    let message = if error == NO_ORIGIN {
-                        index.missing_origin(&f.return_type).into()
-                    } else {
-                        error
-                    };
-                    located(&export.logical_source, f, message)
-                })?;
+                if declaration.is_some() {
+                    return Err(located(
+                        &export.logical_source,
+                        f,
+                        MISSING_DECLARATION.into(),
+                    ));
+                }
+                inferred.push(f);
             }
+        }
+        for f in inferred {
+            index.resolve(f).map_err(|error| {
+                let message = if error == NO_ORIGIN {
+                    index.missing_origin(&f.return_type).into()
+                } else {
+                    error
+                };
+                located(&export.logical_source, f, message)
+            })?;
+        }
+        for f in definitions {
+            index
+                .check_definition(f)
+                .map_err(|e| located(&export.logical_source, f, e))?;
         }
         Ok(index)
     }
@@ -202,6 +237,7 @@ impl<'a> FunctionIndex<'a> {
                     continue;
                 }
                 Task::Fields(f, calls) => {
+                    let result_fields = f.return_type.loan_fields();
                     let mut retired = BTreeMap::new();
                     let mut children = Vec::new();
                     let mut fields = Vec::with_capacity(calls.len());
@@ -250,7 +286,7 @@ impl<'a> FunctionIndex<'a> {
                             rebuilt.extend(call.rebuilt);
                             continue;
                         }
-                        let types = f.return_type.loan_fields().ok_or(NO_ORIGIN)?;
+                        let types = result_fields.ok_or(NO_ORIGIN)?;
                         let index = call.field.ok_or(NO_ORIGIN)?;
                         self.forward(f, &mut source, Some(&call), &types[index], &mut retired)?;
                         let LoanProjection::Path(path) = &mut source.loan.projection else {
@@ -266,18 +302,7 @@ impl<'a> FunctionIndex<'a> {
                         fields.push(source);
                     }
                     let result = if let Some(guard) = guard {
-                        let mut arms: [Origin; 2] = fields.try_into().map_err(|_| NO_ORIGIN)?;
-                        let [left, right] = &mut arms;
-                        left.loan.transparent &= right.loan.transparent;
-                        if left.loan.snapshot().is_some() != right.loan.snapshot().is_some() {
-                            return Err(NO_ORIGIN.into());
-                        }
-                        if left.loan.snapshot().is_none()
-                            && left.loan.receiver != right.loan.receiver
-                        {
-                            return Err("unsupported Rust construct: conditional shared loans require the same backing".into());
-                        }
-                        LoanResult::Choice { guard, arms }
+                        choice(guard, fields.try_into().map_err(|_| NO_ORIGIN)?)?
                     } else {
                         check_backings(&fields)?;
                         LoanResult::Fields(fields)
@@ -398,12 +423,11 @@ impl<'a> FunctionIndex<'a> {
             path.ok_or(NO_ORIGIN)?.variants = self.shapes.projection(result, carrier)?;
         }
         let mut operation = generic.clone();
-        let single = result.slice_handle().is_some();
+        let single = result.slice_handle().is_some() && library.return_type.split_half().is_some();
         if single {
-            if library.return_type.split_half().is_none() {
-                return Err(NO_ORIGIN.into());
-            }
             names::push_path_segment(&mut operation, "half");
+        } else if result.slice_handle().is_some() && library.return_type.slice_handle().is_none() {
+            return Err(NO_ORIGIN.into());
         }
         if let Some(call) = call
             && let Some(index) = call.projection
@@ -561,6 +585,20 @@ impl<'a> FunctionIndex<'a> {
     }
 }
 
+fn choice(guard: usize, mut arms: [Origin<'_>; 2]) -> Result<LoanResult<Origin<'_>>, String> {
+    let [left, right] = &mut arms;
+    left.loan.transparent &= right.loan.transparent;
+    if left.loan.snapshot().is_some() != right.loan.snapshot().is_some() {
+        return Err(NO_ORIGIN.into());
+    }
+    if left.loan.snapshot().is_none() && left.loan.receiver != right.loan.receiver {
+        return Err(
+            "unsupported Rust construct: conditional shared loans require the same backing".into(),
+        );
+    }
+    Ok(LoanResult::Choice { guard, arms })
+}
+
 /// Recheck after substitution too. A wrapper can identify parameters
 /// which had different positions in the callee's signature.
 fn check_backings(fields: &[Origin<'_>]) -> Result<(), String> {
@@ -609,6 +647,8 @@ fn branch(f: &Function, mir: &super::super::schema::MirBody) -> Option<(usize, u
 }
 
 const OPTIONAL_ORIGIN: &str = "unsupported Rust construct: returning a loan inside a value requires a forwarded optional element loan on each path";
+const MISSING_DECLARATION: &str =
+    "missing returned loan declaration in the interface (expected `loan result from ...;`)";
 const NO_ORIGIN: &str = "unsupported Rust construct: a returned reference must forward a single loan with arguments recoverable from entry parameters, read-only observations and usize arithmetic";
 
 fn parameter_at(inputs: &[LoanInput], index: usize) -> Result<usize, String> {
@@ -1142,6 +1182,115 @@ mod tests {
             external: true,
             mir: None,
             ..wrapper(&name, "")
+        }
+    }
+
+    fn link_openings(
+        export: &mut RustExport,
+        declarations: &crate::languages::rust::LoanDeclarations,
+    ) {
+        let mut methods = BTreeMap::new();
+        export.functions.retain(|f| {
+            if f.core_method.is_some() {
+                methods.insert(f.name.clone(), f.clone());
+                false
+            } else {
+                true
+            }
+        });
+        standard_library::link_openings(
+            &export.functions,
+            declarations,
+            &mut methods,
+            &mut Default::default(),
+        )
+        .unwrap();
+        export.functions.extend(methods.into_values());
+    }
+
+    #[test]
+    fn an_opaque_or_checked_definition_has_the_same_published_loan() {
+        use crate::languages::rust::{LoanCall, LoanDeclarations, LoanOpening, LoanTarget};
+        let opening = |operation: &str, index: LoanInput| -> LoanDeclarations {
+            let loan = LoanOpening {
+                target: LoanTarget::Result,
+                call: LoanCall {
+                    operation: operation.into(),
+                    inputs: vec![LoanInput::Parameter(0), index],
+                },
+            };
+            BTreeMap::from([("slot".into(), Some(LoanResult::Whole(loan)))]).into()
+        };
+        for opaque in [true, false] {
+            let mut export = return_call_fixture("x");
+            let mut slot = wrapper("slot", &library().name);
+            if opaque {
+                slot.external = true;
+                slot.mir = None;
+            }
+            // The caller occurs first. The import has no library call
+            // when the helper is hidden.
+            export.functions = vec![wrapper("caller", "slot"), slot];
+            if !opaque {
+                export.functions.push(library());
+            }
+            let missing = BTreeMap::from([("slot".into(), None)]).into();
+            assert!(
+                FunctionIndex::with_declarations(&export, &missing)
+                    .err()
+                    .unwrap()
+                    .contains(MISSING_DECLARATION)
+            );
+            let published = opening("Vec::index", LoanInput::Parameter(1));
+            link_openings(&mut export, &published);
+            let index = FunctionIndex::with_declarations(&export, &published).unwrap();
+            for name in ["caller", "slot"] {
+                let LoanResult::Whole(origin) = &index.returns[name].result else {
+                    panic!("one loan")
+                };
+                assert_eq!(origin.loan.operation, library().name);
+                assert_eq!(origin.loan.arguments, [LoanInput::Parameter(1)]);
+                assert!(
+                    !origin.loan.transparent,
+                    "the contract does not promise an intact transfer"
+                );
+                assert_eq!(
+                    origin.loan.expiry.name(),
+                    standard_library::on_expiry(&library()).unwrap()
+                );
+                assert_eq!(origin.block.is_none(), name == "slot" && opaque);
+            }
+            let other = opening("Vec::index", LoanInput::Usize(0));
+            let changed = FunctionIndex::with_declarations(&export, &other);
+            if opaque {
+                let index = changed.unwrap();
+                let LoanResult::Whole(caller) = &index.returns["caller"].result else {
+                    unreachable!()
+                };
+                assert_eq!(caller.loan.arguments, [LoanInput::Usize(0)]);
+            } else {
+                assert!(
+                    changed
+                        .err()
+                        .unwrap()
+                        .contains("in slot: the implementation returns a different loan")
+                );
+            }
+            for (method, arg) in [
+                ("Vec::index_mut", LoanInput::Parameter(1)),
+                ("VecDeque::index", LoanInput::Parameter(1)),
+                ("Vec::index", LoanInput::Parameter(0)),
+            ] {
+                let mut wrong = export.clone();
+                let declared = opening(method, arg);
+                link_openings(&mut wrong, &declared);
+                assert!(
+                    FunctionIndex::with_declarations(&wrong, &declared)
+                        .err()
+                        .unwrap()
+                        .contains("does not match the function signature")
+                );
+            }
         }
     }
 

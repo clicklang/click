@@ -20,6 +20,7 @@ mod rust_drop_contracts;
 mod rust_generic_functions;
 mod rust_generic_states;
 mod rust_generic_traits;
+mod rust_interfaces;
 mod rust_literals;
 mod rust_reference_authority;
 pub(in crate::surface) use rust_reference_authority::{
@@ -663,6 +664,8 @@ pub(in crate::surface) struct QualifiedFunction {
 /// that are memory-backed.
 #[derive(Clone, Default)]
 pub(in crate::surface) struct ProgramLayouts {
+    /// Only the entry links the program against its reachable interfaces.
+    pub(in crate::surface) dependency: bool,
     pub(in crate::surface) rust_binding_conversions:
         std::sync::Arc<BTreeSet<crate::kernel::RustObjectConversion>>,
     pub(in crate::surface) cpp_binding_conversions:
@@ -740,6 +743,7 @@ pub(in crate::surface) struct ProgramLayouts {
     /// operation that specifies the resources of that loan.
     pub(in crate::surface) rust_returned_loans:
         std::sync::Arc<BTreeMap<String, crate::languages::rust::LoanResult>>,
+    pub(in crate::surface) rust_loan_declarations: crate::languages::rust::LoanDeclarations,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -1150,6 +1154,7 @@ pub(super) struct ObjectModels {
     bound_names: BTreeSet<String>,
     cpp: BTreeMap<String, object_model::ObjectModel>,
     rust: BTreeMap<String, object_model::ObjectModel>,
+    rust_contracts: rust_interfaces::Contracts,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
     /// The type resources written out, `Box<u64>`, which an importing
     /// module uses in place of its own.
@@ -1176,6 +1181,7 @@ impl ObjectModels {
     }
 
     pub(super) fn import(&mut self, models: &Self) {
+        self.rust_contracts.import(&models.rust_contracts);
         self.bound_names.extend(models.bound_names.iter().cloned());
         for (name, model) in &models.cpp {
             self.cpp
@@ -1298,7 +1304,7 @@ pub(super) fn parse_file_items_for_module(
     }
     let file = parser.parse_file_items(imported_callees)?;
     let mut models = parser.object_models;
-    if !models.cpp.is_empty() || !models.rust.is_empty() {
+    if !models.cpp.is_empty() || !models.rust.is_empty() || !models.rust_contracts.is_empty() {
         models.scopes.insert(
             identity.to_string(),
             parser.symbols.into_reference_scope().into(),
@@ -2755,6 +2761,15 @@ impl Parser {
         // An instance is only ever written out: one the sidecar writes is
         // refused, whatever the import declares.
         if parser.language == SourceLanguage::Rust {
+            if !layouts.dependency {
+                imported_models
+                    .rust_contracts
+                    .link(&mut parser, &function_instances);
+            } else if let Some(container) =
+                container.filter(|s| s.filename.ends_with(".interface.click"))
+            {
+                parser.publish_rust_contracts(&container.filename)?;
+            }
             // A crate function named as a value, `Doubling(crate_name::f)`, is
             // its address, as C writes `&f`.
             let (tokens, positions) = rust_syntax::rewrite_function_values(
@@ -2774,6 +2789,7 @@ impl Parser {
                 tokens,
                 positions,
                 &layouts.rust_returned_loans,
+                &layouts.rust_loan_declarations,
             )?;
             let mut parameters = rust_type_resources::TypeParameters {
                 copy,
@@ -3096,11 +3112,9 @@ impl Parser {
             rust_object_traits,
             cpp_object_methods,
             object_models: ObjectModels {
-                bound_names: BTreeSet::new(),
                 cpp: cpp_models,
                 rust: rust_models,
-                scopes: BTreeMap::new(),
-                type_resources: BTreeSet::new(),
+                ..Default::default()
             },
             record_spellings: BTreeMap::new(),
             c_typedefs: BTreeMap::new(),

@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
+use crate::surface::proof::smart_closures::CitedPremise;
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_guarded_consequent_closure(
         search_input: &Proof<'a>,
@@ -29,30 +29,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 continue;
             }
-            let Some((surface_guard, surface_consequent)) =
-                search_input.guarded_implication_surfaces(guard, consequent)
+            let Some((guard, conclusion)) =
+                search_input.guarded_implication_claims(guard, consequent)
             else {
                 continue;
             };
-            // A native consequent is spelled by the observations it compares,
-            // so the step reads the same fact wherever arithmetic is Integer.
-            let surface_consequent =
-                super::smart_closures::observed_native_arithmetic(consequent, &surface_consequent);
-            let Some(with_guard) =
-                crate::surface::proof::ProofSearch::prove_guard(search_input, &surface_guard)?
-            else {
+            let Some((with_guard, evidence)) = Self::prove_guard(search_input, &guard)? else {
                 continue;
             };
-            let fact = SyntaxProposition::Implies(
-                Box::new(surface_guard.clone()),
-                Box::new(surface_consequent.clone()),
-            );
-            let Some(extracted) = attempt::candidate_outcome(with_guard.driver().apply_step(
-                ProofStep::ApplyFactUsing {
-                    fact,
-                    premises: vec![surface_guard.clone()],
-                },
-            ))?
+            let fact = CitedPremise {
+                kernel: implication.clone(),
+                spelling: SyntaxProposition::Implies(
+                    Box::new(guard.spelling),
+                    Box::new(conclusion.spelling.clone()),
+                ),
+            };
+            let Some(extracted) = attempt::candidate_outcome(
+                with_guard
+                    .driver()
+                    .apply_cited_fact(&fact, Some(&[evidence])),
+            )?
             else {
                 continue;
             };
@@ -65,12 +61,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if crate::kernel::machine_integer::comparison::comparison_field_view(condition.producer_view(), *truth)
                     .is_some_and(|v| v.relation == crate::kernel::machine_integer::Relation::Equal
                         && matches!(v.format, MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64)))
-                && let Some(rewritten) = attempt::candidate_outcome(
-                    extracted.driver().apply_cited_rewrite(&CitedPremise {
-                        kernel: consequent.as_ref().clone(),
-                        spelling: surface_consequent,
-                    }),
-                )?
+                && let Some(rewritten) =
+                    attempt::candidate_outcome(extracted.driver().apply_cited_rewrite(&conclusion))?
             {
                 if rewritten.focused_discharged() {
                     return Ok(Some(rewritten));
@@ -129,23 +121,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let proved = if others.is_empty() {
                 None
             } else {
-                (scope)
-                    .driver()
-                    .try_deduce_from(SelectedPremises::Cited(&others))
+                (scope).driver().try_deduce_from(&others)
             }
             .or_else(|| (scope).driver().try_solve_closure().ok().flatten());
             let Some(proved) = proved else {
                 continue;
             };
-            let with_guard = proved.join().ok()?;
+            let (with_guard, evidence) = proved.join_cited().ok()?;
             let surface_consequent =
                 super::smart_closures::observed_native_arithmetic(consequent, surface_consequent);
             let extracted = with_guard
                 .driver()
-                .apply_step(ProofStep::ApplyFactUsing {
-                    fact: surface.clone(),
-                    premises: vec![surface_guard.as_ref().clone()],
-                })
+                .apply_cited_fact(premise, Some(&[evidence]))
                 .ok()?;
             if extracted.focused_discharged() {
                 return Some(extracted);
@@ -155,10 +142,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 kernel: consequent.as_ref().clone(),
                 spelling: surface_consequent,
             });
-            return crate::surface::proof::ProofSearch::try_deduce(
-                &extracted,
-                SelectedPremises::Cited(&remaining),
-            );
+            return crate::surface::proof::ProofSearch::try_deduce(&extracted, &remaining);
         }
         None
     }
@@ -194,22 +178,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         false
     }
 
-    /// `have <guard> by { close(); }`, or the proof unchanged when the guard
-    /// is already available.
+    /// Establish the selected guard and keep its checked citation for application.
     pub(in crate::surface::proof) fn prove_guard(
         search_input: &Proof<'a>,
-        surface_guard: &SyntaxProposition,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
+        guard: &CitedPremise,
+    ) -> Result<Option<(Proof<'a>, CitedPremise)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prove_guard");
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(surface_guard.clone()))?
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(guard.kernel.clone(), guard.spelling.clone()),
+        )?
         else {
             return Ok(None);
         };
         let Some(proved) = (scope).driver().try_solve_closure()? else {
             return Ok(None);
         };
-        attempt::candidate_outcome(proved.join())
+        attempt::candidate_outcome(proved.join_cited())
     }
 }
