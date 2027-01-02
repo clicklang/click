@@ -2,7 +2,7 @@
 //! The Integer planner in `smart_closures` reads native premises, ranges
 //! and operation identities directly. Only a selected proof needs syntax.
 
-use super::wide_arithmetic::{Carrier, Relation, have, relate, relation_parts, to_integer};
+use super::wide_arithmetic::{Carrier, Relation, relate, relation_parts, to_integer};
 use super::*;
 use crate::kernel::CompareRelation;
 
