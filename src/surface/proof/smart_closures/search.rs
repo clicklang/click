@@ -2122,7 +2122,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             openings.push((proof, next.clone()));
             proof = next;
         }
-        let Some(mut proof) = attempt::candidate_outcome(
+        let Some((mut proof, _)) = attempt::candidate_outcome(
             proof.driver().apply_cited_instance(&quantified, &argument),
         )?
         else {
@@ -3868,7 +3868,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 return Ok(None);
             };
-            let Some(instance) =
+            let Some((instance, _)) =
                 attempt::candidate_outcome(guard.driver().apply_cited_instance(entry, &argument))?
             else {
                 return Ok(None);
@@ -6318,94 +6318,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(Some(proof));
         }
-        // At a loop back edge, a bounded read can be restored from the
-        // iteration-entry bound and a separately proved pointwise equality.
-        // Construct only this certificate and let the ordinary driver check
-        // every introduction, instantiation, and rewrite.
-        let goal_spelling = search_input.goal_spelling();
-        if let Some(context) = search_input.execution_context()
-            && let Some(loop_context) = &context.constants.invariant_body_context
-            && let Some(selector) = &loop_context.iteration_entry_selector
-            && let Some(
-                surface_goal @ SyntaxProposition::ForAll {
-                    click_type,
-                    name,
-                    written_name,
-                    body,
-                },
-            ) = goal_spelling.as_ref()
-            && let SyntaxProposition::Implies(guard, bounded) = body.as_ref()
-            && let SyntaxProposition::And(lower, upper) = bounded.as_ref()
-            && let (
-                SyntaxProposition::Comparison {
-                    right: lower_read,
-                    operator: ComparisonOperator::LessEqual,
-                    ..
-                },
-                SyntaxProposition::Comparison {
-                    left: upper_read,
-                    operator: ComparisonOperator::LessThan,
-                    ..
-                },
-            ) = (lower.as_ref(), upper.as_ref())
-            && lower_read == upper_read
-        {
-            let old_read = SyntaxTerm::At {
-                selector: selector.clone(),
-                expression: Box::new(lower_read.clone()),
-            };
-            let quantified = |body| SyntaxProposition::ForAll {
-                click_type: click_type.clone(),
-                name: name.clone(),
-                written_name: written_name.clone(),
-                body: Box::new(body),
-            };
-            let entry_bound = SyntaxProposition::At {
-                selector: selector.clone(),
-                proposition: Box::new(surface_goal.clone()),
-            };
-            let same_read = quantified(SyntaxProposition::Implies(
-                guard.clone(),
-                Box::new(SyntaxProposition::Comparison {
-                    left: old_read.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: lower_read.clone(),
-                }),
-            ));
-            let argument =
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
-            // Both quantified statements are new claims about a different
-            // memory state. Read them where the introduced index is bound.
-            let at_entry = || -> Result<Proof<'a>, ClickError> {
-                let first = search_input.driver().apply_step(ProofStep::Intro)?;
-                let second = first.driver().apply_step(ProofStep::Intro)?;
-                let mut proof = second.clone();
-                for step in [
-                    ProofStep::Instantiate {
-                        quantified: entry_bound,
-                        arguments: vec![argument.clone()],
-                    },
-                    ProofStep::Instantiate {
-                        quantified: same_read,
-                        arguments: vec![argument],
-                    },
-                    ProofStep::Rewrite(SyntaxProposition::Comparison {
-                        left: lower_read.clone(),
-                        operator: ComparisonOperator::Equal,
-                        right: old_read,
-                    }),
-                ] {
-                    proof = proof.driver().apply_step(step)?;
-                }
-                if !proof.focused_discharged() {
-                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
-                }
-                let proof = first.finish_generated_intro(&second, proof)?;
-                search_input.finish_generated_intro(&first, proof)
-            };
-            if let Some(proof) = attempt::candidate_outcome(at_entry())? {
-                return Ok(Some(proof));
-            }
+        if let Some(proof) = Self::try_loop_bound_from_frame(search_input)? {
+            return Ok(Some(proof));
         }
         // A written conjunction is split before any whole-goal derivation,
         // rewrite, transport, or instantiation strategy below runs over it.
@@ -10059,17 +9973,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(Some(closed))
     }
 
-    /// Compare the written descriptors with recorded separation facts. Each
-    /// proposed equality is applied by ordinary rewrite; there is no call to
-    /// solve or transport inside the candidate proof. The tactic work budget
-    /// bounds selection, and at most sixteen separation facts are attempted.
+    /// Compare the checked ranges for each selected separation. Each
+    /// rewrite must be available at the focused goal.
     pub(in crate::surface::proof) fn try_resource_descriptor_rewrite_closure(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_resource_descriptor_rewrite_closure");
         let goal_spelling = search_input.goal_spelling();
-        let Some(target @ SyntaxProposition::Separate { .. }) = goal_spelling.as_ref() else {
+        let (Some(goal), Some(target @ SyntaxProposition::Separate { .. })) =
+            (search_input.goal(), goal_spelling.as_ref())
+        else {
             return Ok(None);
         };
         let Some(surfaces) = search_input.context_surface_propositions() else {
@@ -10079,35 +9993,41 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .requirement_kernel_atoms_for_search()
             .filter(|fact| matches!(fact, Proposition::ResourceSeparate { .. }))
             .take(16)
-            .map(|fact| {
-                surfaces
+            .map(|fact| CitedPremise {
+                kernel: fact.clone(),
+                spelling: surfaces
                     .recorded_requirement_surface(fact)
                     .expect("requirement atoms retain their enclosing source clause")
-                    .clone()
+                    .clone(),
             });
         for source in Self::recorded_entry_separation_sources(search_input, target)
             .into_iter()
             .chain(written_sources)
         {
             check_verification_deadline()?;
-            let mut source = &source;
-            while let SyntaxProposition::At { proposition, .. } = source {
-                source = proposition;
-            }
-            let Some(steps) = resource_descriptor_rewrite_steps(target, source) else {
+            let Some(equalities) = resource_descriptor_equalities(goal, target, &source) else {
                 continue;
             };
             let mut candidate = Some(search_input.clone());
-            for step in steps {
+            for equality in equalities {
                 let Some(proof) = candidate.take() else {
                     break;
                 };
-                candidate = attempt::candidate_outcome(proof.driver().apply_step(step))?;
+                if proof.focused_discharged() {
+                    return Ok(Some(proof));
+                }
+                candidate =
+                    attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&equality))?;
             }
-            if let Some(proof) = candidate
-                && (proof.focused_discharged() || proof.is_complete())
-            {
-                return Ok(Some(proof));
+            if let Some(proof) = candidate {
+                if proof.focused_discharged() {
+                    return Ok(Some(proof));
+                }
+                if let Some(proof) =
+                    attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+                {
+                    return Ok(Some(proof));
+                }
             }
         }
         Ok(None)
@@ -10116,7 +10036,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn recorded_entry_separation_sources(
         proof: &Proof<'a>,
         target: &SyntaxProposition,
-    ) -> Vec<SyntaxProposition> {
+    ) -> Vec<CitedPremise> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("recorded_entry_separation_sources");
         use crate::surface::{ContractSegmentSurface, ResourceSubject};
@@ -10179,9 +10099,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Proposition::ResourceSeparate { left: a, right: b } = fact else {
                     return None;
                 };
-                Some(SyntaxProposition::Separate {
-                    left: source(a, goal_left, left)?,
-                    right: source(b, goal_right, right)?,
+                Some(CitedPremise {
+                    kernel: fact.clone(),
+                    spelling: SyntaxProposition::Separate {
+                        left: source(a, goal_left, left)?,
+                        right: source(b, goal_right, right)?,
+                    },
                 })
             })
             .collect()
@@ -12908,6 +12831,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .driver()
             .apply_cited_instance(&plan.quantified, &plan.argument)
             .ok()
+            .map(|(proof, _)| proof)
     }
 
     fn try_universal_steps_with_arithmetic(
@@ -13727,6 +13651,148 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             closed = opened.finish_generated_intro(&input, closed).ok()?;
         }
         search_input.finish_generated_intro(&opened, closed).ok()
+    }
+
+    /// A pointwise frame can restore a bound at a loop back edge. After
+    /// rewriting the current element, closing the same binder over the
+    /// result identifies the required universal in the quantified index.
+    fn try_loop_bound_from_frame(input: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_loop_bound_from_frame");
+        fn bounded_read(body: &Proposition) -> Option<&crate::kernel::KernelTerm> {
+            let Proposition::Implies(_, bounds) = body else {
+                return None;
+            };
+            let Proposition::And(low, high) = bounds.as_ref() else {
+                return None;
+            };
+            let (_, CompareRelation::LessEqual, [_, a], true) =
+                low.machine_comparison_operands()?
+            else {
+                return None;
+            };
+            let (_, CompareRelation::LessThan, [b, _], true) =
+                high.machine_comparison_operands()?
+            else {
+                return None;
+            };
+            (a.root() == b.root()).then(|| a.root())
+        }
+        let Some(Proposition::ForAll {
+            var,
+            sort,
+            name,
+            body,
+        }) = input.goal()
+        else {
+            return Ok(None);
+        };
+        let Some(read) = bounded_read(body) else {
+            return Ok(None);
+        };
+        if input
+            .execution_context()
+            .is_none_or(|c| c.constants.invariant_body_context.is_none())
+        {
+            return Ok(None);
+        }
+
+        // Binders in these two non-nested universals have the same height.
+        // Match the shared read before opening a proof or asking for names.
+        for frame in crate::kernel::search::universal_candidates(input.facts()) {
+            check_verification_deadline()?;
+            crate::instrumentation::record_deterministic_work(1);
+            let Proposition::ForAll {
+                var: index,
+                sort: ty,
+                body,
+                ..
+            } = frame
+            else {
+                continue;
+            };
+            let Proposition::Implies(_, equation) = body.as_ref() else {
+                continue;
+            };
+            let Some((_, CompareRelation::Equal, [a, b], true)) =
+                equation.machine_comparison_operands()
+            else {
+                continue;
+            };
+            if var != index
+                || sort != ty
+                || (read != a.root() && read != b.root())
+                || a.root() == b.root()
+            {
+                continue;
+            }
+            let Some(spelling) = input.structural_proposition_candidate(frame) else {
+                continue;
+            };
+            let candidate = || -> Result<Option<Proof<'a>>, ClickError> {
+                let (first, binder) = input.driver().introduce_variable(None)?;
+                let Some(argument) = binder.witness() else {
+                    return Ok(None);
+                };
+                let Some(Proposition::Implies(guard, _)) = first.goal() else {
+                    return Ok(None);
+                };
+                let second = first.driver().apply_step(ProofStep::Intro)?;
+                let (proof, instance) = second.driver().apply_cited_instance(
+                    &CitedPremise {
+                        kernel: frame.clone(),
+                        spelling,
+                    },
+                    &argument,
+                )?;
+                let Proposition::Implies(_, equality) = instance else {
+                    return Ok(None);
+                };
+                let equality = if read == b.root() {
+                    let Some(reverse) =
+                        crate::kernel::proof::equality_rewrite::reverse_equality(&equality)
+                    else {
+                        return Ok(None);
+                    };
+                    reverse
+                } else {
+                    *equality
+                };
+                let Some(spelling) = proof.structural_proposition_candidate(&equality) else {
+                    return Ok(None);
+                };
+                let mut proof = proof.driver().apply_cited_rewrite(&CitedPremise {
+                    kernel: equality,
+                    spelling,
+                })?;
+                if !proof.focused_discharged() {
+                    let Some(bound) = proof.goal() else {
+                        return Ok(None);
+                    };
+                    let Some(kernel) = crate::kernel::quantifiers::close_forall(
+                        name.clone(),
+                        binder.variable,
+                        sort.clone(),
+                        &Proposition::Implies(guard.clone(), Box::new(bound.clone())),
+                    ) else {
+                        return Ok(None);
+                    };
+                    let Some(spelling) = input.structural_proposition_candidate(&kernel) else {
+                        return Ok(None);
+                    };
+                    (proof, _) = proof
+                        .driver()
+                        .apply_cited_instance(&CitedPremise { kernel, spelling }, &argument)?;
+                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                }
+                let proof = first.finish_generated_intro(&second, proof)?;
+                input.finish_generated_intro(&first, proof).map(Some)
+            };
+            if let Some(proof) = attempt::candidate_outcome(candidate())?.flatten() {
+                return Ok(Some(proof));
+            }
+        }
+        Ok(None)
     }
 
     /// Introduce the actual binders and guard once. A reflexive read

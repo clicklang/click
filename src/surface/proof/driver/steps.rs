@@ -498,15 +498,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         source: &CitedPremise,
         argument: &InstanceWitness,
-    ) -> Result<Proof<'a>, ClickError> {
+    ) -> Result<(Proof<'a>, Proposition), ClickError> {
         let step = ProofStep::Instantiate {
             quantified: source.spelling.clone(),
             arguments: vec![argument.spelling.clone()],
         };
-        self.observe_step(step, false, |step| {
+        self.observe_step_result(step, false, |step| {
             self.ensure_focused_goal(&step)?;
-            let state = self.proof.instantiate_selected(source, argument)?;
-            Ok(self.record_checked_step(step, state))
+            let (state, conclusion) = self.proof.instantiate_selected(source, argument)?;
+            Ok((self.record_checked_step(step, state), conclusion))
         })
     }
 

@@ -1107,64 +1107,105 @@ fn transport_separation_subject(subject: &ResourceSubject) -> Option<TransportRe
     }
 }
 
-/// Equalities of the bases and endpoints written in two memory descriptors.
-/// The planner proposes them; ordinary rewrite checks each equality. No
-/// semantic descriptor normalization or ambient fact search happens here.
-pub(super) fn resource_descriptor_rewrite_steps(
+/// Compare the two selected separations in their original states. The
+/// written ranges supply names for the rewrite, never the operands.
+pub(super) fn resource_descriptor_equalities(
+    goal: &Proposition,
     target: &SyntaxProposition,
-    source: &SyntaxProposition,
-) -> Option<Vec<ProofStep>> {
-    let (
-        SyntaxProposition::Separate { left, right },
-        SyntaxProposition::Separate {
-            left: source_left,
-            right: source_right,
-        },
-    ) = (target, source)
-    else {
-        return None;
+    source: &CitedPremise,
+) -> Option<Vec<CitedPremise>> {
+    fn sides<'p>(
+        mut fact: &'p Proposition,
+        mut spelling: &'p SyntaxProposition,
+    ) -> Option<[(&'p Resource, &'p ResourceSubject); 2]> {
+        // A range can come with separate formation obligations.
+        while let Proposition::And(stated, _) = fact {
+            fact = stated;
+        }
+        while let SyntaxProposition::At { proposition, .. } = spelling {
+            spelling = proposition;
+        }
+        let Proposition::ResourceSeparate { left, right } = fact else {
+            return None;
+        };
+        let SyntaxProposition::Separate { left: a, right: b } = spelling else {
+            return None;
+        };
+        Some([(left, a), (right, b)])
+    }
+    fn parts(resource: &ResourceSubject) -> Option<[&SyntaxTerm; 3]> {
+        match resource {
+            ResourceSubject::Memory(ContractSegment {
+                surface:
+                    ContractSegmentSurface::Range { base, start, end }
+                    | ContractSegmentSurface::RecordRange {
+                        base, start, end, ..
+                    },
+                ..
+            })
+            | ResourceSubject::SavedMemory {
+                base,
+                start,
+                end: Some(end),
+            } => Some([base, start, end]),
+            _ => None,
+        }
+    }
+    let mut equalities = Vec::new();
+    let mut propose = |condition, left: &SyntaxTerm, right: &SyntaxTerm| {
+        equalities.push(CitedPremise {
+            kernel: Proposition::condition_is(condition, true),
+            spelling: SyntaxProposition::Comparison {
+                left: left.clone(),
+                operator: ComparisonOperator::Equal,
+                right: right.clone(),
+            },
+        });
     };
-    let parts = |resource: &ResourceSubject| match resource {
-        ResourceSubject::Memory(ContractSegment {
-            surface:
-                ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::RecordRange {
-                    base, start, end, ..
-                },
-            ..
-        }) => Some([base.clone(), start.clone(), end.clone()]),
-        ResourceSubject::SavedMemory {
-            base,
-            start,
-            end: Some(end),
-        } => Some([base.clone(), start.clone(), end.clone()]),
-        _ => None,
-    };
-    let mut steps = Vec::new();
-    for (target, source) in [(left, source_left), (right, source_right)] {
-        if target == source {
+    for ((a, written_a), (b, written_b)) in sides(goal, target)?
+        .into_iter()
+        .zip(sides(&source.kernel, &source.spelling)?)
+    {
+        if a == b {
             continue;
         }
-        for (left, right) in parts(target)?.into_iter().zip(parts(source)?) {
-            if left == right
-                || contract_expression_as_program_expression(&left)
-                    .zip(contract_expression_as_program_expression(&right))
-                    .is_some_and(|(a, b)| a == b)
-            {
-                continue;
+        let (Resource::Memory(a), Resource::Memory(b)) = (a, b) else {
+            return None;
+        };
+        if a.kind() != b.kind() {
+            return None;
+        }
+        let [base, start, end] = parts(written_a)?;
+        let [other, lo, hi] = parts(written_b)?;
+        if a.base() != b.base() {
+            propose(
+                StoredConditionTerm::written_address_equal(a.base(), b.base()),
+                base,
+                other,
+            );
+        }
+        let relation = CompareRelation::Equal;
+        let format = relation.fact_format(a.kind().machine_format());
+        for ((x, y), (left, right)) in a
+            .stored_bounds()
+            .into_iter()
+            .zip(b.stored_bounds())
+            .zip([(start, lo), (end, hi)])
+        {
+            if x != y {
+                propose(
+                    StoredConditionTerm::written_machine_comparison(
+                        format,
+                        relation,
+                        [x.operand_view(), y.operand_view()],
+                    ),
+                    left,
+                    right,
+                );
             }
-            steps.push(ProofStep::Rewrite(SyntaxProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right,
-            }));
         }
     }
-    if steps.is_empty() {
-        return None;
-    }
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
+    (!equalities.is_empty()).then_some(equalities)
 }
 
 pub(super) fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubject> {

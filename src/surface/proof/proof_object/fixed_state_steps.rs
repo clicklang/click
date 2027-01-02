@@ -2417,16 +2417,16 @@ impl<'a> Proof<'a> {
         &self,
         source: &CitedPremise,
         argument: &InstanceWitness,
-    ) -> Result<KernelProofHandle, ClickError> {
+    ) -> Result<(KernelProofHandle, Proposition), ClickError> {
         let surface = self.substitute_fixed_state_locals_in_proposition(&source.spelling)?;
-        let (state, _, _) = self.instantiate_one(
+        let (state, conclusion, _) = self.instantiate_one(
             &source.spelling,
             source.kernel.clone(),
             Some(self.fact_spelling(&surface)),
             InstanceInput::Selected(argument),
             0,
         )?;
-        Ok(state)
+        Ok((state, conclusion))
     }
 
     fn instantiate_one(
