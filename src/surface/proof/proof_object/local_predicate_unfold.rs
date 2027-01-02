@@ -48,13 +48,15 @@ impl Proof<'_> {
             && definitions.predicates.get(name).is_none()
             && definitions.functions.get(name).is_some()
         {
-            return self.apply_function_definition_at(
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                },
-                selector,
-            );
+            return self
+                .apply_function_definition_at(
+                    &ClickFunctionApplication {
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    },
+                    selector,
+                )
+                .map(|(transition, _)| transition);
         }
         if !matches!(operand, SyntaxProposition::PredicateCall { .. }) {
             return Err(
@@ -66,7 +68,7 @@ impl Proof<'_> {
             .map(|(transition, _)| transition)
     }
 
-    fn predicate_definitions(&self) -> SpecDefinitions<'_> {
+    pub(super) fn predicate_definitions(&self) -> SpecDefinitions<'_> {
         match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
             ProofContext::FixedState(context) => context.spec_definitions,

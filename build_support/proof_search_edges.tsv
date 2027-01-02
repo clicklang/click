@@ -162,8 +162,7 @@ src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_theorem_applicati
 src/surface/proof/execution_planning/loop_planning.rs	driver	ProofDriver::close_loop_entry	driver	3
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_initialization_pure_proof	driver	2
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_otherwise	driver	1
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_one_loop_preservation_proof	driver	3
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_one_loop_preservation_proof	try_solve_closure_with_facts	1
+src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_one_loop_preservation_proof	driver	1
 src/surface/proof/guarded_consequents/search.rs	search	ProofSearch::prove_guard	driver	2
 src/surface/proof/guarded_consequents/search.rs	search	ProofSearch::prove_guard	try_solve_closure	1
 src/surface/proof/guarded_consequents/search.rs	search	ProofSearch::try_guarded_consequent_closure	antecedent_is_refuted	1
@@ -365,7 +364,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfo
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	available_surface_fact	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	try_direct_logical_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	9
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_solve_closure	1
@@ -1048,6 +1047,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_deduce_from	try_deduce	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	apply_cited_arithmetic	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::reveal_function	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::equality_by_bounds	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::arithmetic	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::known	driver	1

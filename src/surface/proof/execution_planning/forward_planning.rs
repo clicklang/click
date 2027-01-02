@@ -898,41 +898,6 @@ fn advance_execution_proof_statement(
                             loop_index,
                         )?;
                     }
-                    if let ProgramStatement::Loop {
-                        test: loop_test, ..
-                    } = statement
-                        && let Some(condition) = loop_test.entry_condition()
-                    {
-                        let exit_condition =
-                            SyntaxProposition::Not(Box::new(surface_program_condition(
-                                condition,
-                                exit_state,
-                                Some(&recorded_states),
-                            )?));
-                        let lowered_exit_condition = lower_fixed_state_proposition(
-                            &exit_condition,
-                            &transition.pure_facts,
-                            environment.parameter_binding(),
-                            FixedStateFrame::new(
-                                environment.initial_state,
-                                exit_state,
-                                None,
-                                &recorded_states,
-                            ),
-                            environment.spec_definitions,
-                        )
-                        .map_err(|message| {
-                            ClickError::new(format!(
-                                "could not lower loop({loop_index}) exit condition: {message}"
-                            ))
-                        })?;
-                        if transition.pure_facts.contains(&lowered_exit_condition) {
-                            let exit_surface =
-                                surface_at_program_point(&exit_condition, &exit_point)?;
-                            surface_propositions
-                                .record_lowering(&exit_surface, &lowered_exit_condition)?;
-                        }
-                    }
                 }
             }
             match transition.outcome {

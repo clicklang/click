@@ -640,14 +640,6 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// them. A statement lists only the cases opened since: earlier ones
     /// are already in the path's facts and presentation.
     pub(in crate::surface::proof) listed_case_assumptions: PersistentSequence<CaseAssumption>,
-    /// The C `if` conditions this path took, in the order it took them, each
-    /// spelled at the branching statement's entry state and carrying the
-    /// polarity of the arm the path entered. A C branch the body took is as
-    /// written as the loop guard is, so the smart invariant-bundle closer may
-    /// name these too. The list is what execution recorded on this path; it
-    /// is never a search over ambient facts, and a join restores the parent's
-    /// list with the arms' entries dropped.
-    pub(in crate::surface::proof) path_branch_premises: PersistentSequence<SyntaxProposition>,
     /// Frontier-local loop clauses, paired with the kernel-owned verified
     /// rules and migrated across joins as arm deltas.
     pub(in crate::surface::proof) frontier_loop_clauses: FrontierLoopClauses,
@@ -996,7 +988,6 @@ impl ExecutionProofStateExt for ExecutionProofState {
                 resource_body_clauses: PersistentSequence::default(),
                 case_assumptions: PersistentSequence::default(),
                 listed_case_assumptions: PersistentSequence::default(),
-                path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
                 continuation: ExecutionContinuation::Ready,
                 post_execution_tactics: PersistentSequence::default(),
