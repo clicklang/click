@@ -4213,6 +4213,62 @@ fn initial_entry_origins_keep_nonzero_requirement_identity_after_derived_inserti
 /// A computed word equality raises as a rewrite of exact observations.
 /// Substituting the raw word instead leaves a different goal in refcount.
 #[test]
+fn a_prepared_claim_rewrite_reads_once_and_rechecks_availability_in_each_scope() {
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let x = int32_var(Variable(9_104_130));
+    let y = int32_var(Variable(9_104_131));
+    let context = PureTheoremContext {
+        values: ProgramValueBindings::from([
+            ("x".into(), int32_value(x.clone())),
+            ("y".into(), int32_value(y.clone())),
+        ]),
+        ..pure_identity_fixture()
+    };
+    let equality = Proposition::condition_is(
+        raw_root_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &x, &y),
+        true,
+    );
+    let proof = |facts: &[Proposition]| {
+        Proof::for_pure_goal(
+            crate::surface::ClaimId::test("prepared rewrite"),
+            facts,
+            equality.clone(),
+            &context,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+        )
+    };
+    let variable = |name: &str| {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.to_string().into()))
+    };
+    let written = SyntaxProposition::Comparison {
+        left: variable("x"),
+        operator: ComparisonOperator::Equal,
+        right: variable("y"),
+    };
+    let first = proof(std::slice::from_ref(&equality));
+    let ((rewritten, prepared), readings) =
+        count_lowerings(|| first.driver().apply_claim_rewrite(&written).unwrap());
+    assert_eq!(readings, 1);
+    let again = proof(std::slice::from_ref(&equality));
+    let absent = proof(&[]);
+    let (checked, readings) = count_lowerings(|| {
+        assert!(absent.driver().apply_prepared_rewrite(&prepared).is_err());
+        again.driver().apply_prepared_rewrite(&prepared).unwrap()
+    });
+    assert_eq!(readings, 0);
+    assert_eq!(checked.goal(), rewritten.goal());
+    assert_eq!(
+        checked.certificate().steps(),
+        &[ProofStep::Rewrite(written)]
+    );
+    assert!(absent.certificate().steps().is_empty());
+}
+
+#[test]
 fn cited_computed_rewrite_uses_the_observations_of_its_operands() {
     use crate::kernel::IntegerComparisonOperator as Op;
     use crate::surface::proof::smart_closures::CitedPremise;
