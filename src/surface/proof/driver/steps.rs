@@ -429,6 +429,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// A retry can only repeat a statement, with the same contract
+    /// selection if one was supplied.
+    pub(in crate::surface::proof) fn retry_statement(
+        &self,
+        contract: Option<&crate::surface::ContractApplication>,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.apply_step(
+            contract
+                .cloned()
+                .map_or(ProofStep::Step, ProofStep::StepContract),
+        )
+    }
+
     /// Observe exactly the selected memory range. Recording the step
     /// does not require another evaluation of its endpoints.
     pub(in crate::surface::proof) fn observe_selected_memory(

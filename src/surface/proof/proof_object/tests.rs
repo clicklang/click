@@ -5362,7 +5362,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
     let mut retried = BTreeSet::new();
     let retried = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
-        ProofStep::Step,
+        None,
         &mut retried,
         Err(refusal),
     )
@@ -5405,7 +5405,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
     );
     let error = match crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
-        ProofStep::Step,
+        None,
         &mut BTreeSet::new(),
         Err(refusal),
     ) {
@@ -5461,7 +5461,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
     );
     let error = match crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
-        ProofStep::Step,
+        None,
         &mut BTreeSet::new(),
         Err(refusal),
     ) {
@@ -5674,7 +5674,7 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
         let before = at_call.certificate();
         let error = match crate::surface::proof::ProofSearch::retry_statement_after_refusal(
             &(at_call),
-            ProofStep::StepContract("Need".into()),
+            Some(&"Need".into()),
             &mut BTreeSet::new(),
             Err(refusal),
         ) {
@@ -5705,10 +5705,9 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
         &ProofObligation::verification_condition(requirement.clone())
             .with_call_requirement_site(source),
     );
-    let step = ProofStep::StepContract("Need".into());
     let retried = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(at_call),
-        step,
+        Some(&"Need".into()),
         &mut BTreeSet::new(),
         Err(refusal),
     )
@@ -5958,7 +5957,7 @@ fn assert_static_array_retry_uses_recorded_qualified_source(block: &str, name: &
         .with_unresolved_requirement(&ProofObligation::verification_condition(lowered));
     let retried = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
-        ProofStep::Step,
+        None,
         &mut BTreeSet::new(),
         Err(refusal),
     )

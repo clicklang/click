@@ -16,6 +16,7 @@ with_checked_body
 search_body
 apply_step_at
 apply_step_then_close
+retry_statement
 apply_cited_arithmetic
 apply_cited_fact
 cite_premise

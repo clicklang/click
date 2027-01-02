@@ -261,7 +261,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             if let Some(next) = crate::surface::proof::ProofSearch::try_smart_statement_step(
                 &(proof),
-                ProofStep::Step,
                 retried_requirements,
             )? {
                 if pending.is_empty() {
