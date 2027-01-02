@@ -31,6 +31,13 @@ impl UnitFootprint {
             return false;
         }
         let root = root.described_in(definitions, &state.description());
+        // As in a later proof, only one common byte is needed. Keep
+        // exact lookup for a root with several stated separations.
+        if let Some(Resource::Memory(peer)) = separated_peer(&root, assumptions)
+            && required_overlap(&self.required, std::slice::from_ref(peer), assumptions)
+        {
+            return true;
+        }
         self.required.iter().any(|range| {
             crate::instrumentation::record_deterministic_work(1);
             if !range
@@ -147,4 +154,74 @@ pub(super) fn excludes_unit(
         }
     }
     Ok(false)
+}
+
+/// An explicit separation with this root supplies the other side of a
+/// one-guard exclusion. Select one witness, never enumerate its neighbours.
+pub(in crate::kernel) fn separated_peer<'a>(
+    root: &Resource,
+    facts: &'a PureFactContext,
+) -> Option<&'a Resource> {
+    let premise = facts
+        .nonmemory_separations_by_side
+        .get(root)?
+        .iter()
+        .next()?;
+    let Proposition::ResourceSeparate { left, right } = premise else {
+        return None;
+    };
+    facts
+        .contains_assumed_exact(premise)
+        .then_some(if left.as_ref() == root { right } else { left })
+}
+
+/// Only mandatory bytes can witness a conflict. The descriptor of a
+/// historical or hidden child cannot be expanded in the current state.
+pub(in crate::kernel) fn parts_overlap(
+    left: &Resource,
+    right: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: Option<&ExecutionState>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let required = |part: &Resource| match part {
+        Resource::Memory(range) => Some(vec![range.clone()]),
+        Resource::Composite { name, .. }
+            if part.moment().is_none()
+                && !CompositeResourceDefinition::named_hides_pointer(definitions, name) =>
+        {
+            OwnedFootprintDerivation::new(definitions, state?, assumptions)
+                .unit_footprint(&ResourceFact::own(part.clone()))
+                .map(|unit| unit.required)
+        }
+        _ => None,
+    };
+    let (Some(left), Some(right)) = (required(left), required(right)) else {
+        return false;
+    };
+    required_overlap(&left, &right, assumptions)
+}
+
+fn required_overlap(
+    left: &[MemoryRange],
+    right: &[MemoryRange],
+    assumptions: &PureFactContext,
+) -> bool {
+    // A single conflicting pair suffices. Avoid the Cartesian product
+    // when both selected parts consist of several distinct ranges.
+    let (one, others) = match (left, right) {
+        ([], _) | (_, []) => return false,
+        ([one], others) | (others, [one]) => (one, others),
+        _ => {
+            let ranges = left.iter().collect::<BTreeSet<_>>();
+            return right.iter().any(|range| {
+                crate::instrumentation::record_deterministic_work(1);
+                ranges.contains(range) && range.known_constant_span(assumptions).is_some()
+            });
+        }
+    };
+    others.iter().any(|other| {
+        crate::instrumentation::record_deterministic_work(1);
+        crate::kernel::primitives::contract_entry_memory_overlap(one, other, assumptions)
+    })
 }

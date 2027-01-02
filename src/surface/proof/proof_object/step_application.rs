@@ -925,8 +925,17 @@ impl<'a> Proof<'a> {
         } else {
             self.state.clone()
         };
+        let definitions = match self.context.as_ref() {
+            ProofContext::Execution(context) => context.function.composite_resource_definitions(),
+            ProofContext::FixedState(context) => context
+                .observation_environment
+                .map_or(&[][..], |(function, _)| {
+                    function.composite_resource_definitions()
+                }),
+            ProofContext::Pure(_) => &[],
+        };
         state
-            .apply_close_by_fact(context)
+            .apply_close_by_fact_in(context, resources, definitions)
             .or_else(|err|self.close_separated_observation().ok_or(err))
             .map_err(|error| match error {
                 PropositionCloseError::NotProposition => {

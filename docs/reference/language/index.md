@@ -3053,11 +3053,18 @@ overlap the independently owned integer. Replacing `owns *p;` with
 gives the same result because the caller must supply that view separately.
 An owner's own read access does not count as a separate view. Two
 [views may overlap](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_view_only.md).
-An explicit premise
-`requires separate(bag(p, n), memory(*p));` also suffices when it names
-the exact nonempty range required by the cell. Storage that the cell
-[may omit](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_empty.md)
+An explicit `separate(bag(p, n), memory(*p))` also suffices. Even
+[one overlapping element](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_partial.md)
+of a required range rules out a positive count. The proof can
+[establish separation after entry](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_later.md).
+Storage that the cell [may omit](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_empty.md)
 cannot justify this deduction.
+
+For [two separate bags](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_two.md)
+holding the same cell, `close()` can prove `not (0 < n and 0 < m)` by
+[exclusion](../library/index.md#separationseparate_exclude).
+The nonnegative counts then give `n == 0 or m == 0`. The proof needs
+additional evidence to decide which bag is empty.
 
 ### Populations
 

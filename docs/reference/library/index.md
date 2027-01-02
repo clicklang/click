@@ -13434,7 +13434,7 @@ The caller can use the result without assuming pointer identity.
 
 Source: `library/separation.click`, `import click::separation;`.
 
-Law names identify their conclusion: `separate_*` establishes resource separation,
+Most law names identify their conclusion. `separate_*` usually establishes resource separation,
 `contains_*` establishes containment, and `viewable_*` establishes viewability.
 `distinct_elements` establishes element-address inequality.
 
@@ -13456,6 +13456,30 @@ is backed by a trusted kernel constructor; application does not search memory
 history or discover containment facts.
 
 **Verified use:** [`mdtests/resource_theorem_parameters.md`](https://github.com/clicklang/click/blob/master/mdtests/resource_theorem_parameters.md).
+
+### `separation::separate_exclude`
+
+```click
+theorem separate_exclude(A: Resource, B: Resource, X: Resource, Y: Resource) {
+    requires separate(A, B);
+    requires not separate(X, Y);
+    ensures (contains(A, X) and contains(B, Y)) implies false;
+}
+```
+
+If the parts overlap and the parents are separate, both containments
+cannot hold together. The proof applies `separate_restrict` under the
+joint hypothesis. This theorem adds no axiom and grants no ownership.
+
+Suppose `P implies contains(A, X)` and `Q implies contains(B, Y)`.
+With the two premises above, `close()` can establish `not (P and Q)`.
+Neither guard is individually refuted. A shared empty range gives no
+evidence of overlap. See the [abstract resource proofs](https://github.com/clicklang/click/blob/master/mdtests/separation_exclusion_law.md).
+
+The automatic check selects one containment per guard. For ambiguous
+choices, introduce the two guards and apply the theorem to the intended
+resources explicitly. Failure to establish separation alone never proves
+`not separate(X, Y)`.
 
 ### `separation::viewable_restrict`
 

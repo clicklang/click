@@ -19781,7 +19781,7 @@ pub(super) fn exchange_member_instance(
     )
 }
 
-mod quantity_exclusion;
+pub(in crate::kernel) mod quantity_exclusion;
 mod shared_invariants;
 pub(in crate::kernel) use shared_invariants::{
     SharedOpening, close_shared_instance, open_shared_instance,
