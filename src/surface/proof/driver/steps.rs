@@ -671,14 +671,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         scope.join_cited()
     }
 
-    /// Check a planner's selected step, then close its goal with the indexed closer.
-    pub(in crate::surface::proof) fn apply_step_then_close(
+    /// A kernel law can introduce a new argument, such as a shorter
+    /// range with a scoped body. Check its arguments and guard at this
+    /// point, with search disabled just as in a bare replay.
+    pub(in crate::surface::proof) fn check_bare_application(
         &self,
-        step: ProofStep,
+        application: &TheoremApplication,
     ) -> Result<Proof<'a>, ClickError> {
-        self.apply_step(step)?
-            .driver()
-            .apply_step(ProofStep::CloseByFact)
+        self.observe_step(
+            ProofStep::ApplyTheorem(application.clone()),
+            false,
+            |step| {
+                self.ensure_focused_goal(&step)?;
+                self.apply_prepared_theorem(application, false)
+            },
+        )
     }
 
     pub(in crate::surface::proof) fn apply_step_without_outcome_wrapping(

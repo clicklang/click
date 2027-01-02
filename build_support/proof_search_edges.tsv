@@ -143,7 +143,6 @@ src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_oblig
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_named_have_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_at	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_then_close	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::have_by_fact	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_with_origin_inner	driver	12
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	driver	1
@@ -486,7 +485,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	check_typed_atomic_solve_candidate	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	close_refuted_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	close_selected_signed_order	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	extract_special_conjunct_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	resolve_solve_premises	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	resolve_solve_premises_unmeasured	2

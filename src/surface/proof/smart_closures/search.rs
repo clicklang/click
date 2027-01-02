@@ -6037,11 +6037,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Some(member) = goal_spelling.as_ref().and_then(exact_zero_count_member) {
             // The kernel population law produces its own exact guard.
             // Check it as an ordinary bare application with solving off.
-            if let Some(closed) =
-                attempt::candidate_outcome(search_input.driver().apply_step_then_close(
-                    ProofStep::ApplyTheorem(population_zero_application(member)),
-                ))?
-            {
+            let applied = search_input
+                .driver()
+                .check_bare_application(&population_zero_application(member))
+                .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact));
+            if let Some(closed) = attempt::candidate_outcome(applied)? {
                 return Ok(Some(closed));
             }
         }
@@ -7619,12 +7619,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut predecessors = Vec::new();
         appended_range_fold_predecessors(&goal, &mut predecessors);
         for predecessor in predecessors {
-            let Some(applied) = attempt::candidate_outcome(proof.driver().apply_step(
-                ProofStep::ApplyTheorem(TheoremApplication {
-                    name: "integer_range_fold_append".into(),
-                    arguments: vec![predecessor].into(),
-                }),
-            ))?
+            let application = TheoremApplication {
+                name: "integer_range_fold_append".into(),
+                arguments: vec![predecessor].into(),
+            };
+            let Some(applied) =
+                attempt::candidate_outcome(proof.driver().check_bare_application(&application))?
             else {
                 continue;
             };
