@@ -297,11 +297,25 @@ impl IntroducedBinder {
     }
 }
 
-/// The value used to specialize a universal and its spelling for replay.
+/// The value used to specialize a quantifier and its spelling for replay.
 /// A proof-local variable keeps the identity assigned by the introduction.
 pub(super) struct InstanceWitness {
     pub(super) kernel: InstanceArgument,
     pub(super) spelling: SyntaxTerm,
+}
+
+impl InstanceWitness {
+    pub(super) fn program(value: crate::kernel::StoredProgramValue, spelling: SyntaxTerm) -> Self {
+        Self {
+            kernel: InstanceArgument::Machine(value),
+            spelling,
+        }
+    }
+
+    pub(super) fn literal(value: crate::kernel::StoredProgramValue) -> Self {
+        let spelling = SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()));
+        Self::program(value, spelling)
+    }
 }
 
 /// Specialize a selected universal under the bindings of this proof.

@@ -7,6 +7,7 @@ use crate::kernel::search::copied_values::GoalRead;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::surface::proof::smart_execution::{FootprintProof, TransportSource};
+use crate::surface::proof::surface_certificates::InstanceWitness;
 
 /// A view supplies a byte span. The containment and rebase laws also
 /// need its typed endpoints. Capture the missing operands at this point
@@ -3573,19 +3574,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_zero_witness_closure");
-        let goal_spelling = search_input.goal_spelling();
-        let Some(SyntaxProposition::Exists {
-            click_type: ClickType::Program(crate::languages::interface::InterfaceType::Int32),
-            ..
-        }) = goal_spelling.as_ref()
-        else {
+        if !matches!(
+            search_input.goal(),
+            Some(Proposition::Exists {
+                sort: Sort::ProgramInteger(MachineIntegerType::Int32),
+                ..
+            })
+        ) {
             return Ok(None);
-        };
-        let Some(witnessed) = attempt::candidate_outcome(search_input.driver().apply_step(
-            ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::value(crate::kernel::int32(0)),
-            ))),
-        ))?
+        }
+        let witness = InstanceWitness::literal(crate::kernel::int32(0).into());
+        let Some(witnessed) =
+            attempt::candidate_outcome(search_input.driver().apply_selected_witness(&witness))?
         else {
             return Ok(None);
         };
@@ -3734,10 +3734,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }),
             },
         };
-        let Some((chosen, kernel)) = attempt::candidate_outcome(
+        let Some((chosen, (kernel, binder))) = attempt::candidate_outcome(
             search_input
                 .driver()
-                .apply_cited_obtain(&source, choice_name.clone(), click_type),
+                .apply_cited_obtain(&source, choice_name, click_type),
         )?
         else {
             return Ok(None);
@@ -3764,15 +3764,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 surface_at_program_point(&leaf.spelling, &selector)?
             };
         }
-        let goal_spelling = chosen.goal_spelling();
-        let Some(SyntaxProposition::Exists { .. }) = goal_spelling.as_ref() else {
+        let Some(witness) = binder.witness() else {
             return Ok(None);
         };
-        let Some(witnessed) = attempt::candidate_outcome(chosen.driver().apply_step(
-            ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Variable((choice_name).into()),
-            ))),
-        ))?
+        let Some(witnessed) =
+            attempt::candidate_outcome(chosen.driver().apply_selected_witness(&witness))?
         else {
             return Ok(None);
         };
@@ -10617,12 +10613,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         check_verification_deadline()?;
-        let witness = ProofWitness::single(spelled);
-        let Some(introduced) = attempt::candidate_outcome(
-            search_input
-                .driver()
-                .apply_step(ProofStep::Witness(witness)),
-        )?
+        let witness = InstanceWitness::program(field.clone().into(), spelled);
+        let Some(introduced) =
+            attempt::candidate_outcome(search_input.driver().apply_selected_witness(&witness))?
         else {
             return Ok(None);
         };
@@ -10644,28 +10637,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let ProofContext::Execution(context) = search_input.context.as_ref() else {
             return Ok(None);
         };
-        let mut candidates = Vec::new();
-        for argument in context.arguments {
-            if argument.machine_word(MachineIntegerType::Int32).is_some() {
-                candidates.push(SyntaxTerm::ProgramExpression(argument.clone()));
-            }
-        }
-        // The range-loadability source slice has no witness in its call
-        // arguments, so zero is the deterministic fallback.  It is tried
-        // after call arguments to keep this operation useful for other
-        // source-backed existential requirements without searching ambient
-        // facts.
-        candidates.push(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::int32(0),
-        )));
-        for value in candidates {
+        // Only literal program values are already evaluated. Try these
+        // in source order followed by the deterministic zero witness.
+        let values = context.arguments.iter().filter_map(|argument| {
+            let ProgramExpression::Value(value) = argument else {
+                return None;
+            };
+            value.machine_word(MachineIntegerType::Int32)?;
+            Some(value.clone())
+        });
+        for value in values.chain(std::iter::once(crate::kernel::int32(0).into())) {
             check_verification_deadline()?;
-            let witness = ProofWitness::single(value);
-            let Some(introduced) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_step(ProofStep::Witness(witness)),
-            )?
+            let witness = InstanceWitness::literal(value);
+            let Some(introduced) =
+                attempt::candidate_outcome(search_input.driver().apply_selected_witness(&witness))?
             else {
                 continue;
             };

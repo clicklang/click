@@ -1626,99 +1626,140 @@ impl<'a> Proof<'a> {
         &self,
         witness: &ProofWitness,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
-            let goal =
-                self.proposition_goal("`witness` requires an existential proposition goal")?;
-            if !matches!(goal, Proposition::Exists { .. }) {
-                return Err(self.step_error("`witness` requires an existential proposition goal"));
-            }
-            return match goal {
-                Proposition::Exists {
-                    sort: Sort::Algebraic(_),
-                    ..
-                } => self.apply_pure_algebraic_witness(witness),
-                Proposition::Exists {
-                    sort: Sort::ProgramInteger(_) | Sort::Pointer(_),
-                    ..
-                } => self.apply_pure_machine_witness(witness),
-                Proposition::Exists {
-                    sort: Sort::Integer,
-                    ..
-                } => self.apply_integer_witness(witness),
-                _ => {
-                    Err(self.step_error("`witness` does not support this existential binder type"))
-                }
-            };
-        }
-        let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
-            // A witness refinement on a judgment stated at a function
-            // outcome reads the outcome's result-aware data.
-            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
-                .outcome_fixed_state_view()
-                .expect("a focused outcome judgment resolves its fixed-state view"),
-            ProofContext::Execution(_) => self
-                .execution_proposition_fixed_state_view()
-                .ok_or_else(|| {
-                    self.step_error("`witness` requires a fixed-state proposition proof")
-                })?,
-            _ => return Err(self.step_error("`witness` requires a fixed-state proposition proof")),
-        };
-        let goal = self
-            .proposition_goal("`witness` requires a proposition goal")?
-            .clone();
+        self.refine_witness(InstanceInput::Written(witness.value()))
+    }
 
-        if matches!(
-            goal,
-            Proposition::Exists {
-                sort: Sort::Integer,
-                ..
+    pub(super) fn refine_selected_witness(
+        &self,
+        witness: &InstanceWitness,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        self.refine_witness(InstanceInput::Selected(witness))
+    }
+
+    /// The spelling of a selected witness belongs to the certificate.
+    /// Both paths check its sort and leave exactly the same body to prove.
+    fn refine_witness(
+        &self,
+        input: InstanceInput<'_>,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let view = match self.context.as_ref() {
+            ProofContext::Pure(_) => None,
+            ProofContext::FixedState(context) => Some(self.fixed_state_operation_view(context)),
+            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => Some(
+                self.outcome_fixed_state_view()
+                    .expect("a focused outcome judgment resolves its fixed-state view"),
+            ),
+            ProofContext::Execution(_) => Some(
+                self.execution_proposition_fixed_state_view()
+                    .ok_or_else(|| {
+                        self.step_error("`witness` requires a fixed-state proposition proof")
+                    })?,
+            ),
+        };
+        let goal = self.proposition_goal("`witness` requires a proposition goal")?;
+        let Proposition::Exists {
+            sort, var, body, ..
+        } = goal
+        else {
+            return Err(self.step_error("`witness` requires an existential proposition goal"));
+        };
+        let wrong_sort = || self.step_error("the selected witness has the wrong sort");
+        let proposition = match sort {
+            Sort::Integer => {
+                let value = match input {
+                    InstanceInput::Written(term) => {
+                        self.capture_instantiate_integer_argument(term)?
+                    }
+                    InstanceInput::Selected(value) => match &value.kernel {
+                        InstanceArgument::Integer(value) => value.clone(),
+                        _ => return Err(wrong_sort()),
+                    },
+                };
+                crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
+                    body, **var, &value,
+                )
+                .map_err(|error| {
+                    self.step_error(format!("could not apply Integer witness: {error}"))
+                })?
             }
-        ) {
-            return self.apply_integer_witness(witness);
-        }
-        let checked_witness = ProofWitness::single(
-            self.substitute_fixed_state_locals_in_expression(witness.value())?,
-        );
-        if let Proposition::Exists {
-            name: _,
-            var,
-            sort: Sort::Algebraic(algebraic_type),
-            body,
-        } = &goal
-        {
-            let value =
-                self.capture_algebraic_value_at(checked_witness.value(), algebraic_type, view)?;
-            if &value.algebraic_type != algebraic_type {
-                return Err(self.step_error("algebraic witness has the wrong datatype"));
+            Sort::Algebraic(ty) => {
+                let value = match input {
+                    InstanceInput::Written(term) => {
+                        if let Some(view) = view {
+                            let checked = self.substitute_fixed_state_locals_in_expression(term)?;
+                            self.capture_algebraic_value_at(&checked, ty, view)?
+                        } else {
+                            self.capture_pure_algebraic_value(term)?
+                        }
+                    }
+                    InstanceInput::Selected(value) => match &value.kernel {
+                        InstanceArgument::Algebraic(value) => value.clone(),
+                        _ => return Err(wrong_sort()),
+                    },
+                };
+                if &value.algebraic_type != ty {
+                    return Err(self.step_error("algebraic witness has the wrong datatype"));
+                }
+                crate::kernel::reasoning::open_algebraic_variable_in_proposition(
+                    body, **var, &value,
+                )
+                .map_err(|error| self.step_error(error))?
             }
-            let proposition = crate::kernel::reasoning::open_algebraic_variable_in_proposition(
-                body, **var, &value,
-            )
-            .map_err(|error| self.step_error(error))?;
-            let context = self.refined_branch_state(self.facts().clone());
-            return Ok(CheckedFocusedTransition::replacing(
-                self.state().locals().clone(),
-                Some(self.refined_proposition(context, proposition, true)),
-                Vec::new(),
-                Vec::new(),
-            ));
-        }
-        let value = self
-            .evaluate_program_argument_at(checked_witness.value(), view)
-            .map_err(|message| {
-                ClickError::new(format!(
-                    "`witness` failed for `{}` path 0, tactic {}: could not evaluate witness value: {message}",
-                    view.claim_label, view.tactic_index
-                ))
-            })?;
-        let bounded = super::bounded_existential(&goal);
-        let goal =
-            apply_witness_tactic(value, goal, bounded, view.claim_label, 0, view.tactic_index)?;
+            Sort::ProgramInteger(_) | Sort::Pointer(_) => {
+                let value = match input {
+                    InstanceInput::Written(term) => {
+                        if let Some(view) = view {
+                            let checked = self.substitute_fixed_state_locals_in_expression(term)?;
+                            self.evaluate_program_argument_at(&checked, view).map_err(|message| {
+                            ClickError::new(format!(
+                                "`witness` failed for `{}` path 0, tactic {}: could not evaluate witness value: {message}",
+                                view.claim_label, view.tactic_index
+                            ))
+                        })?
+                        } else {
+                            self.capture_theorem_witness(goal, term)?
+                        }
+                    }
+                    InstanceInput::Selected(value) => match &value.kernel {
+                        InstanceArgument::Machine(value) => value.value().clone(),
+                        InstanceArgument::Pointer(pointer) => {
+                            ProgramValue::Pointer(pointer.clone()).into()
+                        }
+                        _ => return Err(wrong_sort()),
+                    },
+                };
+                let bounded = super::bounded_existential(goal);
+                if let Some(view) = view {
+                    apply_witness_tactic(
+                        value,
+                        goal.clone(),
+                        bounded,
+                        view.claim_label,
+                        0,
+                        view.tactic_index,
+                    )?
+                } else {
+                    apply_witness_tactic(
+                        value,
+                        goal.clone(),
+                        bounded,
+                        self.claim_label().printed(),
+                        0,
+                        self.certificate().steps().len(),
+                    )
+                    .map_err(|error| self.attach_step_diagnostic(error))?
+                }
+            }
+            _ => {
+                return Err(
+                    self.step_error("`witness` does not support this existential binder type")
+                );
+            }
+        };
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, goal, true)),
+            Some(self.refined_proposition(context, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -1955,20 +1996,16 @@ impl<'a> Proof<'a> {
             .map(|_| binder)
     }
 
-    fn apply_pure_machine_witness(
+    fn capture_theorem_witness(
         &self,
-        witness: &ProofWitness,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
+        goal: &Proposition,
+        term: &SyntaxTerm,
+    ) -> Result<crate::kernel::ExecutionValue, ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             unreachable!()
         };
-        let goal = self
-            .proposition_goal("`witness` requires a proposition goal")?
-            .clone();
-        let checked_witness = ProofWitness::single(
-            self.substitute_fixed_state_locals_in_expression(witness.value())?,
-        );
-        let non_machine_type = match checked_witness.value() {
+        let checked = self.substitute_fixed_state_locals_in_expression(term)?;
+        let non_machine_type = match &checked {
             expression if self.bare_integer_argument(context, expression).is_some() => {
                 Some("Integer".to_owned())
             }
@@ -1981,7 +2018,7 @@ impl<'a> Proof<'a> {
             _ => None,
         };
         if let Some(actual) = non_machine_type {
-            let expected = match &goal {
+            let expected = match goal {
                 Proposition::Exists { sort, .. } if sort.machine_integer_type().is_some() => {
                     sort.machine_integer_type().unwrap().program_type()
                 }
@@ -1993,7 +2030,7 @@ impl<'a> Proof<'a> {
             };
             return Err(self.step_error(format!(
                 "witness `{}` has the wrong type: expected {}, got {actual}",
-                match &goal {
+                match goal {
                     Proposition::Exists { name, .. } => name.as_str(),
                     _ => unreachable!(),
                 },
@@ -2003,92 +2040,10 @@ impl<'a> Proof<'a> {
         // Capture only the written value using the theorem's retained memory
         // and lexical bindings, then use the same typed instantiation as a
         // fixed-state witness. No assumption or proof of the body is added.
-        let value = self
-            .evaluate_theorem_program_value(context, checked_witness.value())
+        self.evaluate_theorem_program_value(context, &checked)
             .map_err(|message| {
                 self.step_error(format!("could not evaluate witness value: {message}"))
-            })?;
-        let bounded = super::bounded_existential(&goal);
-        let proposition = apply_witness_tactic(
-            value,
-            goal,
-            bounded,
-            self.claim_label().printed(),
-            0,
-            self.certificate().steps().len(),
-        )
-        .map_err(|error| self.attach_step_diagnostic(error))?;
-        let branch = self.refined_branch_state(self.facts().clone());
-        Ok(CheckedFocusedTransition::replacing(
-            self.state().locals().clone(),
-            Some(self.refined_proposition(branch, proposition, true)),
-            Vec::new(),
-            Vec::new(),
-        ))
-    }
-
-    fn apply_integer_witness(
-        &self,
-        witness: &ProofWitness,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let goal = self
-            .proposition_goal("`witness` requires a proposition goal")?
-            .clone();
-        let Proposition::Exists {
-            name: _,
-            var,
-            sort: Sort::Integer,
-            body,
-        } = goal
-        else {
-            return Err(self.step_error("`witness` requires an Integer existential proposition"));
-        };
-        let value = self.capture_instantiate_integer_argument(witness.value())?;
-        let proposition = crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
-            &body, *var, &value,
-        )
-        .map_err(|error| self.step_error(format!("could not apply Integer witness: {error}")))?;
-        let context = self.refined_branch_state(self.facts().clone());
-        Ok(CheckedFocusedTransition::replacing(
-            self.state().locals().clone(),
-            Some(self.refined_proposition(context, proposition, true)),
-            Vec::new(),
-            Vec::new(),
-        ))
-    }
-
-    fn apply_pure_algebraic_witness(
-        &self,
-        witness: &ProofWitness,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let goal = self
-            .proposition_goal("`witness` requires a proposition goal")?
-            .clone();
-        let Proposition::Exists {
-            name: _,
-            var,
-            sort: Sort::Algebraic(algebraic_type),
-            body,
-        } = goal
-        else {
-            return Err(self.step_error(
-                "pure algebraic `witness` requires an algebraic existential proposition",
-            ));
-        };
-        let value = self.capture_pure_algebraic_value(witness.value())?;
-        if value.algebraic_type != algebraic_type {
-            return Err(self.step_error("algebraic witness has the wrong datatype"));
-        }
-        let proposition =
-            crate::kernel::reasoning::open_algebraic_variable_in_proposition(&body, *var, &value)
-                .map_err(|error| self.step_error(error))?;
-        let context = self.refined_branch_state(self.facts().clone());
-        Ok(CheckedFocusedTransition::replacing(
-            self.state().locals().clone(),
-            Some(self.refined_proposition(context, proposition, true)),
-            Vec::new(),
-            Vec::new(),
-        ))
+            })
     }
 
     fn capture_algebraic_value_at(

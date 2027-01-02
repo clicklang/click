@@ -23,6 +23,7 @@ cite_premises
 apply_cited_instance
 introduce_variable
 apply_cited_obtain
+apply_selected_witness
 apply_cited_reveal
 ensure_focused_goal
 record_checked_step
@@ -38,6 +39,7 @@ apply_step_without_outcome_wrapping
 apply_step_without_outcome_wrapping_after_wide
 finish_have_step
 finish_range_witness
+finish_witness
 apply_theorem_application
 apply_induction_application
 close_scope_with_body_fact_proof

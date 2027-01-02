@@ -429,13 +429,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
-    /// Choose one witness and return exactly the body the kernel opened.
+    /// Check an existential using a value from this proof. Keep its
+    /// spelling for the witness instruction in the certificate.
+    pub(in crate::surface::proof) fn apply_selected_witness(
+        &self,
+        witness: &InstanceWitness,
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::Witness(ProofWitness::single(witness.spelling.clone()));
+        self.observe_step(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let transition = self.proof.refine_selected_witness(witness)?;
+            self.finish_witness(step, transition)
+        })
+    }
+
+    /// Return both the opened body and the exact binder used for it.
     pub(in crate::surface::proof) fn apply_cited_obtain(
         &self,
         source: &CitedPremise,
         name: String,
         ty: ClickType,
-    ) -> Result<(Proof<'a>, Proposition), ClickError> {
+    ) -> Result<(Proof<'a>, (Proposition, IntroducedBinder)), ClickError> {
+        let binder = SurfaceBinder::from(&name);
         let step = ProofStep::LetSatisfy(ProofLetSatisfy {
             bindings: vec![(name, Some(ty))],
             proposition: source.spelling.clone(),
@@ -448,14 +463,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let prepared = self
                 .proof
                 .prepare_opening_with(binding, || Ok(source.kernel.clone()))?;
-            let [(body, _, _)] = prepared.opened.as_slice() else {
+            let [(body, variable, sort)] = prepared.opened.as_slice() else {
                 return Err(self
                     .proof
                     .step_error("expected one checked existential opening"));
             };
             let transition = self.proof.attach_opening(binding, &prepared)?;
             let state = self.proof.publish_checked_transition(transition)?;
-            Ok((self.record_checked_step(step, state), body.clone()))
+            Ok((
+                self.record_checked_step(step, state),
+                (
+                    body.clone(),
+                    IntroducedBinder {
+                        variable: *variable,
+                        name: binder,
+                        sort: sort.clone(),
+                    },
+                ),
+            ))
         })
     }
 
@@ -783,15 +808,26 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .step_error("this proof step has not yet migrated to the checked `Proof` API")),
         }?;
 
-        if matches!(step, ProofStep::Witness(_))
-            && driver_proof
-                .goal()
-                .is_some_and(crate::surface::proof::proof_object::bounded_existential)
+        if matches!(step, ProofStep::Witness(_)) {
+            return self.finish_witness(step, transition);
+        }
+        let state = driver_proof.publish_checked_transition(transition)?;
+        Ok(self.record_checked_step(step, state))
+    }
+
+    fn finish_witness(
+        &self,
+        step: ProofStep,
+        transition: CheckedFocusedTransition,
+    ) -> Result<Proof<'a>, ClickError> {
+        if self
+            .proof
+            .goal()
+            .is_some_and(crate::surface::proof::proof_object::bounded_existential)
         {
             return self.finish_range_witness(step, transition);
         }
-
-        let state = driver_proof.publish_checked_transition(transition)?;
+        let state = self.proof.publish_checked_transition(transition)?;
         Ok(self.record_checked_step(step, state))
     }
 
