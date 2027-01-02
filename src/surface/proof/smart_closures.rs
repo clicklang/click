@@ -1694,7 +1694,11 @@ impl<'a> Proof<'a> {
 /// Form both orders from *one* Integer reading. The observation format
 /// determines the terms and their casts, even for an equality whose
 /// native carrier admits both signed and unsigned readings.
-pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[CitedPremise; 2]> {
+pub(super) fn equality_orders(
+    proof: &Proof<'_>,
+    goal: &Proposition,
+    order: crate::kernel::IntegerComparisonOperator,
+) -> Option<[CitedPremise; 2]> {
     use crate::kernel::IntegerComparisonOperator as Op;
     let equality = |claim: &Proposition| match claim.written_integer_comparison()? {
         (Op::Equal, operands, true) => Some(operands),
@@ -1716,7 +1720,7 @@ pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[
         })?
     };
     let mut operands = ArithmeticOperands::new(proof);
-    let mut bound = |a, b| operands.observed_claim(Op::LessEqual, [a, b]);
+    let mut bound = |a, b| operands.observed_claim(order, [a, b]);
     Some([bound(left.clone(), right.clone())?, bound(right, left)?])
 }
 
@@ -4850,8 +4854,13 @@ mod native_observation_tests {
             with_goal(
                 &format!("theorem sides(x: {ty}, y: {ty}) {{ ensures x == y; }}"),
                 |root, _| {
-                    let (orders, count) =
-                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    let (orders, count) = count_lowerings(|| {
+                        equality_orders(
+                            root,
+                            root.goal().unwrap(),
+                            crate::kernel::IntegerComparisonOperator::LessEqual,
+                        )
+                    });
                     let [forward, reverse] = orders.unwrap();
                     assert_eq!(count, 0);
                     let operands = |order: &Proposition| {
@@ -4916,8 +4925,13 @@ mod native_observation_tests {
                     "theorem zero(x: {ty}) {{ requires x <= {zero}; requires {zero} <= x; ensures x == {zero}; }}"
                 ),
                 |root, _| {
-                    let (orders, count) =
-                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    let (orders, count) = count_lowerings(|| {
+                        equality_orders(
+                            root,
+                            root.goal().unwrap(),
+                            crate::kernel::IntegerComparisonOperator::LessEqual,
+                        )
+                    });
                     assert_eq!(count, 0);
                     for order in orders.unwrap() {
                         let replay = root

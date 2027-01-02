@@ -164,73 +164,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_disequality_by_selected_refutation");
-        let Some((equality, SyntaxProposition::Comparison { left, right, .. })) =
-            crate::surface::proof::ProofSearch::disequality_goal_equality(search_input)
-        else {
+        let Some((equality, _)) = Self::disequality_goal_equality(search_input) else {
             return Ok(None);
         };
-        for (reverse, order) in [
-            relate(left.clone(), right.clone(), Relation::Less),
-            relate(right.clone(), left.clone(), Relation::Less),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let Some(orders) = super::smart_closures::equality_orders(
+            search_input,
+            &equality,
+            crate::kernel::IntegerComparisonOperator::LessThan,
+        ) else {
+            return Ok(None);
+        };
+        for order in orders {
             check_verification_deadline()?;
-            let driver = search_input.driver();
-            let scope = {
-                // Equality may use a signed carrier for unsigned operands.
-                // That carrier does not determine the meaning of strict order.
-                // Elaborate a new order once if its operands disagree with it.
-                use crate::kernel::{IntegerComparisonOperator as Op, StoredConditionTerm};
-                let kernel = if let Some((Op::Equal, mut operands, true)) =
-                    equality.written_integer_comparison()
-                {
-                    if reverse != 0 {
-                        operands.swap(0, 1);
-                    }
-                    Some(Proposition::condition_is(
-                        Op::LessThan.written(operands[0].clone(), operands[1].clone()),
-                        true,
-                    ))
-                } else if let Some((format, CompareRelation::Equal, mut operands, true)) =
-                    equality.machine_comparison_operands()
-                {
-                    let same_format = operands.iter().all(|operand| {
-                        matches!(
-                            operand.root().ty(),
-                            crate::kernel::KernelType::Program(ty)
-                                if MachineIntegerType::from_program_type(*ty) == Some(format)
-                        )
-                    });
-                    if same_format {
-                        if reverse != 0 {
-                            operands.swap(0, 1);
-                        }
-                        Some(Proposition::condition_is(
-                            StoredConditionTerm::written_machine_comparison(
-                                format,
-                                CompareRelation::LessThan,
-                                operands,
-                            ),
-                            true,
-                        ))
-                    } else {
-                        None
-                    }
-                } else {
-                    continue;
-                };
-                match kernel {
-                    Some(kernel) => driver.open_have_kernel(kernel, order.clone()),
-                    None => driver.open_have(order.clone()),
-                }
-            };
-            let Ok(scope) = scope else {
+            let Ok(scope) = search_input
+                .driver()
+                .open_have_kernel(order.kernel, order.spelling)
+            else {
                 continue;
             };
-            // An order that is itself a fact is not among the premises the
-            // arithmetic selects; `close()` states it.
             let closed = match scope.driver().apply_step(ProofStep::CloseByFact) {
                 Ok(closed) => closed,
                 Err(_) => {
@@ -325,8 +276,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         let _arithmetic_scope = is_word32_equality(goal).then(MachineEqualityBridgeScope::enter);
-        let Some([lower, upper]) = super::smart_closures::equality_bounds(search_input, goal)
-        else {
+        let Some([lower, upper]) = super::smart_closures::equality_orders(
+            search_input,
+            goal,
+            crate::kernel::IntegerComparisonOperator::LessEqual,
+        ) else {
             return Ok(None);
         };
         // A lower bound the facts prove alone needs no operation identity.
@@ -693,8 +647,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
                 budget.attempts -= 1;
                 let sides = relate(supplied.clone(), desired.clone(), Relation::Equal);
-                let Some(scope) =
-                    attempt::candidate_outcome(search_input.driver().open_have(sides))?
+                let equality = CitedPremise::integer_relation(
+                    crate::kernel::IntegerComparisonOperator::Equal,
+                    premise_sides[1 - supplied_index].clone(),
+                    desired_side.clone(),
+                );
+                let Some(scope) = attempt::candidate_outcome(
+                    search_input.driver().open_have_kernel(equality, sides),
+                )?
                 else {
                     continue;
                 };
