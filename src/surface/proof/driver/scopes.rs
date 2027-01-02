@@ -2,7 +2,7 @@
 use super::*;
 use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
-use crate::surface::proof::smart_closures::SelectedPremises;
+use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn close_return_scope(
@@ -488,13 +488,11 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Some(self.proof.replacing_body(body))
     }
 
-    pub(in crate::surface::proof) fn try_solve_closure_with_surfaces(
+    pub(in crate::surface::proof) fn try_solve_closure_with_facts(
         &self,
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| {
-            ProofSearch::try_solve_closure_with_surfaces(body, introduced_surfaces)
-        })
+        self.search_body(|body| ProofSearch::try_solve_closure_with_facts(body, introduced_facts))
     }
 
     pub(in crate::surface::proof) fn try_indexed_separation_restriction(

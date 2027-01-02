@@ -1,3 +1,4 @@
+use super::smart_closures::CitedPremise;
 use super::surface_lowering::PropositionLoweringMode;
 use super::*;
 use crate::kernel::CompareRelation;
@@ -2768,7 +2769,7 @@ fn check_pure_script_with_proof(
 
 pub(super) fn click_function_applications(
     proposition: &SyntaxProposition,
-    known_facts: &[SyntaxProposition],
+    known_facts: &[CitedPremise],
 ) -> Vec<ClickFunctionApplication> {
     click_function_applications_with(
         proposition,
@@ -2798,7 +2799,9 @@ pub(super) fn click_function_applications_deciding_constant_guards(
 
 /// What decides an `if` guard while collecting applications.
 struct KnownGuards<'a> {
-    facts: &'a [SyntaxProposition],
+    // The name guides which call to try. A reveal still checks the
+    // application in this scope, whichever arm supplied that name.
+    facts: &'a [CitedPremise],
     /// Also decide a guard that compares constants.
     constants: bool,
 }
@@ -2811,11 +2814,16 @@ fn click_function_applications_with(
         proposition: &SyntaxProposition,
         known_facts: &KnownGuards<'_>,
     ) -> Option<bool> {
-        if known_facts.facts.contains(proposition) {
+        if known_facts
+            .facts
+            .iter()
+            .any(|fact| &fact.spelling == proposition)
+        {
             return Some(true);
         }
-        let negated = SyntaxProposition::Not(Box::new(proposition.clone()));
-        if known_facts.facts.contains(&negated) {
+        if known_facts.facts.iter().any(|fact| {
+            matches!(&fact.spelling, SyntaxProposition::Not(body) if body.as_ref() == proposition)
+        }) {
             return Some(false);
         }
         known_facts

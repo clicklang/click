@@ -1193,7 +1193,7 @@ fn moving_explicit_dispatch_to_the_driver_does_not_hide_operation_search() {
 fn implicit_obligations_cannot_restore_private_solver_strategies() {
     let path = "src/surface/proof/driver/obligations.rs";
     for method in [
-        "try_solve_closure_with_surfaces",
+        "try_solve_closure_with_facts",
         "try_direct_caller_requirement_closure",
         "Witness",
         "try_deduce",
@@ -1473,6 +1473,10 @@ fn search_cannot_reinterpret_surface_propositions() {
         "driver.apply_step_then_close(integer_application(name, args, premises))",
         "driver.apply_step(ProofStep::Instantiate { quantified: p, arguments })",
         "driver.apply_step(ProofStep::Reveal(p))",
+        "scope.driver().try_authoritative_linear_script(&body)",
+        "driver.try_authoritative_linear_script_leaving_open(&steps, &mut pending, false)",
+        "driver.try_authoritative_linear_script_reporting(&steps, trace)",
+        "driver.run_linear_script(&steps)",
         "proof.driver().try_deduce(&[p])",
         "ProofDriver::try_deduce(&driver, &[p])",
         "SelectedPremises::Written(&[p])",

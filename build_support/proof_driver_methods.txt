@@ -19,6 +19,9 @@ search_body
 apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
+apply_cited_fact
+ensure_focused_goal
+record_checked_step
 apply_cited_rewrite
 apply_cited_uintn
 apply_unsigned_comparison
@@ -82,7 +85,7 @@ try_selected_arithmetic_without_identities
 try_signed_definedness_closure
 try_solve_closure
 try_solve_closure_after_logical_miss
-try_solve_closure_with_surfaces
+try_solve_closure_with_facts
 with_proved_lowering_requirements
 split_outcome_paths
 plan_invariant_bundle_closure

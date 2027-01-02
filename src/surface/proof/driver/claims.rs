@@ -2898,7 +2898,7 @@ fn contract_closing_goal<'a>(
         ) = &reason
             && let Some(claim) = claim
             && let Ensure::Proposition(surface) = claim.clause().ensure()
-            && let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            && let FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } =
                 outcome
             && let Some(detail) = crate::surface::diagnostics::describe_unheld_contract_field(
                 surface, state, pre_state,

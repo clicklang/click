@@ -1366,27 +1366,27 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
             found
         };
-        let leaf_surfaces = if !checked_only
+        let leaves = if !checked_only
             && !(in_and_descent && is_and)
             && !has_guarded_conjunct
             && !IN_BUNDLE_MEMBER_HAVE.with(std::cell::Cell::get)
         {
             let mut cached =
                 BUNDLE_WRITTEN_FORMS.with(|cell| cell.borrow_mut().as_mut().and_then(Option::take));
-            let surfaces = driver_proof.conjunction_leaf_surfaces_with_written(1, &mut cached);
+            let leaves = driver_proof.conjunction_leaves_with_written(1, &mut cached);
             BUNDLE_WRITTEN_FORMS.with(|cell| {
                 if let Some(slot) = cell.borrow_mut().as_mut() {
                     *slot = cached;
                 }
             });
-            surfaces
+            leaves
         } else {
             None
         };
-        if let Some(surfaces) = leaf_surfaces {
+        if let Some(leaves) = leaves {
             let mut proof = driver_proof.clone();
-            for surface in surfaces {
-                let nested = proof.driver().open_have(surface)?;
+            for (leaf, surface) in leaves {
+                let nested = proof.driver().open_have_kernel(leaf.clone(), surface)?;
                 let _and_guard = BundleAndDescentGuard::set(false);
                 let previous = IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.replace(true));
                 let closed = nested.driver().plan_invariant_bundle_closure();
@@ -1401,10 +1401,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             {
                 return Ok(Some(closed));
             }
-            // A member's `have` publishes its written spelling as lowered,
-            // which can differ from the kernel member in form, as a
-            // quantified read projected at the back edge does. The bundle
-            // then closes member by member from those facts.
+            // If the whole bundle does not close as a single fact, close
+            // each conjunct using the members just established.
             let _and_guard = BundleAndDescentGuard::set(false);
             let previous = IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.replace(true));
             let closed = proof.driver().plan_invariant_bundle_closure();
