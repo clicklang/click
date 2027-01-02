@@ -3014,7 +3014,7 @@ fn closing_goal_error(claim: &str, reason: crate::kernel::EnsureGoalRefusal) -> 
 
 /// The retained contract judgment for an explicit closer. Definition
 /// exposure happens through local proof steps inside that judgment.
-fn contract_closing_goal_forms<'a>(
+fn measured_contract_closing_goal<'a>(
     function: &'a ProgramFunction,
     retained_entry: Option<&crate::kernel::RetainedClosingEntry>,
     target: Option<&FunctionContractClaimTarget>,
@@ -3024,7 +3024,7 @@ fn contract_closing_goal_forms<'a>(
     assumptions: &PureFactContext,
     return_context: &mut Option<crate::kernel::FunctionEnsureGoalContext<'a>>,
     claim: Option<FunctionClaimRef<'_>>,
-) -> Result<Vec<Option<crate::kernel::ContractClaimGoal>>, ClickError> {
+) -> Result<Option<crate::kernel::ContractClaimGoal>, ClickError> {
     crate::instrumentation::measure_operation(
         function.name(),
         "explicit return closer",
@@ -3043,7 +3043,6 @@ fn contract_closing_goal_forms<'a>(
             )
         },
     )
-    .map(|form| vec![form])
 }
 
 /// Requires the checked outcome from which contract closing opens its goals.
@@ -3082,8 +3081,7 @@ struct ClaimStepApplied<'a> {
     certificate: ProofCertificate,
 }
 
-/// A step that applied to none of a claim's goals. `error` is the last
-/// refusal, if any goal was tried.
+/// A step refused on a focused claim, or a missing outcome to focus.
 struct ClaimStepMiss {
     error: Option<ClickError>,
     origin: ClaimProofOrigin,
@@ -3091,8 +3089,8 @@ struct ClaimStepMiss {
 
 /// Applies one written step to a proposition claim. A claim a `rewrite` left
 /// on its own proof is continued there and nowhere else, after that proof
-/// takes up the outcome's current state from `root`. Otherwise each
-/// candidate goal is focused from `root` in turn until the step applies.
+/// takes up the outcome's current state from `root`. Otherwise focus
+/// the unique claim selected by contract closing on that outcome.
 /// `step` returns an outer error to abort the tactic, and an inner one to
 /// refuse the goal it was given.
 fn apply_claim_step<'a>(
@@ -3100,8 +3098,8 @@ fn apply_claim_step<'a>(
     root: Option<&Proof<'a>>,
     source_key: &FunctionContractClaimKey,
     surface_goal: &SyntaxProposition,
-    candidates: impl FnOnce() -> Result<Vec<Option<crate::kernel::ContractClaimGoal>>, ClickError>,
-    step: impl Fn(&Proof<'a>, ClaimProofOrigin) -> Result<Result<Proof<'a>, ClickError>, ClickError>,
+    goal: impl FnOnce() -> Result<Option<crate::kernel::ContractClaimGoal>, ClickError>,
+    step: impl FnOnce(&Proof<'a>, ClaimProofOrigin) -> Result<Result<Proof<'a>, ClickError>, ClickError>,
 ) -> Result<Result<ClaimStepApplied<'a>, ClaimStepMiss>, ClickError> {
     if let Some((rewritten, checkpoint)) = rewritten {
         let rewritten = match root {
@@ -3122,34 +3120,26 @@ fn apply_claim_step<'a>(
             }
         };
     }
-    let candidates = candidates()?;
     let Some(root) = root else {
         return Ok(Err(ClaimStepMiss {
             error: None,
             origin: ClaimProofOrigin::Fresh,
         }));
     };
-    let mut last_error = None;
-    for goal in candidates {
-        let focused = match goal {
-            Some(goal) => root.driver().open_contract_claim(&goal, surface_goal)?,
-            None => root.focus_source_contract_claim(source_key, surface_goal)?,
-        };
-        match step(&focused, ClaimProofOrigin::Fresh)? {
-            Ok(proof) => {
-                return Ok(Ok(ClaimStepApplied {
-                    certificate: proof.certificate(),
-                    proof,
-                }));
-            }
-            Err(error) => last_error = Some(error),
+    let focused = focus_claim_goal(root, goal()?, source_key, surface_goal)?;
+    match step(&focused, ClaimProofOrigin::Fresh)? {
+        Ok(proof) => Ok(Ok(ClaimStepApplied {
+            certificate: proof.certificate(),
+            proof,
+        })),
+        Err(error) => {
+            check_verification_deadline()?;
+            Ok(Err(ClaimStepMiss {
+                error: Some(error),
+                origin: ClaimProofOrigin::Fresh,
+            }))
         }
     }
-    check_verification_deadline()?;
-    Ok(Err(ClaimStepMiss {
-        error: last_error,
-        origin: ClaimProofOrigin::Fresh,
-    }))
 }
 
 /// Starts a result-aware proof for the same claim the ordinary closers focus.
@@ -4597,21 +4587,16 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                 // if the preceding scopes have established more facts.
                 let claim = claims[*claim_index];
                 let key = claim.key();
-                let registered = crate::instrumentation::measure_operation(
-                    function.name(),
-                    "explicit return closer",
-                    "return claim goal lowering",
-                    || contract_closing_goal(
-                        function,
-                        proof_context.constants.entry_context.as_ref().map(|entry| entry.cases.closing_entry()),
-                        outcome_proof.as_ref().and_then(Proof::claim_goals).and_then(|goals| goals.target(&key)),
-                        contract_pre_state,
-                        arguments,
-                        outcome,
-                        &path_assumptions,
-                        return_claim_context,
-                        Some(claim),
-                    ),
+                let registered = measured_contract_closing_goal(
+                    function,
+                    proof_context.constants.entry_context.as_ref().map(|entry| entry.cases.closing_entry()),
+                    outcome_proof.as_ref().and_then(Proof::claim_goals).and_then(|goals| goals.target(&key)),
+                    contract_pre_state,
+                    arguments,
+                    outcome,
+                    &path_assumptions,
+                    return_claim_context,
+                    Some(claim),
                 )?;
                 let mut scope = match direct_proof.driver().open_grouped_claim(surface_goal, key, registered) {
                     Ok((scope, instance)) => {
@@ -7151,7 +7136,7 @@ fn finish_ordered_proof<'a>(
                                     else {
                                         unreachable!("resource ensures were handled above")
                                     };
-                                    let kernel_goals = contract_closing_goal_forms(
+                                    let kernel_goal = measured_contract_closing_goal(
                                         function,
                                         proof_context
                                             .constants
@@ -7174,39 +7159,35 @@ fn finish_ordered_proof<'a>(
                                     // Independently prove that exact original
                                     // claim on the current root; never treat a
                                     // failed rewritten proof as a success.
-                                    if is_known && rewritten_claim_proofs[claim_index].is_some() {
-                                        if let Some(root) = &fixed_state_root {
-                                            for original in kernel_goals.iter().flatten() {
-                                                let candidate = root
-                                                    .driver()
-                                                    .open_contract_claim_without_lowering_facts(
-                                                        original,
-                                                        surface_goal,
-                                                    )?
-                                                    .driver()
-                                                    .apply_step(ProofStep::CloseByFact);
-                                                if let Ok(proof) = candidate {
-                                                    retained_certificate =
-                                                        Some(proof.certificate());
-                                                    record_claim_closure(
-                                                        &mut outcome_proof,
-                                                        &mut closures,
-                                                        claims,
-                                                        &completed_execution,
-                                                        path_index,
-                                                        claim_index,
-                                                        ClaimClosure::by_exact_check_completing(
-                                                            claims[claim_index].key(),
-                                                            path_index,
-                                                            proof.completed_proposition()?,
-                                                        ),
-                                                    )?;
-                                                    closed_any = true;
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        if closed_any {
+                                    if is_known
+                                        && rewritten_claim_proofs[claim_index].is_some()
+                                        && let (Some(root), Some(original)) =
+                                            (&fixed_state_root, &kernel_goal)
+                                    {
+                                        let candidate = root
+                                            .driver()
+                                            .open_contract_claim_without_lowering_facts(
+                                                original,
+                                                surface_goal,
+                                            )?
+                                            .driver()
+                                            .apply_step(ProofStep::CloseByFact);
+                                        if let Ok(proof) = candidate {
+                                            retained_certificate = Some(proof.certificate());
+                                            record_claim_closure(
+                                                &mut outcome_proof,
+                                                &mut closures,
+                                                claims,
+                                                &completed_execution,
+                                                path_index,
+                                                claim_index,
+                                                ClaimClosure::by_exact_check_completing(
+                                                    claims[claim_index].key(),
+                                                    path_index,
+                                                    proof.completed_proposition()?,
+                                                ),
+                                            )?;
+                                            closed_any = true;
                                             break;
                                         }
                                     }
@@ -7215,7 +7196,7 @@ fn finish_ordered_proof<'a>(
                                         fixed_state_root.as_ref(),
                                         &claim.key(),
                                         surface_goal,
-                                        || Ok(kernel_goals),
+                                        || Ok(kernel_goal),
                                         |focused, origin| {
                                             // A rewritten claim proof applies the
                                             // written step as is; a fresh goal plans
@@ -7363,7 +7344,7 @@ fn finish_ordered_proof<'a>(
                                     &claim.key(),
                                     surface_goal,
                                     || {
-                                        contract_closing_goal_forms(
+                                        measured_contract_closing_goal(
                                             function,
                                             proof_context
                                                 .constants
