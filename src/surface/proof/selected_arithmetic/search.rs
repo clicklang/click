@@ -1656,11 +1656,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// arithmetic alone.
     pub(in crate::surface::proof) fn prove_stated_fact(
         search_input: &Proof<'a>,
-        fact: &SyntaxProposition,
+        fact: CitedPremise,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prove_stated_fact");
-        let Ok(scope) = search_input.driver().open_have(fact.clone()) else {
+        let Ok(scope) = search_input
+            .driver()
+            .open_have_kernel(fact.kernel, fact.spelling)
+        else {
             return Ok(None);
         };
         let Some(closed) = (scope).driver().try_arithmetic_fact_closure()? else {
@@ -1677,96 +1680,31 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_definedness_by_bounds");
-        // A pointer distance has the same written subtraction, but its
-        // domain is a relationship between pointers, not signed overflow.
-        if matches!(search_input.goal(), Some(Proposition::Predicate { name, .. })
-            if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME)
-        {
-            return Ok(None);
-        }
-        let goal_spelling = search_input.goal_spelling();
-        let Some(SyntaxProposition::Defined { expression }) = goal_spelling.as_ref() else {
+        // Only the goal's signed operation has a representability domain.
+        // A pointer difference and an unsigned subtraction do not qualify.
+        let Some(sum) = search_input.signed_sum() else {
             return Ok(None);
         };
-        let (left, right, subtract) = match expression {
-            SyntaxTerm::Add(left, right) => (left, right, false),
-            SyntaxTerm::Subtract(left, right) => (left, right, true),
-            _ => return Ok(None),
-        };
-        let exact = if subtract {
-            SyntaxTerm::Subtract(Box::new(to_integer(left)), Box::new(to_integer(right)))
-        } else {
-            SyntaxTerm::Add(Box::new(to_integer(left)), Box::new(to_integer(right)))
-        };
-        // An operand that is itself an operation must be defined too; prove
-        // that first so the goal is complete once the outer one is.
-        let mut base = search_input.clone();
-        for operand in [left.as_ref(), right.as_ref()] {
-            if matches!(operand, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..)) {
-                let defined = SyntaxProposition::Defined {
-                    expression: operand.clone(),
+        let mut proof = search_input.clone();
+        for (operand, spelling) in sum.operands() {
+            if let Some(domain) = CitedPremise::read_domain(operand, sum.format, spelling) {
+                let Some(next) = Self::prepare_integer_read_domain(&proof, domain)? else {
+                    return Ok(None);
                 };
-                if let Some(next) =
-                    crate::surface::proof::ProofSearch::prove_stated_fact(&(base), &defined)?
-                {
-                    base = next;
-                }
-            } else {
-                let defined = SyntaxProposition::Defined {
-                    expression: operand.clone(),
-                };
-                let kernel =
-                    base.lower_cited_surface_proposition(&defined, "signed read domain")?;
-                if matches!(kernel, Proposition::MemoryReadDefined { .. }) {
-                    let Some(next) = Self::prepare_integer_read_domain(
-                        &base,
-                        crate::surface::proof::smart_closures::CitedPremise {
-                            kernel,
-                            spelling: defined,
-                        },
-                    )?
-                    else {
-                        return Ok(None);
-                    };
-                    base = next;
-                }
-            }
-        }
-        // The formats a definedness fact can be stated at, each by its
-        // range (`machine_integer::definedness`).
-        for ty in crate::kernel::machine_integer::definedness::defined_formats() {
-            let (minimum, maximum) = crate::kernel::machine_integer::range::range(ty);
-            let lower = SyntaxProposition::Comparison {
-                left: exact.clone(),
-                operator: ComparisonOperator::GreaterEqual,
-                right: SyntaxTerm::IntegerLiteral(minimum.to_string()),
-            };
-            let upper = relate(
-                exact.clone(),
-                SyntaxTerm::IntegerLiteral(maximum.to_string()),
-                Relation::LessEqual,
-            );
-            let Some(bounded) =
-                crate::surface::proof::ProofSearch::prove_stated_fact(&(base), &lower)?
-            else {
-                continue;
-            };
-            let Some(bounded) =
-                crate::surface::proof::ProofSearch::prove_stated_fact(&(bounded), &upper)?
-            else {
-                continue;
-            };
-            // The goal may also ask that each operand is defined, which
-            // the facts already say.
-            if let Some(closed) =
-                crate::surface::proof::ProofSearch::try_direct_logical_closure(&(bounded))
-                    .ok()
-                    .flatten()
+                proof = next;
+            } else if let Some(domain) = CitedPremise::signed_sum_domain(operand, spelling)
+                && let Some(next) = Self::prove_stated_fact(&proof, domain)?
             {
-                return Ok(Some(closed));
+                proof = next;
             }
         }
-        Ok(None)
+        for bound in sum.result_bounds() {
+            let Some(next) = Self::prove_stated_fact(&proof, bound)? else {
+                return Ok(None);
+            };
+            proof = next;
+        }
+        Ok(Self::try_direct_logical_closure(&proof).ok().flatten())
     }
 
     /// Close a machine order goal `a < b` or `a <= b` by proving its
@@ -1801,40 +1739,31 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_machine_goal_through_integer_for");
-        let goal_spelling = search_input.goal_spelling();
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
+        let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
-        if !matches!(goal, Proposition::ConditionIs(_, true)) {
+        let Some((_, relation, sides, true)) = goal.machine_comparison_operands() else {
             return Ok(None);
-        }
+        };
         let Some(order) = MachineOrder::of(goal) else {
             return Ok(None);
         };
         if (order == MachineOrder::Equal64) != wide_equality {
             return Ok(None);
         }
-        let Some((lower, upper, relation, true)) = relation_parts(surface_goal) else {
-            return Ok(None);
-        };
         let _arithmetic_scope = is_word32_equality(goal).then(MachineEqualityBridgeScope::enter);
-        // A machine comparison is the Integer comparison of its operands'
-        // exact observations, so its Integer reading is the goal itself:
-        // state each sum or difference defined, as `to_integer` of it needs,
-        // and close the goal by `Integer` arithmetic with operation identities.
+        // Derive the domains from the original operands. An order can be
+        // spelled in either orientation and a saved value can name a sum.
         let mut base = search_input.clone();
         let mut stated = false;
-        for side in [&lower, &upper] {
-            if matches!(side, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..)) {
-                let defined = SyntaxProposition::Defined {
-                    expression: side.clone(),
-                };
-                if let Some(next) =
-                    crate::surface::proof::ProofSearch::prove_stated_fact(&(base), &defined)?
-                {
-                    base = next;
-                    stated = true;
-                }
+        for operand in sides {
+            if operand.binary().is_some()
+                && let Some(spelling) = search_input.machine_operand_spelling(operand)
+                && let Some(domain) = CitedPremise::signed_sum_domain(operand, &spelling)
+                && let Some(next) = Self::prove_stated_fact(&base, domain)?
+            {
+                base = next;
+                stated = true;
             }
         }
         // Without a stated definedness fact this is the selected-premise arithmetic `close()`
@@ -1846,7 +1775,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         // Simplex refutes bounds; an equality is proved from its two.
-        if relation == Relation::Equal {
+        if relation == CompareRelation::Equal {
             return crate::surface::proof::ProofSearch::try_equality_by_bounds(&(base));
         }
         crate::surface::proof::ProofSearch::selected_arithmetic(&(base), true, &[])

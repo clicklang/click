@@ -1,6 +1,5 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-use crate::surface::proof::smart_closures::CitedPremise;
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Prove the exact result bounds through ordinary Integer laws.
     pub(in crate::surface::proof) fn try_signed_definedness_bounds(
@@ -10,26 +9,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_definedness_bounds");
-        let Some(((_, operands, subtract), [left, right])) =
-            search_input.signed_definedness_surface_operation()
-        else {
+        let Some(sum) = search_input.signed_sum() else {
             return Ok(None);
         };
-        let format = match width {
-            SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
-            SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
-        };
-        let (minimum, maximum) = format.bounds();
-        let [a, b] = operands
-            .each_ref()
-            .map(|value| value.written_operand_view());
-        let (Some(x), Some(y)) = (a.observe(format), b.observe(format)) else {
+        if sum.format != signed_format(width) {
             return Ok(None);
-        };
+        }
         let mut proof = search_input.clone();
         let mut listed = premises;
-        for (operand, spelling) in [(a, &left), (b, &right)] {
-            if let Some(domain) = CitedPremise::read_domain(operand, format, spelling)
+        for (operand, spelling) in sum.operands() {
+            if let Some(domain) = CitedPremise::read_domain(operand, sum.format, spelling)
                 && !listed.iter().any(|p| p.kernel == domain.kernel)
             {
                 let Some(next) = Self::prepare_integer_read_domain(&proof, domain.clone())? else {
@@ -41,39 +30,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         // These are the operands of the kernel query. The written bounds
         // are also the citations used by both subsequent result proofs.
-        let observe = |term: &SyntaxTerm| super::super::wide_arithmetic::to_integer(term);
-        let (x, y) = (
-            crate::kernel::SharedIntegerTerm::from(x),
-            crate::kernel::SharedIntegerTerm::from(y),
-        );
-        let bounds = |value: &crate::kernel::SharedIntegerTerm, spelling: SyntaxTerm| {
-            [
-                CitedPremise::integer_bound(value, spelling.clone(), minimum.clone(), false),
-                CitedPremise::integer_bound(value, spelling, maximum.clone(), true),
-            ]
-        };
-        for range in bounds(&x, observe(&left))
-            .into_iter()
-            .chain(bounds(&y, observe(&right)))
-        {
+        for range in sum.operand_bounds() {
             let Some(next) = Self::ordinary_integer_fact(&proof, &range, &[])? else {
                 return Ok(None);
             };
             proof = next;
             listed.push(range);
         }
-        let (value, expression) = if subtract {
-            (
-                crate::kernel::IntegerTerm::Subtract(x, y),
-                SyntaxTerm::Subtract(Box::new(observe(&left)), Box::new(observe(&right))),
-            )
-        } else {
-            (
-                crate::kernel::IntegerTerm::Add(x, y),
-                SyntaxTerm::Add(Box::new(observe(&left)), Box::new(observe(&right))),
-            )
-        };
-        for bound in bounds(&value.into(), expression) {
+        for bound in sum.result_bounds() {
             let Some(next) = Self::ordinary_integer_fact(&proof, &bound, &listed)? else {
                 return Ok(None);
             };
@@ -97,7 +61,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
-        let Some(((width, operands, subtract), [surface_left, surface_right])) =
+        let Some(((width, operands, _), [surface_left, surface_right])) =
             search_input.signed_definedness_surface_operation()
         else {
             return Ok(None);
@@ -120,7 +84,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return crate::surface::proof::ProofSearch::try_signed_definedness_after_operand_substitution(
                 search_input,
                 width,
-                subtract,
                 operands,
             );
         }
@@ -135,7 +98,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         crate::surface::proof::ProofSearch::try_signed_definedness_after_operand_substitution(
             search_input,
             width,
-            subtract,
             operands,
         )
     }
@@ -190,43 +152,36 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let mut proof = search_input.clone();
         for (term, surface) in operands {
-            if signed_width_constant_view(width, term).is_some() {
+            let Some(domain) = CitedPremise::read_domain(term, signed_format(width), surface)
+                .or_else(|| CitedPremise::signed_sum_domain(term, surface))
+            else {
+                continue;
+            };
+            if premises.iter().any(|p| p.kernel == domain.kernel) {
                 continue;
             }
-            let defined = SyntaxProposition::Defined {
-                expression: surface.clone(),
-            };
-            if premises.iter().any(|p| p.spelling == defined) {
-                continue;
-            }
-            let Ok(scope) = proof.driver().open_have(defined.clone()) else {
-                return Ok(None);
-            };
-            let Some(kernel) = scope.goal().cloned() else {
+            let Ok(scope) = proof
+                .driver()
+                .open_have_kernel(domain.kernel, domain.spelling)
+            else {
                 return Ok(None);
             };
             let Some(closed) = scope.driver().try_solve_closure()? else {
                 return Ok(None);
             };
-            proof = closed.join()?;
-            premises.push(CitedPremise {
-                kernel,
-                spelling: defined,
-            });
+            let (next, established) = closed.join_cited()?;
+            proof = next;
+            premises.push(established);
         }
         Self::try_signed_definedness_bounds(&proof, width, premises)
     }
 
-    /// An operand whose summands are fixed by exact constant equalities,
-    /// such as a count `A + n` with `A == 0`, is first restated without
-    /// them: `count == n` is proved as a `have` by `close()`, `defined(n + 1)`
-    /// as a `have` from the bounds of `n`, and the goal, rewritten by the
-    /// first, closes from both. Each summand is a keyed lookup; nothing
-    /// scans the context.
+    /// Remove summands proved zero by exact indexed equalities. Rewrite
+    /// the open goal with each checked equation. This preserves the other
+    /// conjuncts and the original memory reads when proving the smaller sum.
     pub(in crate::surface::proof) fn try_signed_definedness_after_operand_substitution(
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
-        subtract: bool,
         operands: [(MachineOperandView<'_>, &SyntaxTerm); 2],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -235,71 +190,65 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         );
         let assumptions = search_input.facts().assumptions();
         let mut proof = search_input.clone();
-        let mut equalities = Vec::new();
-        let mut restated = Vec::new();
+        let mut equalities = Vec::<CitedPremise>::new();
         for (term, surface) in operands {
-            let simpler = substitute_constant_summands(width, term, &|summand| {
+            let Some(simpler) = substitute_constant_summands(width, term, &|summand| {
                 assumptions
                     .signed_constant_bound_facts(width, summand)
                     .iter()
                     .find_map(|fact| exact_signed_equality_constant(width, fact, summand))
-            })
-            .and_then(|substituted| {
-                search_input.synthesize_machine_term_here(MachineOperandView::Shared(&substituted))
-            });
-            let Some(simpler) = simpler else {
-                restated.push(surface.clone());
+            }) else {
                 continue;
             };
-            let equality = SyntaxProposition::Comparison {
-                left: surface.clone(),
-                operator: ComparisonOperator::Equal,
-                right: simpler.clone(),
-            };
-            if equalities.contains(&equality) {
-                restated.push(simpler);
+            let reduced = MachineOperandView::Shared(&simpler);
+            let kernel = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
+                    CompareRelation::Equal.fact_format(signed_format(width)),
+                    CompareRelation::Equal,
+                    [term, reduced],
+                ),
+                true,
+            );
+            if equalities.iter().any(|p| p.kernel == kernel) {
                 continue;
             }
-            let Ok(scope) = proof.driver().open_have(equality.clone()) else {
+            let Some(right) = search_input.synthesize_machine_term_here(reduced) else {
+                continue;
+            };
+            let spelling = SyntaxProposition::Comparison {
+                left: surface.clone(),
+                operator: ComparisonOperator::Equal,
+                right,
+            };
+            let Ok(scope) = proof.driver().open_have_kernel(kernel, spelling) else {
                 return Ok(None);
             };
-            let Some(scope) = (scope).driver().try_solve_closure()? else {
+            let Some(scope) = scope.driver().try_solve_closure()? else {
                 return Ok(None);
             };
-            proof = scope.join()?;
-            equalities.push(equality);
-            restated.push(simpler);
+            let (next, cited) = scope.join_cited()?;
+            proof = next;
+            equalities.push(cited);
         }
         if equalities.is_empty() {
             return Ok(None);
         }
-        let [left, right]: [SyntaxTerm; 2] = restated
-            .try_into()
-            .expect("one restated spelling per operand");
-        let defined = SyntaxProposition::Defined {
-            expression: if subtract {
-                SyntaxTerm::Subtract(Box::new(left), Box::new(right))
-            } else {
-                SyntaxTerm::Add(Box::new(left), Box::new(right))
-            },
-        };
-        let Ok(scope) = proof.driver().open_have(defined) else {
-            return Ok(None);
-        };
-        let Some(scope) = (scope).driver().try_signed_definedness_closure()? else {
-            return Ok(None);
-        };
-        let mut proof = scope.join()?;
-        for equality in equalities {
-            let Ok(rewritten) = proof.driver().apply_step(ProofStep::Rewrite(equality)) else {
+        for equality in &equalities {
+            let Ok(rewritten) = proof.driver().apply_cited_rewrite(equality) else {
                 return Ok(None);
             };
+            if rewritten.focused_discharged() {
+                return Ok(Some(rewritten));
+            }
             proof = rewritten;
         }
-        if proof.is_complete() {
-            return Ok(Some(proof));
+        if proof.goal() == search_input.goal() {
+            return Ok(None);
         }
-        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))
+        if let Some(closed) = Self::try_direct_logical_closure(&proof)? {
+            return Ok(Some(closed));
+        }
+        Self::try_signed_definedness_closure(&proof)
     }
 
     /// `deduce(..)` on an `int32` or `int64` definedness goal: cite

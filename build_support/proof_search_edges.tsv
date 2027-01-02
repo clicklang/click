@@ -219,7 +219,7 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_equality
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	driver	4
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	try_solve_closure	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	prove_stated_fact	3
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	prove_stated_fact	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	try_direct_logical_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	definition_condition_plan	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	driver	3
@@ -244,7 +244,7 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_single_r
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_single_rewrite_closure	driver	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_wide_equality_through_integer	try_machine_goal_through_integer_for	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_restricted_signed_definedness_closure	try_signed_definedness_bounds	1
-src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_after_operand_substitution	driver	5
+src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_after_operand_substitution	driver	3
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_after_operand_substitution	try_direct_logical_closure	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_after_operand_substitution	try_signed_definedness_closure	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_after_operand_substitution	try_solve_closure	1

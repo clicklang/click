@@ -58,7 +58,7 @@ fn selected_integer_arithmetic_uses_native_bounds_without_speculative_lowering()
         // claims: `to_integer(x) <= -1` alone would be the native `x <= -1`,
         // which plain selected-premise arithmetic decides with no bridge.
         let successor = SyntaxTerm::Add(
-            Box::new(to_integer(&written)),
+            Box::new(crate::surface::proof::wide_arithmetic::to_integer(&written)),
             Box::new(integer_literal("1")),
         );
         let surface_goal = relate(successor.clone(), integer_literal("0"), Relation::LessEqual);

@@ -1458,6 +1458,24 @@ fn written_arithmetic_operands(
     Some(children)
 }
 
+impl CitedPremise {
+    /// Domain of the operation actually evaluated by this expression.
+    /// A local holding a previous sum does not evaluate that sum again.
+    pub(in crate::surface::proof) fn signed_sum_domain(
+        operand: MachineOperandView<'_>,
+        expression: &SyntaxTerm,
+    ) -> Option<Self> {
+        use crate::kernel::MachineBinaryOp::{Add, Subtract};
+        let (format, Add | Subtract, _) = operand.binary()? else {
+            return None;
+        };
+        if !crate::kernel::machine_integer::representation::files_definedness(format) {
+            return None;
+        }
+        machine_domains(operand, None, Some(expression.clone())).next()
+    }
+}
+
 /// A law can observe a load directly, or evaluate a signed expression
 /// with its own range conditions. Only a direct load supplies an independent
 /// read premise. A load inside a sum is checked when evaluating that sum,

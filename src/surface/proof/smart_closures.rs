@@ -966,9 +966,38 @@ enum Spelling {
 /// A plan operand keeps its kernel identity, including the observation's
 /// format and memory version. Only expansion needs the source expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Operand {
+pub(super) struct Operand {
     term: crate::kernel::SharedIntegerTerm,
     surface: SyntaxTerm,
+}
+
+impl Operand {
+    pub(super) fn observe(
+        value: MachineOperandView<'_>,
+        format: MachineIntegerType,
+        spelling: &SyntaxTerm,
+    ) -> Option<Self> {
+        Some(Self {
+            term: value.observe(format)?.into(),
+            surface: super::wide_arithmetic::to_integer(spelling),
+        })
+    }
+
+    pub(super) fn range(self, format: MachineIntegerType) -> [CitedPremise; 2] {
+        let (minimum, maximum) = format.bounds();
+        [
+            CitedPremise::integer_bound(&self.term, self.surface.clone(), minimum, false),
+            CitedPremise::integer_bound(&self.term, self.surface, maximum, true),
+        ]
+    }
+
+    pub(super) fn sum_or_difference(self, right: Self, subtract: bool) -> Self {
+        if subtract {
+            integer_composition::subtract(self, right)
+        } else {
+            integer_composition::add(self, right)
+        }
+    }
 }
 
 /// Spell just the operands a plan asks for. The proof's raising site supplies
@@ -4848,6 +4877,34 @@ mod native_observation_tests {
                     }
                 },
             );
+        }
+    }
+
+    #[test]
+    fn signed_result_bounds_use_the_goals_width_and_replay_both_orders() {
+        for (ty, expected) in [
+            ("int32", MachineIntegerType::Int32),
+            ("int64", MachineIntegerType::Int64),
+        ] {
+            for op in ["+", "-"] {
+                with_goal(
+                    &format!("theorem bound(x: {ty}, y: {ty}) {{ ensures defined(x {op} y); }}"),
+                    |root, _| {
+                        let (bounds, calls) = count_lowerings(|| {
+                            let sum = root.signed_sum().unwrap();
+                            assert_eq!(sum.format, expected);
+                            sum.result_bounds()
+                        });
+                        assert_eq!(calls, 0);
+                        for bound in bounds {
+                            let replay = root
+                                .lower_surface_proposition(&bound.spelling, "replay signed range")
+                                .unwrap();
+                            assert_eq!(bound.kernel, replay, "{ty} {op}: {:?}", bound.spelling);
+                        }
+                    },
+                );
+            }
         }
     }
 
