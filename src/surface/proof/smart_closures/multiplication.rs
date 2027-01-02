@@ -82,7 +82,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         actual.clone(),
                     );
                     let scope = proof.driver().open_have_kernel(claim, equality)?;
-                    let Some(joined) = Self::try_prove_by_theorem(
+                    let Some((joined, _)) = Self::try_prove_by_theorem(
                         scope,
                         TheoremApplication {
                             name: "click::integer::multiply_commutative".into(),

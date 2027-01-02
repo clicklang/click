@@ -720,79 +720,32 @@ pub(super) fn preservation_separation_matches(
     }
 }
 
-/// Expand a written list of footprint separations into independent preservation
-/// equalities. Endpoint connectivity is ordinary equality reasoning; this reads
-/// no execution history and discovers no missing footprint or premise.
-pub(super) fn statement_preservation_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    let (start, read) = preservation_read(source, target)?;
-    let mut steps = Vec::new();
-    let mut includes_start = false;
-    for premise in premises {
-        if premise == source {
-            continue;
-        }
-        let SyntaxProposition::Separate {
-            left: ResourceSubject::Footprint(region),
-            ..
-        } = premise
-        else {
-            return None;
-        };
-        if !matches!(region, CodeRegionRef::Region(_) | CodeRegionRef::Path(_)) {
-            return None;
-        }
-        includes_start |= region == &start;
-        let at = |kind| SyntaxTerm::At {
-            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: region.clone(),
-                kind,
-            }),
-            expression: Box::new(read.clone()),
-        };
-        steps.push(ProofStep::Have {
-            name: None,
-            proposition: SyntaxProposition::Comparison {
-                left: at(ProgramPointKind::Exit),
-                operator: ComparisonOperator::Equal,
-                right: at(ProgramPointKind::Entry),
-            },
-            proof: Box::new(
-                ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-                    .expect("close is an ordinary certificate step"),
-            ),
-        });
-    }
-    if !includes_start {
-        return None;
-    }
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
+/// How to transport a selected comparison or implication. Each leaf points
+/// at its original fact and the subset of the selected footprint evidence
+/// for each of its reads. Branches follow the current goal's conjunctions.
+pub(super) enum PreservationPart<'p> {
+    Split,
+    Right,
+    Join,
+    Leaf(Box<PreservationLeaf<'p>>),
 }
 
-/// Carry a comparison whose read operands change state. All selected
-/// footprints remain ordinary preservation steps; no ambient premise discovery.
-pub(super) fn comparison_preservation_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    let pairs = comparison_preservation_reads(source, target)?;
-    read_preservation_rewrite_steps(source, pairs, premises)
+pub(super) struct PreservationLeaf<'p> {
+    pub source: CitedPremise,
+    pub reads: Vec<PreservedRead<'p>>,
+    pub rewrite: bool,
 }
 
-/// Preserve matching logical trees under an implication. Walk only the written
-/// trees, deduplicate exact read pairs, and let equality closure connect the
-/// whole fact after preservation. Rewriting the whole goal once per read would
-/// make replay quadratic in the number of distinct reads.
-pub(super) fn implication_preservation_steps(
+pub(super) struct PreservedRead<'p> {
+    pub historical: SyntaxTerm,
+    pub current: SyntaxTerm,
+    pub separations: Vec<&'p CitedPremise>,
+}
+
+fn implication_preservation_reads(
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
+) -> Option<Vec<(SyntaxTerm, SyntaxTerm)>> {
     if !matches!(target, SyntaxProposition::Implies(..)) {
         return None;
     }
@@ -837,90 +790,7 @@ pub(super) fn implication_preservation_steps(
             _ => return None,
         }
     }
-    let (mut steps, _) = read_preservation_steps(source, pairs, premises)?;
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
-}
-
-fn read_preservation_rewrite_steps(
-    source: &SyntaxProposition,
-    pairs: Vec<(SyntaxTerm, SyntaxTerm)>,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    let (mut steps, equalities) = read_preservation_steps(source, pairs, premises)?;
-    steps.extend(equalities.into_iter().map(ProofStep::Rewrite));
-    steps.push(ProofStep::CloseByFact);
-    Some(steps)
-}
-
-/// Construct the ordinary read equalities. Premise selection is indexed by
-/// written subject, so many logical leaves do not rescan all separations.
-fn read_preservation_steps(
-    source: &SyntaxProposition,
-    pairs: Vec<(SyntaxTerm, SyntaxTerm)>,
-    premises: &[SyntaxProposition],
-) -> Option<(Vec<ProofStep>, Vec<SyntaxProposition>)> {
-    let separations = premises
-        .iter()
-        .filter(|p| *p != source)
-        .cloned()
-        .collect::<Vec<_>>();
-    let selected = if pairs.len() == 1 {
-        vec![separations]
-    } else {
-        let mut selected = vec![Vec::new(); pairs.len()];
-        let mut by_subject = std::collections::HashMap::<TransportReadSubject, Vec<usize>>::new();
-        for (index, (_, read)) in pairs.iter().enumerate() {
-            crate::instrumentation::record_deterministic_work(1);
-            by_subject
-                .entry(transport_read_subject(read)?)
-                .or_default()
-                .push(index);
-        }
-        for premise in separations {
-            crate::instrumentation::record_deterministic_work(1);
-            let SyntaxProposition::Separate {
-                left: ResourceSubject::Footprint(_),
-                right,
-            } = &premise
-            else {
-                return None;
-            };
-            let indices = by_subject.get(&transport_separation_subject(right)?)?;
-            // Each visit emits this explicitly supplied preservation in a
-            // selected read proof, including several fields of one resource.
-            for &index in indices {
-                crate::instrumentation::record_deterministic_work(1);
-                selected[index].push(premise.clone());
-            }
-        }
-        selected
-    };
-    let have = |proposition, steps| ProofStep::Have {
-        name: None,
-        proposition,
-        proof: Box::new(ProofCertificate::from_steps(steps).expect("ordinary preservation proof")),
-    };
-    // The written source is a premise, not a new assumption. Each written
-    // separation is used by at least one preservation proof and checked there.
-    let mut steps = vec![have(source.clone(), vec![ProofStep::CloseByFact])];
-    let mut equalities = Vec::new();
-    for ((historical, current), separations) in pairs.into_iter().zip(selected) {
-        let reflexive = SyntaxProposition::Comparison {
-            left: historical.clone(),
-            operator: ComparisonOperator::Equal,
-            right: historical.clone(),
-        };
-        let bridge = SyntaxProposition::Comparison {
-            left: current,
-            operator: ComparisonOperator::Equal,
-            right: historical,
-        };
-        let equality_steps = statement_preservation_steps(&reflexive, &bridge, &separations)?;
-        steps.push(have(bridge.clone(), equality_steps));
-        equalities.push(bridge);
-    }
-    Some((steps, equalities))
+    Some(pairs)
 }
 
 /// Read bridges selected by the written comparison only.
@@ -1078,225 +948,152 @@ fn scalar_preservation_read_leaves(
     (!reads.is_empty()).then_some(reads)
 }
 
-/// Select scalar leaves from the written historical conjunction. Index the
-/// leaf spellings once: neither ambient facts nor candidate histories are read.
-pub(super) fn conjunction_projection_preservation_steps(
+/// Select a single transition for each historical comparison. A projection
+/// or a permutation can name fewer leaves than the source. Preserve the
+/// exact kernel child, including when one selector covers the whole tree.
+pub(super) fn preservation_plan<'p>(
+    kernel: &Proposition,
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
+    evidence: &'p [CitedPremise],
+) -> Option<Vec<PreservationPart<'p>>> {
+    use std::collections::HashMap;
     if !matches!(
         target,
-        SyntaxProposition::Comparison { .. } | SyntaxProposition::And(..)
+        SyntaxProposition::Comparison { .. }
+            | SyntaxProposition::And(..)
+            | SyntaxProposition::Implies(..)
     ) {
         return None;
     }
-    let mut pending = vec![(source, None)];
-    let mut leaves = std::collections::HashMap::new();
-    let mut conjunction = false;
-    while let Some((proposition, retained_state)) = pending.pop() {
+    let mut pending = vec![(kernel, source, None)];
+    let mut leaves = Vec::new();
+    let mut by_spelling = HashMap::new();
+    while let Some((fact, spelling, at)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        match proposition {
-            SyntaxProposition::And(left, right) => {
-                conjunction = true;
-                pending.push((right.as_ref(), retained_state));
-                pending.push((left.as_ref(), retained_state));
-            }
+        match spelling {
             SyntaxProposition::At {
                 selector,
                 proposition,
-            } if retained_state.is_none() => {
-                pending.push((proposition.as_ref(), Some(selector)));
+            } if at.is_none() => {
+                pending.push((fact, proposition, Some(selector)));
             }
-            SyntaxProposition::Comparison { .. } => {
-                if let Some(retained_state) = retained_state {
-                    // One selected witness. Failure of its ordinary proof does
-                    // not retry another state or discover extra premises.
-                    leaves.entry(proposition).or_insert(retained_state);
-                }
-            }
-            _ => {}
-        }
-    }
-    if !conjunction {
-        return None;
-    }
-    let mut pending = vec![Some(target)];
-    let mut selected = Vec::new();
-    let mut shape = Vec::new();
-    while let Some(node) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match node {
-            Some(SyntaxProposition::And(left, right)) => {
-                pending.push(None);
-                pending.push(Some(right));
-                pending.push(Some(left));
-            }
-            Some(target @ SyntaxProposition::Comparison { .. }) => {
-                let retained_state = leaves.get(target)?;
-                let source = SyntaxProposition::At {
-                    selector: (*retained_state).clone(),
-                    proposition: Box::new(target.clone()),
+            SyntaxProposition::And(left, right) => {
+                let Proposition::And(l, r) = fact else {
+                    return None;
                 };
-                shape.push(Some(selected.len()));
-                selected.push((source, target));
+                pending.push((r, right, at));
+                pending.push((l, left, at));
             }
-            None => shape.push(None),
-            _ => return None,
+            _ => {
+                let spelling = if let Some(selector) = at {
+                    by_spelling.entry(spelling).or_insert(leaves.len());
+                    SyntaxProposition::At {
+                        selector: selector.clone(),
+                        proposition: Box::new(spelling.clone()),
+                    }
+                } else {
+                    spelling.clone()
+                };
+                leaves.push(CitedPremise {
+                    kernel: fact.clone(),
+                    spelling,
+                });
+            }
         }
     }
-    conjunction_leaf_preservation_steps(source, premises, selected, shape)
-}
-
-/// Preserve a written conjunction tree without rescanning its premises at each
-/// branch. Only scalar leaves are copied; the tree is traversed by reference.
-pub(super) fn conjunction_preservation_steps(
-    source: &SyntaxProposition,
-    target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<Vec<ProofStep>> {
-    if !matches!(target, SyntaxProposition::And(..)) {
-        return None;
+    // Index the supplied separations once. A single footprint may protect
+    // multiple projections, so a leaf borrows the original citations.
+    let separations = evidence
+        .iter()
+        .filter(|s| {
+            matches!(
+                &s.spelling,
+                SyntaxProposition::Separate {
+                    left: ResourceSubject::Footprint(_),
+                    ..
+                }
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut by_subject = HashMap::<TransportReadSubject, Vec<usize>>::new();
+    for (index, separation) in separations.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let SyntaxProposition::Separate { right, .. } = &separation.spelling
+            && let Some(subject) = transport_separation_subject(right)
+        {
+            by_subject.entry(subject).or_default().push(index);
+        }
     }
-    enum Task<'a> {
-        Visit(
-            &'a SyntaxProposition,
-            &'a SyntaxProposition,
-            Option<&'a ProgramPointSelector>,
-        ),
+    enum Task<'g> {
+        Visit(&'g SyntaxProposition),
+        Right,
         Join,
     }
-    let mut pending = vec![Task::Visit(source, target, None)];
-    let mut leaves = Vec::new();
-    let mut shape = Vec::new();
+    let mut pending = vec![Task::Visit(target)];
+    let mut plan = Vec::new();
+    let mut used = vec![false; separations.len()];
+    let mut next = 0;
     while let Some(task) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        let Task::Visit(source, target, retained_state) = task else {
-            shape.push(None);
-            continue;
-        };
-        if let SyntaxProposition::At {
-            selector,
-            proposition,
-        } = source
-        {
-            if retained_state.is_some() {
-                return None;
-            }
-            pending.push(Task::Visit(proposition, target, Some(selector)));
-        } else if let (SyntaxProposition::And(sl, sr), SyntaxProposition::And(tl, tr)) =
-            (source, target)
-        {
-            pending.push(Task::Join);
-            pending.push(Task::Visit(sr, tr, retained_state));
-            pending.push(Task::Visit(sl, tl, retained_state));
-        } else {
-            let source = match retained_state {
-                Some(selector) => SyntaxProposition::At {
-                    selector: selector.clone(),
-                    proposition: Box::new(source.clone()),
-                },
-                None => source.clone(),
-            };
-            shape.push(Some(leaves.len()));
-            leaves.push((source, target));
-        }
-    }
-    conjunction_leaf_preservation_steps(source, premises, leaves, shape)
-}
-
-/// Both matching trees and selected/regrouped trees use one premise index and
-/// the same ordinary scalar proofs. `shape` is the target's postorder tree.
-fn conjunction_leaf_preservation_steps(
-    source: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-    leaves: Vec<(SyntaxProposition, &SyntaxProposition)>,
-    shape: Vec<Option<usize>>,
-) -> Option<Vec<ProofStep>> {
-    use std::collections::{HashMap, HashSet};
-    // Hash each explicit source once, rather than compare the whole conjunction
-    // with every premise. Each leaf is still proved by ordinary `close()`.
-    let mut sources = leaves
-        .iter()
-        .map(|(source, _)| source)
-        .collect::<HashSet<_>>();
-    sources.insert(source);
-    let mut by_subject = HashMap::<TransportReadSubject, Vec<usize>>::new();
-    let mut used = vec![false; premises.len()];
-    for (index, premise) in premises.iter().enumerate() {
-        crate::instrumentation::record_deterministic_work(1);
-        if sources.contains(premise) {
-            used[index] = true;
-            continue;
-        }
-        let SyntaxProposition::Separate {
-            left: ResourceSubject::Footprint(_),
-            right,
-        } = premise
-        else {
-            return None;
-        };
-        by_subject
-            .entry(transport_separation_subject(right)?)
-            .or_default()
-            .push(index);
-    }
-    let mut proofs = Vec::with_capacity(leaves.len());
-    for (source, target) in &leaves {
-        let reads = comparison_preservation_reads(source, target)?;
-        let mut selected = Vec::new();
-        let mut previous = None;
-        for (_, read) in &reads {
-            let key = transport_read_subject(read)?;
-            // Two operands can read the same subject; cite its evidence once.
-            if previous.as_ref() == Some(&key) {
+        let goal = match task {
+            Task::Right => {
+                plan.push(PreservationPart::Right);
                 continue;
             }
-            if let Some(indices) = by_subject.get(&key) {
-                for &index in indices {
-                    crate::instrumentation::record_deterministic_work(1);
-                    used[index] = true;
-                    selected.push(premises[index].clone());
-                }
+            Task::Join => {
+                plan.push(PreservationPart::Join);
+                continue;
             }
-            previous = Some(key);
-        }
-        proofs.push(Some(comparison_preservation_steps(
-            source, target, &selected,
-        )?));
-    }
-    if used.iter().any(|used| !used) {
-        return None;
-    }
-    let mut built = Vec::new();
-    for node in shape {
-        if let Some(index) = node {
-            built.push((
-                Some(std::sync::Arc::new(leaves[index].1.clone())),
-                proofs[index].take()?,
-            ));
+            Task::Visit(SyntaxProposition::And(left, right)) => {
+                plan.push(PreservationPart::Split);
+                pending.push(Task::Join);
+                pending.push(Task::Visit(right));
+                pending.push(Task::Right);
+                pending.push(Task::Visit(left));
+                continue;
+            }
+            Task::Visit(goal) => goal,
+        };
+        let index = by_spelling.get(goal).copied().unwrap_or(next);
+        let source = leaves.get(index)?.clone();
+        next += 1;
+        let rewrite = !matches!(goal, SyntaxProposition::Implies(..));
+        let pairs = if rewrite {
+            comparison_preservation_reads(&source.spelling, goal)?
         } else {
-            let (right_label, right) = built.pop()?;
-            let (left_label, left) = built.pop()?;
-            // Children were constructed above from ordinary steps. Do not walk
-            // their entire certificate trees again at every enclosing `both`.
-            let certificate = |steps| {
-                Box::new(
-                    ProofCertificate::from_steps_checking_arithmetic_later(steps)
-                        .expect("ordinary conjunction proof"),
-                )
+            implication_preservation_reads(&source.spelling, goal)?
+        };
+        let single = leaves.len() == 1 && pairs.len() == 1;
+        let mut reads = Vec::with_capacity(pairs.len());
+        for (historical, current) in pairs {
+            let selected = if single {
+                used.fill(true);
+                separations.clone()
+            } else {
+                let indices = by_subject.get(&transport_read_subject(&current)?)?;
+                indices
+                    .iter()
+                    .map(|&index| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        used[index] = true;
+                        separations[index]
+                    })
+                    .collect()
             };
-            built.push((
-                None,
-                vec![ProofStep::Both {
-                    conjuncts: [left_label, right_label],
-                    left_proof: certificate(left),
-                    right_proof: certificate(right),
-                }],
-            ));
+            reads.push(PreservedRead {
+                historical,
+                current,
+                separations: selected,
+            });
         }
+        plan.push(PreservationPart::Leaf(Box::new(PreservationLeaf {
+            source,
+            reads,
+            rewrite,
+        })));
     }
-    built.pop().map(|(_, steps)| steps)
+    used.into_iter().all(|used| used).then_some(plan)
 }
 
 #[derive(Eq, PartialEq, Hash)]

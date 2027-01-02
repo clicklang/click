@@ -1317,20 +1317,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 Some(local) => local,
                 None => spellings.surface(fact)?,
             };
-            if preservation_separation_matches(source, target, premise)
-                && !premises.contains(premise)
-            {
-                premises.push(premise.clone());
+            if preservation_separation_matches(source, target, premise) {
+                premises.push(CitedPremise {
+                    kernel: fact.clone(),
+                    spelling: premise.clone(),
+                });
             }
         }
-        let Some(steps) = statement_preservation_steps(source, target, &premises) else {
-            return Ok(None);
-        };
-        attempt::candidate_outcome(
-            search_input
-                .driver()
-                .apply_ordinary_transport_steps(target, steps),
-        )
+        Self::try_preservation_chain(search_input, source, target, &premises)
     }
 
     pub(in crate::surface::proof) fn try_history_indexed_equalities(

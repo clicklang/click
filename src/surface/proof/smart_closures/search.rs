@@ -661,6 +661,43 @@ fn range_base(mut base: &SyntaxTerm) -> Option<SyntaxTerm> {
     element_address_base(base).map(|base| SyntaxTerm::ProgramExpression(base.clone()))
 }
 
+/// The current goal supplies each scalar decoding. The selected premise
+/// supplies the held cell. Only the endpoints vary along the proof.
+fn preservation_bridge(
+    input: &Proof<'_>,
+    read: &PreservedRead<'_>,
+    cells: &std::collections::HashMap<crate::kernel::Address, LoadKind>,
+) -> Option<CitedPremise> {
+    use crate::kernel::proof::preservation::{CellObservation, field_equality_between};
+    let SyntaxTerm::At { selector, .. } = &read.historical else {
+        return None;
+    };
+    let view = input.premise_fixed_state_view()?;
+    let before = view.fixed_state.recorded_states.get(selector)?;
+    let after = view.fixed_state.state;
+    let spelling = SyntaxProposition::Comparison {
+        left: read.current.clone(),
+        operator: ComparisonOperator::Equal,
+        right: read.historical.clone(),
+    };
+    let kernel = if let Some(field) = observation_field(&spelling) {
+        field_equality_between(field, after.resources(), before.resources())?
+    } else {
+        let Proposition::ResourceSeparate { right, .. } = &read.separations.first()?.kernel else {
+            return None;
+        };
+        let Resource::Memory(range) = right.as_ref() else {
+            return None;
+        };
+        let address = range.start_pointer();
+        let kind = cells.get(&address)?;
+        let format = read_format(*kind, input.goal()?)?;
+        CellObservation::integer(address, format)
+            .equality_at(&after.program_point(), &before.program_point())?
+    };
+    Some(CitedPremise { kernel, spelling })
+}
+
 /// A raised model field carries the instance that supplied it, even when
 /// the same name now denotes another instance. Select only a single such
 /// projection. The kernel verifies both endpoints against the separation.
@@ -13124,18 +13161,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     Some(scope) => scope,
                     None => return Ok(None),
                 };
-            if let Some(closed) =
+            let checked = if let Some(closed) =
                 attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
             {
-                proof = closed.join()?;
+                closed
             } else if let Some(closed) =
                 scope.driver().try_preserve_selected_fact(&equality, &[])?
             {
-                proof = closed.join()?;
+                closed
             } else {
                 return Ok(None);
-            }
-            equalities.push(CitedPremise::from_have(&proof, equality));
+            };
+            let (next, fact) = checked.join_cited()?;
+            proof = next;
+            equalities.push(fact);
         }
         for equality in equalities {
             if proof.focused_discharged() {
@@ -13218,33 +13257,191 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(Some(proof));
             }
         }
-        let separations = premises
-            .iter()
-            .filter(|premise| {
-                matches!(
-                    premise,
-                    SyntaxProposition::Separate {
-                        left: ResourceSubject::Footprint(_),
-                        ..
-                    }
-                )
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        if let Some(steps) = statement_preservation_steps(source, target, &separations)
-            .or_else(|| comparison_preservation_steps(source, target, &separations))
-            .or_else(|| implication_preservation_steps(source, target, &separations))
-            .or_else(|| conjunction_preservation_steps(source, target, &separations))
-            .or_else(|| conjunction_projection_preservation_steps(source, target, &separations))
-            && let Some(proof) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_ordinary_transport_steps(target, steps),
-            )?
-        {
+        if let Some(proof) = Self::try_preservation_chain(search_input, source, target, cited)? {
             return Ok(Some(proof));
         }
-        Ok(None)
+        let Some(plan) =
+            source_fact.and_then(|kernel| preservation_plan(kernel, source, target, cited))
+        else {
+            return Ok(None);
+        };
+        attempt::candidate_outcome(Self::try_preservation_plan(search_input, plan))
+            .map(Option::flatten)
+    }
+
+    /// Follow the selected conjunction in proof order. Every comparison
+    /// uses the fact selected at the historical point, and every rewrite
+    /// consumes the exact equality the preceding scope just established.
+    fn try_preservation_plan(
+        input: &Proof<'a>,
+        plan: Vec<PreservationPart<'_>>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_preservation_plan");
+        let mut proof = input.clone();
+        let mut branches = Vec::new();
+        for part in plan {
+            check_verification_deadline()?;
+            crate::instrumentation::record_deterministic_work(1);
+            match part {
+                PreservationPart::Split => {
+                    let (both, split, ids) = proof.split_focused_both()?;
+                    branches.push((both.conjunction_checkpoint(ids)?, split, ids));
+                    proof = both.focus_branch(ids[0])?;
+                }
+                PreservationPart::Right => {
+                    let Some((_, _, ids)) = branches.last() else {
+                        return Ok(None);
+                    };
+                    proof = proof.focus_branch(ids[1])?;
+                }
+                PreservationPart::Join => {
+                    let Some((marker, split, ids)) = branches.pop() else {
+                        return Ok(None);
+                    };
+                    proof = proof.join_focused_both(&marker, split, ids)?;
+                }
+                PreservationPart::Leaf(leaf) => {
+                    let PreservationLeaf {
+                        source,
+                        reads,
+                        rewrite,
+                    } = *leaf;
+                    let Some(goal) = proof.goal() else {
+                        return Ok(None);
+                    };
+                    let cells = crate::kernel::resource_tracker::scalar_cells_read_by(goal)
+                        .into_iter()
+                        .collect::<std::collections::HashMap<_, _>>();
+                    (proof, _) = proof.driver().have_by_fact(source)?;
+                    let mut equalities = Vec::new();
+                    for read in reads {
+                        let Some(bridge) = preservation_bridge(&proof, &read, &cells) else {
+                            return Ok(None);
+                        };
+                        let reflexive = SyntaxProposition::Comparison {
+                            left: read.historical.clone(),
+                            operator: ComparisonOperator::Equal,
+                            right: read.historical,
+                        };
+                        let scope = proof
+                            .driver()
+                            .open_have_kernel(bridge.kernel, bridge.spelling.clone())?;
+                        let Some(done) = Self::try_preservation_chain(
+                            scope.body(),
+                            &reflexive,
+                            &bridge.spelling,
+                            read.separations,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let (next, fact) = scope.driver().with_checked_body(done).join_cited()?;
+                        proof = next;
+                        if rewrite {
+                            equalities.push(fact);
+                        }
+                    }
+                    for fact in equalities {
+                        if proof.focused_discharged() {
+                            break;
+                        }
+                        proof = proof.driver().apply_cited_rewrite(&fact)?;
+                    }
+                    if !proof.focused_discharged() {
+                        proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                    }
+                }
+            }
+        }
+        Ok(branches.is_empty().then_some(proof))
+    }
+
+    pub(in crate::surface::proof) fn try_preservation_chain<'p>(
+        input: &Proof<'a>,
+        source: &SyntaxProposition,
+        target: &SyntaxProposition,
+        selected: impl IntoIterator<Item = &'p CitedPremise>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_preservation_chain");
+        use crate::kernel::proof::preservation::{CellObservation, field_equality};
+        let Some((start, read)) = preservation_read(source, target) else {
+            return Ok(None);
+        };
+        let Some(goal) = input.goal() else {
+            return Ok(None);
+        };
+        let field = observation_field(target);
+        let mut observation = None;
+        let mut includes_start = false;
+        let mut proof = input.clone();
+        for premise in selected {
+            let SyntaxProposition::Separate {
+                left: ResourceSubject::Footprint(region),
+                ..
+            } = &premise.spelling
+            else {
+                continue;
+            };
+            if !matches!(region, CodeRegionRef::Region(_) | CodeRegionRef::Path(_)) {
+                continue;
+            }
+            check_verification_deadline()?;
+            let Proposition::ResourceSeparate { left, right } = &premise.kernel else {
+                return Ok(None);
+            };
+            let Resource::Footprint(fp) = left.as_ref() else {
+                return Ok(None);
+            };
+            includes_start |= region == &start;
+            let link = if let Some(field) = field {
+                let Some(kernel) = field_equality(&premise.kernel, field) else {
+                    return Ok(None);
+                };
+                let at = |kind| SyntaxTerm::At {
+                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: region.clone(),
+                        kind,
+                    }),
+                    expression: Box::new(read.clone()),
+                };
+                CitedPremise {
+                    kernel,
+                    spelling: SyntaxProposition::Comparison {
+                        left: at(ProgramPointKind::Exit),
+                        operator: ComparisonOperator::Equal,
+                        right: at(ProgramPointKind::Entry),
+                    },
+                }
+            } else {
+                if observation.is_none() {
+                    observation = CellObservation::from_equality(goal, Some(right.as_ref()));
+                }
+                let Some(kernel) = observation
+                    .as_ref()
+                    .and_then(|cell| cell.equality_at(&fp.after_point, &fp.before_point))
+                else {
+                    return Ok(None);
+                };
+                let Some(spelling) = proof.structural_proposition_candidate(&kernel) else {
+                    return Ok(None);
+                };
+                CitedPremise { kernel, spelling }
+            };
+            let Some((next, _)) = attempt::candidate_outcome(proof.driver().have_by_fact(link))?
+            else {
+                return Ok(None);
+            };
+            proof = next;
+        }
+        if !includes_start {
+            return Ok(None);
+        }
+        if proof.focused_discharged() {
+            return Ok(Some(proof));
+        }
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     /// Tries available universal facts when the atomic decision cannot name
@@ -14421,13 +14618,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         scope: ProofScope<'a>,
         law: TheoremApplication,
         selected: &[CitedPremise],
-    ) -> Result<Option<Proof<'a>>, ClickError> {
+    ) -> Result<Option<(Proof<'a>, CitedPremise)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_prove_by_theorem");
         let Some(body) = Self::apply_discovered_theorem(scope.body(), law, None, selected)? else {
             return Ok(None);
         };
-        attempt::candidate_outcome(scope.driver().with_checked_body(body).join())
+        attempt::candidate_outcome(scope.driver().with_checked_body(body).join_cited())
     }
 
     /// Use only selected viewability and condition premises. Prove the
@@ -14469,10 +14666,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if &cited.spelling == descriptor {
                     return Some((search_input.clone(), cited.clone()));
                 }
-                let scope = search_input
-                    .driver()
-                    .open_have(current_source.clone())
-                    .ok()?;
+                let scope = search_input.driver().open_have(current_source).ok()?;
                 let goal = scope.goal()?;
                 if goal == &cited.kernel {
                     return Some((search_input.clone(), cited.clone()));
@@ -14482,9 +14676,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     goal,
                     std::slice::from_ref(cited),
                 )?;
-                let current = scope.driver().with_checked_body(body).join().ok()?;
-                let fact = CitedPremise::from_have(&current, current_source);
-                Some((current, fact))
+                scope.driver().with_checked_body(body).join_cited().ok()
             };
             let Some((view_proof, source)) = prepare_source() else {
                 continue;
@@ -14502,7 +14694,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if normalizes_context_free(&goal)
                     && let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact)
                 {
-                    return closed.join().ok();
+                    return closed.join_cited().ok();
                 }
                 let (base, lo, hi) = source_segment.surface_range()?;
                 let (target_base, inner_lo, inner_hi) = target_segment.surface_range()?;
@@ -14572,9 +14764,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         operator: ComparisonOperator::Equal,
                         right: base.clone(),
                     };
-                    let scope = current.driver().open_have(equality.clone()).ok()?;
-                    current = scope.driver().try_deduce_from(selected)?.join().ok()?;
-                    Some(CitedPremise::from_have(&current, equality))
+                    let scope = current.driver().open_have(equality).ok()?;
+                    let (next, fact) = scope
+                        .driver()
+                        .try_deduce_from(selected)?
+                        .join_cited()
+                        .ok()?;
+                    current = next;
+                    Some(fact)
                 } else {
                     None
                 };
@@ -14585,9 +14782,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         operator,
                         right: observe(right),
                     };
-                    let scope = current.driver().open_have(bound.clone()).ok()?;
-                    current = scope.driver().try_deduce_from(selected)?.join().ok()?;
-                    bounds.push(CitedPremise::from_have(&current, bound));
+                    let scope = current.driver().open_have(bound).ok()?;
+                    let (next, fact) = scope
+                        .driver()
+                        .try_deduce_from(selected)?
+                        .join_cited()
+                        .ok()?;
+                    current = next;
+                    bounds.push(fact);
                 }
                 // The intervening equality and bounds extend the same state.
                 let mut scope = current
@@ -14610,10 +14812,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 )
                 .ok()?
             })();
-            let Some(prepared) = prepared else {
+            let Some((prepared, containment)) = prepared else {
                 continue;
             };
-            let containment = CitedPremise::from_have(&prepared, containment);
             if let Ok(Some(closed)) = Self::apply_discovered_theorem(
                 &prepared,
                 TheoremApplication {
@@ -14703,8 +14904,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     arguments: vec![value.clone()].into(),
                 };
                 let joined_proof = (|| {
-                    let scope = search_input.driver().open_have(joined_view.clone()).ok()?;
-                    let mut current = Self::try_prove_by_theorem(
+                    let scope = search_input.driver().open_have(joined_view).ok()?;
+                    let (mut current, joined_view) = Self::try_prove_by_theorem(
                         scope,
                         TheoremApplication {
                             name: "click::separation::viewable_star".into(),
@@ -14713,7 +14914,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         &[left_source.clone(), right_source.clone()],
                     )
                     .ok()??;
-                    let joined_view = CitedPremise::from_have(&current, joined_view);
                     let mut bounds = Vec::new();
                     for (low, high) in [(lo, mid), (mid, hi)] {
                         let bound = SyntaxProposition::Comparison {
@@ -14721,12 +14921,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             operator: ComparisonOperator::LessEqual,
                             right: observe(high),
                         };
-                        let scope = current.driver().open_have(bound.clone()).ok()?;
-                        current = scope.driver().try_deduce_from(selected)?.join().ok()?;
-                        bounds.push(CitedPremise::from_have(&current, bound));
+                        let scope = current.driver().open_have(bound).ok()?;
+                        let (next, fact) = scope
+                            .driver()
+                            .try_deduce_from(selected)?
+                            .join_cited()
+                            .ok()?;
+                        current = next;
+                        bounds.push(fact);
                     }
-                    let scope = current.driver().open_have(containment.clone()).ok()?;
-                    current = Self::try_prove_by_theorem(
+                    let scope = current.driver().open_have(containment).ok()?;
+                    let (current, containment) = Self::try_prove_by_theorem(
                         scope,
                         TheoremApplication {
                             name: "click::separation::contains_joined_ranges".into(),
@@ -14741,7 +14946,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         &bounds,
                     )
                     .ok()??;
-                    let containment = CitedPremise::from_have(&current, containment);
                     Self::apply_discovered_theorem(
                         &current,
                         TheoremApplication {

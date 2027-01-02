@@ -657,7 +657,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_integer_compo
 src/surface/proof/driver/claims.rs	driver	::apply_post_execution_arithmetic_using	apply_integer_composition	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::check_typed_atomic_solve_candidate	apply_integer_composition	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::fact_transport_candidate_search	try_recorded_footprint_preservation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_recorded_footprint_preservation	driver	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_recorded_footprint_preservation	try_preservation_chain	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_fact_application	driver	3
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_fact_application	try_solve_closure	1
 src/surface/proof/smart_closures/fact_projection.rs	mixed	::close_by_excluded_middle	driver	2
@@ -986,7 +986,12 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_sum_or_
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_sum_or_difference_at_infinite_bound	prepare_float_bound	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_sum_or_difference_at_infinite_bound	try_intermediate_float_bound	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_direct_selected_fact_transport	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	driver	3
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	driver	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	try_preservation_chain	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	try_preservation_plan	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preservation_plan	driver	5
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preservation_plan	try_preservation_chain	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preservation_chain	driver	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	try_local_checked_closure	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_bounded_arithmetic_closure	try_close_after_arithmetic_bounds	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_local_checked_closure	2

@@ -96,7 +96,7 @@ pub fn apply(
         }
         after
     } else if let Some(field) = field {
-        preserve_field(separation, field).ok_or(
+        field_equality(separation, field).ok_or(
             "preserve requires the selected field of a resource separated from the footprint",
         )?
     } else if result.literal_condition() == Some((true, true)) {
@@ -584,7 +584,9 @@ fn preserve_definedness(
 // Resource field values are retained by the persistent resource contexts.
 // Select one identity and one field from each endpoint; never unfold the
 // resource, enumerate its other fields, or replay its modifications.
-fn preserve_field(
+/// Construct the claim about these two projections without assuming the
+/// separation or concluding that the selected field was preserved.
+pub fn field_equality(
     separation: &Proposition,
     field: typed_reads::FieldSelection,
 ) -> Option<Proposition> {
@@ -599,9 +601,23 @@ fn preserve_field(
     if kept.identity() != field.identity {
         return None;
     }
+    field_equality_between(
+        field,
+        &footprint.after_resources,
+        &footprint.before_resources,
+    )
+}
+
+/// Form the comparison between two projections of one selected instance.
+/// This constructs a goal. Its endpoints still need a proof of equality.
+pub fn field_equality_between(
+    field: typed_reads::FieldSelection,
+    after: &ResourceContext,
+    before: &ResourceContext,
+) -> Option<Proposition> {
     crate::instrumentation::record_deterministic_work(2);
-    let before = footprint.before_resources.owned_instance(field.identity)?;
-    let after = footprint.after_resources.owned_instance(field.identity)?;
+    let before = before.owned_instance(field.identity)?;
+    let after = after.owned_instance(field.identity)?;
     if let Some(a) = after.fields().integer_term(field.index) {
         let b = before.fields().integer_term(field.index)?;
         return Some(Proposition::condition_is(

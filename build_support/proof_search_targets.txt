@@ -235,6 +235,8 @@ try_footprint_members
 try_integer_composition_using
 apply_integer_composition
 try_recorded_footprint_preservation
+try_preservation_chain
+try_preservation_plan
 try_recorded_allocation_alignment
 publish_selected_fact
 try_signed_interval_using
