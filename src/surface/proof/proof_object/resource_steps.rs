@@ -2582,6 +2582,30 @@ impl<'a> Proof<'a> {
         self.record_memory_observation(view.fixed_state.state, range, surface)
     }
 
+    /// The operands were resolved in this proof. Evidence of a live
+    /// permission must still come from the current resource state.
+    pub(super) fn observe_selected_range(
+        &self,
+        range: &crate::kernel::MemoryRange,
+        segment: &ContractSegment,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        #[cfg(test)]
+        let _operation = crate::kernel::search::FastOperationScope::enter("observe_memory");
+        if segment.state != ContractSegmentState::Current {
+            return Err(self.step_error("observe requires a current range"));
+        }
+        let view = self.premise_fixed_state_view().ok_or_else(|| {
+            self.step_error("memory observation requires a concrete program state")
+        })?;
+        self.record_memory_observation(
+            view.fixed_state.state,
+            range,
+            SyntaxProposition::Loadable {
+                segment: segment.clone(),
+            },
+        )
+    }
+
     fn record_memory_observation(
         &self,
         state: &ExecutionState,

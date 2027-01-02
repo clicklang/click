@@ -62,6 +62,7 @@ have_by_fact
 open_have_with_presentation
 open_have_with_requirements
 open_memory_view
+observe_selected_memory
 open_source_have
 plan_invariant_bundle_member_closure
 prepare_loop_invariant_bundle

@@ -14320,9 +14320,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
 
-        let observe = |segment| ProofStep::ObserveResource(ResourceClause::ViewMemory(segment));
-        let observed =
-            attempt::candidate_outcome(search_input.driver().apply_step(observe(segment.clone())))?;
+        let observed = if let Some(descriptor) = view_descriptor(search_input, segment) {
+            attempt::candidate_outcome(search_input.driver().observe_selected_memory(&descriptor))?
+        } else {
+            None
+        };
         let proof = if let Some(proof) = observed {
             proof
         } else if stored.is_some() {
@@ -14348,7 +14350,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if rewritten.focused_discharged() {
                     return Ok(rewritten);
                 }
-                rewritten.driver().apply_step(observe(ContractSegment {
+                let segment = ContractSegment {
                     base: object,
                     surface: ContractSegmentSurface::Range {
                         base: object_expression,
@@ -14356,7 +14358,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         end: end.clone(),
                     },
                     ..segment.clone()
-                }))
+                };
+                let descriptor = view_descriptor(&rewritten, &segment).ok_or_else(|| {
+                    rewritten.step_error("cannot capture the rewritten object range")
+                })?;
+                rewritten.driver().observe_selected_memory(&descriptor)
             })();
             let Some(proof) = attempt::candidate_outcome(candidate)? else {
                 return Ok(None);
@@ -14396,12 +14402,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         // The goal's own range may be held as written; then nothing is
         // narrowed. This asks for that one permission in the current state.
-        if target_segment.state == ContractSegmentState::Current {
+        let child = std::cell::OnceCell::new();
+        if target_segment.state == ContractSegmentState::Current
+            && let Some(descriptor) =
+                child.get_or_init(|| view_descriptor(search_input, target_segment))
+        {
             let observed = search_input
                 .driver()
-                .apply_step(ProofStep::ObserveResource(ResourceClause::ViewMemory(
-                    target_segment.clone(),
-                )))
+                .observe_selected_memory(descriptor)
                 .and_then(|proof| {
                     if proof.focused_discharged() {
                         Ok(proof)
@@ -14448,7 +14456,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 &recorded
             }
         };
-        let child = std::cell::OnceCell::new();
         for recorded_source in evidence {
             let mut source = &recorded_source.spelling;
             while let SyntaxProposition::At { proposition, .. } = source {
@@ -14462,12 +14469,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // permission in the current state; it never follows history.
             let mut segment = segment.clone();
             segment.state = ContractSegmentState::Current;
-            let source = SyntaxProposition::Loadable {
-                segment: segment.clone(),
-            };
             let Some(descriptor) = view_descriptor(search_input, &segment) else {
                 continue;
             };
+            let source = SyntaxProposition::Loadable { segment };
             let prepared = (|| {
                 let driver = search_input.driver();
                 let scope = if selected.is_some() && recorded_source.spelling == source {
@@ -14480,9 +14485,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let close =
                     |scope: &ProofScope<'a>| scope.driver().apply_step(ProofStep::CloseByFact);
                 let scope = close(&scope).or_else(|_| {
-                    let observed = scope.driver().apply_step(ProofStep::ObserveResource(
-                        ResourceClause::ViewMemory(segment),
-                    ))?;
+                    let observed = scope.driver().observe_selected_memory(&descriptor)?;
                     close(&observed)
                 })?;
                 scope.join_cited()

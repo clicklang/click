@@ -429,6 +429,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// Observe exactly the selected memory range. Recording the step
+    /// does not require another evaluation of its endpoints.
+    pub(in crate::surface::proof) fn observe_selected_memory(
+        &self,
+        descriptor: &crate::surface::proof::smart_closures::CitedResource,
+    ) -> Result<Proof<'a>, ClickError> {
+        let (Resource::Memory(range), ResourceSubject::Memory(segment)) =
+            (&descriptor.kernel, &descriptor.spelling)
+        else {
+            return Err(self
+                .proof
+                .step_error("memory observation requires one memory range"));
+        };
+        let step = ProofStep::ObserveResource(ResourceClause::ViewMemory(segment.clone()));
+        self.observe_step(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let transition = self.proof.observe_selected_range(range, segment)?;
+            let state = self.proof.publish_checked_transition(transition)?;
+            Ok(self.record_checked_step(step, state))
+        })
+    }
+
     /// Check an existential using a value from this proof. Keep its
     /// spelling for the witness instruction in the certificate.
     pub(in crate::surface::proof) fn apply_selected_witness(

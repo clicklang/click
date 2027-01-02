@@ -1021,6 +1021,7 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::disequality_
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	apply_cited_arithmetic	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_rewrite	driver	1
+src/surface/proof/driver/scopes.rs	driver	ProofDriver::observe_selected_memory	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	apply_cited_arithmetic	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theorem	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	4
