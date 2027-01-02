@@ -522,6 +522,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// Establish a generated claim at this proof site with the ordinary
+    /// closer. Return the checked citation even for an already known claim.
+    pub(in crate::surface::proof) fn have_by_fact(
+        &self,
+        claim: CitedPremise,
+    ) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+        let mut scope = self.open_have_kernel(claim.kernel, claim.spelling)?;
+        if !scope.is_complete() {
+            scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
+        }
+        scope.join_cited()
+    }
+
     /// Check a planner's selected step, then close its goal with the indexed closer.
     pub(in crate::surface::proof) fn apply_step_then_close(
         &self,

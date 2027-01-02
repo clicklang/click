@@ -13,6 +13,41 @@ pub(in crate::surface::proof) enum FootprintProof<'p> {
     Members,
 }
 
+/// A range and the expression that names it at the current proof site.
+/// Each separation changes only the recorded footprint on the left.
+pub(in crate::surface::proof) struct CitedResource {
+    pub(in crate::surface::proof) kernel: Resource,
+    pub(in crate::surface::proof) spelling: ResourceSubject,
+}
+
+impl CitedResource {
+    pub(in crate::surface::proof) fn capture(
+        proof: &Proof<'_>,
+        view: crate::surface::proof::proof_object::FixedStateOperationView<'_>,
+        spelling: ResourceSubject,
+    ) -> Result<Self, ClickError> {
+        let kernel = proof.capture_memory_range(&spelling, view)?;
+        Ok(Self { kernel, spelling })
+    }
+
+    pub(in crate::surface::proof) fn separate_from(
+        &self,
+        region: &CodeRegionRef,
+        footprint: &std::sync::Arc<crate::kernel::RegionFootprint>,
+    ) -> CitedPremise {
+        CitedPremise {
+            kernel: Proposition::ResourceSeparate {
+                left: Box::new(Resource::Footprint(footprint.clone())),
+                right: Box::new(self.kernel.clone()),
+            },
+            spelling: SyntaxProposition::Separate {
+                left: ResourceSubject::Footprint(region.clone()),
+                right: self.spelling.clone(),
+            },
+        }
+    }
+}
+
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the individual effects that a selected indexed read survived.
     /// Every proposed footprint separation and preservation is checked in
@@ -145,6 +180,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             start,
             end: None,
         };
+        let Some(kept) =
+            attempt::candidate_outcome(CitedResource::capture(search_input, view, kept))?
+        else {
+            return Ok(None);
+        };
         let have = |proposition, step| ProofStep::Have {
             name: None,
             proposition,
@@ -229,10 +269,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if !footprint.complete || footprint.members.is_empty() {
                 continue;
             }
-            let separation = SyntaxProposition::Separate {
-                left: ResourceSubject::Footprint(region.clone()),
-                right: kept.clone(),
-            };
+            let separation = kept.separate_from(region, &footprint);
             let at = |kind| SyntaxTerm::At {
                 selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: region.clone(),
@@ -536,7 +573,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(proof) = have(&proof, &pointer_equality, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
-        let cell_separation = separate(store, kept.clone());
+        let Some(kept) = attempt::candidate_outcome(CitedResource::capture(&proof, view, kept))?
+        else {
+            return Ok(None);
+        };
+        let cell_separation = kept.separate_from(region, &footprint);
         let Some(mut proof) = Self::try_memory_footprint_separation(
             &proof,
             &cell_separation,
@@ -587,11 +628,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 continue;
             }
-            let separation = SyntaxProposition::Separate {
-                left: ResourceSubject::Footprint(following.clone()),
-                right: kept.clone(),
-            };
-            let Some(separated) = have(&proof, &separation, ProofStep::CloseByFact)? else {
+            let separation = kept.separate_from(following, &effect);
+            let Some(separated) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_have_kernel(separation.kernel, separation.spelling)
+                    .and_then(|scope| scope.driver().apply_step(ProofStep::CloseByFact))
+                    .and_then(|checked| checked.join()),
+            )?
+            else {
                 return Ok(None);
             };
             let bridge = equal(
@@ -850,34 +895,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// checked region, range, program points and lowering requirements.
     pub(in crate::surface::proof) fn try_memory_footprint_separation(
         search_input: &Proof<'a>,
-        spelling: &SyntaxProposition,
+        separation: &CitedPremise,
         methods: &[FootprintProof<'_>],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_memory_footprint_separation");
-        let SyntaxProposition::Separate { left, right: kept } = spelling else {
+        let SyntaxProposition::Separate { left, right: kept } = &separation.spelling else {
             return Ok(None);
         };
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(spelling.clone()))?
-        else {
-            return Ok(None);
-        };
-        let body = scope.body();
-        let mut stated = body.goal();
-        while let Some(Proposition::And(first, _)) = stated {
-            stated = Some(first);
-        }
-        let Some(Proposition::ResourceSeparate {
+        let Proposition::ResourceSeparate {
             left: region,
             right: range,
-        }) = stated
+        } = &separation.kernel
         else {
             return Ok(None);
         };
         let Resource::Footprint(footprint) = region.as_ref() else {
             return Ok(None);
         };
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(separation.kernel.clone(), separation.spelling.clone()),
+        )?
+        else {
+            return Ok(None);
+        };
+        let body = scope.body();
         for method in methods {
             let checked = match method {
                 FootprintProof::Known => {
@@ -899,10 +943,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 FootprintProof::Members if footprint.writes_unnamed_across_one_call() => {
                     // Opening the cell selects restrictions of the facts
                     // already in scope. Prove the whole range on its parent.
-                    let (parent, claim) = scope.prepared_have()?;
-                    if let Some(proof) =
-                        Self::try_kept_range_separation(parent, footprint, left, range, &claim)?
-                    {
+                    if let Some(proof) = Self::try_kept_range_separation(
+                        search_input,
+                        footprint,
+                        left,
+                        range,
+                        separation,
+                    )? {
                         return Ok(Some(proof));
                     }
                     continue;
@@ -1064,7 +1111,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_anchored_field_preservation(
         search_input: &Proof<'a>,
         target: &SyntaxProposition,
-        goal: &SyntaxProposition,
         address: &crate::kernel::Address,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -1091,9 +1137,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(None);
         }
-        let (exit, entry) = match (left.kind, right.kind) {
-            (ProgramPointKind::Exit, ProgramPointKind::Entry) => (left, right),
-            (ProgramPointKind::Entry, ProgramPointKind::Exit) => (right, left),
+        let exit = match (left.kind, right.kind) {
+            (ProgramPointKind::Exit, ProgramPointKind::Entry) => left,
+            (ProgramPointKind::Entry, ProgramPointKind::Exit) => right,
             _ => return Ok(None),
         };
         let Some(view) = search_input.premise_fixed_state_view() else {
@@ -1121,10 +1167,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         ) else {
             return Ok(None);
         };
-        let separation = SyntaxProposition::Separate {
-            left: ResourceSubject::Footprint(exit.region.clone()),
-            right: kept.clone(),
-        };
+        let separation = CitedResource {
+            kernel: observation,
+            spelling: kept,
+        }
+        .separate_from(&exit.region, &footprint);
         let Some(proof) = Self::try_memory_footprint_separation(
             search_input,
             &separation,
@@ -1133,28 +1180,29 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let at = |point: &ProgramPointRef| SyntaxTerm::At {
-            selector: ProgramPointSelector::ProgramPoint(point.clone()),
-            expression: left_read.clone(),
+        let Some(kernel) = search_input.goal() else {
+            return Ok(None);
         };
-        let equality = SyntaxProposition::Comparison {
-            left: at(exit),
-            operator: ComparisonOperator::Equal,
-            right: at(entry),
+        let claim = CitedPremise {
+            kernel: kernel.clone(),
+            spelling: target.clone(),
         };
-        let preserve = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-            .expect("ordinary field preservation");
-        attempt::candidate_outcome(proof.driver().apply_ordinary_transport_steps(
-            goal,
-            vec![
-                ProofStep::Have {
-                    name: None,
-                    proposition: equality,
-                    proof: Box::new(preserve),
-                },
-                ProofStep::CloseByFact,
-            ],
-        ))
+        let claim = if left == exit {
+            claim
+        } else {
+            let Some(reverse) = claim.reversed_equality() else {
+                return Ok(None);
+            };
+            reverse
+        };
+        attempt::candidate_outcome(
+            proof
+                .driver()
+                .open_have_kernel(claim.kernel, claim.spelling)
+                .and_then(|scope| scope.driver().apply_step(ProofStep::CloseByFact))
+                .and_then(|closed| closed.join())
+                .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact)),
+        )
     }
 
     /// Supply containment for separation restriction from the introduced
@@ -1302,6 +1350,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
+        let kept = if returned {
+            let Some(kept) =
+                attempt::candidate_outcome(CitedResource::capture(search_input, view, kept))?
+            else {
+                return Ok(None);
+            };
+            Some(kept)
+        } else {
+            None
+        };
         let records = view.fixed_state.recorded_states;
         let mut proof = search_input.clone();
         for (selector, _) in records.iter() {
@@ -1322,7 +1380,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             // For a result read, first expose a stated separation covering
             // this store. A failed candidate leaves the original proof alone.
-            let candidate = if returned {
+            let candidate = if let Some(kept) = &kept {
                 let Ok(Resource::Footprint(recorded)) = records.footprint(region) else {
                     continue;
                 };
@@ -1332,10 +1390,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 {
                     continue;
                 }
-                let separation = SyntaxProposition::Separate {
-                    left: ResourceSubject::Footprint(region.clone()),
-                    right: kept.clone(),
-                };
+                let separation = kept.separate_from(region, &recorded);
                 let Some(separated) =
                     attempt::candidate_outcome(Self::try_memory_footprint_separation(
                         search_input,

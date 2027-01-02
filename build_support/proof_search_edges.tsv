@@ -148,6 +148,7 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_named_have_step	driv
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_at	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_then_close	driver	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::have_by_fact	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_ordinary_transport_steps	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_with_origin_inner	driver	12
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	driver	1
@@ -641,7 +642,7 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_history_indexed_equalities	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	driver	2
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_memory_footprint_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	driver	4
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	driver	6
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	driver	3
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	try_covering_range_separation	1
@@ -894,7 +895,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_sepa
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_anchored_field_preservation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	try_memory_footprint_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	driver	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	driver	3
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	try_index_disequality_from_order	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	driver	8
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	retain_signed_order_bounds	1
