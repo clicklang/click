@@ -26783,18 +26783,28 @@ fn ambiguous_view_bucket_search_expands_to_selected_transport() {
     )
     .expect("the selected view should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
+    // The concrete span closes directly. The containment and the
+    // restriction must use the same selected parent throughout.
+    let parent = ["data[0..2]", "data[0..3]"]
+        .into_iter()
+        .find(|parent| expanded.contains(&format!("have viewable({parent})")))
+        .expect("the proof should name one of the two covering views");
+    let ranges = format!("memory({parent}), memory(data[0..1])");
     assert!(
-        expanded.contains("contains_subrange(data, (0 : int32),"),
+        expanded.contains(&format!("have contains({ranges})")),
         "{expanded}"
     );
-    assert!(expanded.contains("viewable_restrict"), "{expanded}");
+    assert!(
+        expanded.contains(&format!("viewable_restrict({ranges})")),
+        "{expanded}"
+    );
     assert!(!expanded.contains("using {"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded))
-        .expect("explicit transport must check without the implicit search");
-    let missing = expanded
-        .replace("requires viewable(data[0..2]);", "")
-        .replace("requires viewable(data[0..3]);", "");
+        .expect("the restriction must check without implicit search");
+    // The other covering view alone cannot supply this certificate.
+    let missing = expanded.replace(&format!("requires viewable({parent});"), "");
+    assert_ne!(missing, expanded);
     assert!(without_implicit_solve(|| verify_click_theorems(&missing)).is_err());
 }
 
