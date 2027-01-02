@@ -1,7 +1,6 @@
 //! Bounded planning for pointer, finite-float, and native arithmetic facts.
 //! Plans expand into ordinary library applications and normalization.
 
-use super::*;
 use crate::kernel::proof::arithmetic_special::{
     SpecialArithmeticNode as KernelNode, SpecialArithmeticPlan as KernelPlan, float_bound_weakens,
     is_float_bound, signed_constant_bound_on_view, signed_definedness_query,
@@ -13,7 +12,6 @@ use crate::kernel::{
     KernelAddressOffset as Offset, PointerEquality, SharedAddress, SharedAddressOffset,
 };
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
-use crate::surface::{SpecialArithmeticNode, SpecializedCompositionPlan};
 
 pub(super) fn plan_special_arithmetic(
     goal: &Proposition,
@@ -181,144 +179,6 @@ pub(super) fn plan_special_arithmetic(
         }
     }
     None
-}
-
-pub(in crate::surface) fn special_plan_to_surface<P: Clone>(
-    plan: &KernelPlan,
-    premises: &[P],
-    goal: &SyntaxProposition,
-) -> SpecializedCompositionPlan<P> {
-    let nodes = plan
-        .nodes
-        .iter()
-        .map(|node| match node {
-            KernelNode::PointerTranslation {
-                relation, bounds, ..
-            } => SpecialArithmeticNode::PointerTranslation {
-                relation: *relation,
-                bounds: bounds.clone(),
-                result: goal.clone(),
-            },
-            KernelNode::PointerAlignment { premise, .. } => {
-                SpecialArithmeticNode::PointerAlignment {
-                    premise: *premise,
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::PointerWordEquality {
-                relation,
-                alignments,
-                ..
-            } => SpecialArithmeticNode::PointerWordEquality {
-                relation: *relation,
-                alignments: alignments.clone(),
-                result: goal.clone(),
-            },
-            KernelNode::PointerWordFromAlignment { alignments, .. } => {
-                SpecialArithmeticNode::PointerWordFromAlignment {
-                    alignments: alignments.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::FloatBound { premise, .. } => SpecialArithmeticNode::FloatBound {
-                premise: *premise,
-                result: goal.clone(),
-            },
-            KernelNode::FloatReflexive { finite, .. } => SpecialArithmeticNode::FloatReflexive {
-                finite: *finite,
-                result: goal.clone(),
-            },
-            KernelNode::UnsignedSumBound { bounds, .. } => {
-                SpecialArithmeticNode::UnsignedSumBound {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerCastIdentity { bounds, .. } => {
-                SpecialArithmeticNode::IntegerCastIdentity {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-
-            KernelNode::SignedDefined { width, bounds, .. } => {
-                SpecialArithmeticNode::SignedDefined {
-                    width: *width,
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-        })
-        .collect();
-    let (premises, nodes) = cited_premises_only(premises, nodes);
-    SpecializedCompositionPlan {
-        premises,
-        nodes,
-        conclusion: plan.conclusion,
-    }
-}
-
-/// The premise indices a node cites, for renumbering.
-fn cited_premise_indices(node: &mut SpecialArithmeticNode) -> Vec<&mut usize> {
-    match node {
-        SpecialArithmeticNode::IntegerPolynomialIdentity { bounds, .. }
-        | SpecialArithmeticNode::IntegerCastIdentity { bounds, .. }
-        | SpecialArithmeticNode::UnsignedSumBound { bounds, .. }
-        | SpecialArithmeticNode::SignedDefined { bounds, .. } => bounds.iter_mut().collect(),
-        SpecialArithmeticNode::PointerTranslation {
-            relation, bounds, ..
-        } => std::iter::once(relation).chain(bounds.iter_mut()).collect(),
-        SpecialArithmeticNode::PointerAlignment { premise, .. } => premise.iter_mut().collect(),
-        SpecialArithmeticNode::PointerWordEquality {
-            relation,
-            alignments,
-            ..
-        } => std::iter::once(relation)
-            .chain(alignments.iter_mut())
-            .collect(),
-        SpecialArithmeticNode::PointerWordFromAlignment { alignments, .. } => {
-            alignments.iter_mut().collect()
-        }
-        SpecialArithmeticNode::FloatReflexive { finite, .. }
-        | SpecialArithmeticNode::FloatBound {
-            premise: finite, ..
-        } => vec![finite],
-    }
-}
-
-/// The certificate's premises narrowed to those its nodes cite, in their
-/// original order, with the nodes renumbered to match. The planner offers
-/// every candidate fact; a certificate that listed the unused ones would
-/// require each to be exactly available again when it is rechecked, though
-/// the proof never depends on them.
-fn cited_premises_only<P: Clone>(
-    premises: &[P],
-    mut nodes: Vec<SpecialArithmeticNode>,
-) -> (Vec<P>, Vec<SpecialArithmeticNode>) {
-    let mut cited = vec![false; premises.len()];
-    for node in &mut nodes {
-        for index in cited_premise_indices(node) {
-            if let Some(flag) = cited.get_mut(*index) {
-                *flag = true;
-            }
-        }
-    }
-    let mut renumbered = vec![None; premises.len()];
-    let mut kept = Vec::new();
-    for (index, premise) in premises.iter().enumerate() {
-        if cited[index] {
-            renumbered[index] = Some(kept.len());
-            kept.push(premise.clone());
-        }
-    }
-    for node in &mut nodes {
-        for index in cited_premise_indices(node) {
-            if let Some(Some(new)) = renumbered.get(*index) {
-                *index = *new;
-            }
-        }
-    }
-    (kept, nodes)
 }
 
 /// For a goal `to_integer((T)x) == to_integer(x)`, either side first, the
@@ -906,57 +766,6 @@ mod tests {
 
     fn finite(value: KernelTerm) -> Proposition {
         predicate(KernelTerm::float_classify(FORMAT, FloatClassification::Finite, value).unwrap())
-    }
-
-    fn bound(value: usize) -> SyntaxProposition {
-        SyntaxProposition::Comparison {
-            left: SyntaxTerm::IntegerLiteral("0".to_string()),
-            operator: ComparisonOperator::LessEqual,
-            right: SyntaxTerm::IntegerLiteral(value.to_string()),
-        }
-    }
-
-    #[test]
-    fn certificates_keep_only_the_premises_their_nodes_cite() {
-        let premises = (0..6).map(bound).collect::<Vec<_>>();
-        let goal = bound(99);
-        let nodes = vec![
-            SpecialArithmeticNode::PointerTranslation {
-                relation: 4,
-                bounds: vec![1, 4],
-                result: goal.clone(),
-            },
-            SpecialArithmeticNode::SignedDefined {
-                width: crate::kernel::SignedDefinedWidth::Int32,
-                bounds: vec![1],
-                result: goal.clone(),
-            },
-            SpecialArithmeticNode::PointerAlignment {
-                premise: None,
-                result: goal.clone(),
-            },
-        ];
-        let (kept, nodes) = cited_premises_only(&premises, nodes);
-        assert_eq!(kept, vec![bound(1), bound(4)]);
-        assert_eq!(
-            nodes,
-            vec![
-                SpecialArithmeticNode::PointerTranslation {
-                    relation: 1,
-                    bounds: vec![0, 1],
-                    result: goal.clone(),
-                },
-                SpecialArithmeticNode::SignedDefined {
-                    width: crate::kernel::SignedDefinedWidth::Int32,
-                    bounds: vec![0],
-                    result: goal.clone(),
-                },
-                SpecialArithmeticNode::PointerAlignment {
-                    premise: None,
-                    result: goal,
-                },
-            ]
-        );
     }
 
     #[test]

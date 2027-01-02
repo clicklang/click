@@ -51,7 +51,7 @@ fn integer_application(
 
 /// Prove the generated claim using the ordinary theorem and fact checks.
 /// Return the citation from the checked join, including for a known claim.
-fn prove_integer_claim<'a>(
+fn prove_generated_claim<'a>(
     proof: &Proof<'a>,
     claim: CitedPremise,
     law: Option<(TheoremApplication, Vec<CitedPremise>)>,
@@ -828,6 +828,20 @@ pub(super) fn denied_equality(proposition: &Proposition) -> Option<Proposition> 
 }
 
 impl CitedPremise {
+    fn both(self, other: Self) -> Self {
+        Self {
+            kernel: Proposition::And(Box::new(self.kernel), Box::new(other.kernel)),
+            spelling: SyntaxProposition::And(Box::new(self.spelling), Box::new(other.spelling)),
+        }
+    }
+
+    fn either(self, other: Self) -> Self {
+        Self {
+            kernel: Proposition::Or(Box::new(self.kernel), Box::new(other.kernel)),
+            spelling: SyntaxProposition::Or(Box::new(self.spelling), Box::new(other.spelling)),
+        }
+    }
+
     /// Split only the conjunctions explicitly present in the source.
     /// One atom may itself denote several kernel conditions. Keep those
     /// conditions together with the one spelling that states them.
@@ -2551,7 +2565,26 @@ impl<'a> Proof<'a> {
         };
         Ok(synthesized.map(|surface| {
             let surface = self.anchor_entry_separation_ranges(surface, requirement);
-            RequirementSpelling::from_requirement(self, surface, requirement)
+            // A read query from execution can omit its observation ID. A
+            // bare defined(load(...)) at this frontier names the current
+            // observation. Keep its address and type and only name the read
+            // when this is the same memory. An anchored read keeps its site.
+            let mut goal = requirement.proposition.clone();
+            if let Proposition::MemoryReadDefined {
+                at, memory, point, ..
+            } = &mut goal
+                && at.is_none()
+                && matches!(surface, SyntaxProposition::Defined { .. })
+                && entered.memory() == memory
+            {
+                *at = entered.observation_point_id();
+                *point = entered.memory_point();
+            }
+            RequirementSpelling::from_lowered(
+                self,
+                surface,
+                (goal, requirement.introductions.clone()),
+            )
         }))
     }
 

@@ -256,7 +256,6 @@ try_product_bound_using
 try_multiply_order_using
 try_division_bound_using
 apply_division_steps
-apply_division_have
 known_bridge_using
 try_machine_bridge_using
 try_uint64_zero_equality_using
@@ -326,13 +325,11 @@ try_apply_float_interval_bound
 resolve_float_interval_bound
 prepare_float_interval_bounds
 retain_float_adjacent_bound
-try_retain_float_interval_fact
 try_float_zero_product_bound
 try_float_finite_interval
 try_float_square_bound
 try_rounded_integer_cast
 try_struct_field_equalities
-try_written_field_equalities
 try_unchanged_struct_operand
 try_struct_field_equality
 try_struct_field_store_bridge

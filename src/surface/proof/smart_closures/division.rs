@@ -3,103 +3,49 @@ use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{IntegerNode, KernelIntegerOperator as IntOp, SharedIntegerTerm};
 
-fn c(n: &BigInt) -> SyntaxTerm {
-    surface_signed_integer_literal(n)
-}
-fn lit(n: i64) -> SyntaxTerm {
+use super::integer_composition::{
+    Step, add, literal as c, multiply as mul, negate as neg, quotient, relation, remainder,
+    subtract as sub,
+};
+
+fn lit(n: i64) -> Operand {
     c(&BigInt::from(n))
 }
-fn neg(a: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Negate(Box::new(a))
+fn le(a: Operand, b: Operand) -> CitedPremise {
+    relation(&a, Op::LessEqual, &b)
 }
-fn add(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Add(Box::new(a), Box::new(b))
+fn eq(a: Operand, b: Operand) -> CitedPremise {
+    relation(&a, Op::Equal, &b)
 }
-fn sub(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Subtract(Box::new(a), Box::new(b))
+fn ne(a: Operand, b: Operand) -> CitedPremise {
+    relation(&a, Op::NotEqual, &b)
 }
-fn mul(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Multiply(Box::new(a), Box::new(b))
+fn operation(n: Operand, d: Operand, rem: bool) -> Operand {
+    if rem { remainder(n, d) } else { quotient(n, d) }
 }
-fn compare(a: SyntaxTerm, operator: ComparisonOperator, b: SyntaxTerm) -> SyntaxProposition {
-    fn numerical(expression: &SyntaxTerm) -> bool {
-        match expression {
-            SyntaxTerm::IntegerLiteral(_) => true,
-            SyntaxTerm::Negate(a) => numerical(a),
-            SyntaxTerm::Add(a, b) | SyntaxTerm::Subtract(a, b) | SyntaxTerm::Multiply(a, b) => {
-                numerical(a) && numerical(b)
-            }
-            _ => false,
-        }
-    }
-    let integer_context = numerical(&a) && numerical(&b);
-    SyntaxProposition::Comparison {
-        left: if integer_context {
-            super::super::surface_synthesis::integer_typed_expression(a)
-        } else {
-            a
-        },
-        operator,
-        right: b,
+fn apply(law: &'static str, arguments: Vec<Operand>, premises: Vec<CitedPremise>) -> Step {
+    Step::Apply {
+        law,
+        arguments,
+        premises,
     }
 }
-fn le(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxProposition {
-    compare(a, ComparisonOperator::LessEqual, b)
-}
-fn eq(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxProposition {
-    compare(a, ComparisonOperator::Equal, b)
-}
-fn ne(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxProposition {
-    compare(a, ComparisonOperator::NotEqual, b)
-}
-fn operation(n: SyntaxTerm, d: SyntaxTerm, rem: bool) -> SyntaxTerm {
-    SyntaxTerm::Call {
-        name: if rem {
-            "truncating_remainder"
-        } else {
-            "truncating_quotient"
-        }
-        .into(),
-        arguments: vec![n, d].into(),
-    }
-}
-fn apply(name: &str, args: Vec<SyntaxTerm>, mut premises: Vec<SyntaxProposition>) -> ProofStep {
-    // Partial values used as theorem arguments retain their explicit domains.
-    // These guards come from the written arguments, not an ambient fact scan.
-    for argument in &args {
-        super::super::fixed_state_proofs::conversion_conditions::walk_written_expressions(
-            argument,
-            &mut |expression| {
-                if let SyntaxTerm::Call { name, arguments } = expression
-                    && matches!(
-                        name.as_str(),
-                        "truncating_quotient" | "truncating_remainder"
-                    )
-                    && let [_, divisor] = arguments.as_slice()
-                {
-                    let guard = ne(divisor.clone(), lit(0));
-                    if !premises.contains(&guard) {
-                        premises.push(guard);
-                    }
-                }
-            },
-        );
-    }
-    integer_application(name, args, premises)
-}
-fn known(steps: &mut Vec<ProofStep>, p: SyntaxProposition) {
-    steps.push(have(p, vec![ProofStep::CloseByFact]));
+fn known(steps: &mut Vec<Step>, claim: CitedPremise) {
+    steps.push(Step::Have(Box::new(claim), vec![Step::Close]));
 }
 fn proved(
-    steps: &mut Vec<ProofStep>,
-    p: SyntaxProposition,
-    name: &str,
-    args: Vec<SyntaxTerm>,
-    ps: Vec<SyntaxProposition>,
+    steps: &mut Vec<Step>,
+    claim: CitedPremise,
+    name: &'static str,
+    args: Vec<Operand>,
+    premises: Vec<CitedPremise>,
 ) {
-    steps.push(have(p, vec![apply(name, args, ps)]));
+    steps.push(Step::Have(
+        Box::new(claim),
+        vec![apply(name, args, premises)],
+    ));
 }
-fn trans(steps: &mut Vec<ProofStep>, a: SyntaxTerm, b: SyntaxTerm, c: SyntaxTerm) {
+fn trans(steps: &mut Vec<Step>, a: Operand, b: Operand, c: Operand) {
     proved(
         steps,
         le(a.clone(), c.clone()),
@@ -108,17 +54,16 @@ fn trans(steps: &mut Vec<ProofStep>, a: SyntaxTerm, b: SyntaxTerm, c: SyntaxTerm
         vec![le(a, b.clone()), le(b, c)],
     );
 }
-// Exact selected facts retain both their source proposition and operand name.
-type Endpoint = (BigInt, SyntaxProposition, SyntaxTerm);
+type Endpoint = (BigInt, CitedPremise, Operand);
 
 fn positive_interval(
-    n: SyntaxTerm,
-    d: SyntaxTerm,
+    n: Operand,
+    d: Operand,
     ends: &[Endpoint; 4],
     target: &BigInt,
     lower: bool,
     rem: bool,
-) -> Option<Vec<ProofStep>> {
+) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     let (lo_n, hi_n, lo_d, hi_d) = (&ends[0].0, &ends[1].0, &ends[2].0, &ends[3].0);
     let ps = |i: usize| ends[i].1.clone();
@@ -366,28 +311,38 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 continue;
             };
             for (a, b) in integer_composition::less_equal_readings(&premise.kernel) {
-                sources.push((source.clone(), wa.clone(), wb.clone(), a, b));
+                sources.push((
+                    premise.clone(),
+                    Operand {
+                        term: a,
+                        surface: wa.clone(),
+                    },
+                    Operand {
+                        term: b,
+                        surface: wb.clone(),
+                    },
+                ));
             }
         }
         let mut operands = ArithmeticOperands::new(input);
         let mut steps = Vec::new();
         // The two-premise positive-divisor rule also supports symbolic bounds.
         if !rem {
-            for (positive, _, wd, a, b) in &sources {
-                if a.as_constant().is_none_or(|v| !v.is_one()) || b != &d {
+            for (positive, one, wd) in &sources {
+                if one.term.as_constant().is_none_or(|v| !v.is_one()) || wd.term != d {
                     continue;
                 }
                 let product = SharedIntegerTerm::multiply(target, &d);
-                for (scaled, wa, wb, x, y) in &sources {
+                for (scaled, wa, wb) in &sources {
                     if if lower {
-                        x != &product || y != &n
+                        wa.term != product || wb.term != n
                     } else {
-                        x != &n || y != &product
+                        wa.term != n || wb.term != product
                     } {
                         continue;
                     }
                     let wn = if lower { wb } else { wa };
-                    let Some(written_target) = operands.spelling(target) else {
+                    let Some(written_target) = operands.get(target).cloned() else {
                         continue;
                     };
                     let nz = ne(wd.clone(), lit(0));
@@ -415,16 +370,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let mut selected: [Option<Endpoint>; 4] = std::array::from_fn(|_| None);
-        for (source, wa, wb, a, b) in &sources {
+        for (source, a, b) in &sources {
             for (i, operand) in [&n, &d].iter().enumerate() {
-                for (upper, bounded, endpoint, written) in [(false, b, a, wb), (true, a, b, wa)] {
+                for (upper, bounded, endpoint) in [(false, b, a), (true, a, b)] {
                     if !bounded
+                        .term
                         .value_reading_or_self()
                         .same_node(&operand.value_reading_or_self())
                     {
                         continue;
                     }
-                    let Some(value) = endpoint.as_constant() else {
+                    let Some(value) = endpoint.term.as_constant() else {
                         continue;
                     };
                     let j = i * 2 + usize::from(upper);
@@ -432,7 +388,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .as_ref()
                         .is_none_or(|(old, _, _)| if upper { value < old } else { value > old })
                     {
-                        selected[j] = Some((value.clone(), source.clone(), written.clone()));
+                        selected[j] = Some((value.clone(), source.clone(), bounded.clone()));
                     }
                 }
             }
@@ -562,7 +518,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             } else {
                 le(changed.clone(), tt.clone())
             };
-            steps.push(have(positive_goal.clone(), p));
+            steps.push(Step::Have(Box::new(positive_goal.clone()), p));
             let equality = eq(
                 original.clone(),
                 if rem {
@@ -630,56 +586,45 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Self::apply_division_steps(input, steps).map(Some)
     }
 
-    fn apply_division_steps(
-        input: &Proof<'a>,
-        steps: Vec<ProofStep>,
-    ) -> Result<Proof<'a>, ClickError> {
+    fn apply_division_steps(input: &Proof<'a>, steps: Vec<Step>) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("apply_division_steps");
         let mut proof = input.clone();
-        for step in steps {
-            proof = match step {
-                ProofStep::Have {
-                    name: None,
-                    proposition,
-                    proof: body,
-                } => Self::apply_division_have(&proof, proposition, body.into_steps())?,
-                step => proof.driver().apply_step(step)?,
-            };
+        for mut step in steps {
+            // A transformed divisor can be introduced partway through a
+            // proof. Cite its nonzero condition only on laws that use it.
+            let mut pending = vec![&mut step];
+            while let Some(current) = pending.pop() {
+                match current {
+                    Step::Have(_, body) => pending.extend(body.iter_mut().rev()),
+                    Step::Apply {
+                        arguments,
+                        premises,
+                        ..
+                    } => {
+                        let operands = arguments
+                            .iter()
+                            .map(|a| (a.term.clone(), &a.surface))
+                            .collect();
+                        for guard in integer_composition::operand_domains(operands)? {
+                            if matches!(
+                                guard.kernel.written_integer_comparison(),
+                                Some((Op::NotEqual, _, true))
+                            ) && !premises.iter().any(|p| p.kernel == guard.kernel)
+                            {
+                                premises.push(guard);
+                            }
+                        }
+                    }
+                    Step::Close | Step::Both(_) => {}
+                }
+            }
+            proof = integer_composition::run_scope(&proof, step, &[])?;
         }
         if proof.focused_discharged() {
             Ok(proof)
         } else {
             proof.driver().apply_step(ProofStep::CloseByFact)
         }
-    }
-
-    // Applying a theorem can leave an equivalent goal open (for example
-    // Negate(Constant(4)) versus the written literal -4). Record an explicit
-    // known step exactly where congruence, rather than the application, closes it.
-    fn apply_division_have(
-        input: &Proof<'a>,
-        proposition: SyntaxProposition,
-        steps: Vec<ProofStep>,
-    ) -> Result<Proof<'a>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("apply_division_have");
-        let mut scope = input.driver().open_have(proposition)?;
-        for step in steps {
-            scope = match step {
-                ProofStep::Have {
-                    proposition, proof, ..
-                } => {
-                    let next =
-                        Self::apply_division_have(scope.body(), proposition, proof.into_steps())?;
-                    scope.join_nested_result(next)?
-                }
-                step => scope.driver().apply_step(step)?,
-            };
-        }
-        if !scope.body().focused_discharged() {
-            scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
-        }
-        scope.join()
     }
 }

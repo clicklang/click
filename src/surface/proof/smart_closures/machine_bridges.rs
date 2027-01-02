@@ -53,34 +53,53 @@ fn integer_parts(proposition: &Proposition) -> Option<[crate::kernel::SharedInte
 
 /// `a == b` for a goal `(a as T) == (b as T)`, or for the `to_integer` of
 /// both conversions, which it proves by congruence.
-fn equality_before_common_conversion(goal: &SyntaxProposition) -> Option<SyntaxProposition> {
-    let SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    } = goal
-    else {
-        return None;
+fn equality_before_common_conversion(proof: &Proof<'_>) -> Option<CitedPremise> {
+    let operands = |[left, right]: [MachineOperandView<'_>; 2]| {
+        let (_, a, to, left) = left.cast()?;
+        let (_, b, other, right) = right.cast()?;
+        if to != other {
+            return None;
+        }
+        // Removing the common cast can change the width of the
+        // comparison. Keep the source formats through integer promotion.
+        let format = crate::kernel::machine_integer::conversion::usual_arithmetic_format(a, b)?;
+        let promote = |value: MachineOperandView<'_>, source| {
+            let word = value.try_retain(source)?;
+            Some(if source == format {
+                word
+            } else {
+                word.cast_operand(format)
+            })
+        };
+        // Raise each operand at its own type. Equality uses one signedness
+        // for both views of a word, which can hide the type of a conditional.
+        let spelling = eq(
+            proof.machine_operand_spelling(left)?,
+            proof.machine_operand_spelling(right)?,
+        );
+        let left = promote(left, a)?;
+        let right = promote(right, b)?;
+        let kernel = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                CompareRelation::Equal.fact_format(format),
+                CompareRelation::Equal,
+                [left.operand_view(), right.operand_view()],
+            ),
+            true,
+        );
+        Some(CitedPremise { kernel, spelling })
     };
-    let observed = (
-        integer_composition::observed_argument(left),
-        integer_composition::observed_argument(right),
-    );
-    let (left, right) = match &observed {
-        (Some(left), Some(right)) => (left, right),
-        _ => (left, right),
-    };
-    let converted = |term: &SyntaxTerm| match term {
-        SyntaxTerm::CUnary {
-            op: CUnaryOp::Cast(CastShape { target_type, .. }),
-            operand,
-            ..
-        } => Some((*target_type, operand.as_ref().clone())),
-        _ => None,
-    };
-    let (left_type, left) = converted(left)?;
-    let (right_type, right) = converted(right)?;
-    (left_type == right_type).then(|| eq(left, right))
+
+    let goal = proof.goal()?;
+    if let Some((_, CompareRelation::Equal, values, true)) = goal.machine_comparison_operands() {
+        operands(values)
+    } else {
+        let (Op::Equal, [a, b], true) = goal.written_integer_comparison()? else {
+            return None;
+        };
+        let (a, b) = (a.machine()?, b.machine()?);
+        operands([a.operand_view(), b.operand_view()])
+    }
 }
 
 fn number(value: impl Into<BigInt>) -> SyntaxTerm {
@@ -453,11 +472,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let zero = literal(&BigInt::zero());
         attempt::candidate_outcome((|| {
-            let (proof, upper) = prove_integer_claim(input, less_equal(&value, &zero), None)?;
-            let (proof, lower) = prove_integer_claim(&proof, less_equal(&zero, &value), None)?;
+            let (proof, upper) = prove_generated_claim(input, less_equal(&value, &zero), None)?;
+            let (proof, lower) = prove_generated_claim(&proof, less_equal(&zero, &value), None)?;
             let equation = relation(&value, Op::Equal, &zero);
             let law = integer_law("le_antisymmetric", vec![value, zero], vec![upper, lower]);
-            let (proof, _) = prove_integer_claim(&proof, equation, Some(law))?;
+            let (proof, _) = prove_generated_claim(&proof, equation, Some(law))?;
             proof.driver().apply_step(ProofStep::CloseByFact)
         })())
     }
@@ -581,7 +600,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                          cited: &mut Vec<CitedPremise>,
                          claim|
              -> Result<(), ClickError> {
-                let (next, fact) = prove_integer_claim(proof, claim, None)?;
+                let (next, fact) = prove_generated_claim(proof, claim, None)?;
                 *proof = next;
                 cited.push(fact);
                 Ok(())
@@ -662,7 +681,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             cited.push(bound);
                         }
                         let identity = relation(&observed, Op::Equal, &exact);
-                        let (next, identity) = prove_integer_claim(&proof, identity, None)?;
+                        let (next, identity) = prove_generated_claim(&proof, identity, None)?;
                         proof = next;
                         if let Some(endpoint) = endpoint {
                             let endpoint = literal(&endpoint);
@@ -716,7 +735,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             literal(&slack),
                         );
                         let value = literal(&(&bound * &scale + &slack));
-                        let (next, threshold_equality) = prove_integer_claim(
+                        let (next, threshold_equality) = prove_generated_claim(
                             &proof,
                             relation(&threshold, Op::Equal, &value),
                             None,
@@ -737,7 +756,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             vec![q.clone(), factor.clone()],
                             vec![],
                         );
-                        (proof, _) = prove_integer_claim(&closed.join()?, commuted, Some(law))?;
+                        (proof, _) = prove_generated_claim(&closed.join()?, commuted, Some(law))?;
                         if lower {
                             let negated = relation(&reverse, Op::Equal, &raw_scaled);
                             let law = integer_law(
@@ -745,11 +764,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 vec![factor.clone(), observed],
                                 vec![],
                             );
-                            (proof, _) = prove_integer_claim(&proof, negated, Some(law))?;
+                            (proof, _) = prove_generated_claim(&proof, negated, Some(law))?;
                         }
                         // Congruence combines the two named equations when
                         // the quotient is negated.
-                        let (next, equality) = prove_integer_claim(
+                        let (next, equality) = prove_generated_claim(
                             &proof,
                             relation(&product, Op::Equal, &raw_scaled),
                             None,
@@ -776,7 +795,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             vec![q, literal(&bound), factor, literal(&slack)],
                             guards,
                         );
-                        let (next, rounded) = prove_integer_claim(&next, rounded, Some(law))?;
+                        let (next, rounded) = prove_generated_claim(&next, rounded, Some(law))?;
                         proof = next;
                         cited.push(rounded);
                     }
@@ -1223,15 +1242,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
         }
-        if let Some(operands) = proof
-            .goal_spelling()
-            .as_ref()
-            .and_then(equality_before_common_conversion)
+        if let Some(operands) = equality_before_common_conversion(&proof)
             && let Some(closed) = attempt::candidate_outcome(
                 proof
                     .driver()
-                    .apply_step(have(operands, vec![ProofStep::CloseByFact]))
-                    .and_then(|stated| stated.driver().apply_step(ProofStep::CloseByFact)),
+                    .have_by_fact(operands)
+                    .and_then(|(stated, _)| stated.driver().apply_step(ProofStep::CloseByFact)),
             )?
         {
             return Ok(Some(closed));

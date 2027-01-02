@@ -94,14 +94,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         self.search_body(ProofSearch::try_integer_algebra)
     }
 
-    /// Emit local word laws in an owned have body.
-    pub(in crate::surface::proof) fn try_address_words_using(
-        &self,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_address_words_using(body, premises))
-    }
-
     /// Rewrite selected conditional arms inside an owned have body.
     pub(in crate::surface::proof) fn try_rewrite_conditional_arms_using(
         &self,
@@ -279,19 +271,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     ) -> Result<ProofScope<'a>, ClickError> {
         let body = self.proof.body.driver().apply_cited_arithmetic(premises)?;
         Ok(self.with_checked_body(body))
-    }
-
-    /// Check a planner's selected step and explicitly close the nested goal.
-    pub(in crate::surface::proof) fn apply_step_then_close(
-        &self,
-        step: ProofStep,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        let scope = self.apply_step(step)?;
-        if scope.is_complete() {
-            Ok(scope)
-        } else {
-            scope.driver().apply_step(ProofStep::CloseByFact)
-        }
     }
 
     /// Runs the implicit tail's search inside this scope.

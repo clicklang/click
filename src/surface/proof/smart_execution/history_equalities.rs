@@ -1191,18 +1191,37 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Supply containment for separation restriction from the introduced
     /// bounds or the reflexive containment law.
     pub(in crate::surface::proof) fn indexed_containment_step(
-        goal: &SyntaxProposition,
-    ) -> Option<ProofStep> {
+        goal: &CitedPremise,
+    ) -> Option<(TheoremApplication, Vec<CitedPremise>)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("indexed_containment_step");
-        let SyntaxProposition::Contains { parent, child } = goal else {
+        use crate::kernel::{CompareRelation, StoredConditionTerm};
+        let (
+            Proposition::ResourceContains {
+                parent: outer,
+                child: inner,
+            },
+            SyntaxProposition::Contains { parent, child },
+        ) = (&goal.kernel, &goal.spelling)
+        else {
             return None;
         };
-        if parent == child {
-            return Some(ProofStep::ApplyTheorem(TheoremApplication {
-                name: "click::separation::contains_refl".into(),
-                arguments: vec![SyntaxTerm::Resource(Box::new(parent.clone()))].into(),
-            }));
+        if outer == inner {
+            return Some((
+                TheoremApplication {
+                    name: "click::separation::contains_refl".into(),
+                    arguments: vec![SyntaxTerm::Resource(Box::new(parent.clone()))].into(),
+                },
+                Vec::new(),
+            ));
+        }
+        let (Resource::Memory(range), Resource::Memory(cell)) = (outer.as_ref(), inner.as_ref())
+        else {
+            return None;
+        };
+        let format = range.kind().machine_format();
+        if cell.kind().machine_format() != format {
+            return None;
         }
         let ResourceSubject::SavedMemory {
             base,
@@ -1224,30 +1243,44 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             } => (start, end),
             _ => return None,
         };
-        Some(ProofStep::ApplyPlannedTheorem {
-            application: TheoremApplication {
-                name: "click::separation::contains_element".into(),
-                arguments: separation_index_arguments(vec![
-                    base.clone(),
-                    lo.clone(),
-                    hi.clone(),
-                    index.clone(),
-                ])
-                .into(),
+        let [a, b] = range.stored_bounds();
+        let [i, _] = cell.stored_bounds();
+        let bound = |relation, operands, left: &SyntaxTerm, right: &SyntaxTerm| CitedPremise {
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison(format, relation, operands),
+                true,
+            ),
+            spelling: SyntaxProposition::Comparison {
+                left: left.clone(),
+                operator: ComparisonOperator::from(relation),
+                right: right.clone(),
             },
-            premises: vec![
-                SyntaxProposition::Comparison {
-                    left: lo.clone(),
-                    operator: ComparisonOperator::LessEqual,
-                    right: index.clone(),
-                },
-                SyntaxProposition::Comparison {
-                    left: index.clone(),
-                    operator: ComparisonOperator::LessThan,
-                    right: hi.clone(),
-                },
-            ],
-        })
+        };
+        let premises = vec![
+            bound(
+                CompareRelation::LessEqual,
+                [a.operand_view(), i.operand_view()],
+                lo,
+                index,
+            ),
+            bound(
+                CompareRelation::LessThan,
+                [i.operand_view(), b.operand_view()],
+                index,
+                hi,
+            ),
+        ];
+        let application = TheoremApplication {
+            name: "click::separation::contains_element".into(),
+            arguments: separation_index_arguments(vec![
+                base.clone(),
+                lo.clone(),
+                hi.clone(),
+                index.clone(),
+            ])
+            .into(),
+        };
+        Some((application, premises))
     }
 
     /// Discover already recorded footprint separations only in smart search.
