@@ -1,6 +1,6 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
-use crate::surface::proof::smart_closures::{CitedPremise, SelectedFact};
+use crate::surface::proof::smart_closures::CitedPremise;
 use crate::surface::proof::surface_lowering::lowered_negation;
 
 // The existing rewrite history tracks goals, not producer allocations. Use
@@ -1282,10 +1282,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A split may revisit a guard already established by the caller.
         // Its impossible arm needs only the explicit conflicting guard.
         if let Some(guard) = taken.last()
-            && let Ok(closed) = Self::close_refuted_fact(
-                search_input,
-                SelectedFact::Kernel(&guard.kernel, &guard.spelling),
-            )
+            && let Ok(closed) = Self::close_refuted_fact(search_input, &guard)
         {
             return Ok(Some(closed));
         }
@@ -1344,10 +1341,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         differs = differs.driver().apply_step(ProofStep::CloseByFact)?;
                     }
                     let branch = differs.join()?;
-                    Self::close_refuted_fact(
-                        &branch,
-                        SelectedFact::Kernel(&refutation.fact.kernel, &refutation.fact.spelling),
-                    )
+                    Self::close_refuted_fact(&branch, &refutation.fact)
                 })();
                 Ok(attempt::candidate_outcome(refuted)?.filter(Proof::focused_discharged))
             }

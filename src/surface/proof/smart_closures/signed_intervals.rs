@@ -42,9 +42,294 @@ impl Value {
         }
     }
 }
+/// Direct access to the word the planner measured. Extraction and emissions
+/// share the same node indices and never reconstruct a root from its spelling.
+fn interval_root(node: &SignedArithmeticNode) -> Option<&crate::kernel::KernelTerm> {
+    use SignedArithmeticNode::*;
+    match node {
+        IntervalAtom { term, .. }
+        | IntervalFromAffine { term, .. }
+        | IntervalFromAffineDirect { term, .. }
+        | IntervalIntersect { term, .. }
+        | IntervalAdd { term, .. }
+        | IntervalAddBounded { term, .. }
+        | IntervalSubtract { term, .. }
+        | IntervalMultiply { term, .. }
+        | IntervalRemainderAdd { term, .. }
+        | IntervalRemainder { term, .. }
+        | IntervalShiftLeft { term, .. }
+        | IntervalArithmeticShiftRight { term, .. }
+        | IntervalBitwiseAnd { term, .. }
+        | IntervalNarrowedCast { term, .. } => Some(term),
+        _ => None,
+    }
+}
+
+/// An implicit span can introduce a scalar goal without a written comparison.
+/// Name the two checked operands for the certificate in that case.
+fn signed_target(
+    operands: &mut ArithmeticOperands<'_, '_>,
+    goal: &Proposition,
+    surface: &SyntaxProposition,
+) -> Option<CitedPremise> {
+    let spelling =
+        if integer_surface_ordered_parts(&surface_comparison_with_anchored_operands(surface))
+            .is_some()
+        {
+            surface.clone()
+        } else {
+            let Proposition::ConditionIs(condition, true) = goal else {
+                return None;
+            };
+            let view =
+                crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                    condition.producer_view(),
+                )?;
+            if view.negated || view.relation != crate::kernel::CompareRelation::LessEqual {
+                return None;
+            }
+            let native = |term| SyntaxTerm::CUnary {
+                operand: Box::new(term),
+                op: CUnaryOp::Cast(CastShape::new(
+                    view.format.program_type(),
+                    crate::kernel::IntegerCastMode::CConversion,
+                )),
+            };
+            let [a, b] = view
+                .operands
+                .each_ref()
+                .map(|operand| operand.operand_view().retain(view.format));
+            SyntaxProposition::Comparison {
+                left: native(operands.signed(a.producer())?),
+                operator: ComparisonOperator::LessEqual,
+                right: native(operands.signed(b.producer())?),
+            }
+        };
+    Some(CitedPremise {
+        kernel: goal.clone(),
+        spelling,
+    })
+}
+
+/// The signed planner represents a strict bound as left + 1 <= right.
+/// Perform this conversion on the typed operands before scaling or adding
+/// two strict bounds. Both the proposition and the emitted text follow it.
+fn non_strict(mut p: integer_composition::Comparison) -> integer_composition::Comparison {
+    if p.operator == Op::LessThan {
+        p.left = integer_composition::add(p.left, literal(&BigInt::from(1)));
+        p.operator = Op::LessEqual;
+    }
+    p
+}
+
+fn constant_fact(claim: &SignedArithmeticClaim) -> Option<CitedPremise> {
+    if !claim.terms.is_empty() {
+        return None;
+    }
+    let operator = match claim.relation {
+        SignedArithmeticRelation::LessEqual => Op::LessEqual,
+        SignedArithmeticRelation::Equal => Op::Equal,
+        SignedArithmeticRelation::Disequal => Op::NotEqual,
+    };
+    Some(relation(
+        &literal(&claim.constant),
+        operator,
+        &literal(&BigInt::zero()),
+    ))
+}
+
+fn affine_sum(
+    mut a: integer_composition::Comparison,
+    mut b: integer_composition::Comparison,
+    result: &SignedArithmeticClaim,
+) -> Option<CitedPremise> {
+    // Keep chains at their two endpoints. Equal kernel operands can have
+    // different names or refer to the same read through different aliases.
+    let strict = a.operator == Op::LessThan || b.operator == Op::LessThan;
+    if strict || (a.operator == Op::LessEqual && b.operator == Op::LessEqual) {
+        let op = if strict { Op::LessThan } else { Op::LessEqual };
+        if a.right.term.same_node(&b.left.term) {
+            return Some(relation(&a.left, op, &b.right));
+        }
+        if b.right.term.same_node(&a.left.term) {
+            return Some(relation(&b.left, op, &a.right));
+        }
+    }
+    if result.terms.is_empty() {
+        return constant_fact(result);
+    }
+    if a.operator == Op::LessThan && b.operator == Op::LessThan {
+        a = non_strict(a);
+        b = non_strict(b);
+    }
+    let operator = if a.operator == b.operator {
+        a.operator
+    } else if strict {
+        Op::LessThan
+    } else if a.operator == Op::Equal {
+        b.operator
+    } else if b.operator == Op::Equal {
+        a.operator
+    } else {
+        return None;
+    };
+    Some(
+        integer_composition::Comparison {
+            left: integer_composition::add(a.left, b.left),
+            operator,
+            right: integer_composition::add(a.right, b.right),
+        }
+        .cited(),
+    )
+}
+
+/// Describe an intermediate statement from already checked operands.
+/// The ordinary proof below must establish this claim independently of
+/// the planner's proposed result.
+fn affine_fact(
+    node: &SignedArithmeticNode,
+    values: &[Value],
+    operands: &mut ArithmeticOperands<'_, '_>,
+    target: Option<&CitedPremise>,
+) -> Option<CitedPremise> {
+    use SignedArithmeticNode::*;
+    use integer_composition::{Comparison, multiply};
+    let source = |index: usize| {
+        let Value::Claim(fact) = values.get(index)? else {
+            return None;
+        };
+        Some(fact)
+    };
+    let comparison = |index| Comparison::of_fact(source(index)?);
+    match node {
+        Premise { .. } | DefinedPremise { .. } => None,
+        Trivial { result } => constant_fact(result),
+        Int32Range { result } => {
+            let (atom, coefficient) = result.terms.iter().next()?;
+            let root = crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                atom.as_variable()?,
+            );
+            let value = MachineOperandView::Shared(&root)
+                .observe(MachineIntegerType::Int32)?
+                .into();
+            let atom = operands.get(&value)?;
+            Some(if coefficient.is_positive() {
+                less_equal(atom, &literal(&BigInt::from(i32::MAX)))
+            } else {
+                less_equal(&literal(&BigInt::from(i32::MIN)), atom)
+            })
+        }
+        Scale {
+            source: index,
+            coefficient,
+            result,
+        } => {
+            if coefficient.is_one() {
+                return Some(source(*index)?.clone());
+            }
+            let Some(c) = comparison(*index).map(non_strict) else {
+                return constant_fact(result);
+            };
+            if coefficient.is_negative() && c.operator != Op::Equal {
+                return None;
+            }
+            let factor = literal(coefficient);
+            Some(
+                Comparison {
+                    left: multiply(factor.clone(), c.left),
+                    operator: c.operator,
+                    right: multiply(factor, c.right),
+                }
+                .cited(),
+            )
+        }
+        Add {
+            left,
+            right,
+            result,
+        } => {
+            // The terminal arithmetic obligation already has a checked
+            // comparison. This also covers weakening and implicit spans.
+            if let Some(goal) = target {
+                return Some(goal.clone());
+            }
+            affine_sum(comparison(*left)?, comparison(*right)?, result)
+        }
+        EqualityToLessEqual {
+            source, reverse, ..
+        } => {
+            let eq = comparison(*source)?;
+            if eq.operator != Op::Equal {
+                return None;
+            }
+            Some(if *reverse {
+                less_equal(&eq.right, &eq.left)
+            } else {
+                less_equal(&eq.left, &eq.right)
+            })
+        }
+        EqualityFromBounds {
+            lower,
+            upper,
+            result,
+        } => {
+            // The two directions can have different presentations. For
+            // example, 0 < x proves the lower direction of x == 1. The
+            // conclusion already has both typed endpoints. Prove that
+            // claim from the two selected bounds, as for a terminal sum.
+            if let Some(goal) = target {
+                return Some(goal.clone());
+            }
+            if let Some(claim) = constant_fact(result) {
+                return Some(claim);
+            }
+            let a = comparison(*lower).map(non_strict)?;
+            let b = comparison(*upper).map(non_strict)?;
+            if a.operator != Op::LessEqual || b.operator != Op::LessEqual {
+                return None;
+            }
+            Some(relation(&a.left, Op::Equal, &a.right))
+        }
+        StrictFromDisequal { bound, .. } => {
+            let bound = comparison(*bound)?;
+            (bound.operator == Op::LessEqual)
+                .then(|| relation(&bound.left, Op::LessThan, &bound.right))
+        }
+        AffinePremise { source, .. } => Some(comparison(*source)?.cited()),
+        IntervalCompare { result, .. } => Some(CitedPremise {
+            kernel: result.clone(),
+            spelling: target?.spelling.clone(),
+        }),
+        AffineConclusion { result, .. } | AffineConclusionWithEvidence { result, .. } => {
+            let spelling = match target?.spelling.clone() {
+                SyntaxProposition::Comparison {
+                    left,
+                    operator,
+                    right,
+                } if crate::kernel::proof::signed_arithmetic::signed_arithmetic_claim(result)
+                    .is_some_and(|c| !c.terms.is_empty()) =>
+                {
+                    SyntaxProposition::Comparison {
+                        left: native_observation(left),
+                        operator,
+                        right: native_observation(right),
+                    }
+                }
+                spelling => spelling,
+            };
+            Some(CitedPremise {
+                kernel: result.clone(),
+                spelling,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The earlier nodes a signed plan node reads.
-fn node_refs(node: &SignedArithmeticStep) -> Vec<usize> {
-    use SignedArithmeticStep::*;
+fn node_refs(node: &SignedArithmeticNode) -> Vec<usize> {
+    use SignedArithmeticNode::*;
     match node {
         Premise { .. }
         | DefinedPremise { .. }
@@ -113,7 +398,7 @@ fn node_refs(node: &SignedArithmeticStep) -> Vec<usize> {
 
 /// The `Add` nodes read only by interval extraction. Such a sum need not be
 /// stated: the extraction proves its endpoint from the sum's inputs.
-fn extraction_only_sums(certificate: &SignedIntervalPlan) -> Vec<bool> {
+fn extraction_only_sums(certificate: &SignedArithmeticPlan) -> Vec<bool> {
     let nodes = &certificate.nodes;
     let mut extracted = vec![false; nodes.len()];
     let mut other = vec![false; nodes.len()];
@@ -122,8 +407,8 @@ fn extraction_only_sums(certificate: &SignedIntervalPlan) -> Vec<bool> {
         crate::instrumentation::record_deterministic_work(1);
         let extraction = matches!(
             node,
-            SignedArithmeticStep::IntervalFromAffine { .. }
-                | SignedArithmeticStep::IntervalFromAffineDirect { .. }
+            SignedArithmeticNode::IntervalFromAffine { .. }
+                | SignedArithmeticNode::IntervalFromAffineDirect { .. }
         );
         for index in node_refs(node) {
             if extraction {
@@ -137,7 +422,7 @@ fn extraction_only_sums(certificate: &SignedIntervalPlan) -> Vec<bool> {
         .iter()
         .enumerate()
         .map(|(index, node)| {
-            matches!(node, SignedArithmeticStep::Add { .. }) && extracted[index] && !other[index]
+            matches!(node, SignedArithmeticNode::Add { .. }) && extracted[index] && !other[index]
         })
         .collect()
 }
@@ -1208,13 +1493,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Prove a stated fact without any route back to a signed certificate.
     pub(in crate::surface::proof) fn ordinary_integer_fact(
         proof: &Proof<'a>,
-        target: SelectedFact<'_>,
+        target: &CitedPremise,
         premises: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("ordinary_integer_fact");
-        let (scope, target) = target.open(proof)?;
-        Self::prove_open_integer_fact(proof, scope, target, premises)
+        let scope = proof
+            .driver()
+            .open_have_kernel(target.kernel.clone(), target.spelling.clone())?;
+        Self::prove_open_integer_fact(proof, scope, &target.spelling, premises)
     }
 
     /// Continue on the original `have` when a specialized interval proof
@@ -1358,14 +1645,22 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     pub(in crate::surface::proof) fn apply_signed_interval_composition(
         proof: &Proof<'a>,
-        composition: &SignedComposition<'_>,
+        certificate: &SignedArithmeticPlan,
+        premises: &[(Proposition, SyntaxProposition)],
+        surface_goal: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("apply_signed_interval_composition");
-        let certificate = &composition.plan;
+        let mut operands = ArithmeticOperands::new(proof);
+        let Some(goal) = proof.goal() else {
+            return Ok(None);
+        };
+        let Some(target) = signed_target(&mut operands, goal, surface_goal) else {
+            return Ok(None);
+        };
         let mut proof = proof.clone();
         let observation = |index: usize| -> Option<SharedIntegerTerm> {
-            let root = composition.roots[index].as_ref()?;
+            let root = interval_root(certificate.nodes.get(index)?)?;
             Some(
                 crate::kernel::MachineOperandView::Shared(root)
                     .observe(MachineIntegerType::Int32)?
@@ -1373,7 +1668,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             )
         };
         let mut values = Vec::<Value>::with_capacity(certificate.nodes.len());
-        let mut sources = Vec::new();
+        // Keep the original premise order for the final endpoint proof.
+        // Plan references stay in the planner's numbering throughout.
+        let selected = certificate
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                if let SignedArithmeticNode::Premise { index, .. } = node {
+                    Some(*index)
+                } else {
+                    None
+                }
+            })
+            .collect::<BTreeSet<_>>();
+        let sources = selected
+            .into_iter()
+            .map(|i| CitedPremise::from_pair(&premises[i]))
+            .collect::<Vec<_>>();
         let mut identities = Vec::new();
         // Each endpoint fact is established once per certificate; a later
         // interval with the same endpoint cites the earlier `have`.
@@ -1381,48 +1692,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let unstated_sums = extraction_only_sums(certificate);
         let last_interval = certificate.nodes.iter().rposition(|node| {
             crate::instrumentation::record_deterministic_work(1);
-            matches!(
-                node,
-                SignedArithmeticStep::IntervalFromAffine { .. }
-                    | SignedArithmeticStep::IntervalFromAffineDirect { .. }
-                    | SignedArithmeticStep::IntervalAtom { .. }
-                    | SignedArithmeticStep::IntervalIntersect { .. }
-                    | SignedArithmeticStep::IntervalAdd { .. }
-                    | SignedArithmeticStep::IntervalSubtract { .. }
-                    | SignedArithmeticStep::IntervalMultiply { .. }
-                    | SignedArithmeticStep::IntervalAddBounded { .. }
-                    | SignedArithmeticStep::IntervalRemainder { .. }
-                    | SignedArithmeticStep::IntervalRemainderAdd { .. }
-                    | SignedArithmeticStep::IntervalShiftLeft { .. }
-                    | SignedArithmeticStep::IntervalArithmeticShiftRight { .. }
-                    | SignedArithmeticStep::IntervalBitwiseAnd { .. }
-                    | SignedArithmeticStep::IntervalNarrowedCast { .. }
-            )
+            interval_root(node).is_some()
         });
         for (node_index, node) in certificate.nodes.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             let mut inputs = Vec::new();
-            let mut refs = Vec::new();
-            use SignedArithmeticStep::*;
-            let claim = match node {
-                Premise { index, .. } => {
-                    let source = CitedPremise::from_pair(&composition.premises[*index]);
-                    sources.push(source.clone());
-                    values.push(Value::Claim(source));
+            let refs = node_refs(node);
+            use SignedArithmeticNode::*;
+            match node {
+                Premise { index, .. } | DefinedPremise { index, .. } => {
+                    // A definedness guard can be a range. Cite exactly what was selected.
+                    values.push(Value::Claim(CitedPremise::from_pair(&premises[*index])));
                     continue;
-                }
-                DefinedPremise { index, .. } => {
-                    // The planner selected an existing guard. Cite the actual
-                    // checked proposition, even if written as a range.
-                    values.push(Value::Claim(CitedPremise::from_pair(
-                        &composition.premises[*index],
-                    )));
-                    continue;
-                }
-                Trivial { result } | Int32Range { result } => Some(result.clone()),
-                Scale { source, result, .. } | EqualityToLessEqual { source, result, .. } => {
-                    refs.push(*source);
-                    Some(result.clone())
                 }
                 Add { left, right, .. } if unstated_sums[node_index] => {
                     values.push(Value::Inputs(
@@ -1434,111 +1715,44 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     ));
                     continue;
                 }
-                Add {
-                    left,
-                    right,
-                    result,
-                } => {
-                    refs.extend([*left, *right]);
-                    Some(result.clone())
-                }
-                EqualityFromBounds {
-                    lower,
-                    upper,
-                    result,
-                } => {
-                    refs.extend([*lower, *upper]);
-                    Some(result.clone())
-                }
-                StrictFromDisequal {
-                    bound,
-                    disequal,
-                    result,
-                } => {
-                    refs.extend([*bound, *disequal]);
-                    Some(result.clone())
-                }
-                AffinePremise {
-                    source,
-                    left_evidence,
-                    right_evidence,
-                    result,
-                } => {
-                    refs.extend([*source, *left_evidence, *right_evidence]);
-                    Some(result.clone())
-                }
-                AffineConclusion {
-                    source,
-                    evidence,
-                    result,
-                } => {
-                    refs.extend([*source, *evidence]);
-                    Some(result.clone())
-                }
-                AffineConclusionWithEvidence {
-                    source,
-                    left_evidence,
-                    right_evidence,
-                    result,
-                } => {
-                    refs.extend([*source, *left_evidence, *right_evidence]);
-                    Some(result.clone())
-                }
-                IntervalCompare {
-                    left,
-                    right,
-                    result,
-                    ..
-                } => {
-                    refs.extend([*left, *right]);
-                    Some(result.clone())
-                }
-                _ => None,
-            };
+                _ => (),
+            }
             let interval = match node {
                 IntervalFromAffine {
-                    source,
-                    term,
-                    lower,
-                    upper,
+                    term, lower, upper, ..
                 }
                 | IntervalFromAffineDirect {
-                    source,
-                    term,
-                    lower,
-                    upper,
-                } => {
-                    refs.push(*source);
-                    Some((term.clone(), *lower, *upper))
+                    term, lower, upper, ..
                 }
-                IntervalAtom { term, lower, upper } => Some((term.clone(), *lower, *upper)),
-                IntervalIntersect {
-                    left,
-                    right,
-                    result,
+                | IntervalAtom {
+                    term, lower, upper, ..
                 } => {
-                    refs.extend([*left, *right]);
+                    let Some(surface) = operands.signed(term) else {
+                        return Ok(None);
+                    };
+                    Some((surface, *lower, *upper))
+                }
+                IntervalIntersect { left, result, .. } => {
                     Some((values[*left].term().unwrap(), result.lower, result.upper))
                 }
                 IntervalAdd {
                     left,
                     right,
-                    defined,
                     result,
+                    ..
                 }
                 | IntervalSubtract {
                     left,
                     right,
-                    defined,
                     result,
+                    ..
                 }
                 | IntervalMultiply {
                     left,
                     right,
-                    defined,
                     result,
+                    ..
                 } => {
-                    refs.extend([*left, *right, *defined]);
                     let (a, b) = (
                         Box::new(values[*left].term().unwrap()),
                         Box::new(values[*right].term().unwrap()),
@@ -1554,147 +1768,132 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     left,
                     right,
                     result,
-                } => {
-                    refs.extend([*left, *right]);
-                    Some((
-                        SyntaxTerm::Add(
-                            Box::new(values[*left].term().unwrap()),
-                            Box::new(values[*right].term().unwrap()),
-                        ),
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                    ..
+                } => Some((
+                    SyntaxTerm::Add(
+                        Box::new(values[*left].term().unwrap()),
+                        Box::new(values[*right].term().unwrap()),
+                    ),
+                    result.lower,
+                    result.upper,
+                )),
                 IntervalRemainder {
                     operand,
                     divisor,
-                    defined,
                     result,
-                } => {
-                    refs.extend([*operand, *defined]);
-                    Some((
-                        SyntaxTerm::Remainder(
-                            Box::new(values[*operand].term().unwrap()),
-                            Box::new(number(i64::from(*divisor))),
-                        ),
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                    ..
+                } => Some((
+                    SyntaxTerm::Remainder(
+                        Box::new(values[*operand].term().unwrap()),
+                        Box::new(number(i64::from(*divisor))),
+                    ),
+                    result.lower,
+                    result.upper,
+                )),
                 IntervalRemainderAdd {
                     operand,
-                    remainder,
                     addend,
                     divisor,
                     result,
-                } => {
-                    refs.extend([*operand, *remainder]);
-                    Some((
-                        SyntaxTerm::Remainder(
-                            Box::new(SyntaxTerm::Add(
-                                Box::new(values[*operand].term().unwrap()),
-                                Box::new(number(i64::from(*addend))),
-                            )),
-                            Box::new(number(i64::from(*divisor))),
-                        ),
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                    ..
+                } => Some((
+                    SyntaxTerm::Remainder(
+                        Box::new(SyntaxTerm::Add(
+                            Box::new(values[*operand].term().unwrap()),
+                            Box::new(number(i64::from(*addend))),
+                        )),
+                        Box::new(number(i64::from(*divisor))),
+                    ),
+                    result.lower,
+                    result.upper,
+                )),
                 IntervalShiftLeft {
                     operand,
                     shift,
-                    defined,
                     result,
-                } => {
-                    refs.extend([*operand, *defined]);
-                    Some((
-                        SyntaxTerm::ShiftLeft(
-                            Box::new(values[*operand].term().unwrap()),
-                            Box::new(number(i64::from(*shift))),
-                        ),
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                    ..
+                } => Some((
+                    SyntaxTerm::ShiftLeft(
+                        Box::new(values[*operand].term().unwrap()),
+                        Box::new(number(i64::from(*shift))),
+                    ),
+                    result.lower,
+                    result.upper,
+                )),
                 IntervalArithmeticShiftRight {
                     operand,
                     shift,
                     result,
-                } => {
-                    refs.push(*operand);
-                    Some((
-                        SyntaxTerm::ShiftRight(
-                            Box::new(values[*operand].term().unwrap()),
-                            Box::new(number(i64::from(*shift))),
-                        ),
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                    ..
+                } => Some((
+                    SyntaxTerm::ShiftRight(
+                        Box::new(values[*operand].term().unwrap()),
+                        Box::new(number(i64::from(*shift))),
+                    ),
+                    result.lower,
+                    result.upper,
+                )),
                 IntervalBitwiseAnd {
                     operand,
                     mask,
                     result,
-                } => {
-                    refs.push(*operand);
-                    Some((
-                        SyntaxTerm::BitwiseAnd(
-                            Box::new(values[*operand].term().unwrap()),
-                            Box::new(number(i64::from(*mask as i32))),
-                        ),
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                    ..
+                } => Some((
+                    SyntaxTerm::BitwiseAnd(
+                        Box::new(values[*operand].term().unwrap()),
+                        Box::new(number(i64::from(*mask as i32))),
+                    ),
+                    result.lower,
+                    result.upper,
+                )),
                 IntervalNarrowedCast {
                     operand,
                     destination,
                     result,
                     ..
-                } => {
-                    refs.push(*operand);
-                    Some((
-                        SyntaxTerm::CUnary {
-                            operand: Box::new(values[*operand].term().unwrap()),
-                            op: CUnaryOp::Cast(CastShape::new(
-                                destination.program_type(),
-                                crate::kernel::IntegerCastMode::Standard,
-                            )),
-                        },
-                        result.lower,
-                        result.upper,
-                    ))
-                }
+                } => Some((
+                    SyntaxTerm::CUnary {
+                        operand: Box::new(values[*operand].term().unwrap()),
+                        op: CUnaryOp::Cast(CastShape::new(
+                            destination.program_type(),
+                            crate::kernel::IntegerCastMode::Standard,
+                        )),
+                    },
+                    result.lower,
+                    result.upper,
+                )),
                 _ => None,
             };
             for index in refs {
                 inputs.extend_from_slice(values[index].facts());
             }
-            if let Some(claim) = claim {
-                let scope = match node {
-                    IntervalCompare { .. }
-                    | AffineConclusion { .. }
-                    | AffineConclusionWithEvidence { .. }
-                        if node_index == certificate.conclusion && proof.goal().is_some() =>
-                    {
-                        proof
-                            .driver()
-                            .open_have_kernel(proof.goal().unwrap().clone(), claim.clone())
-                    }
-                    _ => proof.driver().open_have(claim.clone()),
-                }?;
+            if interval.is_none() {
+                let Some(claim) = affine_fact(
+                    node,
+                    &values,
+                    &mut operands,
+                    (node_index == certificate.conclusion).then_some(&target),
+                ) else {
+                    return Ok(None);
+                };
+                let scope = proof
+                    .driver()
+                    .open_have_kernel(claim.kernel, claim.spelling.clone())?;
                 proof = if let Some(closed) = scope.driver().try_interval_fact_using(&inputs)? {
                     closed.join()?
                 } else {
                     inputs.extend_from_slice(&identities);
-                    let Some(next) = Self::prove_open_integer_fact(&proof, scope, &claim, &inputs)?
+                    let Some(next) =
+                        Self::prove_open_integer_fact(&proof, scope, &claim.spelling, &inputs)?
                     else {
                         return Ok(None);
                     };
                     next
                 };
-                values.push(Value::Claim(CitedPremise::from_have(&proof, claim)));
+                values.push(Value::Claim(CitedPremise::from_have(
+                    &proof,
+                    claim.spelling,
+                )));
             } else if let Some((term, lo, hi)) = interval {
                 let Some(observed_value) = observation(node_index) else {
                     return Ok(None);
@@ -1708,7 +1907,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         CitedPremise::integer_relation(Op::Equal, observed_value.clone(), original);
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
-                        SelectedFact::Kernel(&kernel, &identity),
+                        &CitedPremise {
+                            kernel,
+                            spelling: identity.clone(),
+                        },
                         values[*operand].facts(),
                     )?
                     else {
@@ -1730,7 +1932,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     use integer_composition::{add, multiply, quotient, subtract};
                     let base = values[*operand].term().unwrap();
                     let old_remainder = values[*remainder].term().unwrap();
-                    let Some(root) = composition.roots[node_index].as_ref() else {
+                    let Some(root) = interval_root(node) else {
                         return Ok(None);
                     };
                     let Some((
@@ -1778,11 +1980,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             BigInt::from(bound),
                             upper,
                         );
-                        let Some(next) = Self::ordinary_integer_fact(
-                            &proof,
-                            SelectedFact::Kernel(&bound.kernel, &bound.spelling),
-                            values[*operand].facts(),
-                        )?
+                        let Some(next) =
+                            Self::ordinary_integer_fact(&proof, &bound, values[*operand].facts())?
                         else {
                             return Ok(None);
                         };
@@ -1790,11 +1989,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         checked_bounds.push(bound);
                     }
                     let sum_identity = relation(&native_sum, Op::Equal, &n);
-                    let Some(next) = Self::ordinary_integer_fact(
-                        &proof,
-                        SelectedFact::Kernel(&sum_identity.kernel, &sum_identity.spelling),
-                        &checked_bounds,
-                    )?
+                    let Some(next) =
+                        Self::ordinary_integer_fact(&proof, &sum_identity, &checked_bounds)?
                     else {
                         return Ok(None);
                     };
@@ -1894,11 +2090,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         less_equal(&zero, &residue),
                         less_equal(&residue, &subtract(d.clone(), one)),
                     ] {
-                        let Some(next) = Self::ordinary_integer_fact(
-                            &proof,
-                            SelectedFact::Kernel(&guard.kernel, &guard.spelling),
-                            &inputs,
-                        )?
+                        let Some(next) = Self::ordinary_integer_fact(&proof, &guard, &inputs)?
                         else {
                             return Ok(None);
                         };
@@ -1998,11 +2190,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         ),
                         spelling: eq(observed(&term), exact.surface),
                     };
-                    let Some(next) = Self::ordinary_integer_fact(
-                        &proof,
-                        SelectedFact::Kernel(&identity.kernel, &identity.spelling),
-                        &checked_bounds,
-                    )?
+                    let Some(next) =
+                        Self::ordinary_integer_fact(&proof, &identity, &checked_bounds)?
                     else {
                         return Ok(None);
                     };
@@ -2113,8 +2302,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let mut premises = values[certificate.conclusion].facts().to_vec();
         premises.extend(identities);
-        let scope =
-            Self::ordinary_integer_fact(&proof, SelectedFact::Kernel(goal, target), &premises)?;
+        let scope = Self::ordinary_integer_fact(
+            &proof,
+            &CitedPremise {
+                kernel: goal.clone(),
+                spelling: target.clone(),
+            },
+            &premises,
+        )?;
         let Some(scope) = scope else {
             return Ok(None);
         };
@@ -2127,6 +2322,49 @@ mod tests {
     use crate::surface::{
         expand_c_claim_source_by_label, verify_c_sources, without_implicit_solve,
     };
+    #[test]
+    fn printed_sum_orders_a_greater_than_premise_like_its_less_than_spelling() {
+        use super::{
+            affine_sum, integer_composition::Comparison, native_observation_tests::with_goal,
+        };
+        use crate::kernel::proof::signed_arithmetic::{add_claim, signed_arithmetic_claim};
+        use crate::surface::proof::surface_lowering::count_lowerings;
+
+        with_goal(
+            "theorem sum(a: int32, b: int32) {
+                requires a > 0;
+                requires b >= 0;
+                requires 0 < a;
+                ensures 0 + 0 < to_integer(a) + to_integer(b);
+            }",
+            |root, facts| {
+                // Use the planner's exact sum. A separate addition in the
+                // source can denote an Integer expression or a machine
+                // operation and is not one of the selected native bounds.
+                let claim = add_claim(
+                    &signed_arithmetic_claim(&facts[0].kernel).unwrap(),
+                    &signed_arithmetic_claim(&facts[1].kernel).unwrap(),
+                )
+                .unwrap();
+                let sum = |i: usize| {
+                    let strict = Comparison::of_fact(&facts[i]).unwrap();
+                    let loose = Comparison::of_fact(&facts[1]).unwrap();
+                    affine_sum(strict, loose, &claim).unwrap()
+                };
+                let ((direct, restated), count) = count_lowerings(|| (sum(0), sum(2)));
+                assert_eq!(count, 0);
+                assert_eq!(direct.kernel, restated.kernel);
+                assert_eq!(direct.spelling, restated.spelling);
+                // Pair the lower sides, even when only one premise uses `>`.
+                assert_eq!(&direct.kernel, root.goal().unwrap());
+                let replay = root
+                    .lower_surface_proposition(&direct.spelling, "sum")
+                    .unwrap();
+                assert_eq!(replay, direct.kernel);
+            },
+        );
+    }
+
     fn check(parameters: &str, requires: &str, goal: &str) {
         let source = format!(
             "theorem migrated({parameters}) {{ {requires} ensures {goal} by {{ deduce({}); }} }}",
@@ -2146,6 +2384,17 @@ mod tests {
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|e| panic!("{}\n{expanded}", e.message()));
     }
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: expand and replay an equality from a sharpened bound"]
+    fn equality_from_a_sharpened_signed_bound_replays() {
+        check(
+            "color: int32",
+            "requires 0 <= color; requires color <= 1; requires not(color == 0);",
+            "color == 1",
+        );
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 1.6s in the parallel gate"]

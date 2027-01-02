@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-use crate::surface::proof::smart_closures::{CitedPremise, SelectedFact};
+use crate::surface::proof::smart_closures::CitedPremise;
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Prove the exact result bounds through ordinary Integer laws.
     pub(in crate::surface::proof) fn try_signed_definedness_bounds(
@@ -56,12 +56,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .into_iter()
             .chain(bounds(&y, observe(&right)))
         {
-            let Some(next) = Self::ordinary_integer_fact(
-                &proof,
-                SelectedFact::Kernel(&range.kernel, &range.spelling),
-                &[],
-            )?
-            else {
+            let Some(next) = Self::ordinary_integer_fact(&proof, &range, &[])? else {
                 return Ok(None);
             };
             proof = next;
@@ -79,12 +74,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             )
         };
         for bound in bounds(&value.into(), expression) {
-            let Some(next) = Self::ordinary_integer_fact(
-                &proof,
-                SelectedFact::Kernel(&bound.kernel, &bound.spelling),
-                &listed,
-            )?
-            else {
+            let Some(next) = Self::ordinary_integer_fact(&proof, &bound, &listed)? else {
                 return Ok(None);
             };
             proof = next;

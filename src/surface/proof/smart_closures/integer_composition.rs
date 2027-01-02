@@ -1,7 +1,6 @@
 //! Ordinary proofs of the composition fragment of Integer arithmetic plans.
 //! Node results use flat linear forms over the original source operands. A
 //! node never embeds another node's source tree, even when the plan is a DAG.
-use super::fact_projection::SelectedFact;
 use super::*;
 use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
 use crate::kernel::{
@@ -156,13 +155,23 @@ pub(super) fn negate(value: Operand) -> Operand {
 }
 
 #[derive(Clone)]
-struct Comparison {
-    left: Operand,
-    operator: Op,
-    right: Operand,
+pub(super) struct Comparison {
+    pub(super) left: Operand,
+    pub(super) operator: Op,
+    pub(super) right: Operand,
 }
 
 impl Comparison {
+    /// The selected proposition fixes the relation, direction and carrier.
+    /// Use its recorded source only to name the corresponding operands.
+    pub(super) fn of_fact(fact: &CitedPremise) -> Option<Self> {
+        let selected = reading(&fact.kernel)?;
+        let named = observed_native_surface_comparison(&fact.kernel, &fact.spelling);
+        let ordered = canonical_surface(&named)?;
+        integer_surface_ordered_parts(&ordered)?;
+        Some(selected.comparison(&ordered))
+    }
+
     fn sides(&self) -> (Operand, Operand) {
         (self.left.clone(), self.right.clone())
     }
@@ -183,7 +192,7 @@ impl Comparison {
         )
     }
 
-    fn cited(self) -> CitedPremise {
+    pub(super) fn cited(self) -> CitedPremise {
         CitedPremise {
             kernel: self.kernel(),
             spelling: comparison_spelling(self.left.surface, self.operator, self.right.surface),
@@ -1815,9 +1824,9 @@ pub(super) fn note_refusal(message: impl Into<String>) {
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Close an impossible branch by establishing the selected fact's
     /// opposite. Only the written comparison enters the algebra planner.
-    pub(in crate::surface::proof) fn close_refuted_fact<'p>(
+    pub(in crate::surface::proof) fn close_refuted_fact(
         proof: &Proof<'a>,
-        fact: impl Into<SelectedFact<'p>>,
+        fact: &CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_refuted_fact");
@@ -1825,15 +1834,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return proof.driver().apply_step(ProofStep::CloseByFact);
         }
         let driver = proof.driver();
-        let scope = match fact.into() {
-            SelectedFact::Kernel(kernel, spelling) => driver.open_have_kernel(
-                crate::surface::proof::surface_lowering::lowered_negation(kernel.clone()),
-                SyntaxProposition::Not(Box::new(spelling.clone())),
-            )?,
-            SelectedFact::Surface(spelling) => {
-                driver.open_have(SyntaxProposition::Not(Box::new(spelling.clone())))?
-            }
-        };
+        let scope = driver.open_have_kernel(
+            crate::surface::proof::surface_lowering::lowered_negation(fact.kernel.clone()),
+            SyntaxProposition::Not(Box::new(fact.spelling.clone())),
+        )?;
         let proved =
             match attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))? {
                 Some(closed) => closed,
@@ -1948,10 +1952,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 Step::Have(Box::new(impossible.clone()), vec![substitution]),
                 &[],
             )?;
-            let equal_done = Self::close_refuted_fact(
-                &refuted,
-                SelectedFact::Kernel(&impossible.kernel, &impossible.spelling),
-            )?;
+            let equal_done = Self::close_refuted_fact(&refuted, &impossible)?;
             let unequal_done = equal_done
                 .focus_branch(ids[1])?
                 .driver()
@@ -1979,7 +1980,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if normalizes_context_free(&Proposition::Not(Box::new(kernel.clone())))
                 && let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
                     proof,
-                    SelectedFact::Kernel(kernel, surface),
+                    &CitedPremise {
+                        kernel: kernel.clone(),
+                        spelling: surface.clone(),
+                    },
                 ))?
             {
                 return Ok(Some(closed));
@@ -2571,10 +2575,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(branch);
             }
             match &refuted_fact {
-                Some(fact) => Self::close_refuted_fact(
-                    &branch,
-                    SelectedFact::Kernel(&fact.kernel, &fact.spelling),
-                ),
+                Some(fact) => Self::close_refuted_fact(&branch, &fact),
                 None => branch.driver().apply_step(ProofStep::CloseByFact),
             }
         };
