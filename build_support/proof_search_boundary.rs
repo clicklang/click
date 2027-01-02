@@ -83,6 +83,12 @@ fn is_search_lowering_target(target: &str) -> bool {
                 | "lower_proposition_in_mode"
                 | "lower_at_execution_frontier"
                 | "lower_named_formula"
+                // A script submitted for checking reads its written
+                // premises too, even when a helper constructed the steps.
+                | "run_linear_script"
+                | "try_authoritative_linear_script"
+                | "try_authoritative_linear_script_reporting"
+                | "try_authoritative_linear_script_leaving_open"
                 | "apply_have_step"
                 | "apply_named_have_step"
                 | "lower_proposition_spelling"

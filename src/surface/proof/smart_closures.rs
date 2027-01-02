@@ -35,7 +35,6 @@ use crate::surface::checking::{ArithmeticEngine, ArithmeticPlan, plan_arithmetic
 use crate::surface::checking::{IntegerRefutation, machine_observations, refute_integer_goal};
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use proof_object::collect_surface_conjunct_leaves;
 
 fn integer_application(
     name: &str,
@@ -949,6 +948,29 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// Split only the conjunctions explicitly present in the source.
+    /// One atom may itself denote several kernel conditions. Keep those
+    /// conditions together with the one spelling that states them.
+    fn written_conjuncts(&self) -> Option<Vec<Self>> {
+        let mut pending = vec![(&self.kernel, &self.spelling)];
+        let mut leaves = Vec::new();
+        while let Some((kernel, spelling)) = pending.pop() {
+            if let SyntaxProposition::And(l, r) = spelling {
+                let Proposition::And(left, right) = kernel else {
+                    return None;
+                };
+                pending.push((right, r));
+                pending.push((left, l));
+            } else {
+                leaves.push(Self {
+                    kernel: kernel.clone(),
+                    spelling: spelling.clone(),
+                });
+            }
+        }
+        Some(leaves)
+    }
+
     /// Reverse both halves together. A spelling alone cannot tell whether
     /// the equality has a second, replayable kernel orientation.
     pub(in crate::surface::proof) fn reversed_equality(&self) -> Option<Self> {
@@ -5610,6 +5632,38 @@ mod native_observation_tests {
     }
 
     #[test]
+    fn introduced_conjuncts_keep_their_kernel_readings_and_source_order() {
+        with_goal(
+            "theorem guards(x: int32, y: int32, z: int32) {
+                ensures (x == y and y == z) implies x == z;
+            }",
+            |root, _| {
+                let Some(Proposition::Implies(guard, _)) = root.goal() else {
+                    unreachable!()
+                };
+                let surface = root.goal_spelling().unwrap();
+                let antecedent = CitedPremise {
+                    kernel: guard.as_ref().clone(),
+                    spelling: surface_implication_antecedent(&surface).unwrap(),
+                };
+                let introduced = root.driver().apply_step(ProofStep::Intro).unwrap();
+                let (facts, count) = count_lowerings(|| antecedent.written_conjuncts().unwrap());
+                assert_eq!(count, 0);
+                assert_eq!(facts.len(), 2);
+                for fact in &facts {
+                    let replayed = introduced
+                        .lower_surface_proposition(&fact.spelling, "introduced conjunct")
+                        .unwrap();
+                    assert_eq!(replayed, fact.kernel);
+                }
+                let mut mismatched = antecedent;
+                mismatched.kernel = facts[1].kernel.clone();
+                assert!(mismatched.written_conjuncts().is_none());
+            },
+        );
+    }
+
+    #[test]
     fn upper_bound_split_does_not_read_the_introduced_bound_again() {
         with_goal(
             "theorem bounded(x: int32, y: int32) {
@@ -5623,10 +5677,7 @@ mod native_observation_tests {
                 let bound = &premises[0];
                 assert!(kernel_upper_bound_split_candidate(&bound.kernel).is_some());
                 let (result, count) = count_lowerings(|| {
-                    ProofSearch::try_upper_bound_split_closure(
-                        root,
-                        std::slice::from_ref(&bound.spelling),
-                    )
+                    ProofSearch::try_upper_bound_split_closure(root, std::slice::from_ref(bound))
                 });
                 assert!(result.unwrap().is_none());
                 assert_eq!(count, 0);

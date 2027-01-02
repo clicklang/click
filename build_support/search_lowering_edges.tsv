@@ -27,6 +27,7 @@ src/surface/proof/smart_closures.rs	search-lowering	RequirementSpelling::open_ob
 src/surface/proof/smart_closures/address_words.rs	search-lowering	ProofSearch::try_recorded_allocation_alignment	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/division.rs	search-lowering	ProofSearch::apply_division_have	open_have	1
 src/surface/proof/smart_closures/division.rs	search-lowering	ProofSearch::try_division_bound_using	lower_integer_surface_proposition	1
+src/surface/proof/smart_closures/fact_projection.rs	search-lowering	ProofSearch::publish_selected_fact	try_authoritative_linear_script	1
 src/surface/proof/smart_closures/fact_projection.rs	search-lowering	SelectedFact::open	open_have	1
 src/surface/proof/smart_closures/float_intervals.rs	search-lowering	ProofSearch::try_float_corner_bound	apply_step(Have)	1
 src/surface/proof/smart_closures/float_intervals.rs	search-lowering	ProofSearch::try_float_reciprocal_bound	apply_step(Have)	2
@@ -68,15 +69,12 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::named_re
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prepare_float_bound	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prove_product_bound_from_ranges	cite_premises	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prove_product_bound_from_ranges	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::resolve_solve_premises_unmeasured	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::retry_statement_after_refusal	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::retry_statement_keeping_store_cells	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_apply_float_pair_bound	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_bounded_arithmetic_closure	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_bounded_arithmetic_closure	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_bounded_arithmetic_closure	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_carry_entry_conjunct	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_constructor_evaluation_closure	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_constructor_guard_refutation	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_copied_value	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_deduce_before_arithmetic	SelectedPremises::Written	1
@@ -92,9 +90,8 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_floa
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_footprint_observation	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_goal_operand_constant_equality	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_implication_solve_closure	open_have	1
+src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_indexed_forall_instantiation	try_authoritative_linear_script_leaving_open	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_intermediate_float_bound	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_introduced_equality_then_function_unfold_closure	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	apply_step(ApplyPlannedTheorem)	3
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	open_have	3
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_linked_pointer_viewability	apply_step(Have)	1
@@ -119,7 +116,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_rest
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_reveal_function_for_goal	apply_step(Reveal)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_constant_bound_weakening	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_entry_existential_closure	apply_step(LetSatisfy)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_entry_existential_closure	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_pointer_inequality_rewrite	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_predecessor_upper_bound	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_predecessor_upper_bound	open_have	1
@@ -131,8 +127,8 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_sele
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_single_theorem_using	SelectedPremises::Written	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	SelectedPremises::Written	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	lower_cited_surface_proposition	1
+src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	SelectedPremises::Written	1
+src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	lower_cited_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_solve_closure_strategies	cite_premises	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stored_value_goal	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_equalities	open_have	1
@@ -140,8 +136,8 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stru
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_store_bridge	goal_lowers_from	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_structural_predicate_solve_closure	apply_step(Reveal)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
+src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_universal_steps_with_arithmetic	try_authoritative_linear_script_leaving_open	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unsigned_order_step_from	apply_step(ApplyPlannedTheorem)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_upper_bound_split_closure	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_word_order_exclusion_case	apply_have_step	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_word_order_exclusion_case	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_written_field_equalities	open_have	1
@@ -169,6 +165,7 @@ src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSea
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_history_indexed_equalities	open_have_as_written	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_index_disequality_from_order	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_index_disequality_from_order	open_have_as_written	1
+src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_index_disequality_from_order	try_authoritative_linear_script	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_indexed_read_preservation	apply_step(Have)	2
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_kept_range_separation	apply_have_step	2
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_kept_range_separation	open_have	1

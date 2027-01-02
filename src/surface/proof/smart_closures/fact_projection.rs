@@ -116,15 +116,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// leaves. Each runs under the current work budget without recursive solve.
     pub(super) fn publish_selected_fact(
         search_input: &Proof<'a>,
-        target: SelectedFact<'_>,
+        target: &CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("publish_selected_fact");
 
-        // All attempts start from the same immutable scope. In particular
-        // the implication and disjunction queries use its exact kernel goal,
-        // including any program-point selection made while opening it.
-        let (scope, surface) = super::super::without_implicit_solve(|| target.open(search_input))?;
+        // Each candidate uses this exact claim, including its read points.
+        // Only the certificate and diagnostics need its spelling.
+        let surface = &target.spelling;
+        let scope = search_input
+            .driver()
+            .open_have_kernel(target.kernel.clone(), surface.clone())?;
         let finish = |closed: Option<ProofScope<'a>>| -> Result<Option<Proof<'a>>, ClickError> {
             let Some(closed) = closed else {
                 return Ok(None);
@@ -274,16 +276,16 @@ fn selected_fact_uses_the_open_goal_for_all_attempts() {
         &theorems,
         &[],
     );
-    for (target, expected) in [
-        (SelectedFact::Kernel(&kernel, &spelling), 0),
-        (SelectedFact::Surface(&spelling), 1),
-    ] {
-        let (result, lowerings) =
-            count_lowerings(|| ProofSearch::publish_selected_fact(&root, target));
-        assert!(result.is_err());
-        assert_eq!(lowerings, expected);
-        assert!(root.certificate().steps().is_empty());
-    }
+    let target = CitedPremise { kernel, spelling };
+    let (result, lowerings) =
+        count_lowerings(|| ProofSearch::publish_selected_fact(&root, &target));
+    assert!(result.is_err());
+    assert_eq!(lowerings, 0);
+    assert!(root.certificate().steps().is_empty());
+    // A genuinely new expression still needs its own interpretation.
+    let (opened, reads) = count_lowerings(|| SelectedFact::Surface(&target.spelling).open(&root));
+    assert!(opened.is_ok());
+    assert_eq!(reads, 1);
 }
 
 #[test]
@@ -328,7 +330,13 @@ fn projecting_an_implication_does_not_reinterpret_its_guard_or_source() {
         &[],
     );
     let (result, lowerings) = count_lowerings(|| {
-        ProofSearch::publish_selected_fact(&root, SelectedFact::Kernel(conclusion, &target))
+        ProofSearch::publish_selected_fact(
+            &root,
+            &CitedPremise {
+                kernel: conclusion.as_ref().clone(),
+                spelling: target,
+            },
+        )
     });
     let checked = result.unwrap();
     assert_eq!(lowerings, 0);
