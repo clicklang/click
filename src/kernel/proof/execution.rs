@@ -2900,8 +2900,16 @@ impl CheckedResourceObservation {
         derivations: &PersistentOrderedSet<Theorem>,
         call_events: &CheckedCallEvents,
     ) -> Result<Self, &'static str> {
-        Self::prepare(function, before_state, before_facts, observed, call_events)?
-            .finish(after_facts, derivations)
+        // These fixtures request the selected resource itself, without an alias.
+        Self::prepare(
+            function,
+            before_state,
+            before_facts,
+            observed,
+            observed,
+            call_events,
+        )?
+        .finish(after_facts, derivations)
     }
 
     pub fn prepare(
