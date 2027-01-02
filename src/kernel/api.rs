@@ -8132,6 +8132,38 @@ pub fn prove_integer_range_fold_empty(
     )
 }
 
+impl crate::kernel::IntegerFoldNode {
+    /// Substitute the given accumulator and this prefix's exclusive end
+    /// into the step. This constructs a term. Relating it to a longer fold
+    /// still requires the append law and its guards.
+    pub fn step_at_end(&self, prior: &SharedIntegerTerm) -> Option<SharedIntegerTerm> {
+        let item_value = match &self.index {
+            IntegerRangeFoldIndex::Int32 { end, .. } => end
+                .machine_operand()
+                .operand_view()
+                .observe(MachineIntegerType::Int32)?,
+            IntegerRangeFoldIndex::UInt64 { end, .. } => end
+                .machine_operand()
+                .operand_view()
+                .observe(MachineIntegerType::UInt64)?,
+            IntegerRangeFoldIndex::Integer { end, .. } if self.accumulator != self.item => {
+                end.as_ref().clone()
+            }
+            IntegerRangeFoldIndex::Integer { .. } => return None,
+        };
+        crate::kernel::reasoning::instantiate_integer_range_fold_step(
+            self.body.as_ref(),
+            self.accumulator,
+            prior.as_ref(),
+            self.item,
+            &item_value,
+            self.index.machine_item_type(),
+        )
+        .ok()
+        .map(Into::into)
+    }
+}
+
 /// The append-one Integer fold law.  The Int32 carrier includes the checked
 /// increment premise; neither carrier is expanded over the range.
 pub fn prove_integer_range_fold_append(
@@ -8141,15 +8173,12 @@ pub fn prove_integer_range_fold_append(
     item: Variable,
     body: SharedIntegerTerm,
 ) -> Option<Theorem> {
+    // Reject a malformed binder pair before constructing the prefix.
     if matches!(&index, IntegerRangeFoldIndex::Integer { .. }) && accumulator == item {
         return None;
     }
-    let (extended, guard, item_value) = match &index {
+    let (extended, guard) = match &index {
         IntegerRangeFoldIndex::Int32 { start, end } => {
-            let item_value = end
-                .machine_operand()
-                .operand_view()
-                .observe(MachineIntegerType::Int32)?;
             let increment =
                 shifted_fold_endpoint(end, MachineIntegerType::Int32, MachineBinaryOp::Add);
             let guard = fold_endpoint_order(
@@ -8178,17 +8207,12 @@ pub fn prove_integer_range_fold_append(
                     Box::new(Proposition::condition_is(guard, true)),
                     Box::new(Proposition::condition_is(safe, true)),
                 ),
-                item_value,
             )
         }
         // The unsigned 64-bit carrier, like the signed one, extends the
         // range only below the type's largest value, where `end + 1` does
         // not wrap.
         IntegerRangeFoldIndex::UInt64 { start, end } => {
-            let item_value = end
-                .machine_operand()
-                .operand_view()
-                .observe(MachineIntegerType::UInt64)?;
             let increment =
                 shifted_fold_endpoint(end, MachineIntegerType::UInt64, MachineBinaryOp::Add);
             let guard = fold_endpoint_order(
@@ -8218,7 +8242,6 @@ pub fn prove_integer_range_fold_append(
                     Box::new(Proposition::condition_is(guard, true)),
                     Box::new(Proposition::condition_is(safe, true)),
                 ),
-                item_value,
             )
         }
         IntegerRangeFoldIndex::Integer { start, end } => {
@@ -8229,33 +8252,30 @@ pub fn prove_integer_range_fold_append(
                 start: start.clone(),
                 end: increment.into(),
             };
-            (
-                extended,
-                Proposition::condition_is(guard, true),
-                end.as_ref().clone(),
-            )
+            (extended, Proposition::condition_is(guard, true))
         }
     };
-    let original_initial = initial.clone();
-    let program_item = index.machine_item_type();
-    let prior = IntegerTerm::range_fold_shared(index, initial, accumulator, item, body.clone());
-    // TODO((B) SharedIntegerTerm Deref removal): pass the body and prior
-    // fold as shared terms once the step instantiation takes them.
-    let stepped = crate::kernel::reasoning::instantiate_integer_range_fold_step(
-        body.as_ref(),
+    let prior = IntegerTerm::range_fold_shared(
+        index.clone(),
+        initial.clone(),
         accumulator,
-        prior.as_ref(),
         item,
-        &item_value,
-        program_item,
-    )
-    .ok()?;
+        body.clone(),
+    );
+    let fold = crate::kernel::IntegerFoldNode {
+        index,
+        initial,
+        accumulator,
+        item,
+        body,
+    };
+    let stepped = fold.step_at_end(&prior)?;
     let extended_fold =
-        IntegerTerm::range_fold_shared(extended, original_initial, accumulator, item, body);
+        IntegerTerm::range_fold_shared(extended, fold.initial, accumulator, item, fold.body);
     Some(implication(
         [guard],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal.written(extended_fold, stepped.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(extended_fold, stepped),
             true,
         ),
     ))

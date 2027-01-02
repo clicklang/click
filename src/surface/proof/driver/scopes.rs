@@ -255,6 +255,18 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         next
     }
 
+    pub(in crate::surface::proof) fn observe_selected_memory(
+        &self,
+        descriptor: &crate::surface::proof::smart_closures::CitedResource,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        let body = self
+            .proof
+            .body
+            .driver()
+            .observe_selected_memory(descriptor)?;
+        Ok(self.with_checked_body(body))
+    }
+
     /// [`ProofDriver::apply_cited_rewrite`] inside the nested body.
     pub(in crate::surface::proof) fn apply_cited_rewrite(
         &self,

@@ -1573,7 +1573,7 @@ impl<'a> Proof<'a> {
         application: &ClickFunctionApplication,
         index: &crate::kernel::IntegerRangeFoldIndex,
         last: bool,
-    ) -> Result<Option<Vec<ProofStep>>, ClickError> {
+    ) -> Result<Option<RangeFoldLaw>, ClickError> {
         let ClickFunctionApplication { name, arguments } = application;
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
@@ -1652,7 +1652,6 @@ impl<'a> Proof<'a> {
                 result: ClickType::Integer,
                 body: body.clone(),
             });
-        let mut steps = Vec::new();
         let mut prefix_call = application.clone();
         if last {
             let Ok(position) = self.function_range_fold_endpoint_position(definition) else {
@@ -1663,27 +1662,22 @@ impl<'a> Proof<'a> {
                 SyntaxTerm::Add(original, offset) if **offset == one => original.as_ref().clone(),
                 endpoint => SyntaxTerm::Subtract(Box::new(endpoint.clone()), Box::new(one)),
             };
-            steps.push(ProofStep::Reveal(SyntaxProposition::PredicateCall {
-                name: name.clone(),
-                arguments: prefix_call.arguments.clone(),
-            }));
         }
         let law = if last { "last" } else { "empty" };
-        steps.push(ProofStep::ApplyTheorem(TheoremApplication {
+        let law_application = TheoremApplication {
             name: format!("click::fold::{prefix}_{law}"),
             arguments: vec![bound(start), bound(end), *initial.clone(), step].into(),
-        }));
+        };
         let Some(conclusion) =
             self.named_range_fold_equation_surface(application, &prefix_call, definition, last)?
         else {
             return Ok(None);
         };
-        steps.push(ProofStep::Have {
-            name: None,
-            proposition: conclusion,
-            proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact])?),
-        });
-        Ok(Some(steps))
+        Ok(Some(RangeFoldLaw {
+            prefix: last.then_some(prefix_call),
+            application: law_application,
+            conclusion,
+        }))
     }
 
     /// `reveal(f(args))`, or with `selector` `reveal(at(selector, f(args)))`:
@@ -2586,6 +2580,30 @@ impl<'a> Proof<'a> {
         };
         let surface = SyntaxProposition::Loadable { segment };
         self.record_memory_observation(view.fixed_state.state, range, surface)
+    }
+
+    /// The operands were resolved in this proof. Evidence of a live
+    /// permission must still come from the current resource state.
+    pub(super) fn observe_selected_range(
+        &self,
+        range: &crate::kernel::MemoryRange,
+        segment: &ContractSegment,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        #[cfg(test)]
+        let _operation = crate::kernel::search::FastOperationScope::enter("observe_memory");
+        if segment.state != ContractSegmentState::Current {
+            return Err(self.step_error("observe requires a current range"));
+        }
+        let view = self.premise_fixed_state_view().ok_or_else(|| {
+            self.step_error("memory observation requires a concrete program state")
+        })?;
+        self.record_memory_observation(
+            view.fixed_state.state,
+            range,
+            SyntaxProposition::Loadable {
+                segment: segment.clone(),
+            },
+        )
     }
 
     fn record_memory_observation(

@@ -7,7 +7,7 @@ apply_close_invariants_body
 apply_execution_statement_step
 apply_named_have_step
 apply_prepared_theorem
-apply_range_fold_steps
+apply_range_fold_law
 prove_application_obligation
 prove_theorem_obligations
 apply_selected_theorem_application
@@ -15,7 +15,8 @@ apply_step
 with_checked_body
 search_body
 apply_step_at
-apply_step_then_close
+check_bare_application
+retry_statement
 apply_cited_arithmetic
 apply_cited_fact
 cite_premise
@@ -23,6 +24,7 @@ cite_premises
 apply_cited_instance
 introduce_variable
 apply_cited_obtain
+apply_selected_witness
 apply_cited_reveal
 ensure_focused_goal
 record_checked_step
@@ -38,6 +40,7 @@ apply_step_without_outcome_wrapping
 apply_step_without_outcome_wrapping_after_wide
 finish_have_step
 finish_range_witness
+finish_witness
 apply_theorem_application
 apply_induction_application
 close_scope_with_body_fact_proof
@@ -60,6 +63,7 @@ have_by_fact
 open_have_with_presentation
 open_have_with_requirements
 open_memory_view
+observe_selected_memory
 open_source_have
 plan_invariant_bundle_member_closure
 prepare_loop_invariant_bundle

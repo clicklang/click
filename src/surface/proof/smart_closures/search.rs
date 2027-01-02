@@ -7,6 +7,7 @@ use crate::kernel::search::copied_values::GoalRead;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::surface::proof::smart_execution::{FootprintProof, TransportSource};
+use crate::surface::proof::surface_certificates::InstanceWitness;
 
 /// A view supplies a byte span. The containment and rebase laws also
 /// need its typed endpoints. Capture the missing operands at this point
@@ -3573,19 +3574,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_zero_witness_closure");
-        let goal_spelling = search_input.goal_spelling();
-        let Some(SyntaxProposition::Exists {
-            click_type: ClickType::Program(crate::languages::interface::InterfaceType::Int32),
-            ..
-        }) = goal_spelling.as_ref()
-        else {
+        if !matches!(
+            search_input.goal(),
+            Some(Proposition::Exists {
+                sort: Sort::ProgramInteger(MachineIntegerType::Int32),
+                ..
+            })
+        ) {
             return Ok(None);
-        };
-        let Some(witnessed) = attempt::candidate_outcome(search_input.driver().apply_step(
-            ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::value(crate::kernel::int32(0)),
-            ))),
-        ))?
+        }
+        let witness = InstanceWitness::literal(crate::kernel::int32(0).into());
+        let Some(witnessed) =
+            attempt::candidate_outcome(search_input.driver().apply_selected_witness(&witness))?
         else {
             return Ok(None);
         };
@@ -3734,10 +3734,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }),
             },
         };
-        let Some((chosen, kernel)) = attempt::candidate_outcome(
+        let Some((chosen, (kernel, binder))) = attempt::candidate_outcome(
             search_input
                 .driver()
-                .apply_cited_obtain(&source, choice_name.clone(), click_type),
+                .apply_cited_obtain(&source, choice_name, click_type),
         )?
         else {
             return Ok(None);
@@ -3764,15 +3764,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 surface_at_program_point(&leaf.spelling, &selector)?
             };
         }
-        let goal_spelling = chosen.goal_spelling();
-        let Some(SyntaxProposition::Exists { .. }) = goal_spelling.as_ref() else {
+        let Some(witness) = binder.witness() else {
             return Ok(None);
         };
-        let Some(witnessed) = attempt::candidate_outcome(chosen.driver().apply_step(
-            ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Variable((choice_name).into()),
-            ))),
-        ))?
+        let Some(witnessed) =
+            attempt::candidate_outcome(chosen.driver().apply_selected_witness(&witness))?
         else {
             return Ok(None);
         };
@@ -6041,11 +6037,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Some(member) = goal_spelling.as_ref().and_then(exact_zero_count_member) {
             // The kernel population law produces its own exact guard.
             // Check it as an ordinary bare application with solving off.
-            if let Some(closed) =
-                attempt::candidate_outcome(search_input.driver().apply_step_then_close(
-                    ProofStep::ApplyTheorem(population_zero_application(member)),
-                ))?
-            {
+            let applied = search_input
+                .driver()
+                .check_bare_application(&population_zero_application(member))
+                .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact));
+            if let Some(closed) = attempt::candidate_outcome(applied)? {
                 return Ok(Some(closed));
             }
         }
@@ -7576,13 +7572,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         if point.is_none()
-            && let Some((Op::Equal, [_, definition], true)) =
+            && let Some((Op::Equal, [whole, definition], true)) =
                 equation.kernel.written_integer_comparison()
             && let crate::kernel::IntegerNode::Fold(fold) = definition.node()
             && let Ok(parts) = fold.integer_parts()
         {
             for last in [false, true] {
-                let Some(steps) = attempt::candidate_outcome(proof.plan_range_fold_law(
+                let Some(law) = attempt::candidate_outcome(proof.plan_range_fold_law(
                     application,
                     &parts.index,
                     last,
@@ -7590,12 +7586,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .flatten() else {
                     continue;
                 };
-                let candidate = revealed.driver().apply_range_fold_steps(steps);
-                if let Some(applied) = attempt::candidate_outcome(candidate)? {
-                    if let Some(rewritten) = Self::try_rewrite_revealed_equation(&applied)? {
-                        return Ok(Some(rewritten));
-                    }
-                    return Ok(Some(applied));
+                let candidate = revealed
+                    .driver()
+                    .apply_range_fold_law(law, &whole, &parts.initial);
+                if let Some((applied, named)) = attempt::candidate_outcome(candidate)? {
+                    return Ok(attempt::candidate_outcome(
+                        applied.driver().apply_cited_rewrite(&named),
+                    )?
+                    .or(Some(applied)));
                 }
             }
         }
@@ -7621,12 +7619,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut predecessors = Vec::new();
         appended_range_fold_predecessors(&goal, &mut predecessors);
         for predecessor in predecessors {
-            let Some(applied) = attempt::candidate_outcome(proof.driver().apply_step(
-                ProofStep::ApplyTheorem(TheoremApplication {
-                    name: "integer_range_fold_append".into(),
-                    arguments: vec![predecessor].into(),
-                }),
-            ))?
+            let application = TheoremApplication {
+                name: "integer_range_fold_append".into(),
+                arguments: vec![predecessor].into(),
+            };
+            let Some(applied) =
+                attempt::candidate_outcome(proof.driver().check_bare_application(&application))?
             else {
                 continue;
             };
@@ -7637,22 +7635,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
         }
         Ok(None)
-    }
-
-    fn try_rewrite_revealed_equation(proof: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_rewrite_revealed_equation");
-        let Some(kernel) = proof.checked_facts().last() else {
-            return Ok(None);
-        };
-        let Some(spelling) = proof.revealed_equation(kernel) else {
-            return Ok(None);
-        };
-        // The immediately preceding reveal supplies the checked equation.
-        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&CitedPremise {
-            kernel: kernel.clone(),
-            spelling: spelling.clone(),
-        }))
     }
 
     /// Tries the finite set of function applications already present in the
@@ -10631,12 +10613,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         check_verification_deadline()?;
-        let witness = ProofWitness::single(spelled);
-        let Some(introduced) = attempt::candidate_outcome(
-            search_input
-                .driver()
-                .apply_step(ProofStep::Witness(witness)),
-        )?
+        let witness = InstanceWitness::program(field.clone().into(), spelled);
+        let Some(introduced) =
+            attempt::candidate_outcome(search_input.driver().apply_selected_witness(&witness))?
         else {
             return Ok(None);
         };
@@ -10658,28 +10637,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let ProofContext::Execution(context) = search_input.context.as_ref() else {
             return Ok(None);
         };
-        let mut candidates = Vec::new();
-        for argument in context.arguments {
-            if argument.machine_word(MachineIntegerType::Int32).is_some() {
-                candidates.push(SyntaxTerm::ProgramExpression(argument.clone()));
-            }
-        }
-        // The range-loadability source slice has no witness in its call
-        // arguments, so zero is the deterministic fallback.  It is tried
-        // after call arguments to keep this operation useful for other
-        // source-backed existential requirements without searching ambient
-        // facts.
-        candidates.push(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::int32(0),
-        )));
-        for value in candidates {
+        // Only literal program values are already evaluated. Try these
+        // in source order followed by the deterministic zero witness.
+        let values = context.arguments.iter().filter_map(|argument| {
+            let ProgramExpression::Value(value) = argument else {
+                return None;
+            };
+            value.machine_word(MachineIntegerType::Int32)?;
+            Some(value.clone())
+        });
+        for value in values.chain(std::iter::once(crate::kernel::int32(0).into())) {
             check_verification_deadline()?;
-            let witness = ProofWitness::single(value);
-            let Some(introduced) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_step(ProofStep::Witness(witness)),
-            )?
+            let witness = InstanceWitness::literal(value);
+            let Some(introduced) =
+                attempt::candidate_outcome(search_input.driver().apply_selected_witness(&witness))?
             else {
                 continue;
             };
@@ -14349,9 +14320,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
 
-        let observe = |segment| ProofStep::ObserveResource(ResourceClause::ViewMemory(segment));
-        let observed =
-            attempt::candidate_outcome(search_input.driver().apply_step(observe(segment.clone())))?;
+        let observed = if let Some(descriptor) = view_descriptor(search_input, segment) {
+            attempt::candidate_outcome(search_input.driver().observe_selected_memory(&descriptor))?
+        } else {
+            None
+        };
         let proof = if let Some(proof) = observed {
             proof
         } else if stored.is_some() {
@@ -14377,7 +14350,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if rewritten.focused_discharged() {
                     return Ok(rewritten);
                 }
-                rewritten.driver().apply_step(observe(ContractSegment {
+                let segment = ContractSegment {
                     base: object,
                     surface: ContractSegmentSurface::Range {
                         base: object_expression,
@@ -14385,7 +14358,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         end: end.clone(),
                     },
                     ..segment.clone()
-                }))
+                };
+                let descriptor = view_descriptor(&rewritten, &segment).ok_or_else(|| {
+                    rewritten.step_error("cannot capture the rewritten object range")
+                })?;
+                rewritten.driver().observe_selected_memory(&descriptor)
             })();
             let Some(proof) = attempt::candidate_outcome(candidate)? else {
                 return Ok(None);
@@ -14425,12 +14402,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         // The goal's own range may be held as written; then nothing is
         // narrowed. This asks for that one permission in the current state.
-        if target_segment.state == ContractSegmentState::Current {
+        let child = std::cell::OnceCell::new();
+        if target_segment.state == ContractSegmentState::Current
+            && let Some(descriptor) =
+                child.get_or_init(|| view_descriptor(search_input, target_segment))
+        {
             let observed = search_input
                 .driver()
-                .apply_step(ProofStep::ObserveResource(ResourceClause::ViewMemory(
-                    target_segment.clone(),
-                )))
+                .observe_selected_memory(descriptor)
                 .and_then(|proof| {
                     if proof.focused_discharged() {
                         Ok(proof)
@@ -14477,7 +14456,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 &recorded
             }
         };
-        let child = std::cell::OnceCell::new();
         for recorded_source in evidence {
             let mut source = &recorded_source.spelling;
             while let SyntaxProposition::At { proposition, .. } = source {
@@ -14491,12 +14469,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // permission in the current state; it never follows history.
             let mut segment = segment.clone();
             segment.state = ContractSegmentState::Current;
-            let source = SyntaxProposition::Loadable {
-                segment: segment.clone(),
-            };
             let Some(descriptor) = view_descriptor(search_input, &segment) else {
                 continue;
             };
+            let source = SyntaxProposition::Loadable { segment };
             let prepared = (|| {
                 let driver = search_input.driver();
                 let scope = if selected.is_some() && recorded_source.spelling == source {
@@ -14509,9 +14485,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let close =
                     |scope: &ProofScope<'a>| scope.driver().apply_step(ProofStep::CloseByFact);
                 let scope = close(&scope).or_else(|_| {
-                    let observed = scope.driver().apply_step(ProofStep::ObserveResource(
-                        ResourceClause::ViewMemory(segment),
-                    ))?;
+                    let observed = scope.driver().observe_selected_memory(&descriptor)?;
                     close(&observed)
                 })?;
                 scope.join_cited()
@@ -16051,15 +16025,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .filter(|closed| closed.focused_discharged())
     }
 
-    /// Applies one statement step, retaining one newly proved non-load
-    /// requirement when the checked step reports it as unavailable.  The
-    /// requirement is lowered again at this exact frontier and compared by
-    /// the shared alpha-aware identity before any proof operation is accepted.
+    /// Retry a bare statement with the checked requirement at this
+    /// frontier. Its spelling accompanies the proof for expansion.
     /// A failed retry returns the original structured error, allowing the
     /// normal smart caller to preserve its diagnostic and planner behavior.
     pub(in crate::surface::proof) fn try_statement_step_with_retries(
         search_input: &Proof<'a>,
-        step: ProofStep,
         retried_requirements: &mut std::collections::BTreeSet<PropositionIdentityKey>,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
@@ -16070,16 +16041,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // ordinary checked step after publishing its `have`.
         // Use the same checked-step entry point as written `step()` so
         // smart execution retains its fact deltas in the opt-in trace too.
-        let initial = search_input.driver().apply_step(step.clone());
+        let initial = search_input.driver().apply_step(ProofStep::Step);
         let stepped = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
             search_input,
-            step.clone(),
+            None,
             retried_requirements,
             initial,
         )?;
         crate::surface::proof::ProofSearch::retry_statement_keeping_store_cells(
             search_input,
-            step,
             stepped,
         )
     }
@@ -16096,7 +16066,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// statement as it first ran; the later read reports the store.
     pub(in crate::surface::proof) fn retry_statement_keeping_store_cells(
         search_input: &Proof<'a>,
-        step: ProofStep,
         stepped: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
@@ -16149,7 +16118,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         } else {
             // The statement runs again with proved facts only; it can keep
             // more cells than its first run, never fewer.
-            attempt::candidate_outcome(proof.driver().apply_step(step))?.unwrap_or(stepped)
+            attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Step))?
+                .unwrap_or(stepped)
         };
         record_store_separation_misses(search_input, kept, misses)
     }
@@ -16162,7 +16132,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the original refusal.
     pub(in crate::surface::proof) fn retry_statement_after_solve_open(
         search_input: &Proof<'a>,
-        step: ProofStep,
+        contract: Option<&crate::surface::ContractApplication>,
         retried_requirements: &mut std::collections::BTreeSet<PropositionIdentityKey>,
         error: ClickError,
     ) -> Result<Proof<'a>, ClickError> {
@@ -16178,13 +16148,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 break;
             };
             proof = opened;
-            match proof.driver().apply_step(step.clone()) {
+            match proof.driver().retry_statement(contract) {
                 Ok(stepped) => return Ok(stepped),
                 Err(next) if next.missing_resource().is_some() => refusal = next,
                 Err(next) => {
                     return crate::surface::proof::ProofSearch::retry_statement_after_refusal(
                         &(proof),
-                        step,
+                        contract,
                         retried_requirements,
                         Err(next),
                     )
@@ -16197,7 +16167,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     pub(in crate::surface::proof) fn retry_statement_after_refusal(
         search_input: &Proof<'a>,
-        step: ProofStep,
+        contract: Option<&crate::surface::ContractApplication>,
         retried_requirements: &mut std::collections::BTreeSet<PropositionIdentityKey>,
         initial: Result<Proof<'a>, ClickError>,
     ) -> Result<Proof<'a>, ClickError> {
@@ -16208,7 +16178,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             Err(error) if error.missing_resource().is_some() => {
                 crate::surface::proof::ProofSearch::retry_statement_after_solve_open(
                     search_input,
-                    step,
+                    contract,
                     retried_requirements,
                     error,
                 )
@@ -16229,6 +16199,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let mut proof = search_input.clone();
                 let mut error = error;
                 loop {
+                    let step = contract
+                        .cloned()
+                        .map_or(ProofStep::Step, ProofStep::StepContract);
                     let Some(spelling) = proof.requirement_surface(&requirement, &step)? else {
                         check_verification_deadline()?;
                         return Err(if requirement.statement_safety {
@@ -16267,11 +16240,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         ));
                     };
                     // `join` publishes the checked proposition into the exact
-                    // enclosing frontier.  Reapply the original step value so a
-                    // future StepContract follows precisely the same contract
-                    // selection and certificate lineage as the refused step.
+                    // enclosing frontier. Retry with the original contract.
                     proof = closed.join()?;
-                    match proof.driver().apply_step(step.clone()) {
+                    match proof.driver().retry_statement(contract) {
                         Ok(next) => return Ok(next),
                         Err(next_error) => {
                             let Some(next_requirement) =
@@ -16316,7 +16287,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     pub(in crate::surface::proof) fn try_smart_statement_step(
         search_input: &Proof<'a>,
-        step: ProofStep,
         retried_requirements: &mut std::collections::BTreeSet<PropositionIdentityKey>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -16324,7 +16294,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         crate::surface::proof::ProofSearch::try_statement_step_with_apply(search_input, |proof| {
             crate::surface::proof::ProofSearch::try_statement_step_with_retries(
                 proof,
-                step.clone(),
                 retried_requirements,
             )
         })
