@@ -337,6 +337,38 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok(self.record_checked_step(step, state))
     }
 
+    /// Instantiate the definition in this proof state, including any
+    /// evaluation requirements of its arguments. Return the checked equation
+    /// even when it was already available before the reveal.
+    pub(in crate::surface::proof) fn reveal_function(
+        &self,
+        application: &ClickFunctionApplication,
+        point: Option<&ProgramPointSelector>,
+    ) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+        let call = SyntaxProposition::PredicateCall {
+            name: application.name.clone(),
+            arguments: application.arguments.clone(),
+        };
+        let target = match point {
+            Some(selector) => SyntaxProposition::At {
+                selector: selector.clone(),
+                proposition: Box::new(call),
+            },
+            None => call,
+        };
+        let proof = self.apply_step(ProofStep::Reveal(target))?;
+        let missing = || {
+            self.proof
+                .step_error("the function reveal did not produce its defining equation")
+        };
+        let kernel = proof.checked_facts().first().ok_or_else(missing)?;
+        let equation = CitedPremise {
+            kernel: kernel.clone(),
+            spelling: proof.revealed_equation(kernel).ok_or_else(missing)?.clone(),
+        };
+        Ok((proof, equation))
+    }
+
     /// A reveal of the selected application produces both its body and the
     /// implication used to fold it. Neither one is selected again by name.
     pub(in crate::surface::proof) fn apply_cited_reveal(

@@ -17,6 +17,44 @@ use crate::kernel::{
     machine_operand_syntax_cmp,
 };
 
+use super::smart_closures::{CitedPremise, Operand};
+
+fn signed_format(width: SignedDefinedWidth) -> MachineIntegerType {
+    match width {
+        SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
+        SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
+    }
+}
+
+/// The two arithmetic strategies use the same observations and the same
+/// result range. The operation determines its width before search starts.
+pub(super) struct SignedSum {
+    pub(super) format: MachineIntegerType,
+    operands: [crate::kernel::machine_integer::comparison::ComparisonOperand; 2],
+    spellings: [SyntaxTerm; 2],
+    values: [Operand; 2],
+    subtract: bool,
+}
+
+impl SignedSum {
+    pub(super) fn operands(&self) -> [(MachineOperandView<'_>, &SyntaxTerm); 2] {
+        std::array::from_fn(|i| (self.operands[i].written_operand_view(), &self.spellings[i]))
+    }
+
+    fn operand_bounds(&self) -> impl Iterator<Item = CitedPremise> + '_ {
+        self.values
+            .iter()
+            .cloned()
+            .flat_map(|v| v.range(self.format))
+    }
+
+    pub(super) fn result_bounds(self) -> [CitedPremise; 2] {
+        let [left, right] = self.values;
+        left.sum_or_difference(right, self.subtract)
+            .range(self.format)
+    }
+}
+
 impl<'a> Proof<'a> {
     fn synthesize_machine_term_here(&self, term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
         match self.context.as_ref() {
@@ -35,6 +73,22 @@ impl<'a> Proof<'a> {
                 )
             }
         }
+    }
+
+    pub(in crate::surface::proof) fn signed_sum(&self) -> Option<SignedSum> {
+        let ((width, operands, subtract), spellings) =
+            self.signed_definedness_surface_operation()?;
+        let format = signed_format(width);
+        let observe =
+            |i: usize| Operand::observe(operands[i].written_operand_view(), format, &spellings[i]);
+        let values = [observe(0)?, observe(1)?];
+        Some(SignedSum {
+            format,
+            operands,
+            spellings,
+            values,
+            subtract,
+        })
     }
 
     /// The goal's signed addition or subtraction domain, read from the
@@ -71,10 +125,7 @@ fn spell_signed_bound(
     };
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
     let view = structural_boolean_comparison_view(condition.producer_view())?;
-    let format = match width {
-        SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
-        SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
-    };
+    let format = signed_format(width);
     if view.format != format
         && !(format == MachineIntegerType::Int32
             && view.format == MachineIntegerType::UInt32
@@ -182,7 +233,7 @@ fn outermost_overflow_conjuncts(goal: &Proposition) -> Vec<SignedDefinedOperatio
     collect(goal, &mut conjuncts);
     conjuncts
         .iter()
-        .filter(|(_, [left, right], subtract)| {
+        .filter(|(width, [left, right], subtract)| {
             let expected = if *subtract {
                 MachineBinaryOp::Subtract
             } else {
@@ -190,12 +241,11 @@ fn outermost_overflow_conjuncts(goal: &Proposition) -> Vec<SignedDefinedOperatio
             };
             !conjuncts.iter().any(|(_, operands, _)| {
                 operands.iter().any(|operand| {
-                    let Some((MachineIntegerType::Int32, operator, [a, b])) =
-                        operand.operand_view().binary()
-                    else {
+                    let Some((format, operator, [a, b])) = operand.operand_view().binary() else {
                         return false;
                     };
-                    operator == expected
+                    format == signed_format(*width)
+                        && operator == expected
                         && machine_operand_syntax_cmp(a, left.operand_view()).is_eq()
                         && machine_operand_syntax_cmp(b, right.operand_view()).is_eq()
                 })

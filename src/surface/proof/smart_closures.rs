@@ -966,9 +966,38 @@ enum Spelling {
 /// A plan operand keeps its kernel identity, including the observation's
 /// format and memory version. Only expansion needs the source expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Operand {
+pub(super) struct Operand {
     term: crate::kernel::SharedIntegerTerm,
     surface: SyntaxTerm,
+}
+
+impl Operand {
+    pub(super) fn observe(
+        value: MachineOperandView<'_>,
+        format: MachineIntegerType,
+        spelling: &SyntaxTerm,
+    ) -> Option<Self> {
+        Some(Self {
+            term: value.observe(format)?.into(),
+            surface: super::wide_arithmetic::to_integer(spelling),
+        })
+    }
+
+    pub(super) fn range(self, format: MachineIntegerType) -> [CitedPremise; 2] {
+        let (minimum, maximum) = format.bounds();
+        [
+            CitedPremise::integer_bound(&self.term, self.surface.clone(), minimum, false),
+            CitedPremise::integer_bound(&self.term, self.surface, maximum, true),
+        ]
+    }
+
+    pub(super) fn sum_or_difference(self, right: Self, subtract: bool) -> Self {
+        if subtract {
+            integer_composition::subtract(self, right)
+        } else {
+            integer_composition::add(self, right)
+        }
+    }
 }
 
 /// Spell just the operands a plan asks for. The proof's raising site supplies
@@ -1662,33 +1691,44 @@ impl<'a> Proof<'a> {
     }
 }
 
-/// Form both orders from *one* Integer reading. The observation format
-/// determines the terms and their casts, even for an equality whose
-/// native carrier admits both signed and unsigned readings.
-pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[CitedPremise; 2]> {
+/// Keep the two directions of an order on the same reading. A wide
+/// equality shares a carrier across signedness, so an available strict
+/// order can be on either reading. Only construct the pairs requested.
+pub(super) fn equality_orders(
+    proof: &Proof<'_>,
+    goal: &Proposition,
+    order: crate::kernel::IntegerComparisonOperator,
+) -> impl Iterator<Item = [CitedPremise; 2]> {
     use crate::kernel::IntegerComparisonOperator as Op;
     let equality = |claim: &Proposition| match claim.written_integer_comparison()? {
         (Op::Equal, operands, true) => Some(operands),
         _ => None,
     };
-    let [left, right] = if let Some((format, CompareRelation::Equal, [a, b], true)) =
+    let readings = if let Some(terms) = equality(goal) {
+        vec![terms]
+    } else if let Some((format, CompareRelation::Equal, [a, b], true)) =
         goal.machine_comparison_operands()
         && format.bits() == 32
     {
-        // Word32 keeps the order's format. A 64-bit equality instead
-        // uses a common carrier, even for an unsigned literal. Let the
-        // kernel recover its admitted observations below.
-        [a.observe(format)?.into(), b.observe(format)?.into()]
+        // A 32-bit equality retains the format of the written order.
+        a.observe(format)
+            .zip(b.observe(format))
+            .map(|(a, b)| [a.into(), b.into()])
+            .into_iter()
+            .collect()
     } else {
-        equality(goal).or_else(|| {
-            crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
-                .iter()
-                .find_map(equality)
-        })?
+        crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
+            .iter()
+            .filter_map(equality)
+            .collect()
     };
     let mut operands = ArithmeticOperands::new(proof);
-    let mut bound = |a, b| operands.observed_claim(Op::LessEqual, [a, b]);
-    Some([bound(left.clone(), right.clone())?, bound(right, left)?])
+    readings.into_iter().filter_map(move |[left, right]| {
+        Some([
+            operands.observed_claim(order, [left.clone(), right.clone()])?,
+            operands.observed_claim(order, [right, left])?,
+        ])
+    })
 }
 
 impl ArithmeticOperands<'_, '_> {
@@ -4646,7 +4686,7 @@ mod native_observation_tests {
         let file = crate::surface::parse(source).unwrap();
         let theorem = &file.theorem_definitions()[0];
         let predicates = PredicateEnvironment::new(&[]);
-        let functions = ClickFunctionEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
         let definitions = SpecDefinitions::new(&predicates, &functions);
         let theorems = TheoremEnvironment::new(&[]);
         let context = pure_theorem_context(theorem, definitions).unwrap();
@@ -4676,6 +4716,36 @@ mod native_observation_tests {
             theorem_requirement_propositions(theorem).unwrap(),
         );
         test(&root, &premises);
+    }
+
+    #[test]
+    fn definition_guards_reuse_the_checked_result_across_branches() {
+        with_goal(
+            "function choose(x: int32, y: int32) -> int32 {
+                if x == 0 { if y == 0 { 1 } else { 2 } } else { 0 }
+            }
+            theorem forced(x: int32, y: int32) {
+                requires choose(x, y) == 1;
+                ensures y == 0;
+            }",
+            |root, premises| {
+                let (checked, count) = count_lowerings(|| {
+                    ProofSearch::try_definition_condition_closure(
+                        root,
+                        std::slice::from_ref(&premises[0].kernel),
+                    )
+                });
+                let proof = checked
+                    .unwrap()
+                    .expect("the two other leaves contradict the result");
+                assert!(proof.is_complete());
+                assert_eq!(count, 0, "both guards come from the definition");
+                assert!(matches!(
+                    proof.certificate().steps(),
+                    [ProofStep::Reveal(_), ProofStep::If { .. }]
+                ));
+            },
+        );
     }
 
     #[test]
@@ -4730,6 +4800,24 @@ mod native_observation_tests {
                     "an unresolved second citation cannot be ignored"
                 );
                 assert_eq!(count, 2, "an invalid citation is tried only at dispatch");
+            },
+        );
+        with_goal(
+            "theorem missing(x: int32, y: int32) { requires x <= y; ensures x < y; }",
+            |root, premises| {
+                let deduce = ProofTactic::Deduce(crate::surface::ProofDeduce {
+                    premises: vec![premises[0].spelling.clone()],
+                });
+                let (refusal, count) =
+                    count_lowerings(|| root.driver().try_authoritative_linear_script(&[deduce]));
+                let Err(error) = refusal else {
+                    panic!("weak order cannot prove strict order")
+                };
+                assert!(
+                    error.raw_summary().contains("`deduce` could not prove"),
+                    "{error:?}"
+                );
+                assert_eq!(count, 1, "diagnostics must reuse the resolved premise");
             },
         );
     }
@@ -4821,8 +4909,14 @@ mod native_observation_tests {
             with_goal(
                 &format!("theorem sides(x: {ty}, y: {ty}) {{ ensures x == y; }}"),
                 |root, _| {
-                    let (orders, count) =
-                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    let (orders, count) = count_lowerings(|| {
+                        equality_orders(
+                            root,
+                            root.goal().unwrap(),
+                            crate::kernel::IntegerComparisonOperator::LessEqual,
+                        )
+                        .next()
+                    });
                     let [forward, reverse] = orders.unwrap();
                     assert_eq!(count, 0);
                     let operands = |order: &Proposition| {
@@ -4852,6 +4946,62 @@ mod native_observation_tests {
     }
 
     #[test]
+    fn signed_result_bounds_use_the_goals_width_and_replay_both_orders() {
+        for (ty, expected) in [
+            ("int32", MachineIntegerType::Int32),
+            ("int64", MachineIntegerType::Int64),
+        ] {
+            for op in ["+", "-"] {
+                with_goal(
+                    &format!("theorem bound(x: {ty}, y: {ty}) {{ ensures defined(x {op} y); }}"),
+                    |root, _| {
+                        let (bounds, calls) = count_lowerings(|| {
+                            let sum = root.signed_sum().unwrap();
+                            assert_eq!(sum.format, expected);
+                            sum.result_bounds()
+                        });
+                        assert_eq!(calls, 0);
+                        for bound in bounds {
+                            let replay = root
+                                .lower_surface_proposition(&bound.spelling, "replay signed range")
+                                .unwrap();
+                            assert_eq!(bound.kernel, replay, "{ty} {op}: {:?}", bound.spelling);
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn strict_order_search_keeps_the_wide_premises_signedness() {
+        for ty in ["int64", "uint64"] {
+            with_goal(
+                &format!("theorem sides(n: {ty}, k: {ty}) {{ requires k < n; ensures n != k; }}"),
+                |root, premises| {
+                    let (orders, count) = count_lowerings(|| {
+                        let (equality, _) = ProofSearch::disequality_goal_equality(root).unwrap();
+                        equality_orders(
+                            root,
+                            &equality,
+                            crate::kernel::IntegerComparisonOperator::LessThan,
+                        )
+                        .find(|[_, reverse]| reverse.kernel == premises[0].kernel)
+                    });
+                    assert_eq!(count, 0);
+                    let orders = orders.unwrap_or_else(|| panic!("no order for {ty}"));
+                    for order in orders {
+                        let replay = root
+                            .lower_surface_proposition(&order.spelling, "replay strict order")
+                            .unwrap();
+                        assert_eq!(order.kernel, replay, "{ty}: {:?}", order.spelling);
+                    }
+                },
+            );
+        }
+    }
+
+    #[test]
     fn wide_equality_bounds_keep_the_literals_written_sign() {
         for (ty, zero) in [("uint64", "0u64"), ("int64", "0i64")] {
             with_goal(
@@ -4859,8 +5009,14 @@ mod native_observation_tests {
                     "theorem zero(x: {ty}) {{ requires x <= {zero}; requires {zero} <= x; ensures x == {zero}; }}"
                 ),
                 |root, _| {
-                    let (orders, count) =
-                        count_lowerings(|| equality_bounds(root, root.goal().unwrap()));
+                    let (orders, count) = count_lowerings(|| {
+                        equality_orders(
+                            root,
+                            root.goal().unwrap(),
+                            crate::kernel::IntegerComparisonOperator::LessEqual,
+                        )
+                        .next()
+                    });
                     assert_eq!(count, 0);
                     for order in orders.unwrap() {
                         let replay = root

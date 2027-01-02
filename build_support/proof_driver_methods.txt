@@ -80,6 +80,7 @@ try_direct_structural_closure_with_quantified
 try_execute_to_exit
 try_execute_until
 try_generated_linear_script
+select_deduction
 try_deduce
 try_deduce_from
 try_index_disequality_closure
@@ -118,5 +119,5 @@ call_value_plan
 try_signed_definedness_bounds
 try_indexed_separation_restriction
 try_struct_field_equality
-plan_function_definition
+reveal_function
 refusal_of_failed_preparation
