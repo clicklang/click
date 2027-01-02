@@ -48,7 +48,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_join
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_linked_pointer_viewability	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_linked_pointer_viewability	apply_step(Rewrite)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_local_viewability_preservation	apply_have_step	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_masked_read_alias	apply_ordinary_transport_steps	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_fact_transport	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have_as_written	1
@@ -60,8 +59,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_reso
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	4
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Have)	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_signed_max_shift_bound	apply_step(Rewrite)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_state_transport_closure_candidates	apply_ordinary_transport_steps	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_store_read_rewrite	apply_ordinary_transport_steps	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_stored_value_goal	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_struct_field_equalities	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
@@ -70,8 +67,6 @@ src/surface/proof/smart_closures/signed_intervals.rs	search-lowering	ProofSearch
 src/surface/proof/smart_closures/specialized.rs	search-lowering	ProofSearch::apply_specialized_composition	open_have	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	open_have_as_written	1
-src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_history_indexed_equalities	open_have_as_written	1
-src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_indexed_read_preservation	apply_step(Have)	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_have_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_step(Rewrite)	2
 src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_recorded_footprint_preservation	apply_ordinary_transport_steps	1

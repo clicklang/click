@@ -687,6 +687,109 @@ fn int32_observation(result: &Proposition) -> Option<ReadType> {
     }
 }
 
+/// One typed observation, independent of which pair of states is being
+/// compared. Instantiation constructs a claim. Establishing it still needs
+/// the ordinary proof rule and evidence at the selected endpoints.
+pub struct CellObservation {
+    address: Address,
+    kind: ReadType,
+    comparison: ReadType,
+    parameter: Option<crate::kernel::TypeParameterName>,
+}
+
+impl CellObservation {
+    /// The selected integer read inside a larger expression. Its carrier
+    /// is independent of the operator and type of the enclosing comparison.
+    pub fn integer(address: Address, format: MachineIntegerType) -> Self {
+        let kind = ReadType::Integer(format);
+        Self {
+            address,
+            kind,
+            comparison: kind,
+            parameter: None,
+        }
+    }
+
+    /// Keep the read's type, including the promotion used for comparison.
+    /// A returned scalar or a registered load can hide its address. In that
+    /// case the selected one-cell range supplies it.
+    pub fn from_equality(goal: &Proposition, selected: Option<&Resource>) -> Option<Self> {
+        let comparison = read_type(goal)?;
+        let kind = observation_type(comparison, u32::MAX, goal)?;
+        let address = goal_cell(goal, kind).or_else(|| {
+            let Resource::Memory(range) = selected? else {
+                return None;
+            };
+            (range.element_width() == kind.bytes()).then(|| range.start_pointer())
+        })?;
+        let parameter = if matches!(kind, ReadType::Abstract(_)) {
+            let [left, _] = goal_reads(goal, kind)?;
+            Some(crate::kernel::TypeParameterName::of(
+                &left.algebraic?.algebraic_type,
+            ))
+        } else {
+            None
+        };
+        Some(Self {
+            address,
+            kind,
+            comparison,
+            parameter,
+        })
+    }
+
+    pub fn equality_at(&self, after: &ProgramPoint, before: &ProgramPoint) -> Option<Proposition> {
+        let points = [after, before];
+        let cell = &self.address;
+        let condition = match self.kind {
+            ReadType::Integer(format) => {
+                let kind = crate::kernel::LoadKind::of_type(format.program_type())?;
+                let words = points
+                    .map(|at| crate::kernel::canonical_read_at(at, cell, kind).producer(format));
+                observed_integer_equality(self.comparison, format, words.each_ref())?
+            }
+            ReadType::Pointer(ty) => {
+                let [left, right] = points
+                    .map(|at| Pointer::from_point_read(at.pointer_read_point(cell), ty, cell));
+                StoredConditionTerm::logical_pointer_equal(&left, &right)
+            }
+            ReadType::IntegerAddress => {
+                let [left, right] = points.map(|at| Address::loaded_value_at(at, cell));
+                StoredConditionTerm::address_equal(&left, &right)
+            }
+            ReadType::Boolean => {
+                let [left, right] = points.map(|at| {
+                    let read =
+                        crate::kernel::canonical_read_at(at, cell, crate::kernel::LoadKind::UInt8);
+                    StoredConditionTerm::boolean_cell_read(
+                        read.written_read_parts().0.clone(),
+                        cell.clone(),
+                    )
+                });
+                StoredConditionTerm::from_root(KernelTerm::boolean_equal([
+                    left.root()?.clone(),
+                    right.root()?.clone(),
+                ]))?
+            }
+            ReadType::Abstract(_) => {
+                let parameter = self.parameter.clone()?;
+                let [
+                    ProgramValue::Parameter(left),
+                    ProgramValue::Parameter(right),
+                ] = points.map(|at| at.symbolic_algebraic_load(cell, parameter.clone()))
+                else {
+                    return None;
+                };
+                return Some(Proposition::Equal(
+                    Term::Algebraic((*left).into()),
+                    Term::Algebraic((*right).into()),
+                ));
+            }
+        };
+        Some(Proposition::condition_is(condition, true))
+    }
+}
+
 /// One side of the goal: a read of `cell` anchored at `anchor`, the point
 /// whose value of the cell it names.
 struct GoalRead<'a> {
@@ -935,19 +1038,7 @@ fn observation_equality(
     let condition = match kind {
         ReadType::Integer(format) => {
             let operands = [after.operand?.root(), before.operand?.root()];
-            if comparison == ReadType::Integer(MachineIntegerType::Int32)
-                && format != MachineIntegerType::Int32
-            {
-                stored_word_equality(
-                    MachineIntegerType::Int32,
-                    operands.map(|word| {
-                        word.with_machine_observation_type(format)
-                            .promote_narrow_to_int32(format)
-                    }),
-                )
-            } else {
-                integer_equality(format, operands)?
-            }
+            observed_integer_equality(comparison, format, operands)?
         }
         ReadType::Pointer(ty) => {
             let [a, b] = [after, before]
@@ -974,6 +1065,26 @@ fn observation_equality(
         ]))?,
     };
     Some(Proposition::condition_is(condition, true))
+}
+
+fn observed_integer_equality(
+    comparison: ReadType,
+    format: MachineIntegerType,
+    operands: [&KernelTerm; 2],
+) -> Option<StoredConditionTerm> {
+    if comparison == ReadType::Integer(MachineIntegerType::Int32)
+        && format != MachineIntegerType::Int32
+    {
+        Some(stored_word_equality(
+            MachineIntegerType::Int32,
+            operands.map(|word| {
+                word.with_machine_observation_type(format)
+                    .promote_narrow_to_int32(format)
+            }),
+        ))
+    } else {
+        integer_equality(format, operands)
+    }
 }
 
 fn stored_word_equality(
@@ -1909,6 +2020,14 @@ mod tests {
         let observed = observation_type(comparison_type, bytes, &expected).unwrap();
         let observed_format = if bytes == 8 { comparison } else { format };
         assert_eq!(observed, ReadType::Integer(observed_format));
+        let observation = CellObservation::from_equality(&expected, None).unwrap();
+        assert_eq!(observation.address, slot);
+        assert_eq!(observation.kind, observed);
+        assert_eq!(
+            observation.equality_at(&after.program_point(), &before.program_point()),
+            Some(expected.clone()),
+            "recorded endpoints for {format:?}",
+        );
         if bytes <= 8 {
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             let derived = observation_equality(
