@@ -194,6 +194,23 @@ description explains why the default contract changes. Call execution
 does not re-run the helper. The missing piece is an interface that
 can supply the description independently of the definition.
 
+### What happens to the caller's type parameter
+
+A follow-up on `42416b79a8` found a separate failure before proof
+checking. In a copy of [owned-options](charon-trial/owned-options/slot.click),
+move only the contract of `owned_options::forward<U>` to
+`api.interface.click`. Import it from `slot.click` and leave the Rust
+source and locked capture unchanged. Run `click verify --locked slot.click`
+with and without `verify owned_options::forward;`.
+
+The local version passes. Both imports reject `T` as an unsupported
+argument of `Box`. The caller `pass<T>` instantiates `forward` at
+`Box<T>`. The interface declares `U`, while the free `T` in the actual
+argument comes from the caller. The [resource elaborator](../src/surface/parser/rust_type_resources.rs)
+collects parameter names from the unit it is processing. This is a test
+for preserving the [caller binding](generics.md#what-a-caller-can-use)
+across import without treating every unknown name as a parameter.
+
 ### What survives moving a destructor contract
 
 Move just one of `pass<T>`, `swap<T>` and `discard<T>` from
