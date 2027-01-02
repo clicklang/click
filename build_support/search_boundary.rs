@@ -295,7 +295,7 @@ impl Boundary<'_> {
             && self.function == "prove_obligations_by_solve_or_name_the_first_missed"
             && matches!(
                 name,
-                "try_solve_closure_with_surfaces"
+                "try_solve_closure_with_facts"
                     | "try_direct_caller_requirement_closure"
                     | "Witness"
                     | "try_deduce"

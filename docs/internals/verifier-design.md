@@ -394,8 +394,9 @@ The build boundary rejects new direct uses of the proposition lowering,
 spelling probe, written citation and untyped `have` APIs in `ProofSearch`
 and its planner modules. It also checks written proposition steps submitted
 directly to the driver, including `apply_step(have(...))` and
-`apply_step(ProofStep::Rewrite(...))`. Constructing a step for printing
-is allowed. The remaining callers in `build_support/search_lowering_edges.tsv`
+`apply_step(ProofStep::Rewrite(...))`. Calls that submit a linear script
+to the driver count even when its steps came from another function.
+Constructing a step for printing is allowed. The remaining callers in `build_support/search_lowering_edges.tsv`
 are migration work. Remove their entries as they migrate. The check covers
 named dependencies and direct submissions. Review indirect dispatch through
 variables, generated scripts and helpers separately.
@@ -409,6 +410,15 @@ Use `join_cited` to pass the result directly to a rewrite, theorem application
 or arithmetic step. Even a redundant proof of an existing fact has a claim.
 A citation identifies that claim. The consumer still checks its availability
 in the current scope.
+
+Pass introduced premises to nested search as `CitedPremise` values.
+An assumption, a projected conjunct and an iteration-entry invariant each
+retain the proposition the branch received. When a search selects an
+implication, keep its source and its guards through `apply_cited_fact`.
+An absent evidence list permits the ordinary check against the branch.
+An explicit list, including an empty one, restricts that check to its
+entries and what the kernel can compute. A failed application leaves the
+original scope available to other candidates.
 
 Discover conditionals in typed operands. Use the conditional's own type
 for its arm equations, even under a cast or Integer observation. Inspect a

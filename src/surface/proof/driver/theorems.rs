@@ -15,17 +15,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .proof
                 .step_error("`apply(fact)` requires an implication fact"));
         }
-        let step = ProofStep::ApplyFact(fact.clone());
-        let direct = self.apply_step(step.clone());
+        let cited = self.proof.cite_premise(fact.clone(), "`apply` fact")?;
+        let direct = self.apply_cited_fact(&cited, None);
         if direct.is_ok() || implicit_solve_disabled() {
             return direct;
         }
         // A failed direct application can mean the implication itself
         // is missing. Only an available implication has antecedents to prove.
-        let source = self
+        if !self
             .proof
-            .lower_cited_surface_proposition(fact, "`apply` fact")?;
-        if !self.proof.facts().contains_quantified_identity(&source) {
+            .facts()
+            .contains_quantified_identity(&cited.kernel)
+        {
             return direct.map_err(|error| {
                 error.with_missing_tactic_requirement(
                     crate::surface::printing::source_click_proposition(fact),
@@ -33,7 +34,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             });
         }
         let mut current = self.proof.clone();
-        let mut residual = &source;
+        let mut residual = &cited.kernel;
         for antecedent in &antecedents {
             let Proposition::Implies(lowered, consequent) = residual else {
                 return direct;
@@ -51,7 +52,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             } else {
                 antecedent.clone()
             };
-            let scope = current.driver().open_have(spelling)?;
+            let scope = current
+                .driver()
+                .open_have_kernel(lowered.as_ref().clone(), spelling)?;
             let Some(closed) = scope.driver().try_solve_closure()? else {
                 return Err(scope
                     .body()
@@ -63,7 +66,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
             current = closed.join()?;
         }
-        current.driver().apply_step(step)
+        current.driver().apply_cited_fact(&cited, None)
     }
 
     /// Retain an application's evaluated arguments and instantiated result,

@@ -325,32 +325,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         let _arithmetic_scope = is_word32_equality(goal).then(MachineEqualityBridgeScope::enter);
-        // A native equality is split as its observed reading, so a bound
-        // such as `0u64 <= x` that holds by its type stays a stated Integer
-        // fact rather than folding to `true`.
-        let observed =
-            super::smart_closures::observed_native_surface_comparison(goal, surface_goal);
-        let SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::Equal,
-            right,
-        } = &observed
+        let Some([lower, upper]) = super::smart_closures::equality_bounds(search_input, goal)
         else {
             return Ok(None);
         };
-        let lower = relate(left.clone(), right.clone(), Relation::LessEqual);
-        let upper = relate(right.clone(), left.clone(), Relation::LessEqual);
         // A lower bound the facts prove alone needs no operation identity.
         // Otherwise the goal's identities are proved once, here, rather than
         // once inside each bound's `have`, where the first bound's proof of
         // them would be dropped when its `have` closes.
-        // Each bound opens with only the fast path for its lowering
-        // requirements: proving them with the implicit closer would reach
-        // this split again for the same equality, without end. A requirement
-        // the fast path misses leaves the bound unopened, and the split misses.
-        let Ok(scope) = crate::surface::without_implicit_solve(|| {
-            search_input.driver().open_have(lower.clone())
-        }) else {
+        // The two orders reuse the goal's operands and introduce no
+        // arithmetic operation or conversion requiring fresh evidence.
+        let Ok(scope) = search_input
+            .driver()
+            .open_have_kernel(lower.kernel.clone(), lower.spelling.clone())
+        else {
             return Ok(None);
         };
         let mut lower_alone = scope
@@ -375,13 +363,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             },
         };
         let mut bounds = Vec::with_capacity(2);
-        for bound in [&lower, &upper] {
+        for bound in [lower, upper] {
             let closed = match lower_alone.take() {
                 Some(closed) => closed,
                 None => {
-                    let Ok(scope) = crate::surface::without_implicit_solve(|| {
-                        proof.driver().open_have(bound.clone())
-                    }) else {
+                    let Ok(scope) = proof
+                        .driver()
+                        .open_have_kernel(bound.kernel, bound.spelling)
+                    else {
                         return Ok(None);
                     };
                     // Splitting an equality must not recursively launch general

@@ -64,14 +64,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn resolve_float_interval_bound(
         input: &Proof<'a>,
         bound: &Proposition,
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("resolve_float_interval_bound");
         Self::resolve_solve_premises_unmeasured(
             input,
             std::slice::from_ref(bound),
-            introduced_surfaces,
+            introduced_facts,
         )
         .and_then(|mut pairs| pairs.pop().map(|(_, surface)| surface))
         .or_else(|| input.structural_proposition_candidate(bound))
@@ -81,7 +81,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         input: &Proof<'a>,
         format: KernelFloatType,
         bounds: &[Proposition; N],
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<(Proof<'a>, [ResolvedIntervalBound; N])>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prepare_float_interval_bounds");
@@ -98,7 +98,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 surface
             } else {
                 let Some(surface) =
-                    Self::resolve_float_interval_bound(&proof, bound, introduced_surfaces)
+                    Self::resolve_float_interval_bound(&proof, bound, introduced_facts)
                 else {
                     return Ok(None);
                 };
@@ -257,7 +257,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(super) fn try_float_finite_interval(
         input: &Proof<'a>,
         goal: &Proposition,
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_float_finite_interval");
@@ -267,7 +267,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let Some((proof, premises)) =
-            Self::establish_arithmetic_bounds(input, &bounds, introduced_surfaces)?
+            Self::establish_arithmetic_bounds(input, &bounds, introduced_facts)?
         else {
             return Ok(None);
         };
@@ -298,7 +298,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         input: &Proof<'a>,
         goal: &Proposition,
         bounds: &[Proposition; 2],
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_float_zero_product_bound");
@@ -306,7 +306,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let Some((proof, [(first, (lo, x)), (second, (_, hi))])) =
-            Self::prepare_float_interval_bounds(input, format, bounds, introduced_surfaces)?
+            Self::prepare_float_interval_bounds(input, format, bounds, introduced_facts)?
         else {
             return Ok(None);
         };
@@ -335,7 +335,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         input: &Proof<'a>,
         goal: &Proposition,
         bounds: &[Proposition; 2],
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_float_square_bound");
@@ -343,7 +343,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let Some((proof, [(first, (lo, x)), (second, (_, hi))])) =
-            Self::prepare_float_interval_bounds(input, plan.format, bounds, introduced_surfaces)?
+            Self::prepare_float_interval_bounds(input, plan.format, bounds, introduced_facts)?
         else {
             return Ok(None);
         };
@@ -372,7 +372,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         input: &Proof<'a>,
         goal: &Proposition,
         bounds: &[Proposition; 2],
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_positive_float_product_bound");
@@ -380,7 +380,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let Some((proof, [(first, (a, x)), (second, (b, y))])) =
-            Self::prepare_float_interval_bounds(input, plan.format, bounds, introduced_surfaces)?
+            Self::prepare_float_interval_bounds(input, plan.format, bounds, introduced_facts)?
         else {
             return Ok(None);
         };
@@ -404,7 +404,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         input: &Proof<'a>,
         goal: &Proposition,
         bounds: &[Proposition; 4],
-        introduced_surfaces: &[SyntaxProposition],
+        introduced_facts: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_float_corner_bound");
@@ -419,7 +419,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 (third, (_, c)),
                 (fourth, (_, d)),
             ],
-        )) = Self::prepare_float_interval_bounds(input, plan.format, bounds, introduced_surfaces)?
+        )) = Self::prepare_float_interval_bounds(input, plan.format, bounds, introduced_facts)?
         else {
             return Ok(None);
         };
