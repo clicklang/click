@@ -250,6 +250,18 @@ pub(in crate::surface) enum PropositionLoweringMode {
     Rewrite,
 }
 
+/// Lexical scope and execution bindings are selected together. The
+/// entered frontier can borrow a temporary state, so use the site inside
+/// the operation that selected it.
+#[derive(Clone, Copy)]
+struct ExecutionSite<'p> {
+    scope: Option<ClauseScope<'p>>,
+    parameters: ParameterBinding<'p>,
+    frame: FixedStateFrame<'p>,
+    definitions: SpecDefinitions<'p>,
+    frontier: Option<&'p ExecutionState>,
+}
+
 /// A clause bound in a lexical proof scope. Captures stay fixed, but the
 /// specification's program reads, entry state, result, points and access
 /// requirements belong to each particular instantiation.
@@ -264,12 +276,16 @@ impl ExecutionClause {
     fn bind(
         proof: &Proof<'_>,
         surface: &SyntaxProposition,
-        scope: Option<ClauseScope<'_>>,
-        frame: FixedStateFrame<'_>,
-        current_state: Option<&ExecutionState>,
-        definitions: SpecDefinitions<'_>,
+        site: ExecutionSite<'_>,
+        arguments: &[(SurfaceBinder, crate::kernel::StoredProgramValue)],
     ) -> Result<Self, ClickError> {
-        let (surface, locals) = proof.bind_fixed_state_locals_in_proposition(surface)?;
+        let (surface, mut locals) = proof.bind_fixed_state_locals_in_proposition(surface)?;
+        for (slot, value) in arguments {
+            locals.insert(
+                slot.clone(),
+                crate::kernel::SpecExpression::Value(value.clone()),
+            );
+        }
         let algebraic = algebraic_values_for_surface_proposition(
             &surface,
             &Default::default(),
@@ -277,7 +293,7 @@ impl ExecutionClause {
         );
         let integers = proof.local_integer_values();
         let template = crate::surface::lowering::StatementClause::at_site(surface, |source| {
-            scope.map(|scope| {
+            site.scope.map(|scope| {
                 crate::surface::lowering::elaborate_proof_clause(
                     source,
                     scope.function,
@@ -285,10 +301,10 @@ impl ExecutionClause {
                     &integers,
                     &algebraic,
                     &locals,
-                    frame.result.is_some(),
-                    Some(frame.recorded_states),
-                    current_state,
-                    definitions,
+                    site.frame.result.is_some(),
+                    Some(site.frame.recorded_states),
+                    site.frontier.map(|_| site.frame.state),
+                    site.definitions,
                 )
             })
         });
@@ -341,22 +357,135 @@ impl ExecutionClause {
     }
 }
 
+/// One lexical body for a finite table. A proved constant guard allows
+/// the row to state just the conclusion. Bind each form only on first use.
+pub(super) struct FiniteTable {
+    names: Vec<SurfaceBinder>,
+    body: SyntaxProposition,
+    full: Option<BoundRow>,
+    conclusion: Option<BoundRow>,
+}
+
+struct BoundRow {
+    clause: ExecutionClause,
+    slots: Vec<SurfaceBinder>,
+}
+
+pub(super) enum FiniteCase<'t> {
+    Pure(Proposition),
+    AtState(&'t ExecutionClause),
+}
+
+impl FiniteTable {
+    pub(super) fn new(names: Vec<SurfaceBinder>, body: SyntaxProposition) -> Self {
+        Self {
+            names,
+            body,
+            full: None,
+            conclusion: None,
+        }
+    }
+
+    pub(super) fn case<'t>(
+        &'t mut self,
+        proof: &Proof<'_>,
+        instance: Proposition,
+        values: &[crate::kernel::StoredProgramValue],
+    ) -> Result<Option<(SyntaxProposition, FiniteCase<'t>)>, ClickError> {
+        if self.names.len() != values.len() {
+            return Ok(None);
+        }
+        let (kernel, body, row) = match (instance, &self.body) {
+            (Proposition::Implies(guard, body), SyntaxProposition::Implies(_, conclusion))
+                if matches!(normalize_proposition(&guard), NormalizedProposition::True) =>
+            {
+                (*body, conclusion.as_ref(), &mut self.conclusion)
+            }
+            (kernel, body) => (kernel, body, &mut self.full),
+        };
+        // The literal instance is for the certificate. Checking uses
+        // either the kernel substitution or the bound execution body.
+        let written: BTreeMap<_, _> = self
+            .names
+            .iter()
+            .cloned()
+            .zip(values.iter().map(|value| {
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
+            }))
+            .collect();
+        let Ok(spelling) = substitute_click_proposition(body, &written) else {
+            return Ok(None);
+        };
+        if matches!(proof.context.as_ref(), ProofContext::Pure(_)) {
+            return Ok(Some((spelling, FiniteCase::Pure(kernel))));
+        }
+
+        // Each concrete index may select a different version of a cell.
+        // Fresh slots cannot capture a proof local shadowed by a binder.
+        let row = if let Some(row) = row {
+            for (slot, value) in row.slots.iter().zip(values) {
+                row.clause.locals.insert(
+                    slot.clone(),
+                    crate::kernel::SpecExpression::Value(value.clone()),
+                );
+            }
+            row
+        } else {
+            let slots: Vec<_> = self.names.iter().map(|_| SurfaceBinder::fresh()).collect();
+            let bindings: BTreeMap<_, _> = self
+                .names
+                .iter()
+                .cloned()
+                .zip(slots.iter().map(|slot| slot.reference()))
+                .collect();
+            let Ok(source) = substitute_click_proposition(body, &bindings) else {
+                return Ok(None);
+            };
+            let arguments: Vec<_> = slots.iter().cloned().zip(values.iter().cloned()).collect();
+            let clause = proof.with_execution_site(|site| {
+                ExecutionClause::bind(proof, &source, site, &arguments)
+            })?;
+            row.insert(BoundRow { slots, clause })
+        };
+        Ok(Some((spelling, FiniteCase::AtState(&row.clause))))
+    }
+}
+
+impl ExecutionClause {
+    /// The proof can acquire evidence between attempts. Evaluate reads and
+    /// obligations with the parent that will own this row's proof.
+    pub(super) fn begin_enumerated_have<'a>(
+        &self,
+        proof: &Proof<'a>,
+        spelling: &SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        proof.with_execution_site(|site| {
+            let (kernel, introductions) = self
+                .instantiate(
+                    proof,
+                    site.parameters,
+                    site.frame,
+                    site.definitions,
+                    PropositionLoweringMode::Ordinary,
+                )
+                .map_err(|message| {
+                    proof.step_error(format!("could not instantiate enumeration row: {message}"))
+                })?;
+            let presentation = super::smart_closures::observed_native_arithmetic(&kernel, spelling);
+            proof.begin_lowered_have(presentation, kernel, Some(introductions))
+        })
+    }
+}
+
 impl<'a> Proof<'a> {
     pub(super) fn bind_loop_export(
         &self,
         surface: &SyntaxProposition,
     ) -> Result<ExecutionClause, ClickError> {
-        let ProofContext::FixedState(context) = self.context.as_ref() else {
+        if !matches!(self.context.as_ref(), ProofContext::FixedState(_)) {
             return Err(self.step_error("loop export requires a fixed exit state"));
-        };
-        ExecutionClause::bind(
-            self,
-            surface,
-            context.clause_scope,
-            self.fixed_state_frame(context),
-            None,
-            context.spec_definitions,
-        )
+        }
+        self.with_execution_site(|site| ExecutionClause::bind(self, surface, site, &[]))
     }
 
     /// A written goal and a written premise use the same state selection.
@@ -367,35 +496,101 @@ impl<'a> Proof<'a> {
         description: &str,
         mode: PropositionLoweringMode,
     ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
-        let (scope, parameters, frame, definitions) = match self.context.as_ref() {
-            ProofContext::FixedState(context) => (
-                context.clause_scope,
-                context.parameter_binding,
-                self.fixed_state_frame(context),
-                context.spec_definitions,
-            ),
-            ProofContext::Execution(context) => {
-                let Some(view) = self.outcome_fixed_state_view() else {
-                    return self.lower_at_execution_frontier(context, surface, description, mode);
-                };
-                // At an outcome, body locals have left scope. The result and
-                // recorded points belong to this outcome, even in a nested goal.
-                (
-                    Some(ClauseScope {
-                        function: context.parsed_function,
-                        bindings: context.parsed_function.parameter_scope(),
-                    }),
-                    view.parameter_binding,
-                    view.fixed_state,
-                    view.spec_definitions,
-                )
+        self.with_execution_site(|site| {
+            #[cfg(test)]
+            if site.frontier.is_some() {
+                FRONTIER_LOWERINGS.with(|count| count.set(count.get() + 1));
             }
+            let clause = ExecutionClause::bind(self, surface, site, &[])?;
+            clause.instantiate(self, site.parameters, site.frame, site.definitions, mode)
+                .map_err(|message| {
+                    if let Some(state) = site.frontier {
+                        let surface = clause.template.source();
+            if let Some(local) = unassigned_local_read_by(surface, state) {
+                    return self.step_error(format!(
+                                "could not lower {description}: local `{local}` has no value at this \
+                                 frontier; the execution has not run its assignment yet"
+                            ));
+                }
+                if let Some(refusal) =
+                    crate::surface::diagnostics::describe_consumed_instance_field_read(
+                        surface,
+                        state,
+                        false,
+                        site.frame.recorded_states.scope_names(),
+                    )
+                {
+                    return self.step_error(format!("could not lower {description}: {refusal}"));
+                }
+                        }
+                    self.step_error(format!("could not lower {description}: {message}"))
+                })
+        })
+    }
+
+    fn with_execution_site<T>(
+        &self,
+        run: impl FnOnce(ExecutionSite<'_>) -> Result<T, ClickError>,
+    ) -> Result<T, ClickError> {
+        let context = match self.context.as_ref() {
+            ProofContext::FixedState(context) => {
+                return run(ExecutionSite {
+                    scope: context.clause_scope,
+                    parameters: context.parameter_binding,
+                    frame: self.fixed_state_frame(context),
+                    definitions: context.spec_definitions,
+                    frontier: None,
+                });
+            }
+            ProofContext::Execution(context) => context,
             ProofContext::Pure(_) => unreachable!("pure proof has its own binding rules"),
         };
-        let clause = ExecutionClause::bind(self, surface, scope, frame, None, definitions)?;
-        clause
-            .instantiate(self, parameters, frame, definitions, mode)
-            .map_err(|message| self.step_error(format!("could not lower {description}: {message}")))
+        if let Some(view) = self.outcome_fixed_state_view() {
+            // A returned state no longer has the body's local bindings.
+            return run(ExecutionSite {
+                scope: Some(ClauseScope {
+                    function: context.parsed_function,
+                    bindings: context.parsed_function.parameter_scope(),
+                }),
+                parameters: view.parameter_binding,
+                frame: view.fixed_state,
+                definitions: view.spec_definitions,
+                frontier: None,
+            });
+        }
+        let execution = self.execution().ok_or_else(|| {
+            self.step_error("execution proposition proof lost its semantic frontier")
+        })?;
+        let state = context.entered_state(execution);
+        let state = state.as_ref();
+        let mut frame = FixedStateFrame::new(
+            context.old_reference_state(&execution.core.frontier, state),
+            state,
+            None,
+            &execution.presentation.recorded_states,
+        );
+        if let Some(value) = super::proof_object::frontier_returned_value(&execution.core.frontier)
+        {
+            frame = frame.with_retained_result(value);
+        }
+        let scope = ClauseScope {
+            function: context.parsed_function,
+            bindings: context
+                .constants
+                .source_layout
+                .site(execution.core.frontier.next_statement_index)
+                .map_or_else(
+                    || context.parsed_function.body_end_scope(),
+                    |site| site.scope(),
+                ),
+        };
+        run(ExecutionSite {
+            scope: Some(scope),
+            parameters: context.parameter_binding(),
+            frame,
+            definitions: context.spec_definitions,
+            frontier: Some(&execution.core.state),
+        })
     }
 
     /// `resource`, a proof script's resource clause, with each plain range
@@ -615,81 +810,6 @@ impl<'a> Proof<'a> {
                 .read_execution_clause(surface, description, mode)
                 .map(|(proposition, _)| proposition),
         }
-    }
-
-    /// Lowers a proposition at this execution proof's frontier, also
-    /// returning the head chain the kernel recorded for it.
-    fn lower_at_execution_frontier(
-        &self,
-        context: &ExecutionProofContext<'a>,
-        surface: &SyntaxProposition,
-        description: &str,
-        mode: PropositionLoweringMode,
-    ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
-        #[cfg(test)]
-        FRONTIER_LOWERINGS.with(|count| count.set(count.get() + 1));
-        let execution = self.execution().ok_or_else(|| {
-            self.step_error("execution proposition proof lost its semantic frontier")
-        })?;
-        let state = context.entered_state(execution);
-        let state = state.as_ref();
-        let mut frame = FixedStateFrame::new(
-            context.old_reference_state(&execution.core.frontier, state),
-            state,
-            None,
-            &execution.presentation.recorded_states,
-        );
-        if let Some(value) = super::proof_object::frontier_returned_value(&execution.core.frontier)
-        {
-            frame = frame.with_retained_result(value);
-        }
-        let scope = ClauseScope {
-            function: context.parsed_function,
-            bindings: context
-                .constants
-                .source_layout
-                .site(execution.core.frontier.next_statement_index)
-                .map_or_else(
-                    || context.parsed_function.body_end_scope(),
-                    |site| site.scope(),
-                ),
-        };
-        let clause = ExecutionClause::bind(
-            self,
-            surface,
-            Some(scope),
-            frame,
-            Some(state),
-            context.spec_definitions,
-        )?;
-        let surface = clause.template.source();
-        clause
-            .instantiate(
-                self,
-                context.parameter_binding(),
-                frame,
-                context.spec_definitions,
-                mode,
-            )
-            .map_err(|message| {
-                if let Some(local) = unassigned_local_read_by(surface, &execution.core.state) {
-                    return self.step_error(format!(
-                        "could not lower {description}: local `{local}` has no value at this \
-                     frontier; the execution has not run its assignment yet"
-                    ));
-                }
-                if let Some(refusal) =
-                    crate::surface::diagnostics::describe_consumed_instance_field_read(
-                        surface,
-                        &execution.core.state,
-                        false,
-                        execution.presentation.recorded_states.scope_names(),
-                    )
-                {
-                    return self.step_error(format!("could not lower {description}: {refusal}"));
-                }
-                self.step_error(format!("could not lower {description}: {message}"))
-            })
     }
 
     /// Lowers a newly stated proof goal against the current symbolic state.

@@ -356,3 +356,67 @@ void use_it(int32 a, int32 spare) {{
     );
     assert!(work[3] <= work[2] + 32, "{work:?}");
 }
+
+#[test]
+fn finite_rows_bind_once_and_read_each_concrete_value() {
+    use crate::kernel::test_terms as t;
+    use crate::languages::interface::{ImportedFunction, ImportedParameter};
+    use crate::surface::lowering::count_clause_elaborations;
+
+    let function = ImportedFunction::external(
+        InterfaceType::Int32,
+        "check".into(),
+        vec![ImportedParameter::new(InterfaceType::Int32, "n".into())],
+    );
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let records = RecordedStates::default();
+    let names = SurfacePropositionMap::default();
+    let available = PureFactList::from_source(&[]);
+    let state = ExecutionState::new().with_local("n", t::int32_variable_value(917_381));
+    let proof = Proof::for_fixed_state_frontier(
+        crate::surface::ClaimId::test("enumeration"),
+        0,
+        &available,
+        ParameterBinding::new(&[], &[]),
+        FixedStateFrame::new(&state, &state, None, &records),
+        &names,
+        SpecDefinitions::new(&predicates, &functions),
+        &theorems,
+        &[],
+    )
+    .with_clause_scope(ClauseScope {
+        function: &function,
+        bindings: function.parameter_scope(),
+    });
+    let name = SurfaceBinder::fresh();
+    let comparison = |right| SyntaxProposition::Comparison {
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into())),
+        operator: ComparisonOperator::Equal,
+        right,
+    };
+    let mut table = FiniteTable::new(vec![name.clone()], comparison(name.reference()));
+    let cases = (0..8)
+        .map(|i| {
+            let value = crate::kernel::StoredProgramValue::from(int32(i));
+            let spelling = comparison(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                value.clone(),
+            )));
+            let expected = proof.lower_surface_goal(&spelling, "case").unwrap();
+            (value, expected)
+        })
+        .collect::<Vec<_>>();
+    assert_ne!(cases[0].1, cases[1].1);
+    let (_, elaborations) = count_clause_elaborations(|| {
+        for (value, expected) in &cases {
+            let scope = proof
+                .driver()
+                .open_enumeration_case(&mut table, expected.clone(), std::slice::from_ref(value))
+                .unwrap()
+                .unwrap();
+            assert_eq!(scope.body().goal(), Some(expected));
+        }
+    });
+    assert_eq!(elaborations, 1);
+}

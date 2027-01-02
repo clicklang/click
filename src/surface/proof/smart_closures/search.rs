@@ -711,8 +711,9 @@ fn range_base(mut base: &SyntaxTerm) -> Option<SyntaxTerm> {
     element_address_base(base).map(|base| SyntaxTerm::ProgramExpression(base.clone()))
 }
 
-/// The current goal supplies each scalar decoding. The selected premise
-/// supplies the held cell. Only the endpoints vary along the proof.
+/// Compare one scalar reading of the current goal at the two endpoints.
+/// An explicit separation selects the cell directly. Without a selected
+/// footprint the goal's own reads are the only candidates.
 fn preservation_bridge(
     input: &Proof<'_>,
     read: &PreservedRead<'_>,
@@ -733,17 +734,35 @@ fn preservation_bridge(
     let kernel = if let Some(field) = observation_field(&spelling) {
         field_equality_between(field, after.resources(), before.resources())?
     } else {
-        let Proposition::ResourceSeparate { right, .. } = &read.separations.first()?.kernel else {
-            return None;
+        let at_endpoints = |address: &Address, kind: &LoadKind| {
+            let format = read_format(*kind, input.goal()?)?;
+            CellObservation::integer(address.clone(), format)
+                .equality_at(&after.program_point(), &before.program_point())
         };
-        let Resource::Memory(range) = right.as_ref() else {
-            return None;
-        };
-        let address = range.start_pointer();
-        let kind = cells.get(&address)?;
-        let format = read_format(*kind, input.goal()?)?;
-        CellObservation::integer(address, format)
-            .equality_at(&after.program_point(), &before.program_point())?
+        if let Some(premise) = read.separations.first() {
+            let Proposition::ResourceSeparate { right, .. } = &premise.kernel else {
+                return None;
+            };
+            let Resource::Memory(range) = right.as_ref() else {
+                return None;
+            };
+            let address = range.start_pointer();
+            at_endpoints(&address, cells.get(&address)?)?
+        } else {
+            // Select only an unambiguous spelling of the current read.
+            // Its old value is the same observation at the saved point,
+            // and the caller must still prove the resulting equality.
+            let mut candidates = cells.iter().filter_map(|(address, kind)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let claim = at_endpoints(address, kind)?;
+                let (_, _, [current, _], true) = claim.machine_comparison_operands()? else {
+                    return None;
+                };
+                (input.machine_operand_spelling(current)? == read.current).then_some(claim)
+            });
+            let claim = candidates.next()?;
+            candidates.next().is_none().then_some(claim)?
+        }
     };
     Some(CitedPremise { kernel, spelling })
 }
@@ -8765,7 +8784,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         } = &target
             && is_field_observation(left)
         {
-            if let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)? {
+            if let Some(proof) = Self::try_unchanged_struct_operand(search_input, goal, right)? {
                 return Ok(Some(proof));
             }
             return Self::try_struct_field_store_bridge(search_input, &target, true);
@@ -8775,9 +8794,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         if let Some(CitedPremise {
             spelling: SyntaxProposition::Comparison { right, .. },
-            ..
+            kernel,
         }) = fields.first()
-            && let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)?
+            && let Some(proof) = Self::try_unchanged_struct_operand(search_input, kernel, right)?
         {
             return Ok(Some(proof));
         }
@@ -8802,6 +8821,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// The other field reads may already have indexed versions at this point.
     fn try_unchanged_struct_operand(
         search_input: &Proof<'a>,
+        comparison: &Proposition,
         read: &SyntaxTerm,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -8815,6 +8835,31 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
+        let Some((format, CompareRelation::Equal, [_, right], true)) =
+            comparison.machine_comparison_operands()
+        else {
+            return Ok(None);
+        };
+        let Some(right) = comparison_read(right) else {
+            return Ok(None);
+        };
+        if LoadKind::of_type(format.program_type()) != Some(right.kind) {
+            return Ok(None);
+        }
+        let Some(view) = search_input.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let Some(entry) = view.fixed_state.recorded_states.get(anchor) else {
+            return Ok(None);
+        };
+        let observation =
+            crate::kernel::proof::preservation::CellObservation::integer(right.address, format);
+        let Some(kernel) = observation.equality_at(
+            &view.fixed_state.pre_state.program_point(),
+            &entry.program_point(),
+        ) else {
+            return Ok(None);
+        };
         let at = |expression| SyntaxTerm::At {
             selector: ProgramPointSelector::ProgramPoint(anchor.clone()),
             expression: Box::new(expression),
@@ -8824,8 +8869,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             operator: ComparisonOperator::Equal,
             right: at(read.clone()),
         };
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(unchanged.clone()))?
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(kernel, unchanged.clone()),
+        )?
         else {
             return Ok(None);
         };
@@ -11016,15 +11064,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             binder_types.push(ty);
             kernel_body = body;
         }
+        if binder_names.len() != binder_types.len() {
+            return Ok(None);
+        }
+        let mut table =
+            crate::surface::proof::surface_lowering::FiniteTable::new(binder_names, surface_body);
         let mut proof = search_input.clone();
         for (values, instance) in instances {
             check_verification_deadline()?;
             let Some(instance) = instance else {
                 return Ok(None);
             };
-            if values.len() != binder_names.len() {
-                return Ok(None);
-            }
             if matches!(
                 normalize_proposition(&instance),
                 NormalizedProposition::True
@@ -11034,7 +11084,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if values.len() != binder_types.len() {
                 return Ok(None);
             }
-            let Some(value_expressions) = values
+            let Some(arguments) = values
                 .iter()
                 .zip(&binder_types)
                 .map(|(value, &ty)| {
@@ -11043,47 +11093,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             ty,
                             (*value as u128) & ty.mask(),
                         ))?;
-                    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        value,
-                    )))
+                    Some(crate::kernel::StoredProgramValue::from(value))
                 })
                 .collect::<Option<Vec<_>>>()
             else {
                 return Ok(None);
             };
-            let substitutions = binder_names
-                .iter()
-                .cloned()
-                .zip(value_expressions)
-                .collect::<BTreeMap<_, _>>();
-            let Ok(surface_instance) = substitute_click_proposition(&surface_body, &substitutions)
+            let Some(Some(scope)) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_enumeration_case(&mut table, instance, &arguments),
+            )?
             else {
                 return Ok(None);
             };
-            // An instance whose guard is constant true is stated as its
-            // conclusion: that is the fact a later instance's proof cites, and
-            // `enumerate()` reads the table through the same normalization.
-            let (instance, surface_instance) = match (instance, surface_instance) {
-                (Proposition::Implies(guard, body), SyntaxProposition::Implies(_, conclusion))
-                    if matches!(normalize_proposition(&guard), NormalizedProposition::True) =>
-                {
-                    (*body, *conclusion)
-                }
-                pair => pair,
-            };
-            // In a theorem, substitution is the complete interpretation.
-            // In an execution state, a concrete index can select a different
-            // version point from the quantified read. Check that concrete
-            // statement as written, just as the emitted `have` will be.
-            let driver = proof.driver();
-            let opened = match proof.context.as_ref() {
-                ProofContext::Pure(_) => driver.open_have_kernel(instance, surface_instance),
-                _ => driver.open_have(surface_instance),
-            };
-            let Some(scope) = attempt::candidate_outcome(opened)? else {
-                return Ok(None);
-            };
-            let Some(scope) = (scope).driver().try_solve_closure()? else {
+            let Some(scope) = scope.driver().try_solve_closure()? else {
                 return Ok(None);
             };
             let Some(joined) = attempt::candidate_outcome(scope.join())? else {
@@ -12985,33 +13009,42 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if !source_known {
             return Ok(None);
         }
-        let current_source = match source {
-            SyntaxProposition::At { proposition, .. } => proposition.as_ref(),
-            other => other,
-        };
-        if let Ok(scope) = search_input.driver().open_have(current_source.clone())
-            && let Ok(scope) = scope.driver().apply_step(ProofStep::CloseByFact)
-            && let Ok(current) = scope.join()
-            && let Some(closed) = Self::try_arithmetic_with_selected_premises(&current)?
-        {
+        // Instantiation has already published the selected conclusion.
+        // Try arithmetic with that fact. Stripping an explicit point would
+        // ask for a different fact before the reads have been preserved.
+        if let Some(closed) = Self::try_arithmetic_with_selected_premises(search_input)? {
             return Ok(Some(closed));
         }
         let Some(pairs) = comparison_preservation_reads(source, target) else {
             return Ok(None);
         };
+        let Some(goal) = search_input.goal() else {
+            return Ok(None);
+        };
+        let cells = crate::kernel::resource_tracker::scalar_cells_read_by(goal)
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
         let mut proof = search_input.clone();
         let mut equalities = Vec::new();
         for (historical, current) in pairs {
-            let equality = SyntaxProposition::Comparison {
-                left: current,
-                operator: ComparisonOperator::Equal,
-                right: historical,
+            let read = PreservedRead {
+                historical,
+                current,
+                separations: Vec::new(),
             };
-            let scope =
-                match attempt::candidate_outcome(proof.driver().open_have(equality.clone()))? {
-                    Some(scope) => scope,
-                    None => return Ok(None),
-                };
+            let Some(CitedPremise {
+                kernel,
+                spelling: equality,
+            }) = preservation_bridge(&proof, &read, &cells)
+            else {
+                return Ok(None);
+            };
+            let Some(scope) = attempt::candidate_outcome(
+                proof.driver().open_have_kernel(kernel, equality.clone()),
+            )?
+            else {
+                return Ok(None);
+            };
             let checked = if let Some(closed) =
                 attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
             {
@@ -13462,52 +13495,75 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             for surface in surfaces {
                 for value in candidate_values.iter() {
                     let word = value.operand_view();
-                    let argument = match word.written_literal_bits() {
+                    // The matching index can observe a wide value through a
+                    // 32-bit slot. Instantiate with the producer of the written
+                    // literal or binding, including its actual signedness.
+                    let literal = |literal: ProgramValue| {
+                        let value = crate::kernel::StoredProgramValue::from(literal);
+                        let kernel =
+                            crate::kernel::StoredMachineTerm::from_value(value.value().clone())?;
+                        Some((
+                            kernel,
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)),
+                        ))
+                    };
+                    let selected = match word.written_literal_bits() {
                         Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits)) => {
-                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::int32(bits as u32),
-                            )))
+                            literal(crate::kernel::int32(bits as u32))
                         }
                         Some((MachineIntegerType::UInt64, bits)) => {
-                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                ProgramValue::uint64_literal(bits as u64),
-                            )))
+                            literal(ProgramValue::uint64_literal(bits as u64))
                         }
                         Some((MachineIntegerType::Int64, bits)) => {
-                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                ProgramValue::int64_literal(bits as i64),
-                            )))
+                            literal(ProgramValue::int64_literal(bits as i64))
                         }
                         _ if let Some(variable) = word.variable() => {
                             let Some(goal) = search_input.proposition_obligation() else {
                                 continue;
                             };
                             goal.surface_bindings.iter().find_map(|(name, binding)| {
-                                matches!(
-                                    binding,
-                                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt64 | MachineIntegerType::Int64, word)) if word.written_input_view().variable() == Some(variable))
-                                )
-                                .then(|| {
+                                let SyntaxTerm::ProgramExpression(ProgramExpression::Value(bound)) =
+                                    binding
+                                else {
+                                    return None;
+                                };
+                                let (
+                                    MachineIntegerType::Int32
+                                    | MachineIntegerType::UInt64
+                                    | MachineIntegerType::Int64,
+                                    operand,
+                                ) = bound.value().written_machine()?
+                                else {
+                                    return None;
+                                };
+                                if operand.written_input_view().variable() != Some(variable) {
+                                    return None;
+                                }
+                                Some((
+                                    crate::kernel::StoredMachineTerm::from_value(
+                                        bound.value().clone(),
+                                    )?,
                                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                                         (name.clone()).into(),
-                                    ))
-                                })
+                                    )),
+                                ))
                             })
                         }
                         _ => None,
                     };
-                    let argument = argument.or_else(|| {
+                    let selected = selected.or_else(|| {
                         if !read_defined_goal {
                             return None;
                         }
                         let view = search_input.premise_fixed_state_view()?;
-                        super::surface_synthesis::synthesize_surface_machine_operand_expression(
+                        let spelling = super::surface_synthesis::synthesize_surface_machine_operand_expression(
                             word,
                             view.parameter_binding,
                             view.fixed_state.state,
-                        )
+                        )?;
+                        Some((value.clone(), spelling))
                     });
-                    let Some(argument) = argument else {
+                    let Some((ref value, argument)) = selected else {
                         continue;
                     };
                     let instantiated =
@@ -13564,6 +13620,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let Some(plan) = UniversalInstance::plan(
                         quantified,
                         &surface,
+                        value,
                         &argument,
                         &instantiated,
                         guard_facts.iter().map(CitedPremise::from_pair).collect(),

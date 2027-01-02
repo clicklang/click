@@ -4786,11 +4786,32 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 kernel: lower(&absent),
                 spelling: absent,
             };
+            use crate::surface::proof::surface_certificates::InstanceWitness;
+            let witness = InstanceWitness {
+                kernel: crate::kernel::StoredMachineTerm::new(
+                    crate::kernel::MachineIntegerType::Int32,
+                    KernelTerm::int32_literal(7),
+                ),
+                spelling: value(7),
+            };
             assert!(
                 root.driver()
-                    .apply_cited_instance(&absent, &value(7))
+                    .apply_cited_instance(&absent, &witness)
                     .is_err(),
                 "a typed citation must still name an available universal"
+            );
+            let mismatched = InstanceWitness {
+                kernel: crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::UInt64,
+                    Variable(8_700_001),
+                ),
+                spelling: value(7),
+            };
+            assert!(
+                root.driver()
+                    .apply_cited_instance(&CitedPremise::from_pair(&premise_pairs[0]), &mismatched)
+                    .is_err(),
+                "the selected word's sort is checked even when the spelling would fit"
             );
             let selected =
                 selected.expect("the selected universal candidate should close through Proof");

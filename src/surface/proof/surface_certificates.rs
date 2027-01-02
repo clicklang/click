@@ -256,12 +256,19 @@ fn contract_expression_for_instantiation_value(value: &StoredMachineTerm) -> Opt
     )))
 }
 
+/// The value used to specialize a universal and its spelling for replay.
+/// A proof-local variable keeps the identity assigned by the introduction.
+pub(super) struct InstanceWitness {
+    pub(super) kernel: StoredMachineTerm,
+    pub(super) spelling: SyntaxTerm,
+}
+
 /// Specialize a selected universal under the bindings of this proof.
 /// A new guard needs its own proof, but its meaning is already fixed by
 /// the kernel substitution. Retain the spelling solely for replay.
 pub(super) struct UniversalInstance {
     pub(super) quantified: CitedPremise,
-    pub(super) argument: SyntaxTerm,
+    pub(super) argument: InstanceWitness,
     pub(super) guards: Vec<CitedPremise>,
     pub(super) premises: Vec<CitedPremise>,
     pub(super) transport: Option<CitedPremise>,
@@ -271,6 +278,7 @@ impl UniversalInstance {
     pub(super) fn plan(
         quantified: &Proposition,
         spelling: &SyntaxProposition,
+        value: &StoredMachineTerm,
         argument: &SyntaxTerm,
         instance: &Proposition,
         premises: Vec<CitedPremise>,
@@ -348,7 +356,10 @@ impl UniversalInstance {
                 kernel: quantified.clone(),
                 spelling: spelling.clone(),
             },
-            argument: argument.clone(),
+            argument: InstanceWitness {
+                kernel: value.clone(),
+                spelling: argument.clone(),
+            },
             guards,
             premises,
             transport,
@@ -435,6 +446,7 @@ fn plan_instance(
     UniversalInstance::plan(
         kernel,
         surface,
+        value,
         argument,
         &instance,
         premises.to_vec(),

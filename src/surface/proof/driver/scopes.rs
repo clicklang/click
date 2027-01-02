@@ -528,6 +528,27 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok((ProofSearch::try_deduce(self.proof, &premises), premises))
     }
 
+    /// A table row can require access evidence for the concrete index.
+    /// Check it at the parent before entering the generated scope.
+    pub(in crate::surface::proof) fn open_enumeration_case(
+        &self,
+        table: &mut crate::surface::proof::surface_lowering::FiniteTable,
+        instance: Proposition,
+        values: &[crate::kernel::StoredProgramValue],
+    ) -> Result<Option<ProofScope<'a>>, ClickError> {
+        use crate::surface::proof::surface_lowering::FiniteCase;
+        let Some((spelling, case)) = table.case(self.proof, instance, values)? else {
+            return Ok(None);
+        };
+        match case {
+            FiniteCase::Pure(kernel) => self.open_have_kernel(kernel, spelling),
+            FiniteCase::AtState(clause) => self.open_have_with_requirements(&spelling, |parent| {
+                clause.begin_enumerated_have(parent, &spelling)
+            }),
+        }
+        .map(Some)
+    }
+
     /// Open a generated have, preserving its native arithmetic presentation.
     pub(in crate::surface::proof) fn open_have(
         &self,

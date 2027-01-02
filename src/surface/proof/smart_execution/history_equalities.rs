@@ -9,7 +9,10 @@ use crate::surface::proof::surface_lowering::lowered_negation;
 pub(in crate::surface::proof) enum FootprintProof<'p> {
     Known,
     IndexedStore,
-    SavedIndex(&'p SyntaxTerm),
+    SavedIndex {
+        index: &'p SyntaxTerm,
+        distinct: &'p Proposition,
+    },
     CoveringRange,
     Members,
 }
@@ -22,6 +25,18 @@ fn endpoint_equality(
     records: &RecordedStates,
     region: &CodeRegionRef,
 ) -> Option<CitedPremise> {
+    let kernel = endpoint_proposition(observation, records, region)?;
+    Some(CitedPremise {
+        spelling: proof.structural_proposition_candidate(&kernel)?,
+        kernel,
+    })
+}
+
+fn endpoint_proposition(
+    observation: &CellObservation,
+    records: &RecordedStates,
+    region: &CodeRegionRef,
+) -> Option<Proposition> {
     let point = |kind| {
         Some(
             records
@@ -32,14 +47,10 @@ fn endpoint_equality(
                 .program_point(),
         )
     };
-    let kernel = observation.equality_at(
+    observation.equality_at(
         &point(ProgramPointKind::Exit)?,
         &point(ProgramPointKind::Entry)?,
-    )?;
-    Some(CitedPremise {
-        spelling: proof.structural_proposition_candidate(&kernel)?,
-        kernel,
-    })
+    )
 }
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {
@@ -495,12 +506,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             operator: ComparisonOperator::Equal,
             right,
         };
-        let view_range = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
-            current_read.defining_address,
-            &crate::kernel::KernelTerm::int32_literal(0),
-            &crate::kernel::KernelTerm::int32_literal(1),
-            field_type.byte_width(),
-        ));
+        // The spelling fixes the read at the store's entry. Make sure
+        // that entry still names the base of the saved element.
+        let slot = current_read.defining_address;
+        if crate::kernel::Address::canonical_loaded_value(&before.program_point(), &slot)
+            != saved_base
+        {
+            return Ok(None);
+        }
+        let cell = |address, width| {
+            Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
+                address,
+                &crate::kernel::KernelTerm::int32_literal(0),
+                &crate::kernel::KernelTerm::int32_literal(1),
+                width,
+            ))
+        };
+        let view_range = cell(slot.clone(), field_type.byte_width());
         let Some(field_cell) = synthesize_surface_resource_subject(
             &view_range,
             binding,
@@ -509,6 +531,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         ) else {
             return Ok(None);
         };
+        let Some(read_index) = saved.shared_element_index_from_base_with_width(&saved_base, width)
+        else {
+            return Ok(None);
+        };
+        let distinct = crate::kernel::distinct_element_indices(
+            MachineIntegerType::Int32,
+            read_index.operand_view(),
+            write_index.operand_view(),
+        );
         let Some(write_index) = synthesize_surface_machine_operand_expression(
             write_index.operand_view(),
             binding,
@@ -518,53 +549,63 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let entry_base = historical(entry.clone(), field.clone());
         let write_index = historical(entry.clone(), write_index);
-        let written = ResourceSubject::SavedMemory {
-            base: entry_base.clone(),
-            start: write_index.clone(),
-            end: None,
-        };
-        let kept = ResourceSubject::SavedMemory {
-            base: entry_base.clone(),
-            start: index.clone(),
-            end: None,
-        };
-        let separate = |left, right| SyntaxProposition::Separate { left, right };
-        let store = ResourceSubject::Footprint(region.clone());
-        let field_separation = separate(store.clone(), field_cell.clone());
-        let pointer_equality = equal(
-            at(region, ProgramPointKind::Exit, field.clone()),
-            entry_base,
-        );
-        let have = |proof: &Proof<'a>, proposition: &SyntaxProposition, step| {
-            let certificate =
-                ProofCertificate::from_steps(vec![step]).expect("ordinary preservation step");
-            attempt::candidate_outcome(proof.driver().apply_have_step(proposition, &certificate))
-        };
-        // The footprint names this same write. Use its saved base and index
-        // to cite the typed element directly in the separation proof.
-        let Some(proof) = have(
-            search_input,
-            &separate(written, field_cell),
-            ProofStep::CloseByFact,
-        )?
-        else {
+        let Some(member) = footprint.members.front() else {
             return Ok(None);
         };
-        let Some(proof) = have(&proof, &field_separation, ProofStep::CloseByFact)? else {
+        let written = CitedResource {
+            kernel: member.clone(),
+            spelling: ResourceSubject::SavedMemory {
+                base: entry_base.clone(),
+                start: write_index.clone(),
+                end: None,
+            },
+        };
+        let kept = CitedResource {
+            kernel: cell(saved.clone(), width),
+            spelling: ResourceSubject::SavedMemory {
+                base: entry_base.clone(),
+                start: index.clone(),
+                end: None,
+            },
+        };
+        let field_cell = CitedResource {
+            kernel: view_range,
+            spelling: field_cell,
+        };
+        let Some(pointer) = CellObservation::pointer(slot, field_type) else {
             return Ok(None);
         };
-        let Some(proof) = have(&proof, &pointer_equality, ProofStep::CloseByFact)? else {
+        let Some(kernel) = endpoint_proposition(&pointer, records, region) else {
             return Ok(None);
         };
-        let Some(kept) = attempt::candidate_outcome(CitedResource::capture(&proof, view, kept))?
-        else {
+        let pointer_equality = CitedPremise {
+            kernel,
+            spelling: equal(
+                at(region, ProgramPointKind::Exit, field.clone()),
+                entry_base,
+            ),
+        };
+        let have = |proof: &Proof<'a>, claim| {
+            attempt::candidate_outcome(proof.driver().have_by_fact(claim))
+        };
+        // The member and its footprint must both miss the pointer slot.
+        let Some((proof, _)) = have(search_input, written.separate(&field_cell))? else {
+            return Ok(None);
+        };
+        let Some((proof, _)) = have(&proof, field_cell.separate_from(region, &footprint))? else {
+            return Ok(None);
+        };
+        let Some((proof, pointer_equality)) = have(&proof, pointer_equality)? else {
             return Ok(None);
         };
         let cell_separation = kept.separate_from(region, &footprint);
         let Some(mut proof) = Self::try_memory_footprint_separation(
             &proof,
             &cell_separation,
-            &[FootprintProof::SavedIndex(&write_index)],
+            &[FootprintProof::SavedIndex {
+                index: &write_index,
+                distinct: &distinct,
+            }],
         )?
         else {
             return Ok(None);
@@ -584,16 +625,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             pointee_constant: false,
         };
         let start = historical(entry, read);
-        let edge = equal(
+        let observation = CellObservation::integer(saved.clone(), format);
+        let edge = |region, left, right| {
+            Some(CitedPremise {
+                kernel: endpoint_proposition(&observation, records, region)?,
+                spelling: equal(left, right),
+            })
+        };
+        let Some(first) = edge(
+            region,
             at(region, ProgramPointKind::Exit, fixed_read.clone()),
             start,
-        );
-        let Some(next) = have(&proof, &edge, ProofStep::CloseByFact)? else {
+        ) else {
+            return Ok(None);
+        };
+        let Some((next, first)) = have(&proof, first)? else {
             return Ok(None);
         };
         proof = next;
         let mut endpoint = footprint.after_point.clone();
-        let mut edges = vec![edge];
+        let mut edges = vec![first];
         for (selector, _) in recent.into_iter().rev() {
             let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region: following,
@@ -612,32 +663,25 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 continue;
             }
             let separation = kept.separate_from(following, &effect);
-            let Some(separated) = attempt::candidate_outcome(
-                proof
-                    .driver()
-                    .open_have_kernel(separation.kernel, separation.spelling)
-                    .and_then(|scope| scope.driver().apply_step(ProofStep::CloseByFact))
-                    .and_then(|checked| checked.join()),
-            )?
-            else {
+            let Some((separated, _)) = have(&proof, separation)? else {
                 return Ok(None);
             };
-            let bridge = equal(
+            let Some(bridge) = edge(
+                following,
                 at(following, ProgramPointKind::Exit, fixed_read.clone()),
                 at(following, ProgramPointKind::Entry, fixed_read.clone()),
-            );
-            let Some(next) = have(&separated, &bridge, ProofStep::CloseByFact)? else {
+            ) else {
+                return Ok(None);
+            };
+            let Some((next, bridge)) = have(&separated, bridge)? else {
                 return Ok(None);
             };
             proof = next;
             edges.push(bridge);
             endpoint = effect.after_point.clone();
         }
-        let Some(rewritten) = attempt::candidate_outcome(
-            proof
-                .driver()
-                .apply_step(ProofStep::Rewrite(pointer_equality)),
-        )?
+        let Some(rewritten) =
+            attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&pointer_equality))?
         else {
             return Ok(None);
         };
@@ -647,7 +691,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 break;
             }
             if let Some(next) =
-                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Rewrite(edge)))?
+                attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&edge))?
             {
                 proof = next;
             }
@@ -665,6 +709,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         search_input: &Proof<'a>,
         written: &Resource,
         kept: &ResourceSubject,
+        range: &Resource,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_distinct_indexed_store_separation");
@@ -727,13 +772,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        Self::try_distinct_index_separation(search_input, kept, write_index)
+        let Resource::Memory(range) = range else {
+            return Ok(None);
+        };
+        if range.single_element_width() != Some(width) {
+            return Ok(None);
+        }
+        // The offset extractor accepts only exact signed word indices.
+        // A wide displacement without that evidence is not a narrow index.
+        let Some(read_index) = range
+            .base()
+            .shared_element_index_from_base_with_width(pointer.address(), width)
+        else {
+            return Ok(None);
+        };
+        let distinct = crate::kernel::distinct_element_indices(
+            MachineIntegerType::Int32,
+            read_index.operand_view(),
+            index.operand_view(),
+        );
+        Self::try_distinct_index_separation(search_input, kept, &write_index, &distinct)
     }
 
     fn try_distinct_index_separation(
         search_input: &Proof<'a>,
         kept: &ResourceSubject,
-        write_index: SyntaxTerm,
+        write_index: &SyntaxTerm,
+        distinct: &Proposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_distinct_index_separation");
@@ -745,15 +810,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let separation = SyntaxProposition::Separate {
-            left: ResourceSubject::SavedMemory {
-                base: base.clone(),
-                start: write_index.clone(),
-                end: None,
-            },
-            right: kept.clone(),
-        };
-        let distinct = SyntaxProposition::Comparison {
+        let spelling = SyntaxProposition::Comparison {
             left: read_index.clone(),
             operator: ComparisonOperator::NotEqual,
             right: write_index.clone(),
@@ -767,24 +824,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ])
             .into(),
         };
-        // Prove the law's span premises where the index format does not
-        // already, then state the separation it gives.
-        let separate = |proof: &Proof<'a>| -> Result<Option<Proof<'a>>, ClickError> {
-            let Some(proof) =
-                attempt::candidate_outcome(proof.driver().prove_theorem_premises(&application))?
-            else {
-                return Ok(None);
-            };
-            let apply = ProofCertificate::from_steps(vec![
-                ProofStep::ApplyTheorem(application.clone()),
-                ProofStep::CloseByFact,
-            ])
-            .expect("ordinary indexed separation");
-            attempt::candidate_outcome(proof.driver().apply_have_step(&separation, &apply))
+        // Applying the law proves its span obligations and publishes the
+        // checked separation in this footprint proof. No intervening
+        // have needs to restate the application or its conclusion.
+        let separate = |proof: &Proof<'a>| {
+            attempt::candidate_outcome(proof.driver().apply_theorem_application(&application))
         };
         // Without the recorded disequality, an order must supply it first.
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have_as_written(distinct))?
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(distinct.clone(), spelling),
+        )?
         else {
             return Ok(None);
         };
@@ -798,7 +849,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             Some(proof) => Some(proof),
             None => {
                 let Some(proof) =
-                    Self::try_index_disequality_from_order(&scope, read_index, &write_index)?
+                    Self::try_index_disequality_from_order(&scope, read_index, write_index)?
                 else {
                     return Ok(None);
                 };
@@ -914,11 +965,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let Some(written) = footprint.members.front() else {
                         continue;
                     };
-                    Self::try_distinct_indexed_store_separation(body, written, kept)?
+                    Self::try_distinct_indexed_store_separation(body, written, kept, range)?
                 }
                 FootprintProof::IndexedStore => continue,
-                FootprintProof::SavedIndex(index) => {
-                    Self::try_distinct_index_separation(body, kept, (*index).clone())?
+                FootprintProof::SavedIndex { index, distinct } => {
+                    Self::try_distinct_index_separation(body, kept, index, distinct)?
                 }
                 FootprintProof::CoveringRange => {
                     Self::try_covering_range_separation(body, footprint, kept, range)?
