@@ -177,10 +177,6 @@ pub(in crate::kernel) fn close_shared_instance(
     Ok(result)
 }
 
-pub(super) fn has_storage(name: &str, definitions: &[CompositeResourceDefinition]) -> bool {
-    resource_definition(definitions, name).is_none_or(|definition| !definition.has_empty_body())
-}
-
 /// A shared sample comes from a partition separate from the frame at
 /// opening. Record the conditional boundaries, without deciding whether
 /// any member must be empty. Forget every byte the sample might write.
@@ -300,111 +296,6 @@ impl SharedBoundary {
             assumptions,
         )
     }
-}
-
-/// Interference may supply a new owner even when the callee took no
-/// corresponding input. Check its memory against the retained caller frame.
-pub(super) fn returned_memory_obligations(
-    frame: &ResourceContext,
-    obligations: &mut Vec<ProofObligation>,
-    body: &mixed_return_resources::ConstructedReturnBody,
-    composition: ReturnResourceComposition<'_>,
-    interface: &FunctionContractInterface,
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> Result<(), RuntimeError> {
-    let mut memory = Vec::new();
-    for piece in body.escrow_boundary() {
-        if let Some(range) = piece.memory_own_range() {
-            memory.push(range.clone());
-        } else if let Resource::Composite { name, .. } = piece.resource()
-            && !piece.has_proven_zero_quantity(assumptions)
-            && has_storage(name, interface.composite_resource_definitions())
-        {
-            // A frame rule supplies separation for the folded remainder.
-            // Check the visible boundary, including the required bytes of
-            // a possible unit whose quantity is symbolic. A description
-            // alone still needs a bound on every byte it might return.
-            let projection = OwnedFootprintDerivation::new(
-                interface.composite_resource_definitions(),
-                state,
-                assumptions,
-            );
-            let ranges = if composition.frames_outputs() {
-                projection.unit_footprint(&piece).map(|unit| unit.required)
-            } else {
-                projection.derive(&piece)
-            }
-            .ok_or_else(|| {
-                RuntimeError::FunctionContract("unknown shared return footprint".into())
-            })?;
-            memory.extend(ranges);
-        }
-    }
-    for range in memory {
-        crate::instrumentation::record_deterministic_work(1);
-        if range.is_unnamed_footprint() {
-            return Err(RuntimeError::FunctionContract(
-                "cannot establish separation of shared memory".into(),
-            ));
-        }
-        if range.is_empty_under(assumptions) {
-            continue;
-        }
-        let conflict = || {
-            RuntimeError::FunctionContract(
-                "a shared call cannot produce memory still held by its caller".into(),
-            )
-        };
-        if frame
-            .intersecting_borrowed_view(&range, assumptions)
-            .is_some()
-        {
-            return Err(conflict());
-        }
-        let mut require = |goal: Proposition| {
-            obligations.push(
-                ProofObligation::verification_condition(goal)
-                    .with_context("a shared call cannot produce memory still held by its caller"),
-            );
-        };
-        // Flat admission supplies the precise missing boundary. Never turn
-        // an unsupported check into a failed search or a permission.
-        match frame.checked_frontier_boundary_conflict(
-            &[ResourceFact::own_memory(range.clone())],
-            assumptions,
-        ) {
-            Ok(Some(_)) => return Err(conflict()),
-            Ok(None) => {}
-            Err(ResourceContextValidityError::UnestablishedOwnedBoundary(goal)) => require(*goal),
-            Err(error) => return Err(resource_context_runtime_error(error)),
-        }
-        // Name the entire folded boundary at each address key. The prover
-        // can restrict it, but execution never opens a candidate owner.
-        let start = range.start_pointer();
-        let mut blocks = BTreeSet::from([start.base.clone(), range.base().base.clone()]);
-        blocks.extend(
-            assumptions
-                .kept_frame_address_keys(&start)
-                .into_iter()
-                .map(|key| key.base.clone()),
-        );
-        for block in blocks {
-            if let Some(held) = frame.folded_boundary(&block) {
-                // A declaration with an empty body exposes no storage.
-                if let Resource::Composite { name, .. } = &held
-                    && !has_storage(name, interface.composite_resource_definitions())
-                {
-                    continue;
-                }
-                require(Proposition::ResourceSeparate {
-                    left: Box::new(Resource::Memory(range.clone())),
-                    right: Box::new(held),
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 /// A transferred payload needs a count when the ordinary return checker

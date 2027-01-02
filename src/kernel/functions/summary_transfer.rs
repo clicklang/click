@@ -6,6 +6,9 @@ use super::*;
 /// must bind its input clause to the call's checked reservation.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(in crate::kernel) struct SummaryResourceTransferRule {
+    /// An input can supply ownership from outside the checked reservation.
+    /// The frame theorem alone then covers only the transferred pieces.
+    pub(super) may_acquire: bool,
     /// A guard depends on the lifetime selected by an ordinary use input.
     /// Payloads are independent clauses, including any pieces exposed by
     /// unfolding a protected resource in the function body.
@@ -367,6 +370,7 @@ impl SummaryResourceTransferRule {
         };
         let mut raw_source = false;
         for (index, input) in interface.resource_requires().iter().enumerate() {
+            rule.may_acquire |= input.instance_access() == crate::kernel::InstanceAccess::Shared;
             if input.role() == ResourceTransferRole::Borrow
                 && input
                     .term()

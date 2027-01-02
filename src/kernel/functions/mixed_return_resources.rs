@@ -754,6 +754,7 @@ impl EvaluatedReturnResources {
                         .unchecked_with_fact(fact),
                 },
                 assumptions,
+                None,
             )?
         } else {
             let (resources, inserted) = self
@@ -948,9 +949,18 @@ impl PreparedReturnComposition {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn finish(
         self,
         assumptions: &PureFactContext,
+    ) -> Result<(ResourceContext, Vec<ReturnResourceTransfer>), ResourceContextValidityError> {
+        self.finish_with_boundary(assumptions, None)
+    }
+
+    pub(super) fn finish_with_boundary(
+        self,
+        assumptions: &PureFactContext,
+        missing: Option<&mut Vec<Proposition>>,
     ) -> Result<(ResourceContext, Vec<ReturnResourceTransfer>), ResourceContextValidityError> {
         if let Some(body) = self.body {
             let (frame, inserted) = ResourceContext::return_constructed_body(body, assumptions);
@@ -986,6 +996,7 @@ impl PreparedReturnComposition {
                     outputs: self.pending,
                 },
                 assumptions,
+                missing,
             )?
         };
         // Restore by the producer's selected identity. Ordinary insertions

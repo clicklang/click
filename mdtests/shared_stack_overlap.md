@@ -68,5 +68,5 @@ int32 twice(atomic_int* p, struct stack* s) {
 ```
 
 ```expect
-fail: a shared call cannot produce memory still held by its caller
+fail: a call cannot produce memory still held by its caller
 ```

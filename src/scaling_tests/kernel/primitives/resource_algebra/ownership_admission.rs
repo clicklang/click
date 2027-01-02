@@ -40,6 +40,12 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
                 1,
             ));
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let mut goals = Vec::new();
+                let conflict = resources
+                    .check_return_boundary(std::slice::from_ref(&output), &facts, Some(&mut goals))
+                    .unwrap();
+                assert!(conflict.is_none());
+                assert_eq!(goals.len(), 1);
                 resources.clone().admit_without_discovery([output], &facts)
             });
             assert!(matches!(result, OwnershipAdmission::Unsupported(_)));

@@ -61,5 +61,5 @@ void again(atomic_int* p, int32* data) diverges {
 ```
 
 ```expect
-fail: a shared call cannot produce memory still held by its caller
+fail: a call cannot produce memory still held by its caller
 ```

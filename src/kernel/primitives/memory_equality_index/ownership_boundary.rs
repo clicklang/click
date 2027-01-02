@@ -3,6 +3,45 @@
 use super::*;
 
 impl ResourceContext {
+    fn only_private_memory(&self, assumptions: &PureFactContext) -> bool {
+        self.storage.index.boundary_private_entries.len()
+            == self.storage.index.boundary_memory_count
+            && self
+                .storage
+                .index
+                .boundary_private_registry
+                .as_ref()
+                .is_some_and(|registry| {
+                    std::sync::Arc::ptr_eq(
+                        registry,
+                        &super::super::never_address_taken_locals_key(),
+                    )
+                })
+            && assumptions
+                .equality_graph
+                .admitted
+                .local_pointer_aliases
+                .is_empty()
+    }
+
+    /// Is there any retained address against which an unnamed external
+    /// footprint needs checking? Counted heads with no pointer arguments
+    /// expose no address. A private local is unreachable only while the
+    /// registry and the branch's alias information still certify it.
+    pub(in crate::kernel) fn has_return_address(&self, assumptions: &PureFactContext) -> bool {
+        let index = &self.storage.index;
+        if index.boundary_memory_count == self.storage.facts.len()
+            && self.only_private_memory(assumptions)
+        {
+            return false;
+        }
+        !index.memory_by_block.is_empty()
+            || !index.folded_boundaries.is_empty()
+            || !index.viewed_composites_by_argument_block.is_empty()
+            || !index.instances.is_empty()
+            || !index.iterated_by_block.is_empty()
+    }
+
     pub(in crate::kernel::primitives) fn owned_boundary_overlap(
         &self,
         fact: &ResourceFact,
@@ -54,24 +93,7 @@ impl ResourceContext {
         // A compiler-private scalar slot has no address any pointer value
         // can denote. The producer count certifies the entire partition;
         // no local-name or owner bucket is visited here.
-        if self.storage.index.boundary_private_entries.len()
-            == self.storage.index.boundary_memory_count
-            && self
-                .storage
-                .index
-                .boundary_private_registry
-                .as_ref()
-                .is_some_and(|registry| {
-                    std::sync::Arc::ptr_eq(
-                        registry,
-                        &super::super::never_address_taken_locals_key(),
-                    )
-                })
-            && assumptions
-                .equality_graph
-                .admitted
-                .local_pointer_aliases
-                .is_empty()
+        if self.only_private_memory(assumptions)
             && fact.memory_own_range().is_some_and(|range| {
                 matches!(
                     range.base().base,

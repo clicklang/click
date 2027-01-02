@@ -2713,9 +2713,12 @@ Opening the share records the boundary against the caller's permissions
 at that point. When asked to prove the count is zero, `close()` uses
 that boundary even if the caller has since transferred the owner.
 
-In the other direction, a call that returns storage through a share must
-establish separation from the caller's retained permissions. For example,
-when the caller keeps [two folded owners](https://github.com/clicklang/click/blob/master/mdtests/shared_return_boundary.md)
+Every call that returns ownership must establish separation from the
+caller's retained permissions. Transferring a consumed cell back carries
+that evidence. A call that acquires new storage can leave a
+`separate` goal for the caller. This applies to
+[ordinary returns](https://github.com/clicklang/click/blob/master/mdtests/ordinary_return_boundary.md)
+as well as acquisitions through a share. For example, when the caller keeps [two folded owners](https://github.com/clicklang/click/blob/master/mdtests/shared_return_boundary.md)
 on the same block, `step()` asks for
 `separate(memory(data[0..2]), last(data) * tail(data))`.
 The caller can supply the proof with `step(lock, { s: s }) by { close(); }`
