@@ -979,10 +979,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // planner. Then substitute the checked identities in the
                 // original comparison and read the established order.
                 let scope = proof.driver().open_have(uncast_order)?;
-                let Some(closed) = scope
-                    .driver()
-                    .try_deduce_from(SelectedPremises::Cited(premises))
-                else {
+                let Some(closed) = scope.driver().try_deduce_from(premises) else {
                     return Ok(None);
                 };
                 proof = closed.join()?;

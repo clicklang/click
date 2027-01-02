@@ -555,6 +555,22 @@ impl<'a> ProofScope<'a> {
         ),
         ClickError,
     > {
+        let (_, citation) = self.prepared_have()?;
+        Ok((self.join()?, citation))
+    }
+
+    /// A supporting fact can be needed before the goal selects its
+    /// evidence. Retain the parent with any lowering requirements proved
+    /// and the exact proposition to open again after that supporting fact.
+    pub(in crate::surface::proof) fn prepared_have(
+        &self,
+    ) -> Result<
+        (
+            &Proof<'a>,
+            crate::surface::proof::smart_closures::CitedPremise,
+        ),
+        ClickError,
+    > {
         let ProofScopeStructure::Have {
             kernel,
             proposition,
@@ -569,7 +585,7 @@ impl<'a> ProofScope<'a> {
             kernel: kernel.clone(),
             spelling: proposition.clone(),
         };
-        Ok((self.join()?, citation))
+        Ok((&self.root, citation))
     }
 
     pub(in crate::surface::proof) fn join_proposition_interface_arm(

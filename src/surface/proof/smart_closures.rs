@@ -886,9 +886,9 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
-/// The premises of a deduction or theorem application: spellings, which the
-/// application lowers where it is checked, or facts the caller already holds,
-/// cited with their spellings and never lowered again.
+/// A written theorem step resolves its spellings at dispatch. A planned
+/// application carries already selected facts. Deduction always receives
+/// resolved citations and has no syntax-only mode.
 #[derive(Clone, Copy)]
 pub(in crate::surface::proof) enum SelectedPremises<'p> {
     Written(&'p [SyntaxProposition]),
@@ -947,6 +947,30 @@ impl<'a> Proof<'a> {
     }
 }
 
+/// The equality a kernel disequality denies.
+pub(super) fn denied_equality(proposition: &Proposition) -> Option<Proposition> {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let Proposition::ConditionIs(condition, truth) = proposition else {
+        return None;
+    };
+    match proposition.written_integer_comparison() {
+        Some((Op::NotEqual, [left, right], true)) => Some(Proposition::condition_is(
+            Op::Equal.written(left, right),
+            true,
+        )),
+        Some((Op::Equal, _, false)) => Some(Proposition::condition_is(condition.clone(), true)),
+        None if !*truth
+            && matches!(
+                condition.producer_view().comparison(),
+                Some((_, CompareRelation::Equal, _))
+            ) =>
+        {
+            Some(Proposition::condition_is(condition.clone(), true))
+        }
+        _ => None,
+    }
+}
+
 impl CitedPremise {
     /// Split only the conjunctions explicitly present in the source.
     /// One atom may itself denote several kernel conditions. Keep those
@@ -982,7 +1006,7 @@ impl CitedPremise {
         })
     }
 
-    fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
+    pub(super) fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
         Self {
             kernel: kernel.clone(),
             spelling: spelling.clone(),
@@ -5645,9 +5669,8 @@ mod native_observation_tests {
         with_goal(
             "theorem direct(x: int32, y: int32) { requires x <= y; ensures x <= y; }",
             |root, premises| {
-                let (typed, typed_count) = count_lowerings(|| {
-                    ProofSearch::try_deduce(root, SelectedPremises::Cited(premises))
-                });
+                let (typed, typed_count) =
+                    count_lowerings(|| ProofSearch::try_deduce(root, premises));
                 let (written, written_count) = count_lowerings(|| {
                     root.driver()
                         .try_deduce(std::slice::from_ref(&premises[0].spelling))
@@ -5655,6 +5678,20 @@ mod native_observation_tests {
                 assert_eq!((typed_count, written_count), (0, 1));
                 assert!(typed.unwrap().is_complete());
                 assert!(written.unwrap().is_complete());
+                let unresolved = SyntaxProposition::Comparison {
+                    left: SyntaxTerm::Binding("absent".into()),
+                    operator: ComparisonOperator::Equal,
+                    right: SyntaxTerm::IntegerLiteral("0".into()),
+                };
+                let (result, count) = count_lowerings(|| {
+                    root.driver()
+                        .try_deduce(&[premises[0].spelling.clone(), unresolved])
+                });
+                assert!(
+                    result.is_none(),
+                    "an unresolved second citation cannot be ignored"
+                );
+                assert_eq!(count, 2, "an invalid citation is tried only at dispatch");
             },
         );
     }
@@ -6325,6 +6362,17 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
             surface,
             lowered,
         }
+    }
+
+    /// Only a settled goal may supply reusable order bounds. Provisional
+    /// goals still go through the driver's prerequisite handling.
+    pub(in crate::surface::proof) fn checked_conjuncts(self) -> Option<Vec<CitedPremise>> {
+        let (kernel, _) = *self.lowered?;
+        CitedPremise {
+            kernel,
+            spelling: self.surface,
+        }
+        .written_conjuncts()
     }
 
     /// Open a generated `have` on the proof that selected this spelling.

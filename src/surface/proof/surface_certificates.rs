@@ -1,3 +1,4 @@
+use super::smart_closures::CitedPremise;
 use super::*;
 use crate::kernel::StoredMachineTerm;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
@@ -255,193 +256,126 @@ fn contract_expression_for_instantiation_value(value: &StoredMachineTerm) -> Opt
     )))
 }
 
-/// Ordinary guard goals required by a planned specialization. The fast
-/// instantiate operation itself preserves these implications. Search proves
-/// only guards absent from the selected explicit premises, retaining each
-/// successful proof as an ordinary `have` certificate.
-pub(super) fn instantiation_guard_tactics(
-    quantified: &SyntaxProposition,
-    argument: &SyntaxTerm,
-    instance: &Proposition,
-    premises: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let available = premises
-        .iter()
-        .flat_map(|(premise, _)| atomic_conjuncts(premise))
-        .collect::<Vec<_>>();
-    let guard_available = |guard: &Proposition| {
-        atomic_conjuncts(guard).all(|guard| {
-            if available.contains(&guard) {
-                return true;
-            }
-            let Proposition::ConditionIs(condition, expected) = guard else {
-                return false;
-            };
-            condition.producer_view().constant().or_else(|| {
-                crate::kernel::proof::fact_reasoning::trivial_condition_value(condition)
-            }) == Some(*expected)
-        })
-    };
-    let mut remaining = instance;
-    while let Proposition::Implies(guard, conclusion) = remaining {
-        if !guard_available(guard) {
-            break;
-        }
-        remaining = conclusion;
-    }
-    // An existing guard needs no new spelling or proof. This also covers
-    // ordinary range/lambda spellings of a universal, without requiring its
-    // source to be written as an explicit forall.
-    if !matches!(remaining, Proposition::Implies(..)) {
-        return Some(Vec::new());
-    }
-    let (selector, quantified) = match quantified {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => (Some(selector), proposition.as_ref()),
-        other => (None, other),
-    };
-    let SyntaxProposition::ForAll { name, body, .. } = quantified else {
-        return None;
-    };
-    let mut written =
-        substitute_click_proposition(body, &BTreeMap::from([(name.clone(), argument.clone())]))
-            .ok()?;
-    let mut kernel = instance;
-    let evidence = premises
-        .iter()
-        .map(|(_, surface)| surface.clone())
-        .collect::<Vec<_>>();
-    let mut tactics = Vec::new();
-    while let Proposition::Implies(guard, conclusion) = kernel {
-        let SyntaxProposition::Implies(surface_guard, rest) = written else {
-            return None;
-        };
-        if !guard_available(guard) {
-            let proposition = match selector {
-                Some(selector) => SyntaxProposition::At {
-                    selector: selector.clone(),
-                    proposition: surface_guard,
-                },
-                None => *surface_guard,
-            };
-            tactics.push(ProofTactic::Have(ProofHave {
-                name: None,
-                proposition,
-                proof: SourceProof::Script(vec![ProofTactic::Deduce(ProofDeduce {
-                    premises: evidence.clone(),
-                })]),
-            }));
-        }
-        written = *rest;
-        kernel = conclusion;
-    }
-    Some(tactics)
+/// Specialize a selected universal under the bindings of this proof.
+/// A new guard needs its own proof, but its meaning is already fixed by
+/// the kernel substitution. Retain the spelling solely for replay.
+pub(super) struct UniversalInstance {
+    pub(super) quantified: CitedPremise,
+    pub(super) argument: SyntaxTerm,
+    pub(super) guards: Vec<CitedPremise>,
+    pub(super) premises: Vec<CitedPremise>,
+    pub(super) transport: Option<CitedPremise>,
 }
 
+impl UniversalInstance {
+    pub(super) fn plan(
+        quantified: &Proposition,
+        spelling: &SyntaxProposition,
+        argument: &SyntaxTerm,
+        instance: &Proposition,
+        premises: Vec<CitedPremise>,
+        needs_transport: bool,
+    ) -> Option<Self> {
+        let available = premises
+            .iter()
+            .flat_map(|premise| atomic_conjuncts(&premise.kernel))
+            .collect::<Vec<_>>();
+        let guard_available = |guard: &Proposition| {
+            atomic_conjuncts(guard).all(|guard| {
+                if available.contains(&guard) {
+                    return true;
+                }
+                let Proposition::ConditionIs(condition, expected) = guard else {
+                    return false;
+                };
+                condition.producer_view().constant().or_else(|| {
+                    crate::kernel::proof::fact_reasoning::trivial_condition_value(condition)
+                }) == Some(*expected)
+            })
+        };
+        let mut conditions = Vec::new();
+        let mut conclusion = instance;
+        while let Proposition::Implies(guard, next) = conclusion {
+            conditions.push((guard.as_ref(), guard_available(guard)));
+            conclusion = next;
+        }
+
+        // If all guards are available, even a compact range quantifier
+        // works without spelling any intermediate proposition.
+        let mut guards = Vec::new();
+        let mut transport = None;
+        if needs_transport || conditions.iter().any(|(_, known)| !known) {
+            let (selector, binder) = match spelling {
+                SyntaxProposition::At {
+                    selector,
+                    proposition,
+                } => (Some(selector), proposition.as_ref()),
+                other => (None, other),
+            };
+            let SyntaxProposition::ForAll { name, body, .. } = binder else {
+                return None;
+            };
+            let cite = |kernel: &Proposition, written| CitedPremise {
+                kernel: kernel.clone(),
+                spelling: match selector {
+                    Some(selector) => SyntaxProposition::At {
+                        selector: selector.clone(),
+                        proposition: Box::new(written),
+                    },
+                    None => written,
+                },
+            };
+            let mut written = substitute_click_proposition(
+                body,
+                &BTreeMap::from([(name.clone(), argument.clone())]),
+            )
+            .ok()?;
+            for (guard, known) in conditions {
+                let SyntaxProposition::Implies(antecedent, rest) = written else {
+                    return None;
+                };
+                if !known {
+                    guards.push(cite(guard, *antecedent));
+                }
+                written = *rest;
+            }
+            if needs_transport {
+                transport = Some(cite(conclusion, written));
+            }
+        }
+        Some(Self {
+            quantified: CitedPremise {
+                kernel: quantified.clone(),
+                spelling: spelling.clone(),
+            },
+            argument: argument.clone(),
+            guards,
+            premises,
+            transport,
+        })
+    }
+}
+
+/// Try each listed universal with the selected arguments. The direct
+/// closer gets first choice. More expensive transport is considered only
+/// if a caller supplies a way to check the prospective conclusion.
 pub(super) fn plan_explicit_forall_instantiation(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-        let Proposition::ForAll {
-            var, sort, body, ..
-        } = kernel
-        else {
-            continue;
-        };
-        if *sort != Sort::INT32 {
-            continue;
-        }
-        let other_kernels = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (kernel, _))| kernel.clone())
-            .collect::<Vec<_>>();
-        let other_surfaces = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (_, surface))| surface.clone())
-            .collect::<Vec<_>>();
-        for value in crate::kernel::forall_instantiation_candidate_values(kernel, goal) {
-            let Some(argument) = contract_expression_for_instantiation_value(&value) else {
-                continue;
-            };
-            let Some(instantiated) =
-                crate::kernel::try_instantiate_guided_candidate(body, **var, &value)
-            else {
-                continue;
-            };
-            let Ok((_, conclusion)) =
-                discharge_instantiated_guards(instantiated.clone(), &other_kernels)
-            else {
-                continue;
-            };
-            // The closer is `close()`, so the instantiated conclusion must
-            // match the goal by exactly the equivalence `close()` checks.
-            if conclusion != *goal {
-                continue;
-            }
-            let pairs = other_kernels
-                .iter()
-                .cloned()
-                .zip(other_surfaces.iter().cloned())
-                .collect::<Vec<_>>();
-            let mut tactics =
-                instantiation_guard_tactics(surface, &argument, &instantiated, &pairs)?;
-            tactics.push(ProofTactic::Instantiate {
-                quantified: surface.clone(),
-                arguments: vec![argument],
-            });
-            tactics.push(ProofTactic::CloseByFact);
-            return Some(tactics);
-        }
-    }
-    None
-}
-
-pub(super) struct UniversalConclusionPlan {
-    pub(super) tactics: Vec<ProofTactic>,
-    pub(super) conclusion: Option<SelectedConclusion>,
-}
-
-pub(super) struct SelectedConclusion {
-    pub(super) source: SyntaxProposition,
-    pub(super) target: SyntaxProposition,
-    pub(super) premises: Vec<SyntaxProposition>,
-}
-
-pub(super) fn plan_explicit_forall_instantiation_transport(
-    goal: &Proposition,
-    surface_goal: &SyntaxProposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
     extra_arguments: &[(StoredMachineTerm, SyntaxTerm)],
-    conclusion_gate: &dyn Fn(&Proposition) -> bool,
-) -> Option<UniversalConclusionPlan> {
+    transport: &dyn Fn(&Proposition) -> bool,
+) -> Option<UniversalInstance> {
     for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-        let Proposition::ForAll { sort, .. } = kernel else {
-            continue;
-        };
-        if *sort != Sort::INT32 {
+        if !matches!(
+            kernel,
+            Proposition::ForAll {
+                sort: Sort::INT32,
+                ..
+            }
+        ) {
             continue;
         }
-        let discharge_kernels = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (kernel, _))| kernel.clone())
-            .collect::<Vec<_>>();
-        let using_surfaces = premise_pairs
-            .iter()
-            .enumerate()
-            .filter(|(other, _)| *other != index)
-            .map(|(_, (_, surface))| surface.clone())
-            .collect::<Vec<_>>();
-        let mut arguments = extra_arguments.to_vec();
-        arguments.extend(
+        let arguments = extra_arguments.iter().cloned().chain(
             crate::kernel::forall_instantiation_candidate_values(kernel, goal)
                 .into_iter()
                 .filter_map(|value| {
@@ -449,134 +383,63 @@ pub(super) fn plan_explicit_forall_instantiation_transport(
                         .map(|argument| (value, argument))
                 }),
         );
+        let premises = other_premises(premise_pairs, index);
         for (value, argument) in arguments {
-            if let Some(tactics) = plan_explicit_universal_conclusion_discharge(
-                kernel,
-                surface,
-                value,
-                &argument,
-                goal,
-                surface_goal,
-                &discharge_kernels,
-                &using_surfaces,
-                Some(conclusion_gate),
+            if let Some(plan) = plan_instance(
+                kernel, surface, &value, &argument, goal, &premises, transport,
             ) {
-                return Some(tactics);
+                return Some(plan);
             }
         }
     }
     None
 }
 
-/// Plans an explicit certificate for a universal goal: introduce the binder
-/// (and implication antecedent), then specialize one listed universal premise
-/// at the introduced binder. Instantiation adds the specialized fact.
-/// Search can then prove an ordinary conclusion from the selected instance.
-/// The instantiated guards discharge from the introduced antecedent plus the
-/// remaining listed premises.
-#[allow(clippy::too_many_arguments)]
-fn plan_explicit_universal_conclusion_discharge(
-    premise_kernel: &Proposition,
-    premise_surface: &SyntaxProposition,
-    argument_term: StoredMachineTerm,
-    argument_expression: &SyntaxTerm,
-    goal_conclusion: &Proposition,
-    surface_goal_conclusion: &SyntaxProposition,
-    discharge_kernels: &[Proposition],
-    using_surfaces: &[SyntaxProposition],
-    conclusion_gate: Option<&dyn Fn(&Proposition) -> bool>,
-) -> Option<UniversalConclusionPlan> {
+fn other_premises(pairs: &[(Proposition, SyntaxProposition)], index: usize) -> Vec<CitedPremise> {
+    pairs
+        .iter()
+        .enumerate()
+        .filter(|(other, _)| *other != index)
+        .map(|(_, pair)| CitedPremise::from_pair(pair))
+        .collect()
+}
+
+fn plan_instance(
+    kernel: &Proposition,
+    surface: &SyntaxProposition,
+    value: &StoredMachineTerm,
+    argument: &SyntaxTerm,
+    goal: &Proposition,
+    premises: &[CitedPremise],
+    transport: &dyn Fn(&Proposition) -> bool,
+) -> Option<UniversalInstance> {
     let Proposition::ForAll {
-        var: premise_var,
+        var,
         sort: Sort::INT32,
-        body: premise_body,
+        body,
         ..
-    } = premise_kernel
+    } = kernel
     else {
         return None;
     };
-    let instantiated = crate::kernel::try_instantiate_guided_candidate(
-        premise_body,
-        **premise_var,
-        &argument_term,
-    )?;
-    let (_, conclusion) =
-        discharge_instantiated_guards(instantiated.clone(), discharge_kernels).ok()?;
-    let closes_by_known =
-        conclusion == *goal_conclusion || conclusion.clone() == goal_conclusion.clone();
-    // Constant-argument instances offer several instantiation candidates, so
-    // the caller may insist the instantiated conclusion provably reaches the
-    // goal before accepting a transport that check would reject.
-    if !closes_by_known
-        && let Some(gate) = conclusion_gate
-        && !gate(&conclusion)
-    {
+    let instance = crate::kernel::try_instantiate_guided_candidate(body, **var, value)?;
+    let claims = premises
+        .iter()
+        .map(|p| p.kernel.clone())
+        .collect::<Vec<_>>();
+    let (_, conclusion) = discharge_instantiated_guards(instance.clone(), &claims).ok()?;
+    let needs_transport = conclusion != *goal;
+    if needs_transport && !transport(&conclusion) {
         return None;
     }
-    // Retain the instantiated conclusion's spelling when the goal needs
-    // a rewrite or arithmetic proof after instantiation.
-    let transport_closure = if closes_by_known {
-        None
-    } else {
-        // A loop-exit universal invariant fact is written through an
-        // `at(point, ...)` wrapper; peel it here and restore it on the
-        // substituted transport source so the source lowers at the same
-        // state the premise denotes.
-        let (premise_selector, premise_forall) = match premise_surface {
-            SyntaxProposition::At {
-                selector,
-                proposition,
-            } => (Some(selector), proposition.as_ref()),
-            other => (None, other),
-        };
-        let SyntaxProposition::ForAll {
-            name: premise_binder,
-            body: premise_surface_body,
-            ..
-        } = premise_forall
-        else {
-            return None;
-        };
-        let premise_surface_conclusion = match premise_surface_body.as_ref() {
-            SyntaxProposition::Implies(_, conclusion) => conclusion.as_ref(),
-            body => body,
-        };
-        let substitutions = std::iter::once((premise_binder.clone(), argument_expression.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let source =
-            substitute_click_proposition(premise_surface_conclusion, &substitutions).ok()?;
-        let source = match premise_selector {
-            Some(selector) => SyntaxProposition::At {
-                selector: selector.clone(),
-                proposition: Box::new(source),
-            },
-            None => source,
-        };
-        Some((source, surface_goal_conclusion.clone()))
-    };
-    let pairs = discharge_kernels
-        .iter()
-        .cloned()
-        .zip(using_surfaces.iter().cloned())
-        .collect::<Vec<_>>();
-    let mut tactics =
-        instantiation_guard_tactics(premise_surface, argument_expression, &instantiated, &pairs)?;
-    tactics.push(ProofTactic::Instantiate {
-        quantified: premise_surface.clone(),
-        arguments: vec![argument_expression.clone()],
-    });
-    let conclusion = transport_closure.map(|(source, target)| SelectedConclusion {
-        source,
-        target,
-        premises: using_surfaces.to_vec(),
-    });
-    if conclusion.is_none() {
-        tactics.push(ProofTactic::CloseByFact);
-    }
-    Some(UniversalConclusionPlan {
-        tactics,
-        conclusion,
-    })
+    UniversalInstance::plan(
+        kernel,
+        surface,
+        argument,
+        &instance,
+        premises.to_vec(),
+        needs_transport,
+    )
 }
 
 /// Finds the comparison operand written as the same expression at a named
@@ -621,80 +484,37 @@ fn comparison_state_expression_pair(
     )
 }
 
+/// Specialize at the actual variable bound by `intro`. Opening a second
+/// copy of the quantifier would leave guards referring to another variable.
 pub(super) fn plan_explicit_forall_goal_from_premises(
     goal: &Proposition,
-    surface_goal: &SyntaxProposition,
+    witness: Variable,
+    argument: &SyntaxTerm,
+    antecedent: Option<&CitedPremise>,
     premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<UniversalConclusionPlan> {
-    let Proposition::ForAll {
-        var: goal_var,
-        sort: sort @ Sort::INT32,
-        body: goal_body,
-        ..
-    } = goal
-    else {
-        return None;
-    };
-    // Compare the goal's body as `intro` will open it: at a fresh variable.
-    let (goal_witness, goal_body) =
-        crate::kernel::quantifiers::open_quantifier(*goal_var, sort, goal_body)?;
-    let goal_body = Box::new(goal_body);
-    let SyntaxProposition::ForAll {
-        name: binder_name,
-        body: surface_body,
-        ..
-    } = surface_goal
-    else {
-        return None;
-    };
-    let (antecedent, goal_conclusion, surface_antecedent) =
-        match (goal_body.as_ref(), surface_body.as_ref()) {
-            (
-                Proposition::Implies(antecedent, conclusion),
-                SyntaxProposition::Implies(surface_antecedent, _),
-            ) => (
-                Some(antecedent.as_ref().clone()),
-                conclusion.as_ref(),
-                Some(surface_antecedent.as_ref().clone()),
-            ),
-            (body, _) => (None, body, None),
-        };
-    let surface_goal_conclusion = match surface_body.as_ref() {
-        SyntaxProposition::Implies(_, conclusion) => conclusion.as_ref(),
-        body => body,
-    };
+) -> Option<UniversalInstance> {
+    let value = StoredMachineTerm::variable(MachineIntegerType::Int32, witness);
     for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-        let mut discharge_kernels = antecedent.iter().cloned().collect::<Vec<_>>();
-        let mut using_surfaces = surface_antecedent.iter().cloned().collect::<Vec<_>>();
-        for (other, (other_kernel, other_surface)) in premise_pairs.iter().enumerate() {
-            if other == index {
-                continue;
-            }
-            discharge_kernels.push(other_kernel.clone());
-            using_surfaces.push(other_surface.clone());
-        }
-        let Some(mut plan) = plan_explicit_universal_conclusion_discharge(
+        if !matches!(
             kernel,
-            surface,
-            StoredMachineTerm::variable(MachineIntegerType::Int32, goal_witness),
-            &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                (binder_name.clone()).into(),
-            )),
-            goal_conclusion,
-            surface_goal_conclusion,
-            &discharge_kernels,
-            &using_surfaces,
-            None,
-        ) else {
+            Proposition::ForAll {
+                sort: Sort::INT32,
+                ..
+            }
+        ) {
             continue;
-        };
-        let mut tactics = vec![ProofTactic::Intro];
-        if antecedent.is_some() {
-            tactics.push(ProofTactic::Intro);
         }
-        tactics.append(&mut plan.tactics);
-        plan.tactics = tactics;
-        return Some(plan);
+        let mut premises = other_premises(premise_pairs, index);
+        if let Some(guard) = antecedent {
+            premises.insert(0, guard.clone());
+        }
+        if let Some(plan) =
+            plan_instance(kernel, surface, &value, argument, goal, &premises, &|_| {
+                true
+            })
+        {
+            return Some(plan);
+        }
     }
     None
 }
@@ -805,24 +625,24 @@ pub(super) fn plan_explicit_le_and_neq_implies_lt(
 /// Select the written separation for a single named statement's read equality.
 /// Selection is syntactic and bounded by the explicit premises. The driver
 /// checks the selected footprint's landing state before invoking preserve.
-pub(super) fn single_statement_preservation_premise(
+pub(super) fn single_statement_preservation_premise<'p>(
     source: &SyntaxProposition,
     target: &SyntaxProposition,
-    premises: &[SyntaxProposition],
-) -> Option<SyntaxProposition> {
+    premises: &'p [CitedPremise],
+) -> Option<&'p Proposition> {
     let (region, _) = preservation_read(source, target)?;
-    let separation = premises.iter().find(|premise| matches!(premise,
+    let separation = premises.iter().find(|premise| matches!(&premise.spelling,
         SyntaxProposition::Separate { left: ResourceSubject::Footprint(selected), .. } if selected == &region
     ))?;
     // The only other admitted citation is the reflexive source. Preserve
     // establishes its observation's definedness along with the equality.
     if !premises
         .iter()
-        .all(|premise| premise == separation || premise == source)
+        .all(|premise| premise.kernel == separation.kernel || &premise.spelling == source)
     {
         return None;
     }
-    Some(separation.clone())
+    Some(&separation.kernel)
 }
 
 /// The explicit old/current observation shared by preservation expansions.
@@ -2291,7 +2111,7 @@ fn comparison(
     let (format, relation, operands) = comparison_operands(condition)?;
     Some((format, relation, operands, *truth))
 }
-fn signed_order_parts(
+pub(super) fn signed_order_parts(
     condition: &StoredConditionTerm,
 ) -> Option<(WrittenOperand<'_>, WrittenOperand<'_>, bool)> {
     signed_order(comparison_operands(condition)?)
