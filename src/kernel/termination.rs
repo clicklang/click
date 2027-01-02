@@ -5064,8 +5064,10 @@ mod ranking_member_tests {
     #[test]
     fn ranking_read_conditions_do_not_take_measure_spellings() {
         let state = ExecutionState::new();
+        // A missing external view fails before the read. Use a global
+        // whose storage still has to be shown loadable at this point.
         let cell = ProgramValue::Pointer(Pointer::new(
-            int32_cell("counter"),
+            int32_cell("global:counter"),
             ProgramType::Int32.ptr(),
         ));
         let measure = RankingComponent::ProgramExpression(ProgramExpression::TypedLoad {
@@ -5081,7 +5083,7 @@ mod ranking_member_tests {
             &state,
             None,
             &[measure],
-            &PureFactContext::default(),
+            &PureFactContext::default().defer_non_exact_loadability_obligations(),
             &mut ExecutionBudget::default(),
         )
         .expect("a scalar read has a symbolic value and an outstanding requirement");

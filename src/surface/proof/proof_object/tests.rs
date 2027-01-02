@@ -939,14 +939,21 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
         .expect("the first extraction should complete the proof");
     assert!(closed.is_complete());
     assert_eq!(closed.completed_proposition().unwrap().proposition(), &goal);
-    assert!(matches!(
-        closed.certificate().steps(),
-        [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &SyntaxProposition::Comparison {
-             left: SyntaxTerm::Binding("x".into()),
-             operator: ComparisonOperator::LessEqual,
-             right: SyntaxTerm::Binding("y".into()),
-        }
-    ));
+    let certificate = closed.certificate();
+    let [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] = certificate.steps() else {
+        panic!(
+            "expected a single extraction and a close, got {:?}",
+            certificate.steps()
+        );
+    };
+    // The certificate must name the first selected premise in this frame.
+    // Check the spelling independently of the search and its lowering count.
+    assert_eq!(
+        &root
+            .lower_surface_proposition(proposition, "extracted conjunct")
+            .unwrap(),
+        &derivation.context_premises()[0]
+    );
     assert!(root.certificate().steps().is_empty());
     let rechecked = root
         .driver()
