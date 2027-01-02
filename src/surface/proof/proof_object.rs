@@ -4380,17 +4380,7 @@ impl<'a> Proof<'a> {
                         },
                     )
                     .map_err(|pending| match pending.first() {
-                        Some(obligation) => self
-                            .step_error_with_requirement(
-                                "contract claim has an outstanding evaluation requirement",
-                                None,
-                                Some((
-                                    "evaluation requirement",
-                                    Box::new(obligation.proposition().clone()),
-                                    None,
-                                )),
-                            )
-                            .with_unresolved_requirement(obligation),
+                        Some(obligation) => self.claim_requirement_error(obligation),
                         None => self
                             .step_error("contract claim has an outstanding evaluation requirement"),
                     })?

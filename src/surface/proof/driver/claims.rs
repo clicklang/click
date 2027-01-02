@@ -2889,7 +2889,26 @@ fn contract_closing_goal<'a>(
         }
         None => format!("a postcondition of `{}`", function.name()),
     };
-    let refused = |reason| closing_goal_error(&format!("`{claim_label}`"), reason);
+    let refused = |reason| {
+        // The registered goal can fail before there is a proof scope.
+        // Diagnose that original instance without evaluating the clause
+        // again in a scope whose resource names may have been rebound.
+        if let crate::kernel::EnsureGoalRefusal::Stopped(
+            crate::kernel::ExecutionLimit::ResourceFieldInstanceUnavailable,
+        ) = &reason
+            && let Some(claim) = claim
+            && let Ensure::Proposition(surface) = claim.clause().ensure()
+            && let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+                outcome
+            && let Some(detail) = crate::surface::diagnostics::describe_unheld_contract_field(
+                surface, state, pre_state,
+            )
+        {
+            return ClickError::new(format!("contract closing for `{claim_label}`: {detail}"))
+                .with_proof_refusal(ProofRefusal::IncompleteProof);
+        }
+        closing_goal_error(&format!("`{claim_label}`"), reason)
+    };
     let mut goals = match target {
         FunctionContractClaimTarget::EnsureProposition(contract_index) => {
             let context = match return_context {

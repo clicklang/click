@@ -884,6 +884,24 @@ impl<'a> Proof<'a> {
         )
     }
 
+    /// Retain the exact missing premise when a registered clause fails
+    /// before its checked proposition can be focused.
+    pub(super) fn claim_requirement_error(
+        &self,
+        obligation: &crate::kernel::ProofObligation,
+    ) -> ClickError {
+        self.step_error_with_requirement(
+            "contract closing could not discharge its kernel obligation from the retained facts",
+            None,
+            Some((
+                "evaluation requirement",
+                Box::new(obligation.proposition().clone()),
+                None,
+            )),
+        )
+        .with_unresolved_requirement(obligation)
+    }
+
     /// The scoped proof and final closer use the same requirement objects.
     /// The enclosing driver can still establish a missing premise explicitly.
     pub(in crate::surface::proof) fn require_claim_inputs(
@@ -891,17 +909,7 @@ impl<'a> Proof<'a> {
         goal: &crate::kernel::ContractClaimGoal,
     ) -> Result<(), ClickError> {
         for obligation in goal.unproved_requirements(self.facts().assumptions()) {
-            let error = self
-                .step_error_with_requirement(
-                    "contract claim has an outstanding evaluation requirement",
-                    None,
-                    Some((
-                        "evaluation requirement",
-                        Box::new(obligation.proposition().clone()),
-                        None,
-                    )),
-                )
-                .with_unresolved_requirement(&obligation);
+            let error = self.claim_requirement_error(&obligation);
             super::super::execution_planning::refuse_or_record_open_obligation(error)?;
         }
         Ok(())

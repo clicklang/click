@@ -3919,6 +3919,34 @@ pub(super) fn describe_unheld_model_field_initializer(
     {
         return None;
     }
+    describe_unheld_model_field(access, state, entry_state, parameter_binding, scope)
+}
+
+/// Contract evaluation requires the live instance, even if a proof can
+/// still refer to a frozen field. Use the clause's original binder and
+/// the two states of the failed judgment to explain what was consumed.
+pub(super) fn describe_unheld_contract_field(
+    proposition: &SyntaxProposition,
+    state: &ExecutionState,
+    entry_state: &ExecutionState,
+) -> Option<String> {
+    let access = unheld_proposition_field(proposition, state, false)?;
+    describe_unheld_model_field(
+        access,
+        state,
+        entry_state,
+        ParameterBinding::default(),
+        &crate::surface::ProofScopeNames::default(),
+    )
+}
+
+fn describe_unheld_model_field(
+    access: &ResourceFieldAccess,
+    state: &ExecutionState,
+    entry_state: &ExecutionState,
+    parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
+) -> Option<String> {
     // The instance identity a fold writes is the reader's binder, so the
     // access spells it even where the scope does not yet name it.
     let identity = access.identity.instance()?;
@@ -4009,19 +4037,13 @@ fn unheld_model_field_access<'a>(
     None
 }
 
-/// The refusal for a proposition that reads a field of a resource instance
-/// `state` does not hold. Advice follows the checked consumption and field
-/// type: an unfold pattern can bind only C fields, while an algebraic match
-/// can retain constructor payloads before an instance is consumed.
-///
-/// `through_old` also reads fields under `old(..)`, for a loop invariant,
-/// whose `old(..)` names the loop's entry state rather than the function's.
-pub(in crate::surface) fn describe_consumed_instance_field_read(
-    proposition: &SyntaxProposition,
+/// Locate the access in the written clause only after evaluation has
+/// failed. An access under an explicit state selector belongs to that state.
+fn unheld_proposition_field<'a>(
+    proposition: &'a SyntaxProposition,
     state: &ExecutionState,
     through_old: bool,
-    scope: &crate::surface::ProofScopeNames,
-) -> Option<String> {
+) -> Option<&'a ResourceFieldAccess> {
     let mut pending = vec![proposition];
     let mut expressions = Vec::new();
     while let Some(proposition) = pending.pop() {
@@ -4065,9 +4087,25 @@ pub(in crate::surface) fn describe_consumed_instance_field_read(
             | SyntaxProposition::Loadable { .. } => {}
         }
     }
-    let access = expressions
+    expressions
         .into_iter()
-        .find_map(|expression| unheld_model_field_access(expression, state, through_old))?;
+        .find_map(|expression| unheld_model_field_access(expression, state, through_old))
+}
+
+/// The refusal for a proposition that reads a field of a resource instance
+/// `state` does not hold. Advice follows the checked consumption and field
+/// type: an unfold pattern can bind only C fields, while an algebraic match
+/// can retain constructor payloads before an instance is consumed.
+///
+/// `through_old` also reads fields under `old(..)`, for a loop invariant,
+/// whose `old(..)` names the loop's entry state rather than the function's.
+pub(in crate::surface) fn describe_consumed_instance_field_read(
+    proposition: &SyntaxProposition,
+    state: &ExecutionState,
+    through_old: bool,
+    scope: &crate::surface::ProofScopeNames,
+) -> Option<String> {
+    let access = unheld_proposition_field(proposition, state, through_old)?;
     if !access.children.is_empty() {
         return None;
     }
