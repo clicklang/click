@@ -7,7 +7,7 @@ apply_close_invariants_body
 apply_execution_statement_step
 apply_named_have_step
 apply_prepared_theorem
-apply_range_fold_steps
+apply_range_fold_law
 prove_application_obligation
 prove_theorem_obligations
 apply_selected_theorem_application

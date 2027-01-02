@@ -1,6 +1,8 @@
 //! Source proof orchestration.
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
+use crate::surface::proof::proof_object::RangeFoldLaw;
+use crate::surface::proof::smart_closures::CitedPremise;
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Use established antecedents directly and retain proofs for open ones.
@@ -102,20 +104,44 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_selected_theorem_application(step)
     }
 
-    /// Check the ordinary source steps planned by the closer for a range fold.
-    pub(in crate::surface::proof) fn apply_range_fold_steps(
+    /// Apply the library law, then check its named consequence. The
+    /// reveal supplies the actual prefix at this proof state, including
+    /// the endpoint used to instantiate the step. The generated `have`
+    /// only succeeds if the resulting equality follows by fact lookup.
+    pub(in crate::surface::proof) fn apply_range_fold_law(
         &self,
-        steps: Vec<ProofStep>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let mut current = self.proof.clone();
-        for step in steps {
-            current = if let ProofStep::ApplyTheorem(application) = &step {
-                current.driver().apply_theorem_application(application)?
-            } else {
-                current.driver().apply_step(step)?
+        law: RangeFoldLaw,
+        whole: &crate::kernel::SharedIntegerTerm,
+        initial: &crate::kernel::SharedIntegerTerm,
+    ) -> Result<(Proof<'a>, CitedPremise), ClickError> {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let (proof, right) = if let Some(prefix) = law.prefix {
+            let (proof, equation) = self.reveal_function(&prefix, None)?;
+            let Some((Op::Equal, [prior, definition], true)) =
+                equation.kernel.written_integer_comparison()
+            else {
+                return Err(
+                    proof.step_error("the prefix reveal did not produce an Integer equation")
+                );
             };
-        }
-        Ok(current)
+            let crate::kernel::IntegerNode::Fold(fold) = definition.node() else {
+                return Err(proof.step_error("the prefix did not reveal a range fold"));
+            };
+            let parts = fold
+                .integer_parts()
+                .map_err(|reason| proof.step_error(reason))?;
+            let next = parts.step_at_end(&prior).ok_or_else(|| {
+                proof.step_error("cannot substitute the prefix value into the fold step")
+            })?;
+            (proof, next)
+        } else {
+            (self.proof.clone(), initial.clone())
+        };
+        let applied = proof.driver().apply_theorem_application(&law.application)?;
+        applied.driver().have_by_fact(CitedPremise {
+            kernel: Proposition::condition_is(Op::Equal.written(whole.clone(), right), true),
+            spelling: law.conclusion,
+        })
     }
 
     /// Both introducing and applying an induction hypothesis can require

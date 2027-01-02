@@ -151,7 +151,7 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome
 src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_have_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_range_witness	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_selected_theorem_application	driver	1
-src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_range_fold_steps	driver	2
+src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_range_fold_law	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_induction_application	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_theorem_obligations	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	try_solve_closure	1
@@ -1023,11 +1023,9 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	dr
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_rewrite	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	apply_cited_arithmetic	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theorem	driver	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	3
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rewrite_revealed_equation	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	try_direct_logical_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	try_rewrite_revealed_equation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfold_solve_closure	try_reveal_function_for_goal	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	try_reveal_function_for_goal	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_footprint_observation	1

@@ -177,6 +177,14 @@ struct CallOutcomeSplitPresentation {
     payloads: [Option<StoredExecutionValue>; 2],
 }
 
+/// An application of one fold library law and the presentation of its
+/// result. Only the last-element law needs the named prefix.
+pub(in crate::surface::proof) struct RangeFoldLaw {
+    pub(in crate::surface::proof) prefix: Option<ClickFunctionApplication>,
+    pub(in crate::surface::proof) application: TheoremApplication,
+    pub(in crate::surface::proof) conclusion: SyntaxProposition,
+}
+
 /// What a proof-level case split splits on, as written. A proof `if P`
 /// gives its arms `P` and `not P`; `cases` gives them the two sides of an
 /// available disjunction, nested on the left for more than two arms as
@@ -3486,18 +3494,6 @@ impl<'a> Proof<'a> {
         &self.state().locals().algebraic_values
     }
 
-    /// The written forms of facts a pure proof introduced; see
-    /// `ProofLocals::surface_facts`.
-    pub(in crate::surface::proof) fn revealed_equation(
-        &self,
-        fact: &Proposition,
-    ) -> Option<&SyntaxProposition> {
-        self.state()
-            .locals()
-            .checked_lowerings
-            .recorded_surface(fact)
-    }
-
     pub(super) fn has_named_facts(&self) -> bool {
         !self.state.locals().named_facts.is_empty()
     }
@@ -5071,6 +5067,7 @@ fn written_range_spelling(
 use lineage::{ProofNode, ProofStepBlock, ProofStepOrigin};
 mod local_predicate_unfold;
 mod resource_steps;
+
 mod scope;
 mod splits_and_scopes;
 mod step_application;

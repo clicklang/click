@@ -7576,13 +7576,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         if point.is_none()
-            && let Some((Op::Equal, [_, definition], true)) =
+            && let Some((Op::Equal, [whole, definition], true)) =
                 equation.kernel.written_integer_comparison()
             && let crate::kernel::IntegerNode::Fold(fold) = definition.node()
             && let Ok(parts) = fold.integer_parts()
         {
             for last in [false, true] {
-                let Some(steps) = attempt::candidate_outcome(proof.plan_range_fold_law(
+                let Some(law) = attempt::candidate_outcome(proof.plan_range_fold_law(
                     application,
                     &parts.index,
                     last,
@@ -7590,12 +7590,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .flatten() else {
                     continue;
                 };
-                let candidate = revealed.driver().apply_range_fold_steps(steps);
-                if let Some(applied) = attempt::candidate_outcome(candidate)? {
-                    if let Some(rewritten) = Self::try_rewrite_revealed_equation(&applied)? {
-                        return Ok(Some(rewritten));
-                    }
-                    return Ok(Some(applied));
+                let candidate = revealed
+                    .driver()
+                    .apply_range_fold_law(law, &whole, &parts.initial);
+                if let Some((applied, named)) = attempt::candidate_outcome(candidate)? {
+                    return Ok(attempt::candidate_outcome(
+                        applied.driver().apply_cited_rewrite(&named),
+                    )?
+                    .or(Some(applied)));
                 }
             }
         }
@@ -7637,22 +7639,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
         }
         Ok(None)
-    }
-
-    fn try_rewrite_revealed_equation(proof: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_rewrite_revealed_equation");
-        let Some(kernel) = proof.checked_facts().last() else {
-            return Ok(None);
-        };
-        let Some(spelling) = proof.revealed_equation(kernel) else {
-            return Ok(None);
-        };
-        // The immediately preceding reveal supplies the checked equation.
-        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&CitedPremise {
-            kernel: kernel.clone(),
-            spelling: spelling.clone(),
-        }))
     }
 
     /// Tries the finite set of function applications already present in the
