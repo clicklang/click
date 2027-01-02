@@ -332,7 +332,6 @@ try_float_finite_interval
 try_float_square_bound
 try_rounded_integer_cast
 try_struct_field_equalities
-try_written_field_equalities
 try_unchanged_struct_operand
 try_struct_field_equality
 try_struct_field_store_bridge

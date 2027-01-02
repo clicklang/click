@@ -4354,8 +4354,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let arguments = vec![base, i.clone(), j.clone()];
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(indices_differ.clone()))?
+        let kernel = crate::kernel::distinct_element_indices(
+            format,
+            left.operand_view(),
+            right.operand_view(),
+        );
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(kernel, indices_differ),
+        )?
         else {
             return Ok(None);
         };
@@ -8876,123 +8884,51 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_struct_field_equalities");
-        // A struct proof starts with a conjunction of field equations
-        // or a single comparison. A binder has no fields to select.
-        if !matches!(
-            search_input.goal(),
-            Some(Proposition::And(..) | Proposition::Equal(..) | Proposition::ConditionIs(..))
-        ) {
+        let Some(
+            goal @ (Proposition::And(..) | Proposition::Equal(..) | Proposition::ConditionIs(..)),
+        ) = search_input.goal()
+        else {
             return Ok(None);
-        }
-        let goal_spelling = search_input.goal_spelling();
-        if let Some(goal @ SyntaxProposition::And(..)) = goal_spelling.as_ref() {
-            return Self::try_written_field_equalities(search_input, goal);
-        }
-        // One written field equality is a conjunction's single field: the
-        // unchanged source, or the store bridge from the copy that wrote it.
-        // Not through `try_written_field_equalities`, whose field proof
-        // comes back here.
-        if let Some(
-            goal @ SyntaxProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right: right @ SyntaxTerm::Field { .. },
-            },
-        ) = goal_spelling.as_ref()
+        };
+        let Some(target) = search_input.goal_spelling() else {
+            return Ok(None);
+        };
+
+        // A single written field takes the store bridge directly. Recursing
+        // through the field group here would try the same equation again.
+        if let SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right: right @ SyntaxTerm::Field { .. },
+        } = &target
             && is_field_observation(left)
         {
             if let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)? {
                 return Ok(Some(proof));
             }
-            return Self::try_struct_field_store_bridge(search_input, goal, true);
+            return Self::try_struct_field_store_bridge(search_input, &target, true);
         }
-        let Some(SyntaxProposition::Comparison {
-            left:
-                SyntaxTerm::AlgebraicConstructor {
-                    variant: left_variant,
-                    arguments: left_fields,
-                    ..
-                },
-            operator: ComparisonOperator::Equal,
-            right:
-                SyntaxTerm::AlgebraicConstructor {
-                    variant: right_variant,
-                    arguments: right_fields,
-                    ..
-                },
-        }) = goal_spelling.as_ref()
-        else {
+        let Some(fields) = struct_field_claims(search_input, goal, &target) else {
             return Ok(None);
         };
-        if left_variant != right_variant
-            || left_fields.len() != right_fields.len()
-            || !is_struct_value_type(search_input, left_variant)
-        {
-            return Ok(None);
-        }
-        if let Some(read) = right_fields.first()
-            && let Some(proof) = Self::try_unchanged_struct_operand(search_input, read)?
-        {
-            return Ok(Some(proof));
-        }
-
-        let mut proof = search_input.clone();
-        for (left, right) in left_fields.iter().zip(right_fields) {
-            check_verification_deadline()?;
-            let equality = SyntaxProposition::Comparison {
-                left: left.clone(),
-                operator: ComparisonOperator::Equal,
-                right: right.clone(),
-            };
-            let Some(field) =
-                attempt::candidate_outcome(proof.driver().open_have(equality.clone()))?
-            else {
-                return Ok(None);
-            };
-            let Some(closed) = field.driver().try_struct_field_equality(&equality)? else {
-                return Ok(None);
-            };
-            proof = closed.join()?;
-        }
-        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
-    }
-
-    fn try_written_field_equalities(
-        search_input: &Proof<'a>,
-        target: &SyntaxProposition,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_written_field_equalities");
-        let mut pending = vec![target];
-        let mut fields = Vec::new();
-        while let Some(proposition) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match proposition {
-                SyntaxProposition::And(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                SyntaxProposition::Comparison {
-                    left,
-                    operator: ComparisonOperator::Equal,
-                    right: SyntaxTerm::Field { .. },
-                } if is_field_observation(left) => fields.push(proposition),
-                _ => return Ok(None),
-            }
-        }
-        if let Some(SyntaxProposition::Comparison { right, .. }) = fields.first()
+        if let Some(CitedPremise {
+            spelling: SyntaxProposition::Comparison { right, .. },
+            ..
+        }) = fields.first()
             && let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)?
         {
             return Ok(Some(proof));
         }
         let mut proof = search_input.clone();
-        for field in fields {
+        for CitedPremise { kernel, spelling } in fields {
             check_verification_deadline()?;
-            let Some(scope) = attempt::candidate_outcome(proof.driver().open_have(field.clone()))?
+            let Some(scope) = attempt::candidate_outcome(
+                proof.driver().open_have_kernel(kernel, spelling.clone()),
+            )?
             else {
                 return Ok(None);
             };
-            let Some(closed) = scope.driver().try_struct_field_equality(field)? else {
+            let Some(closed) = scope.driver().try_struct_field_equality(&spelling)? else {
                 return Ok(None);
             };
             proof = closed.join()?;
@@ -16401,32 +16337,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // path only, from what the search already constructed.
         let mut misses = Vec::new();
         for candidate in &candidates {
-            // The disequality is spelled by construction from its two index
-            // words, `((m - 1) as int32) != 0`, and stated for the kernel
-            // comparison the store reads; the requirement's round trip
-            // checks its lowering. A word with no spelling skips the
-            // candidate.
-            let Some(surface) = search_input.store_index_disequality_surface(candidate) else {
+            // The store chose the exact comparison, including the index
+            // format and operand order. Raise it only for the proof and
+            // the diagnostic of a missed separation.
+            let Some(fact) = search_input.store_index_disequality_surface(candidate) else {
                 continue;
             };
-            let requirement = UnresolvedRequirement {
-                proposition: candidate.indices_differ.clone(),
-                context: None,
-                introductions: Default::default(),
-                call_site: None,
-                assertion_condition: None,
-                theorem_source: None,
-                statement_safety: false,
-                surface: Some(crate::surface::RequirementSurface::ToLower(surface)),
-            };
-            let Some(Some(spelling)) =
-                attempt::candidate_outcome(proof.requirement_surface(&requirement, &step))?
-            else {
-                continue;
-            };
-            let fact = spelling.surface.clone();
-            let Some(have) =
-                attempt::candidate_outcome(proof.driver().open_have(spelling.surface))?
+            let Some(have) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_have_kernel(candidate.indices_differ.clone(), fact.clone()),
+            )?
             else {
                 continue;
             };
@@ -16536,7 +16457,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             error
                         });
                     };
-                    let have = match proof.driver().open_have(spelling.surface) {
+                    // Open the exact requirement selected above, with its
+                    // introductions and any provisional prerequisites.
+                    let have = match spelling.open_observed(&requirement).1 {
                         Ok(have) => have,
                         Err(cause)
                             if cause.kind() != crate::surface::ClickErrorKind::Proof
@@ -16809,6 +16732,81 @@ fn is_bare_application(proposition: &SyntaxProposition) -> bool {
         } => (application(left) && truth(right)) || (truth(left) && application(right)),
         _ => false,
     }
+}
+
+/// A raised struct equality can name a constructor or an explicit
+/// conjunction. Project the actual constructor fields or walk the checked
+/// conjunction with the spelling. Never pair fields from mismatched trees.
+fn struct_field_claims(
+    proof: &Proof<'_>,
+    kernel: &Proposition,
+    spelling: &SyntaxProposition,
+) -> Option<Vec<CitedPremise>> {
+    if let SyntaxProposition::Comparison {
+        left:
+            SyntaxTerm::AlgebraicConstructor {
+                variant,
+                arguments: left,
+                ..
+            },
+        operator: ComparisonOperator::Equal,
+        right:
+            SyntaxTerm::AlgebraicConstructor {
+                variant: other,
+                arguments: right,
+                ..
+            },
+    } = spelling
+    {
+        if variant != other || left.len() != right.len() || !is_struct_value_type(proof, variant) {
+            return None;
+        }
+        let fields = kernel.constructor_field_equalities()?;
+        if fields.len() != left.len() {
+            return None;
+        }
+        return Some(
+            fields
+                .into_iter()
+                .zip(left.iter().zip(right))
+                .map(|(kernel, (a, b))| CitedPremise {
+                    kernel,
+                    spelling: SyntaxProposition::Comparison {
+                        left: a.clone(),
+                        operator: ComparisonOperator::Equal,
+                        right: b.clone(),
+                    },
+                })
+                .collect(),
+        );
+    }
+    if !matches!(spelling, SyntaxProposition::And(..)) {
+        return None;
+    }
+    let mut pending = vec![(kernel, spelling)];
+    let mut fields = Vec::new();
+    while let Some((kernel, spelling)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match (kernel, spelling) {
+            (Proposition::And(a, b), SyntaxProposition::And(left, right)) => {
+                pending.push((b, right));
+                pending.push((a, left));
+            }
+            (
+                _,
+                SyntaxProposition::Comparison {
+                    left,
+                    operator: ComparisonOperator::Equal,
+                    right: SyntaxTerm::Field { .. },
+                },
+            ) if is_field_observation(left) => fields.push(CitedPremise {
+                kernel: kernel.clone(),
+                spelling: spelling.clone(),
+            }),
+            _ => return None,
+        }
+    }
+    Some(fields)
 }
 
 /// Whether `name` is a struct's value type in the proof's own program.
