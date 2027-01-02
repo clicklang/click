@@ -38,7 +38,7 @@ fn readiness_uses_the_arguments_written_in_the_contract() {
                     .specialize(
                         source,
                         BTreeSet::new(),
-                        &EnumInstances::new(),
+                        &TypeParameters::default(),
                         types,
                         &mut callbacks,
                     )

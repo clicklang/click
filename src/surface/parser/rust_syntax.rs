@@ -154,6 +154,16 @@ impl Parser {
             .current_reference_binding
             .as_ref()
             .map(ToString::to_string);
+        // Generated coercion contracts have no written path. Their
+        // receiver and trait carry the selected arguments instead.
+        if let Some(crate::kernel::ReferenceBindingContract::Rust(contract)) =
+            &self.current_reference_binding
+        {
+            let conversion = &contract.conversion;
+            let (_, mut arguments) = rust_type_resources::split_type(&conversion.record);
+            arguments.extend(rust_type_resources::split_type(&conversion.trait_name).1);
+            self.bind_rust_instance_arguments(&arguments);
+        }
         self.signature_name = self.here();
         let path = if binding.is_some() {
             Vec::new()
@@ -468,7 +478,7 @@ impl Parser {
             if written {
                 // Drop and Destruct bind their parameters on the receiver,
                 // not on the trait. A caller can use a different binder.
-                self.bind_rust_instance_arguments(for_arguments.clone());
+                self.bind_rust_instance_arguments(&for_arguments);
             }
             // Rust itself writes `Drop` for every type of a generic one. An
             // instance has no body of its own to check a contract against.
@@ -504,7 +514,7 @@ impl Parser {
         // A written instance at abstract types, from generic code, reads
         // them as abstract types.
         if written {
-            self.bind_rust_instance_arguments(instance.clone());
+            self.bind_rust_instance_arguments(&instance);
         }
         self.expect(Token::LBrace)?;
         let segments: Vec<&str> = impl_path.iter().map(String::as_str).collect();
@@ -1019,12 +1029,27 @@ impl Parser {
                 closed,
             ));
         }
+        let at = self.error_context();
         let path = self.expect_rust_path("type argument")?;
         let mut arguments = Vec::new();
         let mut closes_enclosing = false;
         if self.peek() == Some(&Token::LessThan) {
             self.position += 1;
             (arguments, closes_enclosing) = self.rust_nested_type_arguments()?;
+        } else if self.rust_signature_layout_names.is_some()
+            && let [name] = path.as_slice()
+            && !self.rust_abstract_type_parameters.contains(name)
+            && rust_type_resources::parameter_leaf(
+                name,
+                &self.struct_layouts,
+                &self.rust_enum_types,
+            )
+        {
+            // A layout selected for another signature may mention this
+            // name. Only the current signature can put it in scope.
+            return Err(self
+                .error_at(at, format!("undeclared Rust type parameter `{name}`"))
+                .with_kind(ClickErrorKind::Type));
         }
         Ok((
             self.rust_spelled_instance(&path, &arguments),
@@ -1155,26 +1180,17 @@ impl Parser {
             }
         }
         self.position = index + 2;
-        self.bind_rust_instance_arguments(arguments.clone());
+        self.bind_rust_instance_arguments(&arguments);
         arguments
     }
 
-    // A written instance may contain parameters below a constructor.
-    // An instance at Box<T> still binds T in the contract, including
-    // inside Option<Box<T>>. Only the leaves bind names.
-    fn bind_rust_instance_arguments(&mut self, mut pending: Vec<String>) {
-        while let Some(argument) = pending.pop() {
-            let (_, nested) = rust_type_resources::split_type(&argument);
-            if !nested.is_empty() {
-                pending.extend(nested);
-            } else if rust_scalar_type(&argument).is_none()
-                && !self.struct_layouts.contains_key(&argument)
-                && !self.rust_enum_types.contains_key(&argument)
-                && !crate::languages::rust::names::is_rust_name(&argument)
-            {
-                self.rust_abstract_type_parameters.insert(argument);
-            }
-        }
+    fn bind_rust_instance_arguments(&mut self, arguments: &[String]) {
+        rust_type_resources::bind_instance_arguments(
+            &mut self.rust_abstract_type_parameters,
+            arguments,
+            &self.struct_layouts,
+            &self.rust_enum_types,
+        );
     }
 
     /// A lifetime, `'a` in `&'a T`, which a contract does not use.
@@ -1259,11 +1275,7 @@ impl Parser {
         {
             let parameter = crate::languages::rust::names::scoped_parameter_source(parameter)
                 .unwrap_or(parameter);
-            return Err(self.error(format!(
-                "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
-                 parameter with the bounds the source gives it",
-                crate::languages::rust::names::display_rust_names(name)
-            )));
+            return Err(self.error(rust_type_resources::missing_copy_bound(name, parameter)));
         }
         Ok(())
     }
@@ -2792,6 +2804,22 @@ pub(super) fn rust_signature_hint(parsed: &ParsedFunctionSignature) -> Option<St
         format!(" -> {}", scalar_name(signature.return_type)?)
     };
     Some(format!("fn {name}({}){return_type}", parameters.join(", ")))
+}
+
+#[test]
+fn nested_arguments_are_bound_only_by_their_own_rust_signature() {
+    let mut parser = Parser::new("fn m::f<U>(x: Option<Box<T>>) -> Option<U>").unwrap();
+    parser.language = SourceLanguage::Rust;
+    let Err(error) = parser.parse_rust_function_signature() else {
+        panic!("the signature declares only U");
+    };
+    assert_eq!(error.kind(), ClickErrorKind::Type);
+    assert!(
+        error
+            .message()
+            .contains("undeclared Rust type parameter `T`"),
+        "{error}"
+    );
 }
 
 #[cfg(test)]

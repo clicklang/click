@@ -6,7 +6,7 @@
 mod projection;
 use super::program_predicates::Selections;
 use super::rust_trait_objects::{Spanned, error_at, is_ident};
-use super::rust_type_resources::{Ownership, ValueShape, type_at};
+use super::rust_type_resources::{Ownership, TypeParameters, ValueShape, type_at};
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use crate::languages::interface::RecordLayout;
@@ -33,7 +33,7 @@ pub(super) struct DropTypes<'a> {
     pub member: Member<'a>,
     pub destructors: &'a crate::languages::rust::Destructors,
     pub records: &'a BTreeMap<String, RecordLayout>,
-    pub copy: &'a BTreeSet<String>,
+    pub enums: &'a EnumInstances,
 }
 
 #[cfg(test)]
@@ -44,12 +44,12 @@ impl Default for DropTypes<'_> {
             contract_methods: BTreeSet::new(),
         };
         static RECORDS: BTreeMap<String, RecordLayout> = BTreeMap::new();
-        static COPY: BTreeSet<String> = BTreeSet::new();
+        static ENUMS: EnumInstances = BTreeMap::new();
         Self {
             member: consuming_predicate().unwrap(),
             destructors: &EMPTY,
             records: &RECORDS,
-            copy: &COPY,
+            enums: &ENUMS,
         }
     }
 }
@@ -116,7 +116,7 @@ impl DropContracts {
         self,
         mut source: Vec<Spanned>,
         written: BTreeSet<usize>,
-        enums: &EnumInstances,
+        parameters: &TypeParameters,
         types: DropTypes<'_>,
         callbacks: &mut InterfaceCallbacks,
     ) -> Result<(Vec<Spanned>, BTreeSet<usize>, Selections), ClickError> {
@@ -154,7 +154,7 @@ impl DropContracts {
         let mut operations = Operations {
             member,
             methods,
-            ownership: Ownership::new(&source, types.records, enums, types.copy.clone()),
+            ownership: Ownership::new(&source, types.records, types.enums, parameters.clone()),
             destructors: types.destructors,
             selections: Selections {
                 member: member.name().into(),
@@ -342,7 +342,7 @@ mod tests {
             .specialize(
                 source,
                 BTreeSet::new(),
-                &EnumInstances::new(),
+                &TypeParameters::default(),
                 DropTypes {
                     member,
                     ..Default::default()
@@ -401,7 +401,7 @@ mod tests {
                 .specialize(
                     source.clone(),
                     BTreeSet::new(),
-                    &EnumInstances::new(),
+                    &TypeParameters::default(),
                     DropTypes {
                         records: &BTreeMap::from([("Pair".to_string(), layout)]),
                         ..Default::default()

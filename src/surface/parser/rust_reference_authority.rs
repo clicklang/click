@@ -322,10 +322,10 @@ impl DeclaredRustType {
     /// The type retained by a record field after substituting the
     /// containing record's parameters.
     pub(super) fn of_instance(name: &str) -> Self {
-        let (name, arguments) = super::rust_type_resources::split_type(name);
+        let (name, arguments) = crate::languages::rust::names::type_parts::<&str>(name);
         Self {
-            name,
-            arguments: arguments.iter().map(|ty| Self::of_instance(ty)).collect(),
+            name: name.to_string(),
+            arguments: arguments.into_iter().map(Self::of_instance).collect(),
         }
     }
 
@@ -1336,7 +1336,7 @@ mod tests {
         let (tokens, positions) = tokenize(source, None)?;
         let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
         let instances = BTreeMap::new();
-        let ownership = Ownership::new(&source, &structs, &instances, BTreeSet::new());
+        let ownership = Ownership::new(&source, &structs, &instances, Default::default());
         let (tokens, _) =
             derive_reference_authority(&source, &BTreeSet::new(), &structs, &enums, &ownership)?;
         Ok(tokens

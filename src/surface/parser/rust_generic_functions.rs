@@ -435,9 +435,9 @@ struct Block<'a> {
 }
 
 /// Each instance of a generic function, by its type arguments, with its
-/// parameters' names: an instance takes its declaration's names by
-/// position.
-pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
+/// parameters' names when present. A signature-only instance keeps
+/// the names already bound in the contract.
+pub(super) type Instances = BTreeMap<Vec<String>, Option<Vec<String>>>;
 
 /// Index the compiler's exact method target by the receiver's arguments,
 /// the method identifier and its own arguments (empty for a plain method).
@@ -473,7 +473,7 @@ pub(super) fn expand_generic_functions(
     positions: Vec<SourcePosition>,
     instances: &BTreeMap<String, Instances>,
     impl_instances: &BTreeMap<ImplKey, ImplInstances>,
-    enums: &crate::languages::rust::EnumInstances,
+    parameters: &mut rust_type_resources::TypeParameters,
     drop_types: super::rust_drop_contracts::DropTypes<'_>,
     callbacks: &mut InterfaceCallbacks,
 ) -> Result<
@@ -487,6 +487,17 @@ pub(super) fn expand_generic_functions(
 > {
     use crate::languages::rust::names;
     let mut written = BTreeSet::new();
+    // Record the caller's free parameters when emitting the instance.
+    // Both consuming operations and resource elaboration need this scope.
+    let mut register = |at, arguments: &[String]| {
+        written.insert(at);
+        rust_type_resources::bind_instance_arguments(
+            &mut parameters.declared,
+            arguments,
+            drop_types.records,
+            drop_types.enums,
+        );
+    };
     let mut drops = super::rust_drop_contracts::DropContracts::default();
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output = Vec::with_capacity(source.len());
@@ -522,7 +533,8 @@ pub(super) fn expand_generic_functions(
             for (arguments, parameters) in instances.get(&name).into_iter().flatten() {
                 if arguments.len() == block.names.len() {
                     // After its `extern`.
-                    written.insert(output.len() + 1);
+                    register(output.len() + 1, arguments);
+                    let parameters = parameters.as_deref();
                     let specialized = instance(&source, index, &block, arguments, parameters)?;
                     let mut caller = name.clone();
                     for argument in arguments {
@@ -532,7 +544,7 @@ pub(super) fn expand_generic_functions(
                         caller,
                         &name,
                         arguments,
-                        parameters,
+                        parameters.unwrap_or_default(),
                         output.len()..output.len() + specialized.len(),
                     )?;
                     output.extend(specialized);
@@ -554,14 +566,14 @@ pub(super) fn expand_generic_functions(
                         && (!own || (!methods.is_empty() && !block.generic_methods.is_empty()))
                     {
                         drops.implementations.push(output.len());
-                        written.insert(output.len());
+                        register(output.len(), arguments);
                         impl_instance(
                             &source,
                             index,
                             &block,
                             arguments,
                             (methods, !own),
-                            (&mut output, &mut written, &mut drops),
+                            (&mut output, &mut register, &mut drops),
                         )?;
                     }
                 }
@@ -584,12 +596,12 @@ pub(super) fn expand_generic_functions(
         index += 1;
     }
     let (output, written, selections) =
-        drops.specialize(output, written, enums, drop_types, callbacks)?;
+        drops.specialize(output, written, parameters, drop_types, callbacks)?;
     let (tokens, positions) = output.into_iter().unzip();
     Ok((tokens, positions, written, selections))
 }
 
-fn function_path(source: &[Spanned], start: usize) -> Option<(String, usize)> {
+pub(super) fn function_path(source: &[Spanned], start: usize) -> Option<(String, usize)> {
     let path_start = start + 1;
     let mut segments = Vec::new();
     let mut index = path_start;
@@ -896,9 +908,9 @@ fn impl_instance(
     block: &ImplBlock<'_>,
     arguments: &[String],
     (methods, plain): (&MethodInstances, bool),
-    (tokens, written, drops): (
+    (tokens, register, drops): (
         &mut Vec<Spanned>,
-        &mut BTreeSet<usize>,
+        &mut impl FnMut(usize, &[String]),
         &mut super::rust_drop_contracts::DropContracts,
     ),
 ) -> Result<(), ClickError> {
@@ -925,7 +937,7 @@ fn impl_instance(
             let start = tokens.len();
             let position = &source[method.at].1;
             tokens.push((Token::Ident("extern".into()), position.clone()));
-            written.insert(tokens.len());
+            register(tokens.len(), own);
             tokens.extend_from_slice(&source[method.at..method.at + 2]);
             write_instance_arguments(tokens, own, position);
             let types = [types.as_slice(), &type_arguments(own)?].concat();
@@ -969,7 +981,7 @@ fn instance(
     start: usize,
     block: &Block<'_>,
     arguments: &[String],
-    parameters: &[String],
+    parameters: Option<&[String]>,
 ) -> Result<Vec<Spanned>, ClickError> {
     let position = source[start].1.clone();
     // A block names its declaration's parameters, which an instance may
@@ -977,13 +989,18 @@ fn instance(
     let renaming = block
         .parameters_named
         .iter()
-        .zip(parameters)
+        .zip(
+            parameters
+                .filter(|names| names.len() == block.parameters_named.len())
+                .unwrap_or_default(),
+        )
         .map(|(generic, instance)| {
-            (block.parameters_named.len() == parameters.len()
-                && generic.as_ref().is_some_and(|generic| generic != instance))
-            .then(|| Token::Ident(instance.clone()))
-            .into_iter()
-            .collect()
+            generic
+                .as_ref()
+                .is_some_and(|generic| generic != instance)
+                .then(|| Token::Ident(instance.clone()))
+                .into_iter()
+                .collect()
         })
         .collect::<Vec<_>>();
     // The instance has no body of its own: its contract is an `extern fn`'s.
@@ -993,7 +1010,7 @@ fn instance(
     ];
     tokens.extend(source[block.path_start..block.path_end].iter().cloned());
     write_instance_arguments(&mut tokens, arguments, &position);
-    write_specialized_contract(&mut tokens, block, arguments, &renaming, Some(parameters))?;
+    write_specialized_contract(&mut tokens, block, arguments, &renaming, parameters)?;
     Ok(tokens)
 }
 
@@ -1090,7 +1107,7 @@ mod tests {
                 .or_default()
                 .insert(
                     arguments.iter().map(|a| a.to_string()).collect(),
-                    parameters.iter().map(|p| p.to_string()).collect(),
+                    Some(parameters.iter().map(|p| p.to_string()).collect()),
                 );
         }
         let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
@@ -1099,7 +1116,7 @@ mod tests {
             positions,
             &map,
             &BTreeMap::new(),
-            &BTreeMap::new(),
+            &mut Default::default(),
             Default::default(),
             &mut InterfaceCallbacks::new(),
         )?;
@@ -1278,6 +1295,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_method_instance_binds_its_own_arguments_and_its_receivers() {
+        use crate::languages::rust::names;
+        let (tokens, positions) = tokenizer::tokenize(
+            "impl<A> m::Table<A> {
+                fn pick<B>(&self, x: B) -> B { ensures result == x; }
+            }",
+            None,
+        )
+        .unwrap();
+        let owner = ImplKey::Inherent(names::path_name(&["m", "Table"]));
+        let method = BTreeMap::from([(vec![names::option_type_name("Item")], "pick".into())]);
+        let methods = BTreeMap::from([("pick".into(), method)]);
+        let receiver = vec![names::result_type_name("Key", "u32")];
+        let instances = BTreeMap::from([(owner, BTreeMap::from([(receiver, methods)]))]);
+        let mut parameters = rust_type_resources::TypeParameters::default();
+        let (_, _, written, _) = expand_generic_functions(
+            tokens,
+            positions,
+            &BTreeMap::new(),
+            &instances,
+            &mut parameters,
+            Default::default(),
+            &mut InterfaceCallbacks::new(),
+        )
+        .unwrap();
+        assert_eq!(written.len(), 2);
+        assert_eq!(
+            parameters.declared,
+            BTreeSet::from(["Key".into(), "Item".into()])
+        );
+    }
+
     // A generic implementation of a crate trait is written out at each
     // instance of the trait it covers; another of the same type and trait,
     // `Pick<U, u8>`, is not.
@@ -1312,7 +1362,7 @@ mod tests {
             positions,
             &BTreeMap::new(),
             &instances,
-            &BTreeMap::new(),
+            &mut Default::default(),
             Default::default(),
             &mut InterfaceCallbacks::new(),
         )
