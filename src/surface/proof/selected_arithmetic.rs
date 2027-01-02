@@ -301,12 +301,24 @@ struct DefinitionRefutation<'p> {
     meets_goal: bool,
 }
 
-fn definition_sides(equation: &Proposition) -> Option<&[crate::kernel::KernelTerm; 2]> {
+fn definition_sides(equation: &Proposition) -> Option<[crate::kernel::KernelTerm; 2]> {
     use crate::kernel::{IntegerComparisonOperator, KernelTermNode as Node};
-    let Proposition::ConditionIs(condition, true) = equation else {
+    let Proposition::ConditionIs(condition, truth) = equation else {
         return None;
     };
-    match condition.producer_view().root().node() {
+    let root = condition.producer_view().root();
+    // A boolean call stated directly carries its result in the polarity
+    // of the fact. Keep the original proposition for the actual rewrite.
+    if matches!(root.node(), Node::Call { .. }) {
+        return Some([
+            root.clone(),
+            crate::kernel::KernelTerm::boolean_literal(*truth),
+        ]);
+    }
+    if !truth {
+        return None;
+    }
+    match root.node() {
         Node::BoolCompare {
             relation: CompareRelation::Equal,
             arguments,
@@ -316,7 +328,7 @@ fn definition_sides(equation: &Proposition) -> Option<&[crate::kernel::KernelTer
             operator: IntegerComparisonOperator::Equal,
             arguments,
         }
-        | Node::BoolEqual { arguments } => Some(arguments),
+        | Node::BoolEqual { arguments } => Some(arguments.clone()),
         _ => None,
     }
 }

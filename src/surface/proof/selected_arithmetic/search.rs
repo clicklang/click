@@ -1022,7 +1022,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("read_definition_condition");
-        let Some([_, body]) = definition_sides(&equation.kernel) else {
+        let Some([_, body]) = &definition_sides(&equation.kernel) else {
             return Ok(None);
         };
         let condition = refutation.goal.clone();
@@ -1152,7 +1152,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 return Ok(None);
             };
-            let Some([_, rhs]) = definition_sides(&equation.kernel) else {
+            let Some([_, rhs]) = &definition_sides(&equation.kernel) else {
                 return Ok(None);
             };
             let mut definitions = equations.to_vec();
