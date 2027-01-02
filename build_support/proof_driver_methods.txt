@@ -29,6 +29,10 @@ apply_cited_reveal
 ensure_focused_goal
 record_checked_step
 apply_cited_rewrite
+apply_claim_rewrite
+apply_prepared_rewrite
+apply_read_rewrite
+check_rewrite
 apply_cited_uintn
 apply_unsigned_comparison
 apply_cited_planned_theorem

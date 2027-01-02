@@ -2465,15 +2465,10 @@ impl<'a> Proof<'a> {
             }
             _ => None,
         };
-        // Keep the kernel-checked conclusion's spelling in the same immutable
-        // proof scope. This index supplies no fact and is optional when the
-        // written shape cannot be recorded.
-        if checked.state().checked_facts().is_empty()
-            || (written.is_none() && source_instance.is_none())
-        {
+        // Only a joining arm needs a spelling it can read in its parent.
+        if checked.state().checked_facts().is_empty() || source_instance.is_none() {
             return Ok((checked, conclusion, written));
         }
-        let mut locals = checked.state().locals().clone();
         let mut kernel = &conclusion;
         let mut source = source_instance.as_ref();
         if let Some(mut surface) = written.as_ref() {
@@ -2501,9 +2496,7 @@ impl<'a> Proof<'a> {
                     _ => None,
                 };
             }
-            let _ = locals.checked_lowerings.record_lowering(surface, kernel);
         }
-        // A joining arm needs a spelling it can lower in its parent.
         // The frozen term above may contain values scoped to this arm.
         if let Some(source) = source
             && self
@@ -2512,54 +2505,38 @@ impl<'a> Proof<'a> {
                     crate::kernel::proof::propositions_are_alpha_equal(&lowered, kernel)
                 })
         {
+            let mut locals = checked.state().locals().clone();
             locals.surface_facts.record_lowering(source, kernel)?;
+            return Ok((checked.with_locals(locals), conclusion, written));
         }
-        Ok((checked.with_locals(locals), conclusion, written))
+        Ok((checked, conclusion, written))
     }
 
-    pub(super) fn apply_rewrite(
+    // Keep the large temporary out of the step dispatcher's stack frame.
+    #[inline(never)]
+    pub(super) fn read_rewrite(
         &self,
         surface_equality: &SyntaxProposition,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        match self.context.as_ref() {
-            ProofContext::Pure(_) => self.apply_pure_rewrite(surface_equality),
-            ProofContext::FixedState(context) => self.apply_fixed_state_rewrite(
-                &self.fixed_state_operation_view(context),
-                surface_equality,
-            ),
-            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => {
-                let view = self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view");
-                self.apply_fixed_state_rewrite(&view, surface_equality)
-            }
-            // A nested execution `have` is still a proposition proof. It
-            // borrows the execution context only for lowering; its scope join
-            // restores the exact outer frontier after this checked rewrite.
-            ProofContext::Execution(_) if self.goal().is_some() => {
-                self.apply_pure_rewrite(surface_equality)
-            }
-            ProofContext::Execution(_) => {
-                Err(self.step_error("`rewrite` requires a proposition proof"))
-            }
+    ) -> Result<Box<Proposition>, ClickError> {
+        if matches!(self.context.as_ref(), ProofContext::Execution(_))
+            && self.focused_outcome_data().is_none()
+            && self.goal().is_none()
+        {
+            return Err(self.step_error("`rewrite` requires a proposition proof"));
         }
+        self.proposition_goal("`rewrite` requires a proposition goal")?;
+        Ok(Box::new(self.lower_rewrite_equality(surface_equality)?))
     }
 
-    /// `rewrite` by an equality the caller holds as a checked fact: the
-    /// kernel equality is used as cited, oriented as its spelling is, and the
-    /// spelling is recorded without being lowered again.
-    pub(super) fn apply_cited_rewrite_transition(
+    #[inline(never)]
+    pub(super) fn apply_lowered_rewrite(
         &self,
         surface_equality: &SyntaxProposition,
-        kernel_equality: &Proposition,
+        equality: Box<Proposition>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let goal = Box::new(
             self.proposition_goal("`rewrite` requires a proposition goal")?
                 .clone(),
-        );
-        let equality = Box::new(
-            crate::surface::proof::surface_synthesis::observed_rewrite_equality(kernel_equality)
-                .unwrap_or_else(|| kernel_equality.clone()),
         );
         let view = match self.context.as_ref() {
             ProofContext::FixedState(context) => Some(self.fixed_state_operation_view(context)),
@@ -2581,24 +2558,6 @@ impl<'a> Proof<'a> {
                 self.diagnostic_naming_tables()
             }),
         }
-    }
-
-    // Keep lowering's large proposition temporaries out of the common rewrite
-    // dispatcher frame; the expansion small-stack test pins this boundary.
-    #[inline(never)]
-    pub(super) fn apply_pure_rewrite(
-        &self,
-        surface_equality: &SyntaxProposition,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let goal = Box::new(
-            self.proposition_goal("`rewrite` requires a proposition goal")?
-                .clone(),
-        );
-        // The equality's direction is the order the tactic wrote it in.
-        let equality = Box::new(self.lower_rewrite_equality(surface_equality)?);
-        self.finish_rewrite(goal, equality, surface_equality, || {
-            self.diagnostic_naming_tables()
-        })
     }
 
     /// The names a diagnostic spells this proof's lowered terms with: a pure
@@ -2666,29 +2625,6 @@ impl<'a> Proof<'a> {
                 ),
             },
         }
-    }
-
-    // Keep fixed-state lowering and unfold temporaries out of the common rewrite
-    // dispatcher frame; the expansion small-stack test pins this boundary.
-    #[inline(never)]
-    pub(super) fn apply_fixed_state_rewrite(
-        &self,
-        view: &FixedStateOperationView<'_>,
-        surface_equality: &SyntaxProposition,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let goal = Box::new(Proposition::clone(
-            self.proposition_goal("`rewrite` requires a proposition goal")?,
-        ));
-        // As in a pure rewrite, lower both sides in the proof's current
-        // scope, including algebraic witnesses introduced by obtain.
-        let equality = Box::new(self.lower_rewrite_equality(surface_equality)?);
-        self.finish_rewrite(goal, equality, surface_equality, || {
-            let (mut parameters, mut arguments) =
-                crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);
-            parameters.extend(view.parameter_binding.parameters.iter().cloned());
-            arguments.extend(view.parameter_binding.arguments.iter().cloned());
-            (parameters, arguments)
-        })
     }
 
     // Keep the by-value goal/equality pair in the rewrite worker rather than

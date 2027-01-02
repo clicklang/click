@@ -543,10 +543,6 @@ struct ProofLocals {
     surface_facts: SurfacePropositionMap,
     /// The permission projection within the current fixed-state proof scope.
     observed_fixed_state: Option<Arc<ExecutionState>>,
-    /// Normalized spellings of checked fixed-state/outcome conclusions.
-    /// These can contain captured values with no printable source form, so
-    /// they serve explicit fact lookup only, never certificate source choice.
-    checked_lowerings: SurfacePropositionMap,
     termination_diagnostics: super::program_termination::TerminationDiagnostics,
     next_choice_variable: u64,
     /// Induction declarations and case witnesses belong to the current proof
@@ -4992,6 +4988,14 @@ pub(in crate::surface::proof) fn bounded_existential(goal: &Proposition) -> bool
     (lower.literal_condition() == Some((true, true))
         || binder_bound(lower, crate::kernel::CompareRelation::LessEqual, 1))
         && binder_bound(upper, crate::kernel::CompareRelation::LessThan, 0)
+}
+
+/// A written rewrite at one outcome. Keep the operand order chosen when
+/// reading the instruction. Each scope still checks the equality against
+/// its own facts and goal.
+pub(in crate::surface::proof) struct PreparedRewrite {
+    source: SyntaxProposition,
+    equality: Box<Proposition>,
 }
 
 mod fixed_state_steps;

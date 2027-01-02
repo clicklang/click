@@ -660,15 +660,61 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         } else {
             premise.spelling.clone()
         };
-        let step = ProofStep::Rewrite(spelling.clone());
-        self.observe_step(step, false, |step| {
-            let driver_proof = self.proof;
+        let equality =
+            crate::surface::proof::surface_synthesis::observed_rewrite_equality(&premise.kernel)
+                .unwrap_or_else(|| premise.kernel.clone());
+        self.apply_read_rewrite(spelling, Box::new(equality))
+    }
+
+    /// A claim can later be proved in a grouped scope. Save the actual
+    /// operands of the written instruction, including their direction.
+    pub(in crate::surface::proof) fn apply_claim_rewrite(
+        &self,
+        source: &SyntaxProposition,
+    ) -> Result<(Proof<'a>, PreparedRewrite), ClickError> {
+        self.observe_step_result(ProofStep::Rewrite(source.clone()), false, |step| {
             self.ensure_focused_goal(&step)?;
-            let transition =
-                driver_proof.apply_cited_rewrite_transition(&spelling, &premise.kernel)?;
-            let state = driver_proof.publish_checked_transition(transition)?;
-            Ok(self.record_checked_step(step, state))
+            let equality = self.proof.read_rewrite(source)?;
+            let proof = self.check_rewrite(step, equality.clone())?;
+            Ok((
+                proof,
+                PreparedRewrite {
+                    source: source.clone(),
+                    equality,
+                },
+            ))
         })
+    }
+
+    pub(in crate::surface::proof) fn apply_prepared_rewrite(
+        &self,
+        prepared: &PreparedRewrite,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.apply_read_rewrite(prepared.source.clone(), prepared.equality.clone())
+    }
+
+    fn apply_read_rewrite(
+        &self,
+        source: SyntaxProposition,
+        equality: Box<Proposition>,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.observe_step(ProofStep::Rewrite(source), false, |step| {
+            self.ensure_focused_goal(&step)?;
+            self.check_rewrite(step, equality)
+        })
+    }
+
+    fn check_rewrite(
+        &self,
+        step: ProofStep,
+        equality: Box<Proposition>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let ProofStep::Rewrite(source) = &step else {
+            unreachable!()
+        };
+        let transition = self.proof.apply_lowered_rewrite(source, equality)?;
+        let state = self.proof.publish_checked_transition(transition)?;
+        Ok(self.record_checked_step(step, state))
     }
 
     /// Keep the application as one step. On a returned path each checked
@@ -874,7 +920,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ProofStep::Iterated(tactic) => driver_proof.apply_iterated_step(tactic),
             ProofStep::LetSatisfy(binding) => driver_proof.apply_let_satisfy(binding),
             ProofStep::Witness(witness) => driver_proof.apply_fixed_state_witness(witness),
-            ProofStep::Rewrite(equality) => driver_proof.apply_rewrite(equality),
+            ProofStep::Rewrite(equality) => {
+                let lowered = driver_proof.read_rewrite(equality)?;
+                driver_proof.apply_lowered_rewrite(equality, lowered)
+            }
             _ => Err(driver_proof
                 .step_error("this proof step has not yet migrated to the checked `Proof` API")),
         }?;

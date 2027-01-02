@@ -4213,6 +4213,62 @@ fn initial_entry_origins_keep_nonzero_requirement_identity_after_derived_inserti
 /// A computed word equality raises as a rewrite of exact observations.
 /// Substituting the raw word instead leaves a different goal in refcount.
 #[test]
+fn a_prepared_claim_rewrite_reads_once_and_rechecks_availability_in_each_scope() {
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let x = int32_var(Variable(9_104_130));
+    let y = int32_var(Variable(9_104_131));
+    let context = PureTheoremContext {
+        values: ProgramValueBindings::from([
+            ("x".into(), int32_value(x.clone())),
+            ("y".into(), int32_value(y.clone())),
+        ]),
+        ..pure_identity_fixture()
+    };
+    let equality = Proposition::condition_is(
+        raw_root_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &x, &y),
+        true,
+    );
+    let proof = |facts: &[Proposition]| {
+        Proof::for_pure_goal(
+            crate::surface::ClaimId::test("prepared rewrite"),
+            facts,
+            equality.clone(),
+            &context,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+        )
+    };
+    let variable = |name: &str| {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.to_string().into()))
+    };
+    let written = SyntaxProposition::Comparison {
+        left: variable("x"),
+        operator: ComparisonOperator::Equal,
+        right: variable("y"),
+    };
+    let first = proof(std::slice::from_ref(&equality));
+    let ((rewritten, prepared), readings) =
+        count_lowerings(|| first.driver().apply_claim_rewrite(&written).unwrap());
+    assert_eq!(readings, 1);
+    let again = proof(std::slice::from_ref(&equality));
+    let absent = proof(&[]);
+    let (checked, readings) = count_lowerings(|| {
+        assert!(absent.driver().apply_prepared_rewrite(&prepared).is_err());
+        again.driver().apply_prepared_rewrite(&prepared).unwrap()
+    });
+    assert_eq!(readings, 0);
+    assert_eq!(checked.goal(), rewritten.goal());
+    assert_eq!(
+        checked.certificate().steps(),
+        &[ProofStep::Rewrite(written)]
+    );
+    assert!(absent.certificate().steps().is_empty());
+}
+
+#[test]
 fn cited_computed_rewrite_uses_the_observations_of_its_operands() {
     use crate::kernel::IntegerComparisonOperator as Op;
     use crate::surface::proof::smart_closures::CitedPremise;
@@ -15445,10 +15501,8 @@ mod scaling_tests {
     include!("../../../scaling_tests/surface/proof/proof_object/tests.rs");
 }
 #[test]
-fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
-    // Each measurement starts a fresh verification. The first rewrite of a cold
-    // stored goal must not populate the operand caches used by the other run.
-    fn sample(size: u32, retain_spelling: bool) -> (Option<Proposition>, usize) {
+fn fixed_state_rewrite_requires_a_checked_fact_and_scales_with_the_operand() {
+    fn sample(size: u32) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
@@ -15511,13 +15565,6 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
             transported.certificate().steps(),
             [ProofStep::Have { .. }]
         ));
-        let transported = if retain_spelling {
-            transported
-        } else {
-            let mut locals = transported.state().locals().clone();
-            locals.checked_lowerings = SurfacePropositionMap::default();
-            transported.with_kernel_state(transported.state.with_locals(locals))
-        };
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
             transported
                 .driver()
@@ -15544,7 +15591,7 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
         );
         let mut absent_locals = absent.state().locals().clone();
         absent_locals
-            .checked_lowerings
+            .surface_facts
             .record_lowering(&surface, &equality)
             .unwrap();
         let absent = absent.with_kernel_state(absent.state.with_locals(absent_locals));
@@ -15554,19 +15601,10 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
                 .apply_step(ProofStep::Rewrite(surface.clone()))
                 .is_err()
         );
-        (rewritten.unwrap().goal().cloned(), work)
+        rewritten.unwrap();
+        work
     }
-    let mut samples = Vec::new();
-    for size in [0_u32, 16, 64, 256] {
-        let (cached, cached_work) = sample(size, true);
-        let (uncached, uncached_work) = sample(size, false);
-        assert_eq!(cached, uncached);
-        assert!(
-            cached_work <= uncached_work + 4,
-            "{size}: cached {cached_work}, uncached {uncached_work}"
-        );
-        samples.push(cached_work);
-    }
+    let samples = [0_u32, 16, 64, 256].map(sample);
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 64),
         "{samples:?}"
@@ -15576,7 +15614,7 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn fixed_state_instantiation_retains_checked_spellings_for_rewrite() {
+fn fixed_state_rewrite_uses_the_current_binding_after_instantiation() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
@@ -15673,31 +15711,13 @@ fn fixed_state_instantiation_retains_checked_spellings_for_rewrite() {
                 .shares_persistent_storage_with(root.local_surface_facts()),
             "captured instantiation values must not become certificate-printing candidates"
         );
-        let equality = instantiated.lower_proposition_spelling(&surface).unwrap();
-        let mut locals = instantiated.state().locals().clone();
-        assert!(
-            locals
-                .checked_lowerings
-                .recorded_surface(&equality)
-                .is_some()
-        );
-        locals.checked_lowerings = SurfacePropositionMap::default();
-        let forgotten = instantiated.with_kernel_state(instantiated.state.with_locals(locals));
-        let (cached, cached_work) = crate::instrumentation::measure_deterministic_work(|| {
+        let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
             instantiated
                 .driver()
                 .apply_step(ProofStep::Rewrite(surface.clone()))
         });
-        let (uncached, uncached_work) = crate::instrumentation::measure_deterministic_work(|| {
-            forgotten
-                .driver()
-                .apply_step(ProofStep::Rewrite(surface.clone()))
-        });
-        assert_eq!(cached.unwrap().goal(), uncached.unwrap().goal());
-        // Rewriting lowers the written equality in its current scope.
-        // A retained spelling must not change that work or its result.
-        assert_eq!(cached_work, uncached_work, "size {size}");
-        samples.push(cached_work);
+        rewritten.unwrap();
+        samples.push(work);
         let mut changed_locals = instantiated.state().locals().clone();
         changed_locals.set_values(changed_locals.values.with_inserted(
             "chosen",

@@ -2038,7 +2038,6 @@ impl<'a> Proof<'a> {
             ))
         })?;
 
-        let mut locals = self.state().locals().clone();
         let surface_substitutions = definition
             .parameters()
             .iter()
@@ -2079,9 +2078,6 @@ impl<'a> Proof<'a> {
             operator: ComparisonOperator::Equal,
             right: at_point(surface_body),
         };
-        locals
-            .checked_lowerings
-            .record_lowering(&surface_equality, &equality)?;
         let mut facts = self.facts().clone();
         let added_facts = (!facts.contains_top_level(&equality))
             .then(|| equality.clone())
@@ -2089,7 +2085,7 @@ impl<'a> Proof<'a> {
             .collect::<Vec<_>>();
         facts = facts.with_kernel_checked_fact(equality.clone());
         let transition = self.retain_checked_return_facts(self.checked_fact_transition(
-            locals,
+            self.state().locals().clone(),
             facts,
             false,
             added_facts,

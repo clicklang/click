@@ -60,9 +60,9 @@ fn search_module(path: &str) -> bool {
         })
 }
 
-// Written instructions enter through the driver. Existing search callers
-// are inventoried by file, enclosing function, API and exact count. Neither
-// an expansion-only ProofStep nor a typed claim is a lowering operation.
+// The driver reads written instructions. Search consumes the selected
+// proposition, including when it splits a condition or rewrites a goal.
+// Expansion may still construct the corresponding written instruction.
 fn is_search_lowering_target(target: &str) -> bool {
     target.starts_with("apply_step(")
         || target.starts_with("lower_fixed_state_proposition")
@@ -80,6 +80,12 @@ fn is_search_lowering_target(target: &str) -> bool {
                 | "lower_surface_goal"
                 | "lower_surface_goal_recording_introductions"
                 | "lower_rewrite_equality"
+                | "read_rewrite"
+                | "apply_claim_rewrite"
+                | "read_execution_clause"
+                | "elaborate_proof_clause"
+                | "split_focused_if"
+                | "split_focused_execution_if"
                 | "lower_conjunct_label"
                 | "lower_proposition_in_mode"
                 | "lower_at_execution_frontier"
