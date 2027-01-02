@@ -3925,6 +3925,14 @@ contract. Rust supplies `Destruct` evidence in a sidecar. A pure Click
 module can declare a [conditional instance](language/grammar.md#conditional-instances)
 for a logical datatype and forward the payload's bound.
 
+An imported `discard<T>` can use the same two clauses. At
+`discard<Vec<Option<Cleanup<U>>>>` the caller supplies the actual type.
+Click resolves the consuming contracts for the vector and `Cleanup<U>`
+from the linked declarations. The generic interface need not name
+`Cleanup` or duplicate either contract. Requesting `verify` for the
+helper adds its own proof and leaves the caller's readiness obligation
+in place.
+
 The two clauses specialize independently. At `T = u32`, `consumes T(x)`
 transfers nothing. At an enum with no owned fields but a guarded destructor,
 it still transfers nothing and the caller must prove the guard for `x`.

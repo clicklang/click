@@ -222,11 +222,11 @@ both bodies.
 
 ### What survives moving a destructor contract
 
-Move just one of `pass<T>`, `swap<T>` and `discard<T>` from
+In the original audit, moving just one of `pass<T>`, `swap<T>` and `discard<T>` from
 [the same sidecar](charon-trial/destructor-effects/values.click) to a local
-interface. The first two still verify at `Vec<Option<Cleanup<T>>>`.
-The third reports a missing consuming contract for `Cleanup<T>`.
-Requesting verification of the imported helper gives the same refusal.
+interface preserved the first two proofs at `Vec<Option<Cleanup<T>>>`.
+The third reported a missing consuming contract for `Cleanup<T>`.
+Requesting verification of the imported helper gave the same refusal.
 
 The reduced Rust source needs no custom destructor.
 
@@ -246,19 +246,22 @@ fn destructor_effects::discard<T>(x: T) {
 }
 ```
 
-| Argument at `discard` | Local | Imported |
+| Argument at `discard` | Local | Imported before linking |
 | --- | --- | --- |
 | `u32`, `Option<T>`, `Box<T>`, `Option<Box<T>>` | Pass | Pass |
 | `Vec<u32>`, `Vec<T>`, `Vec<Option<Box<T>>>` | Pass | Missing consuming contract for the vector |
 | `Cleanup<T>`, `Option<Cleanup<T>>` | Pass | Missing consuming contract for `Cleanup<T>` |
 
-The [specializer](../src/surface/parser/rust_drop_contracts.rs) builds
-its method map from the implementations and owner instances in the
-source it is processing. The [selector](../src/surface/parser/rust_drop_contracts/projection.rs)
-can follow a structural child or an owned cell, but needs the separate
-consuming operation for the vector or the user destructor. A public
-contract must retain that dependency across files. A fallback that
-declares the missing precondition true would admit invalid drops.
+The [linker](../src/surface/parser/rust_interfaces.rs) now keeps the
+declarations in their original scopes and brings reachable program
+contracts together before [specialization](../src/surface/parser/rust_drop_contracts.rs).
+The [selector](../src/surface/parser/rust_drop_contracts/projection.rs)
+can follow the separate consuming operation for the vector and the user
+destructor, including when only the caller mentions that type.
+The [regression](../tests/examples.rs) `imported_discard_uses_the_selected_consuming_contracts`
+exercises both dependencies in a single call. Removing the caller's
+readiness requirement fails at the same child guard with a local,
+assumed or checked contract.
 
 ### What an assumption means
 

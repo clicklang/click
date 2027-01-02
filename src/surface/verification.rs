@@ -3624,8 +3624,11 @@ fn required_functions(
         if let Some(callees) = file.interface_callbacks.get(&name) {
             pending.extend(callees.iter().cloned());
         }
-        if parsed.rust_destructor().is_some()
-            && let Some(generic) = parsed.generic_instance()
+        // An instance carries its own selected operations. Its evidence
+        // belongs to the declaration, whether checked or assumed. Library
+        // models that supply only a concrete signature remain leaves.
+        if let Some(generic) = parsed.generic_instance()
+            && parsed_sources.contains_key(generic)
         {
             pending.push(generic.to_owned());
         }
@@ -4099,7 +4102,6 @@ fn program_assumptions_parsed(
                 // The generic declaration is already in the closure. Its
                 // generated specialization is not a separate assumption.
                 if let Some((_, function)) = parsed_sources.get(name)
-                    && function.rust_destructor().is_some()
                     && function
                         .generic_instance()
                         .is_some_and(|generic| required.contains(generic))

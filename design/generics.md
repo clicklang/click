@@ -210,8 +210,11 @@ selected implementation for `Flag`. An unrelated instance such as
 `Maybe<Flag>` can itself call that helper without introducing a cycle.
 Calling the helper on the enclosing value again is a genuine cycle.
 This analysis checks declarations. A proof of a program call uses the
-selected contract. The [interface comparison](generics-audit.md#what-survives-moving-a-destructor-contract)
-shows where Rust import still loses a dependency needed to select it.
+selected contract. Rust [links the program contracts](../src/surface/parser/rust_interfaces.rs)
+of the entry and its imports before selecting instances. A generic
+contract keeps its lexical bindings and its declaring interface. The
+selected type can come from the caller and its [consuming operation](generics-audit.md#what-survives-moving-a-destructor-contract)
+from another import or the library.
 
 In Rust the compiler selects the consuming operation before a nominal
 owner and a borrowed pointer can acquire the same logical representation.

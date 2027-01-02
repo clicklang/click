@@ -3648,14 +3648,16 @@ fn check_caller(
     full: &ProgramInputs<'_>,
     assumed: &ProgramInputs<'_>,
     projects: [click::surface::ClickProject; 3],
+    caller_proofs: usize,
     refusal: Option<(&str, &str)>,
-) {
+) -> [click::surface::ProjectVerificationSummary; 3] {
     let [local, imported, checked] = projects;
-    for (mode, project, inputs, count) in [
-        ("local", local, full, 2),
-        ("imported", imported, assumed, 1),
-        ("checked", checked, full, 2),
-    ] {
+    [
+        ("local", local, full, caller_proofs + 1),
+        ("imported", imported, assumed, caller_proofs),
+        ("checked", checked, full, caller_proofs + 1),
+    ]
+    .map(|(mode, project, inputs, count)| {
         let (summary, proof) = click::surface::verify_project_with_summary(&project, inputs)
             .unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
         assert_eq!(summary.selected_proof_count, count, "{mode}");
@@ -3670,7 +3672,8 @@ fn check_caller(
         } else {
             proof.unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
         }
-    }
+        summary
+    })
 }
 
 /// Extract a contract with a single, unnested clause block.
@@ -3806,6 +3809,7 @@ fn contracted_calls_hide_implementation_choices() {
                     &inputs,
                     &inputs,
                     call_interfaces(&caller, contract, "choose"),
+                    1,
                     refusal.map(|reason| ("use", reason)),
                 );
             }
@@ -3841,6 +3845,7 @@ fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str
             &inputs.program_inputs(),
             &assumed.program_inputs(),
             call_interfaces(&entry, declaration, callee),
+            1,
             failure,
         );
     };
@@ -3849,6 +3854,51 @@ fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str
         &contract.replace(guarantee, "ensures true;"),
         Some((caller, refusal)),
     );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: imported consuming operations and the live payload precondition"]
+fn imported_discard_uses_the_selected_consuming_contracts() {
+    limits::spawn("generic call contracts", "interface-discard".into(), || {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("design/charon-trial/destructor-effects/values.click");
+        let source = fs::read_to_string(&path).unwrap();
+        let implementations = source.split_once("fn destructor_effects::pass<").unwrap().0;
+        let contract = simple_contract(&source, "fn destructor_effects::discard<");
+        let callee = "destructor_effects::discard";
+        let caller = "destructor_effects::clear";
+        let ty = "Vec<Option<destructor_effects::Cleanup<T>>>";
+        for guarded in [true, false] {
+            let guard = if guarded { format!("requires Destruct::ready<{ty}>(v);") } else { String::new() };
+            let entry = format!("{implementations}fn {caller}<T>(v: {ty}) {{ {guard} }} by {{ step_until(function.exit); }}");
+            let projects = call_interfaces(&entry, contract, callee);
+            let prepare = |project: &click::surface::ClickProject| {
+                read_verification_inputs_for_project(&path, project.entry_source().unwrap(), project).unwrap()
+            };
+            let full = prepare(&projects[0]);
+            let assumed = prepare(&projects[1]);
+            // In addition to clear, the entry proves Drop and its consuming glue.
+            let summaries = check_caller(
+                &full.program_inputs(),
+                &assumed.program_inputs(),
+                projects,
+                3,
+                (!guarded).then_some((caller, "Cleanup<T>::Pending")),
+            );
+            for (mode, summary) in summaries.iter().enumerate() {
+                let dependencies = summary.assumptions.values().flatten();
+                assert_eq!(
+                    dependencies.clone().any(|a| summary.interface_files.contains_key(&a.name)),
+                    mode == 1,
+                    "{summary:?}",
+                );
+                assert!(dependencies.into_iter().any(|a| {
+                    click::surface::display_source_names(&a.name).contains("Vec::drop")
+                }), "{summary:?}");
+            }
+        }
+    }).unwrap();
 }
 
 #[test]
