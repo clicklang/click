@@ -2555,15 +2555,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let reading = crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(goal)
                 .into_iter()
                 .next();
-            let Some(raised) = ArithmeticOperands::new(search_input)
-                .observed_reading(reading.as_ref().unwrap_or(goal))
+            let Some(surface) =
+                ArithmeticOperands::new(search_input).comparison(reading.as_ref().unwrap_or(goal))
             else {
                 return Ok(None);
             };
             let Some(scope) = attempt::candidate_outcome(
                 search_input
                     .driver()
-                    .open_have_kernel(raised.kernel, raised.spelling),
+                    .open_have_kernel(reading.unwrap_or_else(|| goal.clone()), surface),
             )?
             else {
                 return Ok(None);
@@ -2614,13 +2614,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let mut operands = ArithmeticOperands::new(search_input);
         for reading in readings {
-            let Some(raised) = operands.observed_reading(&reading) else {
+            let Some(spelled) = operands.comparison(&reading) else {
                 continue;
             };
-            let Ok(scope) = search_input
-                .driver()
-                .open_have_kernel(raised.kernel, raised.spelling)
-            else {
+            let Ok(scope) = search_input.driver().open_have_kernel(reading, spelled) else {
                 continue;
             };
             let Some(closed) = (scope).driver().try_selected_arithmetic()? else {
@@ -4580,24 +4577,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if scope.body().goal() == search_input.goal() {
             return Ok(None);
         }
-        let observed_closure = if let Some(observed) = observed
+        // This goal already names the value held in the cell. If it closes
+        // directly, keep that step instead of searching for a second proof.
+        let driver = scope.driver();
+        let closed = if let Some(closed) =
+            attempt::candidate_outcome(driver.apply_step(ProofStep::CloseByFact))?
+        {
+            closed
+        } else if let Some(observed) = observed
             && let Some(established) = attempt::candidate_outcome(
-                scope
-                    .driver()
-                    .apply_step(have(observed, vec![ProofStep::CloseByFact])),
-            )? {
-            attempt::candidate_outcome(established.driver().apply_step(ProofStep::CloseByFact))?
+                driver.apply_step(have(observed, vec![ProofStep::CloseByFact])),
+            )?
+            && let Some(closed) =
+                attempt::candidate_outcome(established.driver().apply_step(ProofStep::CloseByFact))?
+        {
+            closed
         } else {
-            None
-        };
-        let closed = match observed_closure {
-            Some(closed) => closed,
-            None => {
-                let Some(closed) = scope.driver().try_solve_closure()? else {
-                    return Ok(None);
-                };
-                closed
-            }
+            let Some(closed) = driver.try_solve_closure()? else {
+                return Ok(None);
+            };
+            closed
         };
         let Some(proof) = attempt::candidate_outcome(closed.join())? else {
             return Ok(None);

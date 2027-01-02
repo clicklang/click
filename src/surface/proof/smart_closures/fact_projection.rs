@@ -329,16 +329,27 @@ fn projecting_an_implication_does_not_reinterpret_its_guard_or_source() {
         &theorems,
         &[],
     );
-    let (result, lowerings) = count_lowerings(|| {
-        ProofSearch::publish_selected_fact(
-            &root,
-            &CitedPremise {
-                kernel: conclusion.as_ref().clone(),
-                spelling: target,
-            },
-        )
+    // The generic publisher can close this particular implication from
+    // scope. Exercise the projection itself so a shorter route cannot
+    // bypass the cited guard and source.
+    let (checked, lowerings) = count_lowerings(|| {
+        let cited = CitedPremise {
+            kernel: fact.clone(),
+            spelling: source.clone(),
+        };
+        let guards = cited_antecedents(&cited).unwrap();
+        let scope = root
+            .driver()
+            .open_have_kernel(conclusion.as_ref().clone(), target)
+            .unwrap();
+        let projected = project_implication(&scope, &cited, &guards, false).unwrap();
+        projected
+            .join()
+            .unwrap()
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
+            .unwrap()
     });
-    let checked = result.unwrap();
     assert_eq!(lowerings, 0);
     assert!(checked.is_complete());
     let steps = checked.certificate();

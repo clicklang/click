@@ -2581,10 +2581,10 @@ impl<'a> Proof<'a> {
         let mut operands = ArithmeticOperands::new(self);
         for (premise, pair) in premises.iter().zip(pairs.iter_mut()) {
             if pair.is_none() {
-                let Some(raised) = operands.observed_reading(premise) else {
+                let Some(surface) = operands.comparison(premise) else {
                     return Spelling::UnspelledReading(premise.clone());
                 };
-                *pair = Some((premise.clone(), raised.spelling));
+                *pair = Some((premise.clone(), surface));
             }
         }
         let pairs: Vec<(Proposition, SyntaxProposition)> = pairs.into_iter().flatten().collect();
@@ -2609,32 +2609,33 @@ pub(super) fn equality_bounds(proof: &Proof<'_>, goal: &Proposition) -> Option<[
         (Op::Equal, operands, true) => Some(operands),
         _ => None,
     };
-    let [left, right] = equality(goal).or_else(|| {
-        crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
-            .iter()
-            .find_map(equality)
-    })?;
+    let [left, right] = if let Some((format, CompareRelation::Equal, [a, b], true)) =
+        goal.machine_comparison_operands()
+        && matches!(format.bits(), 32 | 64)
+    {
+        // Both signs can read the same bit equality, but only one gives
+        // the order written by these operands. Observe at the goal's format.
+        [a.observe(format)?.into(), b.observe(format)?.into()]
+    } else {
+        equality(goal).or_else(|| {
+            crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal)
+                .iter()
+                .find_map(equality)
+        })?
+    };
     let mut operands = ArithmeticOperands::new(proof);
-    let mut bound = |a, b| operands.observed_claim(Op::LessEqual, [a, b], true);
+    let mut bound = |a, b| operands.observed_claim(Op::LessEqual, [a, b]);
     Some([bound(left.clone(), right.clone())?, bound(right, left)?])
 }
 
 impl ArithmeticOperands<'_, '_> {
-    /// An Integer reading is the planner's input. Its explicit claim can
-    /// have a native comparison as its kernel proposition. Construct that
-    /// claim by the same operand rule a written observation uses.
+    /// A new order is stated as an ordinary comparison. Preserve the
+    /// carrier chosen by the operands when constructing that claim.
     fn observed_claim(
         &mut self,
         operator: crate::kernel::IntegerComparisonOperator,
         [left, right]: [crate::kernel::SharedIntegerTerm; 2],
-        truth: bool,
     ) -> Option<CitedPremise> {
-        use crate::kernel::IntegerComparisonOperator as Op;
-        let operator = match (operator, truth) {
-            (Op::Equal, false) => Op::NotEqual,
-            (Op::NotEqual, _) | (_, false) => return None,
-            (operator, true) => operator,
-        };
         let spelling = SyntaxProposition::Comparison {
             left: self.spelling(&left)?,
             operator: operator.into(),
@@ -2646,9 +2647,21 @@ impl ArithmeticOperands<'_, '_> {
         })
     }
 
-    fn observed_reading(&mut self, reading: &Proposition) -> Option<CitedPremise> {
-        let (operator, terms, truth) = reading.written_integer_comparison()?;
-        self.observed_claim(operator, terms, truth)
+    /// An existing Integer reading is already the planner's input. Keep it
+    /// intact, even if its spelling also has a native interpretation.
+    fn comparison(&mut self, proposition: &Proposition) -> Option<SyntaxProposition> {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let (operator, [left, right], truth) = proposition.written_integer_comparison()?;
+        let operator = match (operator, truth) {
+            (Op::Equal, false) => ComparisonOperator::NotEqual,
+            (Op::NotEqual, _) | (_, false) => return None,
+            (operator, true) => operator.into(),
+        };
+        Some(SyntaxProposition::Comparison {
+            left: self.spelling(&left)?,
+            operator,
+            right: self.spelling(&right)?,
+        })
     }
 
     /// Spell the type range of each machine observation a `TypeRange` node
@@ -5564,7 +5577,8 @@ mod native_observation_tests {
 
     pub(super) fn with_goal(source: &str, test: impl FnOnce(&Proof<'_>, &[CitedPremise])) {
         use crate::surface::proof::pure_theorems::{
-            lower_pure_theorem_proposition, pure_theorem_context, theorem_requirement_propositions,
+            lower_pure_theorem_proposition_with_integer_values, pure_theorem_context,
+            theorem_requirement_propositions,
         };
         let file = crate::surface::parse(source).unwrap();
         let theorem = &file.theorem_definitions()[0];
@@ -5576,10 +5590,11 @@ mod native_observation_tests {
         let Ensure::Proposition(surface) = theorem.ensures()[0].ensure() else {
             unreachable!()
         };
-        let goal = lower_pure_theorem_proposition(
+        let goal = lower_pure_theorem_proposition_with_integer_values(
             theorem.name(),
             surface,
             context.contract_environment(),
+            &context.integer_values,
             &context.point,
             definitions,
         )
@@ -5747,7 +5762,13 @@ mod native_observation_tests {
                         let replay = root
                             .lower_surface_proposition(&order.spelling, "replay order")
                             .unwrap();
-                        assert_eq!(order.kernel, replay, "{ty}");
+                        assert_eq!(
+                            order.kernel,
+                            replay,
+                            "{ty}: {:?} from {:?}",
+                            order.spelling,
+                            root.goal()
+                        );
                     }
                 },
             );
