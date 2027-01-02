@@ -273,11 +273,11 @@ pub(super) use statements::paths_after_scope_exit;
 #[cfg(test)]
 pub(crate) use statements::resolve_pending_heap_allocations;
 pub(crate) use statements::resolve_pending_heap_allocations_with;
+pub(super) use statements::sync_retained_stack_local;
 pub(super) use statements::{
     StatementJudgment, execute_execution_statement_paths, execute_loop_iteration_paths,
     execute_statement_paths, execute_statement_paths_with_prefix,
 };
-pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
 pub(in crate::kernel) use memory_loads::call_kept_read_source_point;
 pub use memory_loads::pointer_read_over_immediate_store;

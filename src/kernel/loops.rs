@@ -2096,6 +2096,13 @@ fn abstract_loop_exit_states(
         assumptions,
         binders.is_empty(),
     )?;
+    // A store in one exit may have dropped a view that another still holds.
+    ResourceContext::keep_common_memory_support(
+        &mut rebound
+            .iter_mut()
+            .map(|exit| &mut exit.resources)
+            .collect::<Vec<_>>(),
+    );
     let mut successor = rebound[0].clone();
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
     // Every binding shared by all exits already has its joined value and
@@ -3272,7 +3279,9 @@ fn join_loop_exit_storage_bookkeeping(
                 .collect(),
             Vec::new(),
         );
-        *successor = successor.clone().with_memory(memory);
+        *successor = successor
+            .clone()
+            .with_joined_memory(memory, successor.memory());
     }
     Ok(true)
 }
@@ -3365,14 +3374,19 @@ fn abstract_loop_exit_locals(
         // exit forgot that cell (e.g. an aliasing store to an address-taken
         // local), leave it for `abstract_loop_exit_memory` to drop rather than
         // claiming a cached value that exit does not hold.
-        let sync_slot = successor.locals.slot(&name).is_some_and(|slot| {
+        let slot = successor.locals.slot(&name).cloned().filter(|slot| {
             successor.memory().has_block(&slot.base)
                 && exits
                     .iter()
                     .all(|state| state.memory().cells.contains_key(slot))
         });
-        if sync_slot {
-            sync_stack_local(successor, &name, &fresh);
+        let sync_slot = slot.is_some();
+        if let Some(slot) = slot {
+            // No path stores this value, so it ends no view.
+            let memory = successor.memory().clone().store(slot, fresh.clone());
+            *successor = successor
+                .clone()
+                .with_joined_memory(memory, successor.memory());
         }
         successor
             .locals
@@ -3527,7 +3541,7 @@ fn abstract_loop_exit_memory(
         );
         *successor = successor
             .clone()
-            .with_memory_relative_to(memory, successor.memory());
+            .with_joined_memory(memory, successor.memory());
     }
     Ok(abstracted)
 }
@@ -3734,8 +3748,9 @@ fn loop_exit_residual_difference(
             vec![seated.memory().clone(), witness.memory().clone()],
             cells.iter().cloned().map(ProgramValue::pointer).collect(),
         );
-        witness = witness.with_memory_relative_to(memory, successor.memory());
-        seated = seated.with_memory_relative_to(exit_memory, successor.memory());
+        // Nor is this a store: both keep their views.
+        witness = witness.with_joined_memory(memory, successor.memory());
+        seated = seated.with_joined_memory(exit_memory, successor.memory());
     }
     loop_exit_state_difference(&witness, &seated, successor.memory(), assumptions)
 }
@@ -6740,6 +6755,11 @@ mod written_automatic_objects_tests {
 #[cfg(test)]
 mod struct_padding_tests {
     include!("../scaling_tests/kernel/loops/struct_padding.rs");
+}
+
+#[cfg(test)]
+mod join_view_support_tests {
+    include!("../scaling_tests/kernel/loops/join_view_support.rs");
 }
 
 #[cfg(test)]
