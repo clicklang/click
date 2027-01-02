@@ -1,5 +1,4 @@
 src/surface/proof/execution_planning/forward_planning.rs	search-lowering	::advance_execution_proof_statement	lower_fixed_state_proposition	1
-src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::scoped_loop_exit_facts	lower_surface_proposition	1
 src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::verify_one_loop_preservation_proof	lower_fixed_state_proposition	1
 src/surface/proof/execution_planning/loop_planning.rs	search-lowering	::verify_one_loop_preservation_proof	open_have	1
 src/surface/proof/guarded_consequents.rs	search-lowering	Proof::guarded_implication_surfaces	surface_lowers_to	2

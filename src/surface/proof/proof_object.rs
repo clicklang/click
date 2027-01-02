@@ -3179,7 +3179,7 @@ pub(in crate::surface::proof) struct FixedStateOperationView<'p> {
     pub(in crate::surface::proof) fixed_state: FixedStateFrame<'p>,
     pub(in crate::surface::proof) surface_propositions: &'p SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'p>,
-    pub(in crate::surface::proof) theorem_environment: &'p TheoremEnvironment,
+    pub(in crate::surface::proof) theorems: &'p TheoremScope<'p>,
 }
 
 impl<'p> FixedStateOperationView<'p> {
@@ -3195,7 +3195,7 @@ impl<'p> FixedStateOperationView<'p> {
             fixed_state,
             surface_propositions: context.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
-            theorem_environment: context.theorem_environment,
+            theorems: &context.theorems,
         }
     }
 }
@@ -3662,6 +3662,54 @@ impl<'a> Proof<'a> {
             added_facts,
             checked_facts,
         )
+    }
+
+    /// A checked theorem application and a checked defining equation
+    /// can justify subsequent return operations. Complete each exact
+    /// proposition against the input branch, before any fact from this
+    /// step was published. All conclusions of one application have the
+    /// same evidence, even when two conclusions imply each other.
+    fn retain_checked_return_facts(
+        &self,
+        mut transition: CheckedFocusedTransition,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() else {
+            return Ok(transition);
+        };
+        let original = &self.focused_branch().expect("focused outcome").state;
+        let next = transition
+            .branch
+            .as_mut()
+            .ok_or_else(|| self.step_error("return fact must leave its outcome open"))?;
+        let execution = next
+            .state
+            .execution
+            .as_mut()
+            .ok_or_else(|| self.step_error("return fact lost its execution evidence"))?;
+        let execution = Arc::make_mut(execution);
+        for fact in &transition.checked_facts {
+            let root = KernelProofObject::root(
+                self.state().locals().clone(),
+                OpenBranch::new(
+                    Obligation::Proposition(PropositionObligation::at_outcome(
+                        fact.clone(),
+                        PropositionPresentation::default(),
+                        goal.data.clone(),
+                    )),
+                    original.clone(),
+                ),
+            );
+            let completion = root
+                .publish_checked_result(self.state().locals().clone(), None, Vec::new(), Vec::new())
+                .map_err(|_| self.step_error("checked fact lost its proposition judgment"))?
+                .completed_proposition()
+                .ok_or_else(|| self.step_error("checked fact did not close its proposition"))?;
+            execution
+                .core
+                .record_return_proposition(goal.path_index, completion, &original.facts)
+                .map_err(|message| self.step_error(message))?;
+        }
+        Ok(transition)
     }
 
     fn publish_checked_transition(
@@ -4332,17 +4380,7 @@ impl<'a> Proof<'a> {
                         },
                     )
                     .map_err(|pending| match pending.first() {
-                        Some(obligation) => self
-                            .step_error_with_requirement(
-                                "contract claim has an outstanding evaluation requirement",
-                                None,
-                                Some((
-                                    "evaluation requirement",
-                                    Box::new(obligation.proposition().clone()),
-                                    None,
-                                )),
-                            )
-                            .with_unresolved_requirement(obligation),
+                        Some(obligation) => self.claim_requirement_error(obligation),
                         None => self
                             .step_error("contract claim has an outstanding evaluation requirement"),
                     })?
@@ -4392,6 +4430,7 @@ impl<'a> Proof<'a> {
     /// Lowers and selects one externally owned Surface Click obligation from
     /// a fixed-state proof context. The returned proof shares every accumulated checked
     /// fact but owns a fresh lineage for that obligation's closing steps.
+    #[cfg(test)]
     pub(super) fn focus_fixed_state_surface_goal(
         &self,
         goal: &SyntaxProposition,

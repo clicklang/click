@@ -1170,6 +1170,7 @@ impl<'a> Proof<'a> {
         transition: CheckedFocusedTransition,
         application: TheoremApplication,
     ) -> Result<Self, ClickError> {
+        let transition = self.retain_checked_return_facts(transition)?;
         let state = self.publish_checked_transition(transition)?;
         Ok(Self {
             site: self.site.clone(),
@@ -1266,7 +1267,7 @@ impl<'a> Proof<'a> {
                 assumptions_from_propositions(&explicit_premises)
             };
         let applied = instantiate_theorem_application_with_assumptions(
-            context.theorem_environment,
+            &context.theorems,
             application,
             context.claim_label.printed(),
             None,
@@ -1302,7 +1303,7 @@ impl<'a> Proof<'a> {
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
-            view.theorem_environment,
+            view.theorems,
             application,
             surface_premises,
             view.claim_label,
@@ -1340,7 +1341,7 @@ impl<'a> Proof<'a> {
         let entered = context.entered_state(&execution).into_owned();
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
-            context.theorem_environment,
+            &context.theorems,
             application,
             surface_premises,
             context.claim_label.printed(),
@@ -2213,11 +2214,12 @@ impl<'a> Proof<'a> {
             None,
         );
         let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-            &SyntaxProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: SyntaxTerm::IntegerLiteral("0".into()) },
+            (&SyntaxProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: SyntaxTerm::IntegerLiteral("0".into()) }).into(),
             states.pointer_types, BTreeMap::new(), &states.entry_state, &states.lowering_state, states.entry_values, states.current_values,
             algebraic, &integers, None, &RecordedStates::new(),
             context.spec_definitions, BTreeSet::new(),
- Default::default(), None,).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
+            Default::default(),
+        ).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec else {
             return Err(self.step_error("witness must be an Integer expression"));
         };
@@ -2864,7 +2866,7 @@ impl<'a> Proof<'a> {
             },
             surface_propositions: &execution.presentation.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
-            theorem_environment: context.theorem_environment,
+            theorems: &context.theorems,
         })
     }
 
@@ -3137,7 +3139,7 @@ impl<'a> Proof<'a> {
             fixed_state,
             surface_propositions: &data.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
-            theorem_environment: context.theorem_environment,
+            theorems: &context.theorems,
         })
     }
 

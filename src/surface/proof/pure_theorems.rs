@@ -457,7 +457,7 @@ impl PureTheoremContext {
                 },
             };
             let (fact, _, _) = lower_stated_proposition(
-                &definition,
+                (&definition).into(),
                 &PureFactContext::new(),
                 context.contract_environment(),
                 FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
@@ -883,7 +883,7 @@ pub(in crate::surface) fn same_law_statement(
         };
         let state = ExecutionState::at_point(&context.point);
         let (conclusion, _, guards, obligations) = lower_stated_proposition_retaining_requirements(
-            proposition,
+            proposition.into(),
             &PureFactContext::new(),
             context.contract_environment(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
@@ -933,7 +933,7 @@ pub(super) fn pure_theorem_context(
     for proposition in &surface_requires {
         let state = ExecutionState::at_point(&point);
         let (lowered, _, _) = lower_stated_proposition(
-            proposition,
+            proposition.into(),
             &PureFactContext::new(),
             ContractEnvironment::new(&values, &array_refs)
                 .with_click_parameter_types(&native_parameter_types),
@@ -1293,7 +1293,7 @@ fn verify_theorem_ensure(
     let state = ExecutionState::at_point(&statement_context.point);
     let (goal, goal_introductions, _, obligations) =
         lower_stated_proposition_retaining_requirements(
-            surface_goal,
+            surface_goal.into(),
             &PureFactContext::new(),
             statement_context.contract_environment(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
@@ -1355,7 +1355,7 @@ fn verify_theorem_ensure(
         let assumptions = premises.indexed().assumptions().clone();
         Some(
             lower_stated_proposition_retaining_requirements(
-                &bound_goal,
+                (&bound_goal).into(),
                 &PureFactContext::new(),
                 context.contract_environment(),
                 FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
@@ -3171,7 +3171,7 @@ pub(super) fn lower_pure_theorem_proposition_for_proof(
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let state = ExecutionState::at_point(at);
     lower_fixed_state_proposition_through_kernel_with_introductions(
-        proposition,
+        proposition.into(),
         &PureFactContext::new(),
         contract_environment,
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
@@ -3201,7 +3201,7 @@ fn lower_pure_theorem_proposition_with_opaque_calls(
 ) -> Result<Proposition, String> {
     let state = ExecutionState::at_point(at);
     lower_fixed_state_proposition_through_kernel_with(
-        proposition,
+        proposition.into(),
         &PureFactContext::new(),
         contract_environment,
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
@@ -3229,7 +3229,7 @@ fn lower_pure_theorem_proposition_opaque(
         .collect::<BTreeSet<_>>();
     let state = ExecutionState::at_point(&context.point);
     lower_fixed_state_proposition_through_kernel_with(
-        proposition,
+        proposition.into(),
         assumptions,
         context.contract_environment(),
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),

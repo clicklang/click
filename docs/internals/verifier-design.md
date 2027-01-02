@@ -373,6 +373,23 @@ If a proof changes execution state, instantiate the claim at that state
 and check its requirements there. Equality of printed text never licenses
 reuse across states.
 
+A clause has a lexical scope and can have many execution states. Keep the
+source and its typed bindings together (`StatementClause` and `ClauseRef`).
+Resolve names, formal types, captured variables and the set of reads when
+the clause is bound. For an execution proof, use the declarations at its
+source position. For a theorem, share the statement across forks of one
+proof, keyed by declaration and type arguments. Elaborate a clause only
+when an application reaches it. A callback supplied by the caller needs
+that caller's bindings.
+
+Instantiate the template with each state's values, result, memory, saved
+points and evidence. The same loop clause can read different values on
+different exits. Check each exit independently. Within one state, keep the
+kernel proposition and its introductions through the whole proof. Open a
+registered return claim on the contract judgment selected for that path.
+Completing a group uses the same judgments, even if earlier steps in the
+group have established additional facts.
+
 The build boundary rejects new direct uses of the proposition lowering,
 spelling probe, written citation and untyped `have` APIs in `ProofSearch`
 and its planner modules. It also checks written proposition steps submitted
@@ -435,9 +452,10 @@ still needs the driver's prerequisite handling.
 Publish a theorem application as one `apply`. Keep all checked conclusions
 in declaration order and report the newly added facts separately. This
 holds for both written applications and premises selected by the planner.
-A synthetic `have` for each conclusion would lower it again and leave
-only the last conclusion in the step's output. A returned path has a
-separate rule for recording evidence a later resource fold can use.
+On a returned path, record each checked conclusion with the path index and
+the facts from before the application. A later resource fold checks this
+evidence against that path. A sibling conclusion from the same application
+cannot serve as one of its premises.
 
 Measure lowering at the operation that does the work. Skipping a spelling in
 one strategy can leave the next strategy paying for the same goal. Verify

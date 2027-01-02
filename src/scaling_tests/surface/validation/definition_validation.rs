@@ -16,11 +16,18 @@ fn resource_fact_authority_extends_the_checked_prefix_once() {
             // hide a repeated walk over the earlier facts.
             let file = parser::parse(&source).unwrap();
             let before = resource_fact_checks();
+            let instances = RESOURCE_SCALAR_INSTANTIATIONS.get();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 validate_click_definitions(&file)
             });
             result.unwrap();
             assert_eq!(resource_fact_checks() - before, count);
+            // The final read has no successor. Its own authority check
+            // uses empty memory, and no materialized copy is needed.
+            assert_eq!(
+                RESOURCE_SCALAR_INSTANTIATIONS.get() - instances,
+                if value == "x" { 0 } else { 2 * count - 1 },
+            );
             assert!(work > 0);
             costs.push(work);
         }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::surface::lowering::ClauseRef;
 use crate::surface::proof::surface_lowering::PropositionLoweringMode;
 
 struct IterativeSpecPropositionDrop(Option<SpecProposition>);
@@ -90,7 +91,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         contract_environment_for_names(parameter_binding, &names, fixed_state.state)
             .map_err(|error| error.message)?;
     let (fact, _, facts) = lower_fixed_state_proposition_through_kernel_with_facts(
-        proposition,
+        proposition.into(),
         &assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
         fixed_state,
@@ -121,16 +122,16 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions(
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
-    lower_fixed_state_proposition_with_assumptions_recording_introductions(
-        proposition,
+    lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+        proposition.into(),
         assumptions,
         parameter_binding,
         fixed_state,
-        spec_definitions,
         &Default::default(),
-        &PersistentBinderMap::default(),
-        &PersistentBinderMap::default(),
-        None,
+        &Default::default(),
+        &Default::default(),
+        spec_definitions,
+        PropositionLoweringMode::Ordinary,
     )
     .map(|(proposition, _)| proposition)
 }
@@ -143,41 +144,11 @@ fn proposition_referenced_names(proposition: &SyntaxProposition) -> BTreeSet<Str
     names
 }
 
-/// Algebraic choose bindings live outside C state. Supply them explicitly
-/// alongside the integer and program proof locals.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals(
-    proposition: &SyntaxProposition,
-    assumptions: &PureFactContext,
-    parameter_binding: ParameterBinding<'_>,
-    fixed_state: FixedStateFrame<'_>,
-    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-    spec_definitions: SpecDefinitions<'_>,
-    mode: PropositionLoweringMode,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
-) -> Result<Proposition, String> {
-    lower_fixed_state_proposition_with_proof_locals_recording_introductions(
-        proposition,
-        assumptions,
-        parameter_binding,
-        fixed_state,
-        algebraic_values,
-        integer_values,
-        local_values,
-        spec_definitions,
-        mode,
-        elaborated,
-    )
-    .map(|(proposition, _)| proposition)
-}
-
-/// [`lower_fixed_state_proposition_with_proof_locals`], also returning the
-/// head chain the kernel recorded for the lowered proposition.
+/// Bind the referenced program values at this state and expose the
+/// introductions of the resulting proposition to the proof operation.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals_recording_introductions(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
@@ -186,21 +157,22 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     spec_definitions: SpecDefinitions<'_>,
     mode: PropositionLoweringMode,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
-    let names = proposition_referenced_names(proposition);
+    let names = clause.typed().map_or_else(
+        || proposition_referenced_names(clause.source()),
+        |clause| clause.parameter_names(),
+    );
     let (values, array_refs) =
         contract_environment_for_names(parameter_binding, &names, fixed_state.state)
             .map_err(|error| error.message)?;
     lower_fixed_state_proposition_through_kernel_with_introductions(
-        proposition,
+        clause,
         assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
         fixed_state,
         spec_definitions,
         FixedStateLoweringOptions {
             mode,
-            elaborated,
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
             local_values: Some(local_values),
@@ -226,7 +198,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_mathematical
         contract_environment_for_names(parameter_binding, &names, fixed_state.state)
             .map_err(|error| error.message)?;
     lower_fixed_state_proposition_through_kernel_with(
-        proposition,
+        proposition.into(),
         assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
         fixed_state,
@@ -234,39 +206,6 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_mathematical
         FixedStateLoweringOptions {
             integer_values: Some(integer_values),
             algebraic_values: Some(algebraic_values),
-            ..Default::default()
-        },
-    )
-}
-
-/// [`lower_fixed_state_proposition_with_assumptions`], also returning the
-/// head chain the kernel recorded for the lowered proposition.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions_recording_introductions(
-    proposition: &SyntaxProposition,
-    assumptions: &PureFactContext,
-    parameter_binding: ParameterBinding<'_>,
-    fixed_state: FixedStateFrame<'_>,
-    spec_definitions: SpecDefinitions<'_>,
-    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
-) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
-    let names = proposition_referenced_names(proposition);
-    let (values, array_refs) =
-        contract_environment_for_names(parameter_binding, &names, fixed_state.state)
-            .map_err(|error| error.message)?;
-    lower_fixed_state_proposition_through_kernel_with_introductions(
-        proposition,
-        assumptions,
-        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-        fixed_state,
-        spec_definitions,
-        FixedStateLoweringOptions {
-            local_values: Some(local_values),
-            algebraic_values: Some(algebraic_values),
-            integer_values: Some(integer_values),
-            elaborated,
             ..Default::default()
         },
     )
@@ -285,7 +224,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel(
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
     lower_fixed_state_proposition_through_kernel_with(
-        proposition,
+        proposition.into(),
         assumptions,
         contract_environment,
         fixed_state,
@@ -330,15 +269,12 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// differ from the facts it lowers under.
     pub(in crate::surface) obligation_assumptions: Option<&'a PureFactContext>,
     pub(in crate::surface) mode: PropositionLoweringMode,
-    /// The proposition as the proof driver elaborated it at its position,
-    /// which lowering lowers instead of elaborating it.
-    pub(in crate::surface) elaborated: Option<&'a crate::surface::lowering::ElaboratedProofClause>,
 }
 
 /// [`lower_fixed_state_proposition_through_kernel_with_facts`], keeping only
 /// the lowered proposition.
 pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
@@ -346,7 +282,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with(
     options: FixedStateLoweringOptions<'_>,
 ) -> Result<Proposition, String> {
     lower_fixed_state_proposition_through_kernel_with_facts(
-        proposition,
+        clause,
         assumptions,
         contract_environment,
         fixed_state,
@@ -362,7 +298,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with(
 /// outermost nodes lowering inserted and which written binder each universal
 /// bound.
 pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with_introductions(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
@@ -370,7 +306,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with_intr
     options: FixedStateLoweringOptions<'_>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     lower_fixed_state_proposition_through_kernel_with_facts(
-        proposition,
+        clause,
         assumptions,
         contract_environment,
         fixed_state,
@@ -401,7 +337,7 @@ impl std::fmt::Display for StatedPropositionRefusal {
 
 /// Lower a proof-side proposition and return the recorded introductions and facts.
 pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with_facts(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
@@ -416,7 +352,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with_fact
     String,
 > {
     lower_stated_proposition(
-        proposition,
+        clause,
         assumptions,
         contract_environment,
         fixed_state,
@@ -427,7 +363,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel_with_fact
 }
 
 pub(in crate::surface) fn lower_stated_proposition(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
@@ -447,7 +383,7 @@ pub(in crate::surface) fn lower_stated_proposition(
     let obligation_assumptions = options.obligation_assumptions.unwrap_or(assumptions);
     let (lowered, introductions, facts, obligations) =
         lower_stated_proposition_retaining_requirements(
-            proposition,
+            clause,
             assumptions,
             contract_environment,
             fixed_state,
@@ -459,7 +395,7 @@ pub(in crate::surface) fn lower_stated_proposition(
             &obligations,
             obligation_assumptions,
             &StatedSite::new(
-                StatedForm::Proposition(proposition),
+                StatedForm::Proposition(clause.source()),
                 fixed_state.state,
                 contract_environment.values,
             )
@@ -471,6 +407,7 @@ pub(in crate::surface) fn lower_stated_proposition(
 }
 
 /// Retain mandatory requirements for a proof boundary that will discharge them.
+#[cfg(test)]
 pub(in crate::surface) fn lower_fixed_state_proposition_retaining_requirements(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,
@@ -488,7 +425,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_retaining_requirements(
     String,
 > {
     lower_stated_proposition_retaining_requirements(
-        proposition,
+        proposition.into(),
         assumptions,
         contract_environment,
         fixed_state,
@@ -499,7 +436,7 @@ pub(in crate::surface) fn lower_fixed_state_proposition_retaining_requirements(
 }
 
 pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
@@ -526,19 +463,29 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         opaque_click_functions,
         obligation_assumptions,
         mode,
-        elaborated,
     } = options;
     let integer_values = integer_values.unwrap_or(&no_integer_values);
     let obligation_assumptions = obligation_assumptions.unwrap_or(assumptions);
-    let states = FixedStateLowering::for_proposition(
-        proposition,
+    let written;
+    let reads = match clause.typed() {
+        Some(clause) => clause.reads(),
+        None => {
+            written = crate::surface::lowering::click_proposition_read_bindings(clause.source());
+            &written
+        }
+    };
+    // At return the parameter image is immutable. During execution the
+    // callee's live aggregate copy is the object read by this proof.
+    let states = FixedStateLowering::for_names(
+        reads,
         contract_environment,
         fixed_state.pre_state,
         fixed_state.state,
         fixed_state.result,
+        false,
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-        proposition,
+        clause,
         states.pointer_types,
         bound_array_memories.cloned().unwrap_or_default(),
         &states.entry_state,
@@ -565,7 +512,6 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
             arrays_at_different_states,
             read_point: read_point.cloned(),
         },
-        elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;
     let spec = IterativeSpecPropositionDrop::new(spec);
     use crate::kernel::{ProofPropositionUse, lower_checked_proof_proposition};
@@ -595,7 +541,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
             &dropped,
             obligation_assumptions,
             &StatedSite::new(
-                StatedForm::Proposition(proposition),
+                StatedForm::Proposition(clause.source()),
                 fixed_state.state,
                 contract_environment.values,
             )
@@ -1380,7 +1326,7 @@ impl FixedStateLowering {
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
-            crate::surface::lowering::contract_expression_read_bindings(expression),
+            &crate::surface::lowering::contract_expression_read_bindings(expression),
             contract_environment,
             pre_state,
             state,
@@ -1399,7 +1345,7 @@ impl FixedStateLowering {
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
-            crate::surface::lowering::contract_expression_read_bindings(expression),
+            &crate::surface::lowering::contract_expression_read_bindings(expression),
             contract_environment,
             pre_state,
             state,
@@ -1408,23 +1354,8 @@ impl FixedStateLowering {
         )
     }
 
-    fn for_proposition(
-        proposition: &SyntaxProposition,
-        contract_environment: ContractEnvironment<'_>,
-        pre_state: &ExecutionState,
-        state: &ExecutionState,
-        result: Option<FixedStateResult<'_>>,
-    ) -> Self {
-        let names = crate::surface::lowering::click_proposition_read_bindings(proposition);
-        // A running proof reads the callee's live aggregate copy. Once a
-        // result is in scope, contract clauses read the immutable argument
-        // image, as contract certification does, even if the proof retains
-        // the private block for historical observations.
-        Self::for_names(names, contract_environment, pre_state, state, result, false)
-    }
-
     fn for_names(
-        names: BTreeSet<crate::kernel::BindingName>,
+        names: &BTreeSet<crate::kernel::BindingName>,
         contract_environment: ContractEnvironment<'_>,
         pre_state: &ExecutionState,
         state: &ExecutionState,
@@ -1440,14 +1371,14 @@ impl FixedStateLowering {
             crate::instrumentation::record_deterministic_work(1);
             if name.named().is_none() {
                 let parameter = name;
-                if let Some(value) = contract_environment.parameter_value(&parameter) {
-                    if !entry_state.locals().contains_name(&parameter) {
+                if let Some(value) = contract_environment.parameter_value(parameter) {
+                    if !entry_state.locals().contains_name(parameter) {
                         entry_state = entry_state
                             .with_retained_local(parameter.clone(), value.clone().into_value());
                     }
-                    if !lowering_state.locals().contains_name(&parameter) {
+                    if !lowering_state.locals().contains_name(parameter) {
                         lowering_state = lowering_state
-                            .with_retained_local(parameter, value.clone().into_value());
+                            .with_retained_local(parameter.clone(), value.clone().into_value());
                     }
                 }
                 continue;
