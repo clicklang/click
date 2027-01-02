@@ -476,20 +476,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let ProofStep::UnfoldResource(source) = &step else {
                 unreachable!()
             };
-            let mut head = UnfoldHead {
-                resolved: source.clone(),
-                source,
-                selected: Some(selected),
+            let unfold = |proof: &Proof<'a>| {
+                let mut head = UnfoldHead {
+                    resolved: source.clone(),
+                    source,
+                    selected: Some(selected.clone()),
+                };
+                let transition = match proof.try_unfold_instance_by_arguments(&mut head, &[])? {
+                    Some(transition) => transition,
+                    None => proof.apply_execution_resource_unfold(head, &[])?,
+                };
+                let state = proof.publish_checked_transition(transition)?;
+                Ok(proof.driver().record_checked_step(step.clone(), state))
             };
-            let transition = match self
-                .proof
-                .try_unfold_instance_by_arguments(&mut head, &[])?
-            {
-                Some(transition) => transition,
-                None => self.proof.apply_execution_resource_unfold(head, &[])?,
-            };
-            let state = self.proof.publish_checked_transition(transition)?;
-            Ok(self.record_checked_step(step, state))
+            if super::execution_statements::implicit_solve_disabled() {
+                unfold(self.proof)
+            } else {
+                self.with_proved_lowering_requirements(&step, unfold)
+            }
         })
     }
 
@@ -849,7 +853,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 {
                     Ok(transition)
                 } else if driver_proof.focused_outcome_data().is_some() {
-                    driver_proof.apply_outcome_resource_unfold(&head.resolved, resource, names)
+                    driver_proof.apply_outcome_resource_unfold(&head, names)
                 } else {
                     driver_proof.apply_execution_resource_unfold(head, names)
                 }

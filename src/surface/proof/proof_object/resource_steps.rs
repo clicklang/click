@@ -1441,8 +1441,11 @@ impl<'a> Proof<'a> {
                 self.open_named_instance(resource, &outcome.core.state)?
             }
             OpenTarget::Composite(resource) => {
-                let (transition, preserve_exposed_body) =
-                    self.open_outcome_composite(resource, resource, &[], ResourceBodyAccess::Open)?;
+                let (transition, preserve_exposed_body) = self.open_outcome_composite(
+                    &UnfoldHead::written(resource.clone(), resource),
+                    &[],
+                    ResourceBodyAccess::Open,
+                )?;
                 (
                     transition,
                     OpenResourceRestoration::Declared {
@@ -3429,17 +3432,16 @@ impl<'a> Proof<'a> {
     /// the explicit resource operand; retain the original surface step.
     pub(super) fn apply_outcome_resource_unfold(
         &self,
-        resource: &ResourceClause,
-        source_resource: &ResourceClause,
+        head: &UnfoldHead<'_>,
         names: &[(String, String)],
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        let resource = &head.resolved;
         if let ResourceClause::Named { binding, .. } = resource {
             return self.apply_instance_rewrite(binding, resource, true, None, names, false);
         }
         let member = self.member_body(resource, true)?;
         self.open_outcome_composite(
-            resource,
-            source_resource,
+            head,
             names,
             if member {
                 ResourceBodyAccess::Open
@@ -3452,8 +3454,7 @@ impl<'a> Proof<'a> {
 
     fn open_outcome_composite(
         &self,
-        resource: &ResourceClause,
-        source_resource: &ResourceClause,
+        head: &UnfoldHead<'_>,
         names: &[(String, String)],
         access: ResourceBodyAccess,
     ) -> Result<(CheckedFocusedTransition, bool), ClickError> {
@@ -3477,7 +3478,7 @@ impl<'a> Proof<'a> {
         let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
             Some((context.function, &before)),
-            &UnfoldHead::written(resource.clone(), source_resource),
+            head,
             context.parameter_binding(),
             (*before).clone(),
             normal_outcome_result(goal),
@@ -3494,7 +3495,7 @@ impl<'a> Proof<'a> {
         if access == ResourceBodyAccess::Finalize {
             self.bind_composite_unfold_projections(
                 &mut locals,
-                source_resource,
+                head.source,
                 names,
                 &checked.witnesses,
             );
