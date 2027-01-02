@@ -392,11 +392,12 @@ impl<'a> ReturnInterface<'a> {
 
 struct PropositionArmInterface<'a> {
     assertions: &'a [ProofAssertion],
-    goal: SyntaxProposition,
+    goal: CitedPremise,
+    introductions: Option<crate::kernel::LoweringIntroductions>,
 }
 
 impl<'a> PropositionArmInterface<'a> {
-    fn new(proof: &Proof<'_>, assertions: &'a [ProofAssertion]) -> Result<Self, ClickError> {
+    fn at_join(proof: &Proof<'_>, assertions: &'a [ProofAssertion]) -> Result<Self, ClickError> {
         let mut facts = assertions.iter().map(|assertion| match assertion {
             ProofAssertion::Fact(fact) => Ok(fact.clone()),
             ProofAssertion::Resource(_) => Err(proof
@@ -411,15 +412,28 @@ impl<'a> PropositionArmInterface<'a> {
                 }))
             })?
             .unwrap_or_else(|| crate::surface::bool_truth(crate::surface::bool_literal(true)));
-        Ok(Self { assertions, goal })
+        // Resolve names and evaluation conditions once outside all
+        // branches. A constructor's payload cannot bind an interface name.
+        let (kernel, introductions) =
+            super::execution_planning::without_open_obligation_probe(|| {
+                proof.lower_surface_goal_recording_introductions(&goal, "branch ensuring")
+            })?;
+        let spelling = super::smart_closures::observed_native_arithmetic(&kernel, &goal);
+        Ok(Self {
+            assertions,
+            goal: CitedPremise { kernel, spelling },
+            introductions,
+        })
     }
 
-    fn at_join(proof: &Proof<'_>, assertions: &'a [ProofAssertion]) -> Result<Self, ClickError> {
-        let interface = Self::new(proof, assertions)?;
-        // The assertion can mention only the names at the join. A payload
-        // name from one constructor must not be resolved inside that arm.
-        proof.lower_proposition_spelling(&interface.goal)?;
-        Ok(interface)
+    fn open<'p>(&self, arm: &Proof<'p>) -> Result<ProofScope<'p>, ClickError> {
+        // Each arm owes its own proof in its own branch. Only the statement
+        // and the introductions belonging to that statement are shared.
+        arm.begin_lowered_have(
+            self.goal.spelling.clone(),
+            self.goal.kernel.clone(),
+            self.introductions.clone(),
+        )
     }
 }
 
@@ -590,7 +604,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         interface: Option<&PropositionArmInterface<'_>>,
     ) -> Result<PropositionResult<'a>, ClickError> {
         let scope = interface
-            .map(|interface| self.open_have(interface.goal.clone()))
+            .map(|interface| interface.open(self.proof))
             .transpose()?;
         let entry = scope.as_ref().map_or(self.proof, |scope| scope.body());
         let mut progress = ArmProgress::new(entry);
