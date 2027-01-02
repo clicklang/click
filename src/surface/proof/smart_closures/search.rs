@@ -14525,7 +14525,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         word: MachineOperandView<'_>,
         written: &SyntaxTerm,
         [low, start, end, high]: [&Operand; 4],
-    ) -> Option<(Proof<'a>, Vec<CitedPremise>)> {
+    ) -> Option<(Proof<'a>, CitedPremise, Vec<CitedPremise>)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_computed_view_bounds");
         use crate::kernel::MachineBinaryOp::{Add, Subtract};
@@ -14560,8 +14560,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .into(),
             arguments: vec![left, right].into(),
         };
-        let (mut proof, identity) =
-            prove_generated_claim(&proof, end.equal_to(&exact), Some((law, vec![domain]))).ok()?;
+        let (mut proof, identity) = prove_generated_claim(
+            &proof,
+            end.equal_to(&exact),
+            Some((law, vec![domain.clone()])),
+        )
+        .ok()?;
         let mut bounds = vec![checked.into_iter().next()?];
         for bound in [less_equal(start, end), less_equal(end, high)] {
             let scope = proof
@@ -14578,7 +14582,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             proof = next;
             bounds.push(fact);
         }
-        Some((proof, bounds))
+        Some((proof, domain, bounds))
     }
 
     /// Restrict to a tail, rebase the tail and finally restrict its length.
@@ -14780,6 +14784,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 parent: parent.clone(),
                 child: child.clone(),
             };
+            let mut restriction = vec![source];
             let prepared = (|| {
                 // A fixed byte span can cross element widths, where the
                 // element-range theorem below does not apply.
@@ -14913,9 +14918,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     None
                 };
                 let mut bounds = Vec::new();
-                if let Some((next, checked)) = computed {
+                if let Some((next, domain, checked)) = computed {
                     current = next;
                     bounds = checked;
+                    // Each law evaluates the signed endpoint in its own
+                    // premise list. The comparisons alone do not establish
+                    // that the machine operation is defined.
+                    bounds.push(domain.clone());
+                    restriction.push(domain);
                 } else {
                     for bound in comparisons {
                         let scope = current
@@ -14951,11 +14961,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some((prepared, containment)) = prepared else {
                 continue;
             };
+            restriction.push(containment);
             if let Ok(Some(closed)) = Self::apply_discovered_theorem(
                 &prepared,
                 restrict_view(parent, child.clone()),
                 None,
-                &[source, containment],
+                &restriction,
             ) {
                 return Some(closed);
             }
