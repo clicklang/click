@@ -13463,7 +13463,12 @@ history or discover containment facts.
 theorem separate_exclude(A: Resource, B: Resource, X: Resource, Y: Resource) {
     requires separate(A, B);
     requires not separate(X, Y);
-    ensures (contains(A, X) and contains(B, Y)) implies false;
+    ensures (contains(A, X) and contains(B, Y)) implies false by {
+        intro() {
+            apply(separation::separate_restrict(A, B, X, Y));
+            close();
+        }
+    }
 }
 ```
 

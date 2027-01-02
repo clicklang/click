@@ -215,6 +215,8 @@ The representation law `integer::uint32_from_le_bytes` is exercised in
 The separation axiom `separation::separate_restrict` is verified in
 [`resource_theorem_parameters.md`](resource_theorem_parameters.md), including
 forwarding through a user theorem and application to C struct fields.
+The derived exclusion theorem `separation::separate_exclude` is verified in
+[`separation_exclusion_law.md`](separation_exclusion_law.md).
 The element law `separation::separate_elements` is verified in
 [`separation_elements.md`](separation_elements.md) and
 [`separation_elements_types.md`](separation_elements_types.md).
