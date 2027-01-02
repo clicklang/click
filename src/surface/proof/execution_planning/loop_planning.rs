@@ -1511,6 +1511,14 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         &mut unfinished,
         None,
     )?;
+    // A way out hands the body's resources back to the enclosing branch.
+    let exit_refusal = |error| {
+        ClickError::new(format!(
+            "`{claim_label}` (loop {loop_index}): what the loop leaves cannot be returned to the resources held outside it: {}",
+            describe_resource_context_validity_error(error, environment.parameter_binding())
+        ))
+        .with_proof_refusal(ProofRefusal::IncompleteProof)
+    };
     let mut closers = vec![None; leaves.len()];
     let mut final_exit_candidates = Vec::new();
     let mut early_exits = Vec::new();
@@ -1821,11 +1829,13 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                         "`{claim_label}` (loop {loop_index} preservation): a path that reached the function exit retained no returned outcome"
                     ))
                 })?;
-            let (state, exit_facts) = preservation.restored_return(
-                &state,
-                checked.facts(),
-                &assumptions_from_propositions(checked.facts()),
-            );
+            let (state, exit_facts) = preservation
+                .restored_return(
+                    &state,
+                    checked.facts(),
+                    &assumptions_from_propositions(checked.facts()),
+                )
+                .map_err(exit_refusal)?;
             let exit = LoopReturnExit::from_store(value, state, &exit_facts)
                 .with_borrow_evidence(checked_execution.core.borrow_evidence().clone());
             // Equal semantic exits may carry different written proofs. Keep
@@ -1881,11 +1891,13 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         } else if let Some(target) = jump_target {
             // The jump leaves for its named label without owing the loop
             // invariant or ranking bundle.
-            let (state, exit_facts) = preservation.restored_exit(
-                &checked_execution.core.state,
-                checked.facts(),
-                &assumptions_from_propositions(checked.facts()),
-            );
+            let (state, exit_facts) = preservation
+                .restored_exit(
+                    &checked_execution.core.state,
+                    checked.facts(),
+                    &assumptions_from_propositions(checked.facts()),
+                )
+                .map_err(exit_refusal)?;
             let exit = LoopFinalExitCandidate::from_store(state, &exit_facts)
                 .with_jump_target(target)
                 .with_borrow_evidence(checked_execution.core.borrow_evidence().clone());
@@ -1921,10 +1933,12 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             // there. The loop rule joins it with every other exit into the
             // single successor, so nothing about this path is dropped and
             // nothing about it is assumed to satisfy the invariants.
-            let state = preservation.restored_exit_state(
-                &checked_execution.core.state,
-                &assumptions_from_propositions(checked.facts()),
-            );
+            let state = preservation
+                .restored_exit_state(
+                    &checked_execution.core.state,
+                    &assumptions_from_propositions(checked.facts()),
+                )
+                .map_err(exit_refusal)?;
             let exit = LoopEarlyExit::from_store(state, checked.facts())
                 .with_guard_false(guard_false)
                 .with_guard_points_index(points_index)
@@ -1941,8 +1955,9 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             // A feasible continuing edge with different ownership was refused
             // by the producer rather than reinterpreted as an exit.
             let join_assumptions = checked.back_edge_assumptions(&checked_execution);
-            let (state, exit_facts) =
-                preservation.restored_exit(exit_state, checked.facts(), &join_assumptions);
+            let (state, exit_facts) = preservation
+                .restored_exit(exit_state, checked.facts(), &join_assumptions)
+                .map_err(exit_refusal)?;
             let points_index = guard_points.as_deref_mut().map(|records| {
                 let index = records.len();
                 records.push(

@@ -2517,7 +2517,7 @@ fn append_resource_context_observable_facts_with_store<F: ResourcePureFacts>(
     }
 }
 
-fn describe_resource_context_validity_error(
+pub(super) fn describe_resource_context_validity_error(
     error: ResourceContextValidityError,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
