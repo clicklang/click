@@ -484,8 +484,14 @@ Answer these before proposing a verifier change that adds work.
    counts.
 6. **What does it fail with?** A slow-part miss names what wasn't found and
    how to supply it. A fast-part refusal names the rule it checked.
+7. **If it affects calls, what can a caller observe?** Identify the
+   [public contract](architecture.md#contract-only-calls) supplying each
+   effect. Which [test](feature-playbook.md#testing-a-call-boundary)
+   keeps the caller's obligations and guarantees fixed when the helper
+   implementation changes or is hidden?
 
-A change that can't answer question 3, 4, or 5 doesn't go in.
+A change that can't answer question 3, 4, or 5 doesn't go in. Changes
+affecting calls must also answer question 7.
 
 ## Vocabulary
 

@@ -34,6 +34,47 @@ including what happens when a caller cannot see a definition.
   the offending operation. None implies an empty resource, an unconditional
   destructor or a loan with no expiry.
 
+## What a caller can use
+
+Apply [contract-only calls](../docs/internals/architecture.md#contract-only-calls)
+before lowering a generic call. Make the code that specializes a contract
+take a resolved declaration, actual arguments and the selected operations.
+Give it no handle to a function body. The definition checker gets both the
+body and the same contract. The caller gets the instantiated contract and
+evidence for using it. A proof, a trusted import and a bound on an abstract
+parameter are different sources of evidence.
+
+The kernel already separates [`FunctionContractInterface`](../src/kernel/primitives.rs)
+from the implementation. Preserve that separation upstream. A source
+adapter can need additional information to lower later operations such
+as the end of a Rust borrow. Retain it with the public declaration,
+without teaching the kernel about Rust methods.
+
+Three examples pin down where to enforce this.
+
+- **At substitution**, in `forward<U>(Option<U>)` used with `U = Box<T>`,
+  the outer `T` belongs to the caller. Retain its slot and bounds in
+  the actual argument, even when the interface file declares no `T`.
+  Reconstructing free parameters from the declarations in that file
+  loses the binding.
+- **At operation selection**, `discard<Vec<u32>>` needs the consuming
+  contract selected for `Vec<u32>`. Resolve the dependency of
+  `Destruct::ready` at the use from the declared instances. Checking the
+  destructor body is a separate obligation. The same dependency must
+  remain available when `discard` moves to an interface.
+- **At loan expiry**, a promise about `*result` alone does not say where
+  a later write goes. Publish the [returned loan](../src/languages/rust/loans.rs)
+  with its receiver, saved inputs, result projection, backing and expiry.
+  If the contract promises slot zero and the body returns slot one,
+  reject the implementation. If the contract leaves the slot unspecified,
+  the caller cannot conclude that a write updates slot zero. Any inferred
+  slot on which the caller relies must be part of the exported contract.
+
+The [audit](generics-audit.md#what-the-caller-knows) records where the
+current importer falls short. For each change, apply the
+[same caller tests](../docs/internals/feature-playbook.md#testing-a-call-boundary)
+before extending the set of supported types.
+
 ## What travels with T?
 
 Consider taking the value from a slot and leaving it empty. The result is

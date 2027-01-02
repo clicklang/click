@@ -259,6 +259,53 @@ operation. See
 [statement obligations](../reference/tactics/index.md#one-statement-obligation)
 and [fact-stable lowering](raise-lower-principle.md).
 
+### Contract-only calls
+
+**Fix the caller, the selected public contract and its arguments.
+Hiding or replacing the callee's implementation must leave the caller's
+proof obligations and conclusions unchanged.** This applies from import
+through specialization, execution and loan expiry. A local definition
+gets no extra privileges. In particular, a caller still owes a declared
+precondition that its actual callee could do without.
+
+Keep three decisions separate.
+
+1. **What was declared?** Resolve the signature, binders, clauses and
+   declaration-based defaults in their defining scopes. Include the
+   operations and resource definitions they depend on. A contract may
+   refer to another contract by identity. It need not copy the definition.
+2. **What does this call mean?** Substitute the actual arguments and
+   selected bound implementations. Derive the obligations, permissions,
+   memory effects and possible outcomes from that interface. Information
+   needed later, such as a returned loan's backing and expiry, must also
+   be available with the callee body absent. A missing dependency must
+   fail at the use that needs it. Never inspect a body to fill the gap.
+3. **Why may we rely on it?** Check the implementation against that
+   contract in its own proof or record the assumption. Selecting
+   [`verify g;`](../concepts/library-interfaces.md#checking-a-local-function-incrementally)
+   can make the project fail in `g`. It must not strengthen or weaken
+   the rule used by the caller. Keep termination and recursive proof
+   dependencies checked even when the call rule is unchanged.
+
+The test for inference is whether an independent caller could import
+the same guarantee. A definition can suggest a contract. Any inferred
+guarantee exposed to callers must be published as part of the interface
+and checked like a written clause. When checking a body against an
+existing interface, the interface stays fixed. A different inferred
+guarantee would be a contract change requiring callers to be checked
+against the new terms. Private compiler blocks, local names and proof
+steps cannot serve as extra inputs to a call.
+
+This invariant governs calls with contracts. A C helper executed
+[inline without a contract](../reference/language/c.md) contributes
+its body to the caller's proof. Giving it a contract ends that behavior.
+Explicit unfolding of a logical definition is likewise distinct from
+applying a program contract.
+
+Use the [caller tests](feature-playbook.md#testing-a-call-boundary)
+when changing this path. Rust still has gaps in importing generic
+operations and returned loans, recorded in `design/generics-audit.md`.
+
 ### Contracts and callbacks
 
 One body-independent contract interface carries a function's typed
