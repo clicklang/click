@@ -4746,10 +4746,35 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 (kernel_quantified.clone(), quantified_surface.clone()),
                 (kernel_premise.clone(), premise.clone()),
             ];
-            let selected = crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
-                &(root),
-                &kernel_goal,
-                &premise_pairs,
+            use crate::surface::proof::smart_closures::CitedPremise;
+            use crate::surface::proof::surface_lowering::count_lowerings;
+            let (selected, lowerings) = count_lowerings(|| {
+                crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
+                    &root,
+                    &kernel_goal,
+                    &premise_pairs,
+                )
+            });
+            assert_eq!(lowerings, 0, "the selected universal is already checked");
+            let absent = SyntaxProposition::ForAll {
+                click_type: ClickType::Program(InterfaceType::Int32),
+                name: "k".to_string().into(),
+                written_name: None,
+                body: Box::new(SyntaxProposition::Comparison {
+                    left: variable("k"),
+                    operator: ComparisonOperator::Equal,
+                    right: value(7),
+                }),
+            };
+            let absent = CitedPremise {
+                kernel: lower(&absent),
+                spelling: absent,
+            };
+            assert!(
+                root.driver()
+                    .apply_cited_instance(&absent, &value(7))
+                    .is_err(),
+                "a typed citation must still name an available universal"
             );
             let selected =
                 selected.expect("the selected universal candidate should close through Proof");
@@ -4793,6 +4818,24 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 &library_environment,
                 &[],
             );
+            let stronger_pairs = [
+                (kernel_quantified.clone(), quantified_surface.clone()),
+                (stronger_available[1].clone(), stronger.clone()),
+            ];
+            let derived = crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
+                &stronger_root,
+                &kernel_goal,
+                &stronger_pairs,
+            )
+            .expect("the selected strict bound should prove the missing weak guard");
+            assert!(matches!(
+                derived.certificate().steps(),
+                [
+                    ProofStep::Have { .. },
+                    ProofStep::Instantiate { .. },
+                    ProofStep::CloseByFact
+                ]
+            ));
             // Instantiation performs no guard discharge (`click docs
             // instantiate`): a guard that only follows by arithmetic is
             // proved first with `have`, after which the selected universal
@@ -7690,6 +7733,27 @@ fn fixed_state_order_solve_builds_its_theorem_path_with_logarithmic_local_update
             &theorem_environment,
             &[],
         );
+        // The step planner uses this path to retain reusable signed bounds.
+        // Exercise the path itself even if solve picks a cheaper certificate.
+        let selected = crate::surface::proof::smart_closures::CitedPremise {
+            kernel: goal.clone(),
+            spelling: surface_goal.clone(),
+        };
+        let (extended, lowerings) =
+            crate::surface::proof::surface_lowering::count_lowerings(|| {
+                crate::surface::proof::ProofSearch::retain_signed_order_bounds(&root, &selected, 3)
+            });
+        assert_eq!(lowerings, 0, "selected signed-order path at size {size}");
+        let extended = extended.expect("the three signed premises should compose");
+        assert!(extended.facts().contains(&goal));
+        assert!(
+            extended
+                .driver()
+                .apply_step(ProofStep::CloseByFact)
+                .unwrap()
+                .is_complete()
+        );
+
         let retained_root = root.clone();
         let before = fact_node_allocations();
         let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))

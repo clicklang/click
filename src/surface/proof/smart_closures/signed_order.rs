@@ -1,9 +1,10 @@
 use super::*;
+use crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation;
 
 #[derive(Clone)]
-struct Link {
-    left: SyntaxTerm,
-    right: SyntaxTerm,
+struct Link<T = SyntaxTerm> {
+    left: T,
+    right: T,
     strict: bool,
 }
 
@@ -61,37 +62,121 @@ impl Link {
     }
 }
 
-fn retain<'a>(
-    proof: Proof<'a>,
-    goal: SyntaxProposition,
-    step: ProofStep,
-) -> Result<Proof<'a>, ClickError> {
-    let kernel = proof.lower_surface_proposition(&goal, "signed order bound")?;
-    if proof.facts().contains(&kernel) {
-        return Ok(proof);
-    }
-    proof
-        .driver()
-        .open_have(goal)?
-        .driver()
-        .apply_step_then_close(step)?
-        .join()
+/// Keep the two written words selected from the path. Reading a stored
+/// predicate preserves casts and the memory version of each endpoint.
+#[derive(Clone)]
+struct Endpoint {
+    word: crate::kernel::KernelTerm,
+    spelling: SyntaxTerm,
 }
 
-fn weaken<'a>(proof: Proof<'a>, link: &Link) -> Result<Proof<'a>, ClickError> {
-    let goal = Link {
-        strict: false,
-        ..link.clone()
-    };
-    retain(
-        proof,
-        goal.surface(),
-        integer_application(
-            "int32_le_of_lt",
-            vec![link.left.clone(), link.right.clone()],
-            vec![link.surface()],
-        ),
-    )
+impl Endpoint {
+    fn new(MachineOperandView::Shared(word): MachineOperandView<'_>, spelling: SyntaxTerm) -> Self {
+        Self {
+            word: word.clone(),
+            spelling,
+        }
+    }
+
+    fn input(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(&self.word)
+    }
+
+    fn literal(&self) -> Option<i32> {
+        self.input()
+            .written_input_view()
+            .written_word32()
+            .map(|bits| bits as i32)
+    }
+}
+
+type Bound = Link<Endpoint>;
+
+impl Bound {
+    fn from_comparison(kernel: &Proposition, spelling: &SyntaxProposition) -> Option<Self> {
+        let Proposition::ConditionIs(condition, truth) = kernel else {
+            return None;
+        };
+        // Only a structural reading preserves the two operands of this
+        // source. A checking view can cancel arithmetic on both sides.
+        let observed =
+            structural_native_comparison_of_integer_observation(condition.producer_view(), *truth);
+        let condition = match &observed {
+            Some((native, true)) => native,
+            None if *truth => condition,
+            _ => return None,
+        };
+        let (left, right, strict) = signed_order_parts(condition)?;
+        let written = surface_comparison_with_anchored_operands(spelling);
+        let (a, b) = if strict {
+            surface_strict_parts(&written)?
+        } else {
+            surface_nonstrict_parts(&written)?
+        };
+        Some(Self {
+            left: Endpoint::new(left.0, a),
+            right: Endpoint::new(right.0, b),
+            strict,
+        })
+    }
+
+    fn between_literals(left: &Endpoint, right: &Endpoint) -> Option<Self> {
+        (left.literal()? < right.literal()?).then(|| Self {
+            left: left.clone(),
+            right: right.clone(),
+            strict: true,
+        })
+    }
+
+    fn claim(&self) -> CitedPremise {
+        let relation = if self.strict {
+            CompareRelation::LessThan
+        } else {
+            CompareRelation::LessEqual
+        };
+        let condition = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            relation,
+            [self.left.input(), self.right.input()],
+        );
+        CitedPremise {
+            kernel: Proposition::condition_is(condition, true),
+            spelling: Link {
+                left: self.left.spelling.clone(),
+                right: self.right.spelling.clone(),
+                strict: self.strict,
+            }
+            .surface(),
+        }
+    }
+}
+
+fn retain<'a>(proof: Proof<'a>, claim: CitedPremise) -> Result<Proof<'a>, ClickError> {
+    if proof.facts().contains(&claim.kernel) {
+        return Ok(proof);
+    }
+    prove_integer_claim(&proof, claim, None).map(|(proof, _)| proof)
+}
+
+fn order_law(name: &str, arguments: Vec<SyntaxTerm>) -> TheoremApplication {
+    TheoremApplication {
+        name: format!("click::integer::{name}"),
+        arguments: arguments.into(),
+    }
+}
+
+fn weaken<'a>(proof: Proof<'a>, link: &mut Bound) -> Result<Proof<'a>, ClickError> {
+    let premise = link.claim();
+    link.strict = false;
+    let claim = link.claim();
+    if proof.facts().contains(&claim.kernel) {
+        return Ok(proof);
+    }
+    let law = order_law(
+        "int32_le_of_lt",
+        vec![link.left.spelling.clone(), link.right.spelling.clone()],
+    );
+    prove_integer_claim(&proof, claim, Some((law, vec![premise]))).map(|(proof, _)| proof)
 }
 
 /// Compose the already selected path in one direction. A statement's lower
@@ -100,27 +185,26 @@ fn weaken<'a>(proof: Proof<'a>, link: &Link) -> Result<Proof<'a>, ClickError> {
 /// frontier lets the next store cite them, including inside a branch.
 fn retain_bounds<'a>(
     input: &Proof<'a>,
-    goal: &SyntaxProposition,
-    premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    requested: Bound,
+    premises: &[CitedPremise],
 ) -> Option<Proof<'a>> {
-    let requested = Link::from_surface(goal)?;
     let mut cursor = requested.left.clone();
     let mut links = Vec::new();
     let mut proof = input.clone();
     for link in premises
         .iter()
-        .map(|premise| Link::from_surface(&premise.spelling))
+        .map(|premise| Bound::from_comparison(&premise.kernel, &premise.spelling))
     {
         let link = link?;
-        if let Some(gap) = Link::gap(&cursor, &link.left) {
-            proof = retain(proof, gap.surface(), ProofStep::CloseByFact).ok()?;
+        if let Some(gap) = Bound::between_literals(&cursor, &link.left) {
+            proof = retain(proof, gap.claim()).ok()?;
             links.push(gap);
         }
         cursor = link.right.clone();
         links.push(link);
     }
-    if let Some(gap) = Link::gap(&cursor, &requested.right) {
-        proof = retain(proof, gap.surface(), ProofStep::CloseByFact).ok()?;
+    if let Some(gap) = Bound::between_literals(&cursor, &requested.right) {
+        proof = retain(proof, gap.claim()).ok()?;
         links.push(gap);
     }
 
@@ -129,13 +213,12 @@ fn retain_bounds<'a>(
     if !requested.strict {
         for link in links.iter_mut().filter(|link| link.strict) {
             proof = weaken(proof, link).ok()?;
-            link.strict = false;
         }
     }
-    let forward = Link::literal(&requested.left).is_some()
+    let forward = requested.left.literal().is_some()
         || links
             .first()
-            .is_some_and(|link| Link::literal(&link.left).is_some());
+            .is_some_and(|link| link.left.literal().is_some());
     if !forward {
         links.reverse();
     }
@@ -155,27 +238,28 @@ fn retain_bounds<'a>(
             right: right.right.clone(),
             strict: left.strict || right.strict,
         };
-        let kernel = proof
-            .lower_surface_proposition(&result.surface(), "signed order bound")
-            .ok()?;
-        if !proof.facts().contains(&kernel) {
+        let claim = result.claim();
+        if !proof.facts().contains(&claim.kernel) {
             if left.strict && right.strict {
-                proof = weaken(proof, &left).ok()?;
-                left.strict = false;
+                proof = weaken(proof, &mut left).ok()?;
             }
             let theorem = match (left.strict, right.strict) {
                 (true, _) => "int32_lt_of_lt_of_le",
                 (_, true) => "int32_lt_of_le_of_lt",
                 _ => "int32_le_trans",
             };
-            proof = retain(
-                proof,
-                result.surface(),
-                integer_application(
-                    theorem,
-                    vec![left.left.clone(), left.right.clone(), right.right.clone()],
-                    vec![left.surface(), right.surface()],
-                ),
+            let law = order_law(
+                theorem,
+                vec![
+                    left.left.spelling.clone(),
+                    left.right.spelling.clone(),
+                    right.right.spelling.clone(),
+                ],
+            );
+            (proof, _) = prove_integer_claim(
+                &proof,
+                claim,
+                Some((law, vec![left.claim(), right.claim()])),
             )
             .ok()?;
         }
@@ -187,45 +271,41 @@ fn retain_bounds<'a>(
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn retain_signed_order_bounds(
         frontier: &Proof<'a>,
-        goal: &SyntaxProposition,
+        goal: &CitedPremise,
         minimum_edges: usize,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("retain_signed_order_bounds");
-        Link::from_surface(goal)?;
-        let kernel = frontier
-            .lower_surface_proposition(goal, "signed order bound")
-            .ok()?;
-        if frontier.facts().contains(&kernel) {
+        let requested = Bound::from_comparison(&goal.kernel, &goal.spelling)?;
+        let kernel = &goal.kernel;
+        if frontier.facts().contains(kernel) {
             return None;
         }
         // A reusable prefix needs just one transitivity application. The
         // minimum length only governs discovery of a fresh chain.
         let context = frontier.facts().assumptions();
         let path =
-            crate::kernel::search::ProofSearch::signed_lower_bound_extension(context, &kernel)
+            crate::kernel::search::ProofSearch::signed_lower_bound_extension(context, kernel)
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::signed_order_chain_premises(
-                        context, &kernel,
-                    )
-                    .filter(|path| path.len() >= minimum_edges)
+                    crate::kernel::search::ProofSearch::signed_order_chain_premises(context, kernel)
+                        .filter(|path| path.len() >= minimum_edges)
                 })?;
         let premises = Self::resolve_solve_premises_unmeasured(frontier, &path, &[])?
             .into_iter()
             .map(|(kernel, spelling)| CitedPremise { kernel, spelling })
             .collect::<Vec<_>>();
-        let proof = retain_bounds(frontier, goal, &premises)?;
-        retain(proof, goal.clone(), ProofStep::CloseByFact).ok()
+        let proof = retain_bounds(frontier, requested, &premises)?;
+        retain(proof, goal.clone()).ok()
     }
 
     pub(super) fn close_selected_signed_order(
         input: &Proof<'a>,
-        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+        premises: &[CitedPremise],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_selected_signed_order");
-        let goal_spelling = input.goal_spelling();
-        let proof = retain_bounds(input, goal_spelling.as_ref()?, premises)?;
+        let requested = Bound::from_comparison(input.goal()?, &input.goal_spelling()?)?;
+        let proof = retain_bounds(input, requested, premises)?;
         if proof.is_complete() {
             Some(proof)
         } else {

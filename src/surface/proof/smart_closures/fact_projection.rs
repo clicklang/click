@@ -1,11 +1,11 @@
 //! Explicit logical proofs used to publish selected solver premises.
 use super::*;
 
-fn disjunction_proof(
+fn disjunction_spelling(
     proof: &Proof<'_>,
     source: &Proposition,
     surface: &SyntaxProposition,
-) -> Result<(SyntaxProposition, Vec<ProofTactic>), ClickError> {
+) -> Result<SyntaxProposition, ClickError> {
     if let Proposition::Or(left, right) = source {
         // Keep the selected source's state selectors and comparison types.
         // Compact forms such as sequence membership instead need their
@@ -23,17 +23,51 @@ fn disjunction_proof(
                 (spell(left)?, spell(right)?)
             }
         };
-        let (left, left_body) = disjunction_proof(proof, left, &left_surface)?;
-        let (right, right_body) = disjunction_proof(proof, right, &right_surface)?;
-        let surface = SyntaxProposition::Or(Box::new(left), Box::new(right));
-        let body = vec![ProofTactic::Cases(ProofCases::from_binary(
-            &surface, left_body, right_body,
-        ))];
-        return Ok((surface, body));
+        let left = disjunction_spelling(proof, left, &left_surface)?;
+        let right = disjunction_spelling(proof, right, &right_surface)?;
+        return Ok(SyntaxProposition::Or(Box::new(left), Box::new(right)));
     }
-    // The arm introduces its selected alternative. A held opposite
-    // publishes false in that arm, so both cases use the checked closer.
-    Ok((surface.clone(), vec![ProofTactic::CloseByFact]))
+    Ok(surface.clone())
+}
+
+/// Project the selected fact through every alternative. Each branch owns
+/// the corresponding kernel assumption. Only the join needs its spelling
+/// in the certificate. A failed arm leaves the parent untouched.
+fn close_cases<'a>(
+    input: &Proof<'a>,
+    source: &Proposition,
+    spelling: &SyntaxProposition,
+) -> Result<Proof<'a>, ClickError> {
+    check_verification_deadline()?;
+    let Proposition::Or(left, right) = source else {
+        return input.driver().apply_step(ProofStep::CloseByFact);
+    };
+    let SyntaxProposition::Or(a, b) = spelling else {
+        return Err(input.step_error("the selected disjunction needs two explicit alternatives"));
+    };
+    let (proof, split, ids) = input.split_focused_cases(spelling, source.clone())?;
+    let marker = proof.checkpoint();
+    let proof = close_cases(&proof.focus_branch(ids[0])?, left, a)?;
+    let proof = close_cases(&proof.focus_branch(ids[1])?, right, b)?;
+    proof.join_focused_cases(&marker, split, ids, spelling.clone())
+}
+
+fn close_by_excluded_middle<'a>(
+    input: &Proof<'a>,
+    condition: &Proposition,
+    spelling: SyntaxProposition,
+) -> Result<Proof<'a>, ClickError> {
+    let (proof, split, ids) = input.split_focused_if_kernel(condition.clone())?;
+    let marker = proof.checkpoint();
+    let proof = proof
+        .focus_branch(ids[0])?
+        .driver()
+        .apply_step(ProofStep::CloseByFact)?;
+    let proof = proof
+        .focus_branch(ids[1])?
+        .driver()
+        .apply_step(ProofStep::CloseByFact)?;
+    proof.join_focused_if(&marker, split, ids, spelling)
 }
 
 /// Split the kernel implication in lockstep with its spelling. The spelling
@@ -146,46 +180,32 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             Ok(Some(added))
         };
-        let publish = |body: Vec<ProofTactic>| -> Result<Option<Proof<'a>>, ClickError> {
-            // A candidate never nests a solve: neither for the selected
-            // fact's own lowering requirements, which must already be
-            // available facts, nor for its script's leaves, which the
-            // script's own closers check. A `cases` whose disjunction its
-            // lowering does not find is refused rather than searched for,
-            // which would select this source again. A nested solve for a
-            // restated source's requirement runs these strategies again,
-            // anchored publish included, and can spend a whole smart budget.
-            let closed = super::super::without_implicit_solve(|| {
-                if matches!(body.as_slice(), [ProofTactic::CloseByFact]) {
-                    attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))
-                } else {
-                    Ok(attempt::candidate_outcome(
-                        scope.driver().try_authoritative_linear_script(&body),
-                    )?
-                    .flatten())
-                }
-            })?;
-            finish(closed)
+        // Do not run another search to establish the disjunction or a
+        // prerequisite. That could select this same candidate again.
+        let publish = |checked: Result<Proof<'a>, ClickError>| {
+            let closed = attempt::candidate_outcome(checked)?;
+            finish(closed.map(|body| scope.driver().with_checked_body(body)))
         };
-        if let Some(proof) = publish(vec![ProofTactic::CloseByFact])? {
-            return Ok(proof);
-        }
-        // Excluded middle needs no disjunction premise. An ordinary `if`
-        // proves it from its two checked assumptions, whereas `cases`
-        // requires the disjunction to have been established already.
-        if let Some((left, _)) = crate::surface::split_case_disjunction(surface)
-            && let Some(proof) = publish(vec![ProofTactic::If(ProofIf {
-                condition: left,
-                ensuring: None,
-                then_tactics: vec![ProofTactic::CloseByFact],
-                else_tactics: vec![ProofTactic::CloseByFact],
-            })])?
-        {
+        let input = scope.body();
+        let direct = super::super::without_implicit_solve(|| {
+            input.driver().apply_step(ProofStep::CloseByFact)
+        });
+        if let Some(proof) = publish(direct)? {
             return Ok(proof);
         }
         let goal = scope
             .goal()
             .expect("a freshly opened have has a proposition");
+        // Excluded middle needs no disjunction premise. Split on the
+        // already selected left side and check both arms independently.
+        if let Proposition::Or(left, _) = goal
+            && let Some((condition, _)) = crate::surface::split_case_disjunction(surface)
+            && let Some(proof) = publish(super::super::without_implicit_solve(|| {
+                close_by_excluded_middle(input, left, condition)
+            }))?
+        {
+            return Ok(proof);
+        }
 
         for source in crate::kernel::search::implication_candidates(search_input.facts(), goal) {
             check_verification_deadline()?;
@@ -237,8 +257,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .step_error("selected disjunction has no retained Surface spelling")
                     })?;
 
-            let (_, body) = disjunction_proof(search_input, &source, &source_surface)?;
-            if let Some(proof) = publish(body)? {
+            let explicit = disjunction_spelling(search_input, &source, &source_surface)?;
+            if let Some(proof) = publish(super::super::without_implicit_solve(|| {
+                close_cases(input, &source, &explicit)
+            }))? {
                 return Ok(proof);
             }
         }
@@ -369,4 +391,77 @@ fn projecting_an_implication_does_not_reinterpret_its_guard_or_source() {
         replay = replay.driver().apply_step(step.clone()).unwrap();
     }
     assert!(replay.is_complete());
+}
+
+#[test]
+fn nested_selected_cases_reuse_the_disjunction_and_require_every_arm() {
+    use crate::kernel::test_terms as t;
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let state =
+        ExecutionState::new().with_local("n", t::int32_value(t::int32_var(Variable(395771))));
+    let states = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let surfaces = SurfacePropositionMap::default();
+    let available = PureFactList::from_source(&[]);
+    let frontier = Proof::for_fixed_state_frontier(
+        crate::surface::ClaimId::test("case assumptions"),
+        0,
+        &available,
+        ParameterBinding::default(),
+        FixedStateFrame::new(&state, &state, None, &states),
+        &surfaces,
+        SpecDefinitions::new(&predicates, &functions),
+        &theorems,
+        &[],
+    );
+    let atom = SyntaxProposition::Comparison {
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into())),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::IntegerLiteral("1".into()),
+    };
+    let goal = frontier.lower_surface_goal(&atom, "case goal").unwrap();
+    let other = SyntaxProposition::Value(crate::surface::bool_literal(true));
+    for last in [&atom, &other] {
+        let source = SyntaxProposition::Or(
+            Box::new(atom.clone()),
+            Box::new(SyntaxProposition::Or(
+                Box::new(atom.clone()),
+                Box::new(last.clone()),
+            )),
+        );
+        let kernel = frontier.lower_surface_goal(&source, "case source").unwrap();
+        let root = Proof::for_fixed_state_goal(
+            crate::surface::ClaimId::test("selected disjunction"),
+            0,
+            std::slice::from_ref(&kernel),
+            goal.clone(),
+            ParameterBinding::default(),
+            &state,
+            &state,
+            &states,
+            &surfaces,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+            &[],
+        );
+        let (result, reads) = count_lowerings(|| close_cases(&root, &kernel, &source));
+        assert_eq!(reads, 0);
+        assert!(root.certificate().steps().is_empty());
+        if last == &other {
+            assert!(result.is_err());
+            continue;
+        }
+        let checked = result.unwrap();
+        assert!(checked.is_complete());
+        let certificate = checked.certificate();
+        assert!(matches!(certificate.steps(), [ProofStep::Cases { .. }]));
+        let replayed = root
+            .driver()
+            .try_authoritative_linear_script(&certificate.to_proof_tactics())
+            .unwrap()
+            .unwrap();
+        assert!(replayed.is_complete());
+    }
 }

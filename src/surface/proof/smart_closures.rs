@@ -947,6 +947,30 @@ impl<'a> Proof<'a> {
     }
 }
 
+/// The equality a kernel disequality denies.
+pub(super) fn denied_equality(proposition: &Proposition) -> Option<Proposition> {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let Proposition::ConditionIs(condition, truth) = proposition else {
+        return None;
+    };
+    match proposition.written_integer_comparison() {
+        Some((Op::NotEqual, [left, right], true)) => Some(Proposition::condition_is(
+            Op::Equal.written(left, right),
+            true,
+        )),
+        Some((Op::Equal, _, false)) => Some(Proposition::condition_is(condition.clone(), true)),
+        None if !*truth
+            && matches!(
+                condition.producer_view().comparison(),
+                Some((_, CompareRelation::Equal, _))
+            ) =>
+        {
+            Some(Proposition::condition_is(condition.clone(), true))
+        }
+        _ => None,
+    }
+}
+
 impl CitedPremise {
     /// Split only the conjunctions explicitly present in the source.
     /// One atom may itself denote several kernel conditions. Keep those
@@ -982,7 +1006,7 @@ impl CitedPremise {
         })
     }
 
-    fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
+    pub(super) fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
         Self {
             kernel: kernel.clone(),
             spelling: spelling.clone(),
@@ -6325,6 +6349,17 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
             surface,
             lowered,
         }
+    }
+
+    /// Only a settled goal may supply reusable order bounds. Provisional
+    /// goals still go through the driver's prerequisite handling.
+    pub(in crate::surface::proof) fn checked_conjuncts(self) -> Option<Vec<CitedPremise>> {
+        let (kernel, _) = *self.lowered?;
+        CitedPremise {
+            kernel,
+            spelling: self.surface,
+        }
+        .written_conjuncts()
     }
 
     /// Open a generated `have` on the proof that selected this spelling.

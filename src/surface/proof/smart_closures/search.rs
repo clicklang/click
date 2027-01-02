@@ -4000,30 +4000,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_disequality_by_refuted_equality");
-        /// The equality a kernel disequality denies.
-        fn denied(proposition: &Proposition) -> Option<Proposition> {
-            let Proposition::ConditionIs(condition, truth) = proposition else {
-                return None;
-            };
-            match proposition.written_integer_comparison() {
-                Some((Op::NotEqual, [left, right], true)) => Some(Proposition::condition_is(
-                    Op::Equal.written(left, right),
-                    true,
-                )),
-                Some((Op::Equal, _, false)) => {
-                    Some(Proposition::condition_is(condition.clone(), true))
-                }
-                None if !*truth
-                    && matches!(
-                        condition.producer_view().comparison(),
-                        Some((_, CompareRelation::Equal, _))
-                    ) =>
-                {
-                    Some(Proposition::condition_is(condition.clone(), true))
-                }
-                _ => None,
-            }
-        }
         /// The equality a written disequality denies, under its state.
         fn denied_surface(surface: &SyntaxProposition) -> Option<SyntaxProposition> {
             match surface {
@@ -4056,7 +4032,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
-        let Some(equality) = denied(goal) else {
+        let Some(equality) = denied_equality(goal) else {
             return Ok(None);
         };
         let Some(equal) = denied_surface(surface_goal) else {
@@ -4077,7 +4053,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let premises = connected
             .into_iter()
             .filter(|fact| fact != goal)
-            .filter_map(|fact| denied(&fact))
+            .filter_map(|fact| denied_equality(&fact))
             .take(MAX_REFUTED_EQUALITY_PREMISES)
             .collect::<Vec<_>>();
         if premises.is_empty() {
@@ -6369,28 +6345,36 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ));
             let argument =
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
-            let plan = UniversalConclusionPlan {
-                tactics: vec![
-                    ProofTactic::Intro,
-                    ProofTactic::Intro,
-                    ProofTactic::Instantiate {
+            // Both quantified statements are new claims about a different
+            // memory state. Read them where the introduced index is bound.
+            let at_entry = || -> Result<Proof<'a>, ClickError> {
+                let first = search_input.driver().apply_step(ProofStep::Intro)?;
+                let second = first.driver().apply_step(ProofStep::Intro)?;
+                let mut proof = second.clone();
+                for step in [
+                    ProofStep::Instantiate {
                         quantified: entry_bound,
                         arguments: vec![argument.clone()],
                     },
-                    ProofTactic::Instantiate {
+                    ProofStep::Instantiate {
                         quantified: same_read,
                         arguments: vec![argument],
                     },
-                    ProofTactic::Rewrite(SyntaxProposition::Comparison {
+                    ProofStep::Rewrite(SyntaxProposition::Comparison {
                         left: lower_read.clone(),
                         operator: ComparisonOperator::Equal,
                         right: old_read,
                     }),
-                    ProofTactic::CloseByFact,
-                ],
-                conclusion: None,
+                ] {
+                    proof = proof.driver().apply_step(step)?;
+                }
+                if !proof.focused_discharged() {
+                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                }
+                let proof = first.finish_generated_intro(&second, proof)?;
+                search_input.finish_generated_intro(&first, proof)
             };
-            if let Some(proof) = Self::try_universal_steps_with_arithmetic(search_input, plan) {
+            if let Some(proof) = attempt::candidate_outcome(at_entry())? {
                 return Ok(Some(proof));
             }
         }
@@ -12946,14 +12930,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_forall_instantiation");
-        let plan = plan_explicit_forall_instantiation(goal, premise_pairs)
-            .map(|tactics| UniversalConclusionPlan {
-                tactics,
-                conclusion: None,
-            })
+        let plan = plan_explicit_forall_instantiation(goal, premise_pairs, &[], &|_| false)
             .or_else(|| {
-                let goal_spelling = search_input.goal_spelling();
-                let surface_goal = goal_spelling.as_ref()?;
                 let extra_arguments = search_input
                     .proposition_obligation()
                     .into_iter()
@@ -12974,9 +12952,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                plan_explicit_forall_instantiation_transport(
+                plan_explicit_forall_instantiation(
                     goal,
-                    surface_goal,
                     premise_pairs,
                     &extra_arguments,
                     &|conclusion| {
@@ -12995,75 +12972,68 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Self::try_universal_steps_with_arithmetic(search_input, plan)
     }
 
-    /// Check the instantiation, then establish its selected conclusion with
-    /// ordinary proof steps.
+    /// Prove missing guards inside their own scopes, citing just the
+    /// selected facts. The kernel checks the universal and its argument.
+    fn try_selected_instance(
+        search_input: &Proof<'a>,
+        plan: &UniversalInstance,
+    ) -> Option<Proof<'a>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_selected_instance");
+        let mut proof = search_input.clone();
+        for guard in &plan.guards {
+            let scope = proof
+                .driver()
+                .open_have_kernel(guard.kernel.clone(), guard.spelling.clone())
+                .ok()?;
+            proof = scope
+                .driver()
+                .try_deduce_from(SelectedPremises::Cited(&plan.premises))?
+                .join()
+                .ok()?;
+        }
+        proof
+            .driver()
+            .apply_cited_instance(&plan.quantified, &plan.argument)
+            .ok()
+    }
+
     fn try_universal_steps_with_arithmetic(
         search_input: &Proof<'a>,
-        plan: UniversalConclusionPlan,
+        plan: UniversalInstance,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_universal_steps_with_arithmetic");
-        let mut proof = search_input.clone();
-        let mut openings = Vec::new();
-        for (index, tactic) in plan.tactics.iter().enumerate() {
-            if proof.focused_discharged() {
-                if index + 1 == plan.tactics.len() && matches!(tactic, ProofTactic::CloseByFact) {
-                    continue;
-                }
-                return None;
-            }
-            let driver = proof.driver();
-            if matches!(tactic, ProofTactic::Have(_)) {
-                let mut unfinished = None;
-                proof = driver
-                    .try_authoritative_linear_script_leaving_open(
-                        std::slice::from_ref(tactic),
-                        &mut unfinished,
-                        false,
-                    )
-                    .ok()?
-                    .or(unfinished)?;
-                continue;
-            }
-            let step = SourceContext::PureGoal.leaf_step(tactic)?;
-            let introduces = matches!(
-                &step,
-                ProofStep::Intro | ProofStep::IntroAs(_) | ProofStep::IntroBinder(_)
-            );
-            let next = driver.apply_step(step).ok()?;
-            if introduces {
-                openings.push((proof, next.clone()));
-            }
-            proof = next;
+        let proof = Self::try_selected_instance(search_input, &plan)?;
+        if proof.focused_discharged() {
+            return Some(proof);
         }
-        if !proof.focused_discharged() {
-            let conclusion = plan.conclusion?;
-            proof = Self::try_ordinary_fact_transport(
-                &proof,
-                &conclusion.source,
-                &conclusion.target,
-                &conclusion.premises,
-            )
+        let Some(source) = &plan.transport else {
+            return proof.driver().apply_step(ProofStep::CloseByFact).ok();
+        };
+        Self::try_ordinary_fact_transport(&proof, source, &plan.premises)
             .ok()?
-            .filter(Proof::focused_discharged)?;
-        }
-        for (parent, introduced) in openings.into_iter().rev() {
-            proof = parent.finish_generated_intro(&introduced, proof).ok()?;
-        }
-        Some(proof)
+            .filter(Proof::focused_discharged)
     }
 
     /// Close a selected historical conclusion with checked local proof steps.
-    pub(in crate::surface::proof) fn try_ordinary_fact_transport(
+    fn try_ordinary_fact_transport(
         search_input: &Proof<'a>,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        premises: &[SyntaxProposition],
+        selected: &CitedPremise,
+        evidence: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_ordinary_fact_transport");
-        let source_fact = search_input.lower_surface_proposition(source, "selected fact source")?;
-        let source_known = search_input.facts().pure_known_available(&source_fact);
+        // This plan is constructed for the focused conclusion, including
+        // the actual bindings of any introductions that preceded it.
+        let Some(ref target) = search_input.goal_spelling() else {
+            return Ok(None);
+        };
+        let source = &selected.spelling;
+        let source_fact = &selected.kernel;
+        let premises = CitedPremise::spellings(evidence);
+        let premises = premises.as_slice();
+        let source_known = search_input.facts().pure_known_available(source_fact);
         if source_known
             && let Some(proof) = attempt::candidate_outcome(
                 search_input
@@ -13078,26 +13048,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             source,
             target,
             premises,
-            &source_fact,
+            source_fact,
         )? {
             return Ok(Some(proof));
-        }
-        if !search_input.goal_lowers_from(target)? {
-            let Some(scope) =
-                attempt::candidate_outcome(search_input.driver().open_have(target.clone()))?
-            else {
-                return Ok(None);
-            };
-            if !scope.body().goal_lowers_from(target)? {
-                return Ok(None);
-            }
-            let Some(closed) = scope
-                .driver()
-                .try_ordinary_fact_transport(source, target, premises)?
-            else {
-                return Ok(None);
-            };
-            return attempt::candidate_outcome(closed.join());
         }
         if (source_known || old_reflexive_transport_source(target).as_ref() == Some(source))
             && let Some(proof) = Self::try_indexed_read_preservation(
@@ -13529,40 +13482,28 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     if !guards_available {
                         continue;
                     }
-                    let Some(mut tactics) = instantiation_guard_tactics(
+                    let Some(plan) = UniversalInstance::plan(
+                        quantified,
                         &surface,
                         &argument,
                         &instantiated,
-                        &guard_facts,
+                        guard_facts.iter().map(CitedPremise::from_pair).collect(),
+                        false,
                     ) else {
                         continue;
                     };
-                    tactics.push(ProofTactic::Instantiate {
-                        quantified: surface.clone(),
-                        arguments: vec![argument.clone()],
-                    });
-                    let conclusion = current.clone();
-                    let close_with_known = &conclusion == goal || read_defined_goal;
-                    if close_with_known {
-                        tactics.push(ProofTactic::CloseByFact);
-                    }
-                    let mut unfinished = None;
-                    let Ok(completed) = search_input
-                        .driver()
-                        .try_authoritative_linear_script_leaving_open(
-                            &tactics,
-                            &mut unfinished,
-                            false,
-                        )
+                    let Some(instantiated_proof) = Self::try_selected_instance(search_input, &plan)
                     else {
                         continue;
                     };
-                    let Some(instantiated_proof) = completed.or(unfinished) else {
-                        continue;
-                    };
-                    if close_with_known {
-                        if instantiated_proof.is_complete() {
-                            return Some(instantiated_proof);
+                    let conclusion = current.clone();
+                    if &conclusion == goal || read_defined_goal {
+                        if let Ok(closed) = instantiated_proof
+                            .driver()
+                            .apply_step(ProofStep::CloseByFact)
+                            && closed.is_complete()
+                        {
+                            return Some(closed);
                         }
                         continue;
                     }
@@ -13671,8 +13612,51 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_forall_goal");
-        let plan = plan_explicit_forall_goal_from_premises(goal, surface_goal, premise_pairs)?;
-        Self::try_universal_steps_with_arithmetic(search_input, plan)
+        let (
+            Proposition::ForAll {
+                sort: Sort::INT32, ..
+            },
+            SyntaxProposition::ForAll { name, .. },
+        ) = (goal, surface_goal)
+        else {
+            return None;
+        };
+        let opened = search_input.driver().apply_step(ProofStep::Intro).ok()?;
+        let binding = opened
+            .proposition_obligation()?
+            .surface_bindings
+            .get(name)?;
+        let witness = *binding
+            .machine_word(MachineIntegerType::Int32)?
+            .variable()?;
+        let argument =
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()));
+        let antecedent = match (opened.goal()?, opened.goal_spelling()?) {
+            (Proposition::Implies(guard, _), SyntaxProposition::Implies(spelling, _)) => {
+                Some(CitedPremise {
+                    kernel: guard.as_ref().clone(),
+                    spelling: *spelling,
+                })
+            }
+            _ => None,
+        };
+        let input = if antecedent.is_some() {
+            opened.driver().apply_step(ProofStep::Intro).ok()?
+        } else {
+            opened.clone()
+        };
+        let plan = plan_explicit_forall_goal_from_premises(
+            input.goal()?,
+            witness,
+            &argument,
+            antecedent.as_ref(),
+            premise_pairs,
+        )?;
+        let mut closed = Self::try_universal_steps_with_arithmetic(&input, plan)?;
+        if antecedent.is_some() {
+            closed = opened.finish_generated_intro(&input, closed).ok()?;
+        }
+        search_input.finish_generated_intro(&opened, closed).ok()
     }
 
     /// Retains the pointwise unchanged-load certificate for a guarded

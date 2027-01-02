@@ -1,5 +1,7 @@
 //! Search exposes historical endpoint equalities as ordinary, explicit facts.
 use super::*;
+use crate::surface::proof::smart_closures::{CitedPremise, denied_equality};
+use crate::surface::proof::surface_lowering::lowered_negation;
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the individual effects that a selected indexed read survived.
@@ -731,13 +733,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             },
             right: kept.clone(),
         };
-        let compare =
-            |left: &SyntaxTerm, operator, right: &SyntaxTerm| SyntaxProposition::Comparison {
-                left: left.clone(),
-                operator,
-                right: right.clone(),
-            };
-        let distinct = compare(read_index, ComparisonOperator::NotEqual, &write_index);
+        let distinct = SyntaxProposition::Comparison {
+            left: read_index.clone(),
+            operator: ComparisonOperator::NotEqual,
+            right: write_index.clone(),
+        };
         let application = TheoremApplication {
             name: "click::separation::separate_elements".into(),
             arguments: separation_index_arguments(vec![
@@ -765,11 +765,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let certificate = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary fact lookup");
         // Without the recorded disequality, an order must supply it first.
-        let recorded = attempt::candidate_outcome(
-            search_input
-                .driver()
-                .apply_have_step(&distinct, &certificate),
-        )?;
+        let Some(scope) =
+            attempt::candidate_outcome(search_input.driver().open_have_as_written(distinct))?
+        else {
+            return Ok(None);
+        };
+        let recorded =
+            attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?;
         let separated = match recorded {
             Some(_) => separate(search_input)?,
             None => None,
@@ -777,16 +779,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let proof = match separated {
             Some(proof) => Some(proof),
             None => {
-                let strict_orders = [
-                    compare(&write_index, ComparisonOperator::LessThan, read_index),
-                    compare(read_index, ComparisonOperator::LessThan, &write_index),
-                ];
-                let Some(proof) = Self::try_index_disequality_from_order(
-                    search_input,
-                    &distinct,
-                    compare(&write_index, ComparisonOperator::Equal, read_index),
-                    strict_orders,
-                )?
+                let Some(proof) =
+                    Self::try_index_disequality_from_order(&scope, read_index, &write_index)?
                 else {
                     return Ok(None);
                 };
@@ -804,53 +798,62 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     }
 
     /// A strict comparison refutes equality of the two selected indices.
+    /// The comparison, case assumption and rewrite all use the operands
+    /// of the same checked disequality, including their program points.
     fn try_index_disequality_from_order(
-        search_input: &Proof<'a>,
-        distinct: &SyntaxProposition,
-        equality: SyntaxProposition,
-        orders: [SyntaxProposition; 2],
+        scope: &ProofScope<'a>,
+        read: &SyntaxTerm,
+        write: &SyntaxTerm,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_index_disequality_from_order");
-        let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-            .expect("ordinary order lookup");
-        let refute_order = ProofCertificate::from_steps(vec![
-            ProofStep::Rewrite(equality.clone()),
-            ProofStep::CloseByFact,
-        ])
-        .expect("ordinary refutation of an irreflexive order");
+        let input = scope.body();
+        let Some((equality, orders)) = input
+            .goal()
+            .and_then(|goal| index_comparisons(goal, read, write))
+        else {
+            return Ok(None);
+        };
         for order in orders {
-            let Some(proof) =
-                attempt::candidate_outcome(search_input.driver().apply_have_step(&order, &known))?
-                    .or_else(|| Self::retain_signed_order_bounds(search_input, &order, 2))
+            let known = || {
+                input
+                    .driver()
+                    .open_have_kernel(order.kernel.clone(), order.spelling.clone())?
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)?
+                    .join()
+            };
+            let Some(proof) = attempt::candidate_outcome(known())?
+                .or_else(|| Self::retain_signed_order_bounds(input, &order, 2))
             else {
                 continue;
             };
-            let equal_case = ProofCertificate::from_steps(vec![
-                ProofStep::Have {
-                    name: None,
-                    proposition: SyntaxProposition::Not(Box::new(order.clone())),
-                    proof: Box::new(refute_order.clone()),
-                },
-                ProofStep::CloseByFact,
-            ])
-            .expect("ordinary refutation of equal indices");
-            let proof_steps = ProofCertificate::from_steps(vec![ProofStep::If {
-                condition: equality.clone(),
-                ensuring: None,
-                then_proof: Box::new(equal_case),
-                else_proof: Box::new(known.clone()),
-            }])
-            .expect("ordinary index disequality");
             let checked = || {
-                let scope = proof.driver().open_have_as_written(distinct.clone())?;
-                scope
+                let (branches, split, ids) =
+                    proof.split_focused_if_kernel(equality.kernel.clone())?;
+                let marker = branches.checkpoint();
+                let equal = branches.focus_branch(ids[0])?;
+                let refuted = equal
                     .driver()
-                    .try_authoritative_linear_script(&proof_steps.to_proof_tactics())?
-                    .map(|done| done.join())
-                    .transpose()
+                    .open_have_kernel(
+                        lowered_negation(order.kernel),
+                        SyntaxProposition::Not(Box::new(order.spelling)),
+                    )?
+                    .driver()
+                    .apply_cited_rewrite(&equality)?
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)?
+                    .join()?;
+                let done = refuted
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)?
+                    .focus_branch(ids[1])?
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)?;
+                let body = done.join_focused_if(&marker, split, ids, equality.spelling.clone())?;
+                scope.driver().with_checked_body(body).join()
             };
-            if let Some(Some(proof)) = attempt::candidate_outcome(checked())? {
+            if let Some(proof) = attempt::candidate_outcome(checked())? {
                 return Ok(Some(proof));
             }
         }
@@ -1450,4 +1453,56 @@ fn saved_footprint_member(
         start,
         end,
     })
+}
+
+/// Keep the format selected for the index operands. An unsigned index
+/// must not acquire a signed comparison just because it fits in a word.
+fn index_comparisons(
+    distinct: &Proposition,
+    read: &SyntaxTerm,
+    write: &SyntaxTerm,
+) -> Option<(CitedPremise, [CitedPremise; 2])> {
+    use crate::kernel::{CompareRelation, IntegerComparisonOperator, StoredConditionTerm};
+    let equality = CitedPremise {
+        kernel: denied_equality(distinct)?,
+        spelling: SyntaxProposition::Comparison {
+            left: read.clone(),
+            operator: ComparisonOperator::Equal,
+            right: write.clone(),
+        },
+    }
+    .reversed_equality()?;
+    let [forward, reverse] = if let Some((format, CompareRelation::Equal, [a, b], true)) =
+        equality.kernel.machine_comparison_operands()
+    {
+        [[a, b], [b, a]].map(|operands| {
+            StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::LessThan,
+                operands,
+            )
+        })
+    } else {
+        let (IntegerComparisonOperator::Equal, [a, b], true) =
+            equality.kernel.written_integer_comparison()?
+        else {
+            return None;
+        };
+        [
+            IntegerComparisonOperator::LessThan.written(a.clone(), b.clone()),
+            IntegerComparisonOperator::LessThan.written(b, a),
+        ]
+    };
+    let less = |condition, left: &SyntaxTerm, right: &SyntaxTerm| CitedPremise {
+        kernel: Proposition::condition_is(condition, true),
+        spelling: SyntaxProposition::Comparison {
+            left: left.clone(),
+            operator: ComparisonOperator::LessThan,
+            right: right.clone(),
+        },
+    };
+    Some((
+        equality,
+        [less(forward, write, read), less(reverse, read, write)],
+    ))
 }

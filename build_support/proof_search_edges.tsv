@@ -110,7 +110,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have_kernel	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_invariant_bundle_closure	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_arithmetic_fact_closure	try_arithmetic_fact_closure	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_authoritative_linear_script	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_authoritative_linear_script_reporting	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_direct_logical_closure	try_direct_logical_closure	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_direct_model_equality_rewrite_closure	try_direct_model_equality_rewrite_closure	1
@@ -388,6 +387,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direc
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	scalar_offset_goal_is_refuted	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_direct_logical_closure	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_goal_operand_constant_equality	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_forall_instantiation	try_selected_instance	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_forall_instantiation	derive_solve_atomic_proposition	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_forall_instantiation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_forall_instantiation	try_fact_transport_from_candidates	1
@@ -451,6 +451,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_cons
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	driver	6
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	close_refuted_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	try_word_order_exclusion_case	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	try_word_order_exclusion_case	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	close_refuted_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_word_order_exclusion_case	driver	2
@@ -621,14 +622,14 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	driver	12
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_viewability_containment	try_preserve_selected_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	try_ordinary_viewability_restriction_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_instance	driver	3
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_forall_goal	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_forall_goal	try_universal_steps_with_arithmetic	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	try_universal_steps_with_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preserve_selected_fact	try_indexed_read_preservation	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_universal_steps_with_arithmetic	try_selected_instance	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_universal_steps_with_arithmetic	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_universal_steps_with_arithmetic	try_ordinary_fact_transport	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	driver	10
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_ordinary_fact_transport	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_ordinary_fact_transport	try_ordinary_fact_transport	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	driver	8
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_indexed_read_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_arithmetic_with_selected_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_preserve_selected_fact	1
@@ -653,6 +654,8 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_fact_application	driver	3
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_fact_application	try_solve_closure	1
 src/surface/proof/smart_closures/fact_projection.rs	mixed	SelectedFact::open	driver	1
+src/surface/proof/smart_closures/fact_projection.rs	mixed	::close_by_excluded_middle	driver	2
+src/surface/proof/smart_closures/fact_projection.rs	mixed	::close_cases	driver	1
 src/surface/proof/smart_closures/fact_projection.rs	mixed	::project_implication	driver	4
 src/surface/proof/smart_closures/fact_projection.rs	search	ProofSearch::publish_selected_fact	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::extract_special_conjunct_premises	publish_selected_fact	1
@@ -828,7 +831,6 @@ src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::try_
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::try_interval_exclusion_using	close_refuted_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_interval_exclusion_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_facts_and_function_unfold	close_selected_signed_order	1
-src/surface/proof/smart_closures/signed_order.rs	mixed	::retain	driver	2
 src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::close_selected_signed_order	driver	1
 src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::retain_signed_order_bounds	resolve_solve_premises_unmeasured	1
 src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::retain_signed_order_bounds	signed_lower_bound_extension	1
@@ -877,13 +879,13 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_indexed_separation_restriction	try_resource_separation_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	indexed_containment_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_distinct_indexed_store_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	4
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_anchored_field_preservation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_store_read_rewrite	try_distinct_indexed_store_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	try_index_disequality_from_order	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	driver	3
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	driver	8
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	retain_signed_order_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_store_read_rewrite	try_memory_footprint_separation	1
 src/kernel/search/proposition_search.rs	search	ProofSearch::select_arithmetic_bound	find_connected_arithmetic_bound	1

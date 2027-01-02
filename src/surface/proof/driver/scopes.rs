@@ -52,17 +52,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Ok(search(&self.proof.body)?.map(|body| self.proof.replacing_body(body)))
     }
 
-    pub(in crate::surface::proof) fn try_ordinary_fact_transport(
-        &self,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        premises: &[SyntaxProposition],
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| {
-            ProofSearch::try_ordinary_fact_transport(body, source, target, premises)
-        })
-    }
-
     pub(in crate::surface::proof) fn try_preserve_selected_fact(
         &self,
         conclusion: &SyntaxProposition,
@@ -509,6 +498,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Checks a source body after its enclosing driver has selected Proof as
     /// the authority for this scope. Explicit failures remain checked errors
     /// through every nested scope and logical arm.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn try_authoritative_linear_script(
         &self,
         tactics: &[ProofTactic],
