@@ -247,6 +247,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
         .clone()
         .with_resource_context(function_resources);
     let ContractReturnResources {
+        boundaries: _,
         produced_authorities: _,
         produced_composites: _,
         quantity_bounds: _,

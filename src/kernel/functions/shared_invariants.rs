@@ -181,106 +181,63 @@ pub(super) fn has_storage(name: &str, definitions: &[CompositeResourceDefinition
     resource_definition(definitions, name).is_none_or(|definition| !definition.has_empty_body())
 }
 
-/// Collect exclusions before forgetting memory. Several clauses may
-/// depend on the same sample, so evidence that excludes one unit can
-/// resolve another clause, regardless of declaration order.
+/// A shared sample comes from a partition separate from the frame at
+/// opening. Record the conditional boundaries, without deciding whether
+/// any member must be empty. Forget every byte the sample might write.
 pub(super) fn refresh_memory(
     state: &ExecutionState,
     body: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
     marker: Variable,
-    assumptions: &mut PureFactContext,
-    facts: &mut Vec<Proposition>,
+    assumptions: &PureFactContext,
+    boundaries: &mut Vec<SharedBoundary>,
 ) -> Result<ExecutionState, ResourceRewriteRefusal> {
-    let mut exposed = Vec::new();
+    let mut ranges = Vec::new();
     for member in body.facts() {
         crate::instrumentation::record_deterministic_work(1);
-        let excluded = |required: &[MemoryRange]| {
-            quantity_exclusion::excludes_unit(
-                state.resources(),
-                None,
-                required,
-                definitions,
-                state,
-                assumptions,
-            )
-        };
-        let empty = if let Some(range) = member.memory_own_range() {
+        if let Some(range) = member.memory_own_range() {
             if range.is_empty_under(assumptions) {
                 continue;
             }
-            // A nonempty range owns its first element, at the declared
-            // start and width. Its endpoint may depend on the sample.
-            let start = range.start_pointer();
-            let width = range.element_width();
-            let first = MemoryRange::object(start, crate::kernel::LayoutSize::Bytes(width));
-            if excluded(&[first]) != Ok(true) {
-                // The whole declared range bounds possible writes even
-                // when the first element's separation is unknown.
-                exposed.push((member, vec![range.clone()], None));
-                continue;
-            }
-            if let Some((start, end)) = range.wide_bound_operands() {
-                StoredConditionTerm::word64_equal_views([start, end])
+            let empty = if let Some((start, end)) = range.wide_bound_operands() {
+                StoredConditionTerm::word64_equal_views([end, start])
             } else {
                 StoredConditionTerm::word32_compare_views(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [range.start_operand(), range.end_operand()],
+                    [range.end_operand(), range.start_operand()],
                 )
-            }
-        } else if let Resource::Composite { name, .. } = member.resource() {
-            if !has_storage(name, definitions) || member.has_proven_zero_quantity(assumptions) {
-                continue;
-            }
+            };
+            boundaries.push(SharedBoundary {
+                empty,
+                member: member.clone(),
+                required: vec![MemoryRange::object(
+                    range.start_pointer(),
+                    crate::kernel::LayoutSize::Bytes(range.element_width()),
+                )],
+            });
+            ranges.push(range.clone());
+        } else if let Resource::Composite { name, .. } = member.resource()
+            && has_storage(name, definitions)
+            && !member.has_proven_zero_quantity(assumptions)
+        {
             let footprint = OwnedFootprintDerivation::new(definitions, state, assumptions)
                 .unit_footprint(member)
                 .ok_or("unknown shared member")?;
-            let ranges = &footprint.required;
-            // A separate owner or stable view excludes a simultaneous
-            // owner of the same bytes. A possibly empty unit cannot.
-            let held = (state.resources.holds_as_member(member.resource())
-                || state
-                    .borrow_bindings()
-                    .select_bound_view(
-                        &ResourceFact::View(member.resource().clone()),
-                        state.resources(),
-                        assumptions,
-                    )
-                    .is_some())
-                && ranges
-                    .iter()
-                    .any(|range| range.known_constant_span(assumptions).is_some());
-            if !held {
-                let excluded = excluded(ranges);
-                if excluded != Ok(true) {
-                    exposed.push((member, footprint.possible_writes(), excluded.err()));
-                    continue;
-                }
-            }
-            member
-                .zero_quantity_condition()
-                .ok_or("a shared member must be owned")?
-        } else {
-            continue;
-        };
-        let fact = Proposition::condition_is(empty, true);
-        *assumptions = assumptions.clone().assume_proposition(fact.clone());
-        facts.push(fact);
-    }
-    let mut ranges = Vec::new();
-    for (member, projected, refusal) in exposed {
-        if member.has_proven_zero_quantity(assumptions) {
-            continue;
+            boundaries.push(SharedBoundary {
+                empty: member
+                    .zero_quantity_condition()
+                    .ok_or("a shared member must be owned")?,
+                member: member.clone(),
+                required: footprint.required.clone(),
+            });
+            ranges.extend(
+                footprint
+                    .possible_writes()
+                    .into_iter()
+                    .filter(|range| !range.is_empty_under(assumptions)),
+            );
         }
-        if let Some(message) = refusal {
-            return Err(message.into());
-        }
-        ranges.extend(
-            projected
-                .into_iter()
-                .filter(|range| !range.is_empty_under(assumptions)),
-        );
     }
     if ranges.is_empty() {
         return Ok(state.clone());
@@ -306,11 +263,50 @@ pub(super) fn refresh_memory(
     Ok(state.clone().with_memory(memory))
 }
 
+/// The mandatory bytes of one nonempty member of a fresh sample. This
+/// is a conditional boundary, never an assertion that the member is empty.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct SharedBoundary {
+    pub(in crate::kernel) empty: StoredConditionTerm,
+    member: ResourceFact,
+    required: Vec<MemoryRange>,
+}
+
+impl SharedBoundary {
+    pub(in crate::kernel) fn proves_empty(
+        &self,
+        frame: &ExecutionState,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let resource = self.member.resource();
+        let held = matches!(resource, Resource::Composite { .. })
+            && (frame.resources().holds_as_member(resource)
+                || frame
+                    .borrow_bindings()
+                    .select_bound_view(
+                        &ResourceFact::View(resource.clone()),
+                        frame.resources(),
+                        assumptions,
+                    )
+                    .is_some())
+            && self
+                .required
+                .iter()
+                .any(|range| range.known_constant_span(assumptions).is_some());
+        held || quantity_exclusion::excludes_unit(
+            frame.resources(),
+            None,
+            &self.required,
+            assumptions,
+        )
+    }
+}
+
 /// Interference may supply a new owner even when the callee took no
 /// corresponding input. Check its memory against the retained caller frame.
-pub(super) fn check_returned_memory(
+pub(super) fn returned_memory_obligations(
     frame: &ResourceContext,
-    kept: &CallKeptOwnership,
+    obligations: &mut Vec<ProofObligation>,
     body: &mixed_return_resources::ConstructedReturnBody,
     composition: ReturnResourceComposition<'_>,
     interface: &FunctionContractInterface,
@@ -345,23 +341,68 @@ pub(super) fn check_returned_memory(
             memory.extend(ranges);
         }
     }
-    if quantity_exclusion::excludes_unit(
-        frame,
-        None,
-        &memory,
-        interface.composite_resource_definitions(),
-        state,
-        assumptions,
-    )
-    .map_err(|message| RuntimeError::FunctionContract(message.into()))?
-        || memory.iter().any(|range| {
-            kept.member_holding(&range.start_pointer(), range.element_width(), assumptions)
-                .is_some()
-        })
-    {
-        return Err(RuntimeError::FunctionContract(
-            "a shared call cannot produce memory still held by its caller".into(),
-        ));
+    for range in memory {
+        crate::instrumentation::record_deterministic_work(1);
+        if range.is_unnamed_footprint() {
+            return Err(RuntimeError::FunctionContract(
+                "cannot establish separation of shared memory".into(),
+            ));
+        }
+        if range.is_empty_under(assumptions) {
+            continue;
+        }
+        let conflict = || {
+            RuntimeError::FunctionContract(
+                "a shared call cannot produce memory still held by its caller".into(),
+            )
+        };
+        if frame
+            .intersecting_borrowed_view(&range, assumptions)
+            .is_some()
+        {
+            return Err(conflict());
+        }
+        let mut require = |goal: Proposition| {
+            obligations.push(
+                ProofObligation::verification_condition(goal)
+                    .with_context("a shared call cannot produce memory still held by its caller"),
+            );
+        };
+        // Flat admission supplies the precise missing boundary. Never turn
+        // an unsupported check into a failed search or a permission.
+        match frame.checked_frontier_boundary_conflict(
+            &[ResourceFact::own_memory(range.clone())],
+            assumptions,
+        ) {
+            Ok(Some(_)) => return Err(conflict()),
+            Ok(None) => {}
+            Err(ResourceContextValidityError::UnestablishedOwnedBoundary(goal)) => require(*goal),
+            Err(error) => return Err(resource_context_runtime_error(error)),
+        }
+        // Name the entire folded boundary at each address key. The prover
+        // can restrict it, but execution never opens a candidate owner.
+        let start = range.start_pointer();
+        let mut blocks = BTreeSet::from([start.base.clone(), range.base().base.clone()]);
+        blocks.extend(
+            assumptions
+                .kept_frame_address_keys(&start)
+                .into_iter()
+                .map(|key| key.base.clone()),
+        );
+        for block in blocks {
+            if let Some(held) = frame.folded_boundary(&block) {
+                // A declaration with an empty body exposes no storage.
+                if let Resource::Composite { name, .. } = &held
+                    && !has_storage(name, interface.composite_resource_definitions())
+                {
+                    continue;
+                }
+                require(Proposition::ResourceSeparate {
+                    left: Box::new(Resource::Memory(range.clone())),
+                    right: Box::new(held),
+                });
+            }
+        }
     }
     Ok(())
 }

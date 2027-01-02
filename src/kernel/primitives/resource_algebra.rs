@@ -669,6 +669,34 @@ fn indexed_instance_identity(resource: &Resource) -> Option<InstanceId> {
 }
 
 impl ResourceContextIndex {
+    fn update_folded_boundary(
+        &mut self,
+        block: &AddressBase,
+        fact: &ResourceFact,
+        hash: u64,
+        insert: bool,
+    ) {
+        if fact.owned_quantity() == Some(0) {
+            return;
+        }
+        let prior = self
+            .folded_boundaries
+            .get(block)
+            .cloned()
+            .unwrap_or_default();
+        let next = if insert {
+            prior.with_inserted(fact, hash)
+        } else {
+            prior.without_one(fact, hash)
+        };
+        if next.len() == 0 {
+            self.folded_boundaries.remove(block);
+        } else {
+            next.prepare_footprint();
+            self.folded_boundaries.insert(block.clone(), next);
+        }
+    }
+
     /// Files or withdraws one identity as able to fail instance validity:
     /// held twice, or held once with other than one owned unit.
     fn refresh_suspect_instance(&mut self, identity: InstanceId) {
@@ -780,6 +808,7 @@ impl ResourceContextIndex {
                 result.owned_memory_ranges.insert(range.clone(), ());
             }
         }
+        let hash = resource_fact_content_hash(fact);
         if fact.is_own() {
             if fact.memory_own_range().is_none() {
                 result.owned_non_memory_entries = result.owned_non_memory_entries.with_value(entry);
@@ -789,17 +818,22 @@ impl ResourceContextIndex {
                 result.owned_composite_count += 1;
                 let count = result.owned_composite_facts.get(fact).copied().unwrap_or(0);
                 result.owned_composite_facts.insert(fact.clone(), count + 1);
+                let mut blocks = std::collections::BTreeSet::new();
                 for pointer in algebraic_pointer_arguments(arguments) {
                     result.owned_composites_by_pointer_argument = insert_resource_index_entry(
                         &result.owned_composites_by_pointer_argument,
                         pointer.clone(),
                         entry,
                     );
+                    if !blocks.insert(&pointer.base) {
+                        continue;
+                    }
                     result.owned_composites_by_argument_block = insert_resource_index_entry(
                         &result.owned_composites_by_argument_block,
                         pointer.base.clone(),
                         entry,
                     );
+                    result.update_folded_boundary(&pointer.base, fact, hash, true);
                 }
             }
         }
@@ -892,7 +926,6 @@ impl ResourceContextIndex {
                 entry,
             );
         }
-        let hash = resource_fact_content_hash(fact);
         result.fact_hash = result.fact_hash.wrapping_add(hash);
         result.canonical = result.canonical.with_inserted(fact, hash);
         if let Some(range) = fact.memory_own_range() {
@@ -1179,6 +1212,7 @@ impl ResourceContextIndex {
                     .with_inserted(range.clone(), count - 1);
             }
         }
+        let hash = resource_fact_content_hash(fact);
         if fact.is_own() {
             if fact.memory_own_range().is_none() {
                 result.owned_non_memory_entries =
@@ -1197,17 +1231,22 @@ impl ResourceContextIndex {
                 } else {
                     result.owned_composite_facts.insert(fact.clone(), count - 1);
                 }
+                let mut blocks = std::collections::BTreeSet::new();
                 for pointer in algebraic_pointer_arguments(arguments) {
                     result.owned_composites_by_pointer_argument = remove_resource_index_entry(
                         &result.owned_composites_by_pointer_argument,
                         pointer,
                         entry,
                     );
+                    if !blocks.insert(&pointer.base) {
+                        continue;
+                    }
                     result.owned_composites_by_argument_block = remove_resource_index_entry(
                         &result.owned_composites_by_argument_block,
                         &pointer.base,
                         entry,
                     );
+                    result.update_folded_boundary(&pointer.base, fact, hash, false);
                 }
             }
         }
@@ -1309,7 +1348,6 @@ impl ResourceContextIndex {
                 );
             }
         }
-        let hash = resource_fact_content_hash(fact);
         result.fact_hash = result.fact_hash.wrapping_sub(hash);
         result.canonical = result.canonical.without_one(fact, hash);
         if let Some(range) = fact.memory_own_range() {
@@ -4247,27 +4285,12 @@ impl ResourceContext {
         Some(self.fact(*entries.iter().next().expect("one indexed owner")))
     }
 
-    /// Distinguish an empty block from an ambiguous selection when a
-    /// caller needs evidence that no retained folded owner overlaps.
-    pub(in crate::kernel) fn sole_folded_owner_in_block(
-        &self,
-        block: &AddressBase,
-    ) -> Result<Option<&ResourceFact>, &'static str> {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(entries) = self
-            .storage
+    pub(in crate::kernel) fn folded_boundary(&self, block: &AddressBase) -> Option<Resource> {
+        self.storage
             .index
-            .owned_composites_by_argument_block
+            .folded_boundaries
             .get(block)
-        else {
-            return Ok(None);
-        };
-        if entries.len() != 1 {
-            return Err("cannot establish separation from multiple folded owners");
-        }
-        Ok(Some(
-            self.fact(*entries.iter().next().expect("one indexed owner")),
-        ))
+            .map(|boundary| boundary.footprint())
     }
 
     /// Select a sole folded owner with a pointer argument in the block.
@@ -4275,7 +4298,13 @@ impl ResourceContext {
         &self,
         block: &AddressBase,
     ) -> Option<&ResourceFact> {
-        self.sole_folded_owner_in_block(block).ok().flatten()
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = self
+            .storage
+            .index
+            .owned_composites_by_argument_block
+            .get(block)?;
+        (entries.len() == 1).then(|| self.fact(*entries.iter().next().expect("one indexed owner")))
     }
 
     /// Identify a uniform folded frame eligible for projecting retirement by
@@ -8766,15 +8795,33 @@ impl ResourceContext {
             return Ok(None);
         };
         next.capture_empty_memory_input(assumptions);
+        let frame = next.storage.clone();
         for fact in body {
             // An empty owner contributes no bytes. Publishing it beside a
             // live range at the same start would make the supplier ambiguous
             // when a later fold asks for a symbolic extent.
-            if fact
-                .memory_own_range()
-                .is_some_and(|range| memory_range_is_proven_empty(range, assumptions))
-            {
-                continue;
+            if let Some(range) = fact.memory_own_range() {
+                if memory_range_is_proven_empty(range, assumptions) {
+                    continue;
+                }
+                // In this framed exchange the body is already separate.
+                // If the first byte is occupied in the flat input partition,
+                // a variable extent adds no storage. Normalize the partition
+                // only: no alias reasoning or publication of an equality.
+                if range.has_symbolic_bounds()
+                    && let Some((base, start, end)) =
+                        translated_byte_coordinates(&range.start_pointer(), 0, 1)
+                    && let Some(entry) = frame
+                        .index
+                        .constant_owned_intervals
+                        .overlap(&base, start, end)
+                    && frame
+                        .facts
+                        .get(&entry)
+                        .is_some_and(|owner| owner.owned_quantity() == Some(1))
+                {
+                    continue;
+                }
             }
             let entry = next.storage.next_entry_id;
             next.insert_fact(fact.clone());

@@ -14080,6 +14080,9 @@ pub(super) struct ResourceContextIndex {
     /// (`memory_state::CallKeptRanges::range_holding`).
     pub(super) owned_composites_by_pointer_argument: PersistentMap<Address, ResourceEntryIds>,
     pub(super) owned_composites_by_argument_block: PersistentMap<AddressBase, ResourceEntryIds>,
+    /// Producer-prepared description of every folded head in a block.
+    /// A shared return owes separation from the whole retained boundary.
+    pub(super) folded_boundaries: PersistentMap<AddressBase, canonical_fact_set::CanonicalFactSet>,
     pub(super) viewed_composites_by_argument_block: PersistentMap<AddressBase, ResourceEntryIds>,
     /// Viewed folded composites and instances keyed by each C pointer argument
     /// they name.

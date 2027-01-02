@@ -5253,6 +5253,7 @@ fn execute_verified_function_applications_with_suspension(
             "verified call return resource evaluation",
         );
         let ContractReturnResources {
+            boundaries,
             produced_authorities,
             produced_composites,
             quantity_bounds,
@@ -5291,6 +5292,7 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        obligations.extend(boundaries);
         facts.extend(
             quantity_bounds
                 .into_iter()
@@ -6746,7 +6748,7 @@ fn exceptional_direct_function_path(
     transfer: &FunctionResourceTransfer,
     memory: SymbolicMemory,
     mut facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     effective_assumptions: &PureFactContext,
     payload_identity: Variable,
     budget: &mut ExecutionBudget,
@@ -6787,6 +6789,7 @@ fn exceptional_direct_function_path(
 
     let post_assumptions = assumptions_with_path_context(effective_assumptions, &facts, &[]);
     let ContractReturnResources {
+        boundaries,
         output_resources,
         return_resources,
         quantity_bounds,
@@ -6819,6 +6822,7 @@ fn exceptional_direct_function_path(
             ));
         }
     };
+    obligations.extend(boundaries);
     let mut transfer = transfer.clone();
     facts.extend(
         quantity_bounds
@@ -18017,18 +18021,12 @@ fn evaluate_contract_return_resources(
     let mut output_borrow_sources = BTreeMap::new();
     let mut produced_authorities = BTreeMap::new();
     let mut produced_composites = BTreeMap::new();
+    let mut boundaries = Vec::new();
     let shared_frame = std::cell::LazyCell::new(|| {
         interface
             .resource_requires()
             .iter()
             .any(|input| input.instance_access() == super::InstanceAccess::Shared)
-            .then(|| {
-                call_kept_ownership(
-                    caller_resources_after_requirements,
-                    &interface.composite_resource_definitions,
-                    assumptions,
-                )
-            })
     });
     for occurrence in &evaluated.occurrences {
         if let Some(index) = occurrence.clause {
@@ -18049,11 +18047,11 @@ fn evaluate_contract_return_resources(
                     && let Some(fact) =
                         ensured_resources.owned_fact_for_occurrence(occurrence.source)
                 {
-                    if let Some(kept) = &*shared_frame
+                    if *shared_frame
                         && let Some(body) = return_bodies.for_return(occurrence.source, fact)
-                        && let Err(error) = shared_invariants::check_returned_memory(
+                        && let Err(error) = shared_invariants::returned_memory_obligations(
                             caller_resources_after_requirements,
-                            kept,
+                            &mut boundaries,
                             body,
                             composition,
                             interface,
@@ -18262,6 +18260,7 @@ fn evaluate_contract_return_resources(
             );
     }
     Ok(Ok(ContractReturnResources {
+        boundaries,
         produced_authorities,
         produced_composites,
         output_allocations: if matches!(
@@ -18296,6 +18295,7 @@ fn evaluate_contract_return_resources(
 
 /// The outputs of a contract's return-resource evaluation.
 pub(crate) struct ContractReturnResources {
+    boundaries: Vec<ProofObligation>,
     /// A produced name selects the owned occurrence of its checked clause.
     produced_authorities: BTreeMap<AuthorityId, ResourceFact>,
     /// These members are bound only after the ordinary output clause has
@@ -19176,6 +19176,7 @@ impl ResourceBodyClauseRecord {
 
 #[derive(Clone, Debug)]
 pub struct ResourceInstanceRewriteResult {
+    pub(in crate::kernel) shared_boundaries: Vec<SharedBoundary>,
     pub state: ExecutionState,
     /// Justified consequences to admit; either rewrite may return facts the caller
     /// already holds. Ordinary fact insertion handles those duplicates.
@@ -19784,7 +19785,7 @@ pub(super) fn exchange_member_instance(
 pub(in crate::kernel) mod quantity_exclusion;
 mod shared_invariants;
 pub(in crate::kernel) use shared_invariants::{
-    SharedOpening, close_shared_instance, open_shared_instance,
+    SharedBoundary, SharedOpening, close_shared_instance, open_shared_instance,
 };
 
 enum InstanceBodyOperation<'a> {
@@ -20303,6 +20304,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
         }
     }
+    let mut shared_boundaries = Vec::new();
     let refreshed;
     let state = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation {
         refreshed = shared_invariants::refresh_memory(
@@ -20310,8 +20312,8 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             &body,
             definitions,
             marker,
-            &mut opening_assumptions,
-            &mut opening_facts,
+            &opening_assumptions,
+            &mut shared_boundaries,
         )?;
         &refreshed
     } else {
@@ -20809,6 +20811,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             assumptions,
         ));
         return Ok(ResourceInstanceRewriteResult {
+            shared_boundaries,
             state: next,
             semantic_facts,
             body_clauses,
@@ -20941,6 +20944,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         }
     }
     Ok(ResourceInstanceRewriteResult {
+        shared_boundaries,
         state: next,
         semantic_facts,
         body_clauses,
@@ -27587,6 +27591,7 @@ fn function_outcome_from_body_with_resource_transfer(
     state.population_effects = output_resource_state.population_effects.clone();
     let mut transfer = transfer.clone();
     let ContractReturnResources {
+        boundaries: _,
         produced_authorities: _,
         produced_composites: _,
         quantity_bounds: _,
