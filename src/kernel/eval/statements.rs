@@ -8109,19 +8109,6 @@ fn refresh_scalar_local_binding(
     }
 }
 
-pub(in crate::kernel) fn sync_stack_local(
-    state: &mut ExecutionState,
-    name: &BindingName,
-    value: &ProgramValue,
-) {
-    let Some(pointer) = state.locals.slot(name).cloned() else {
-        return;
-    };
-    if state.memory().has_block(&pointer.base) {
-        state.set_memory(state.memory().clone().store(pointer, value.clone()));
-    }
-}
-
 /// [`sync_retained_stack_local`] as a step of the atomic region in progress,
 /// which completes it.
 fn stage_retained_stack_local(

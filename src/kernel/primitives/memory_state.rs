@@ -14436,15 +14436,23 @@ impl ExecutionState {
         self
     }
 
-    /// Install memory built from a shared base. Register its identity by
-    /// changed paths before resource invalidation or the point link looks it up.
-    pub(in crate::kernel) fn with_memory_relative_to(
-        self,
+    /// Install the memory that joins several paths, built from a shared base.
+    /// Its identity is registered by the changed paths before anything asks.
+    /// No path takes this step, so it drops no view of memory an owner
+    /// supports. The caller has left only those that every path still holds
+    /// ([`ResourceContext::keep_common_memory_support`]).
+    pub(in crate::kernel) fn with_joined_memory(
+        mut self,
         memory: SymbolicMemory,
         base: &SymbolicMemory,
     ) -> Self {
         super::intern_memory_with(std::borrow::Cow::Borrowed(&memory), Some(base), None);
-        self.with_memory(memory)
+        let resources = std::mem::take(&mut self.resources);
+        self.resources =
+            resources.invalidate_iterated_facts(self.memory(), &memory, false, None, None);
+        self.install_memory(memory);
+        self.complete_staged_memory();
+        self
     }
 
     /// Replace the memory state after proof-only cell naming.
