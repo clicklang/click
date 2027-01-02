@@ -6357,7 +6357,6 @@ impl AnnotationLowerer<'_> {
                     identity,
                     access,
                 )?;
-                crate::kernel::record_transport_field(instance, index);
                 instance
                     .fields()
                     .get(index)
@@ -6422,7 +6421,6 @@ impl AnnotationLowerer<'_> {
                 "`shadowed({depth}, {owner})` is read by one of its own fields"
             ));
         }
-        crate::kernel::record_transport_field(instance, access.field_index);
         instance
             .fields()
             .get(access.field_index)
@@ -6468,7 +6466,6 @@ impl AnnotationLowerer<'_> {
             return None;
         }
         let instance = current.retired_resource_instance(identity)?;
-        crate::kernel::record_transport_field(instance, access.field_index);
         instance
             .fields()
             .get(access.field_index)

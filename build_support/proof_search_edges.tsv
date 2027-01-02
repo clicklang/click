@@ -267,9 +267,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arith
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::apply_cited_arithmetic	try_wide_arithmetic_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_rewrite_equality	available_surface_fact	2
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact	available_surface_fact_raw	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact	named_returned_pointer_surface_fact	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact_raw	raise_fact	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact	raise_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::check_typed_atomic_solve_candidate	driver	8
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::extract_special_conjunct_premises	available_surface_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::increment_headroom_premises	available_surface_fact	1

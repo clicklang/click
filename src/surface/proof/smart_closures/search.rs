@@ -650,6 +650,65 @@ fn range_base(mut base: &SyntaxTerm) -> Option<SyntaxTerm> {
     element_address_base(base).map(|base| SyntaxTerm::ProgramExpression(base.clone()))
 }
 
+/// A raised model field carries the instance that supplied it, even when
+/// the same name now denotes another instance. Select only a single such
+/// projection. The kernel verifies both endpoints against the separation.
+fn observation_field(target: &SyntaxProposition) -> Option<crate::kernel::TransportFieldSelection> {
+    let mut selection = Ok(None);
+    crate::surface::proof::fixed_state_proofs::conversion_conditions::walk_written_expressions_in_proposition(target, &mut |term| {
+        let SyntaxTerm::ResourceField(access) = term else { return };
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(identity) = access.identity.instance().filter(|_| {
+            access.children.is_empty()
+                && access.field_index != crate::kernel::ResourceFieldProjection::WITNESS
+                && !matches!(access.point_scope, crate::surface::PointScope::PointOnly)
+        }) else {
+            selection = Err(());
+            return;
+        };
+        let field = crate::kernel::TransportFieldSelection::new(identity, access.field_index);
+        match selection {
+            Ok(None) => selection = Ok(Some(field)),
+            Ok(Some(previous)) if previous == field => {}
+            _ => selection = Err(()),
+        }
+    });
+    selection.ok().flatten()
+}
+
+#[test]
+fn a_preserved_field_has_one_resolved_identity_and_index() {
+    use crate::kernel::{InstanceId, TransportFieldSelection, Variable};
+    let field = |id, index| {
+        SyntaxTerm::ResourceField(crate::surface::ResourceFieldAccess {
+            owner: "holder".into(),
+            identity: InstanceId::from_variable(Variable(id)).into(),
+            resource_name: "model".into(),
+            children: Vec::new(),
+            field: "value".into(),
+            field_index: index,
+            point_scope: crate::surface::PointScope::Lexical,
+            click_type: None,
+        })
+    };
+    let selected = |right| {
+        observation_field(&SyntaxProposition::Comparison {
+            left: SyntaxTerm::Old(Box::new(field(7, 3))),
+            operator: ComparisonOperator::Equal,
+            right,
+        })
+    };
+    assert_eq!(
+        selected(field(7, 3)),
+        Some(TransportFieldSelection::new(
+            InstanceId::from_variable(Variable(7)),
+            3
+        ))
+    );
+    assert_eq!(selected(field(8, 3)), None);
+    assert_eq!(selected(field(7, 4)), None);
+}
+
 fn is_field_observation(term: &SyntaxTerm) -> bool {
     match term {
         SyntaxTerm::Field { .. } => true,
@@ -888,17 +947,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let Some(target) = target() else {
                         return Ok(None);
                     };
-                    let fields = crate::kernel::TransportFieldScope::enter();
-                    if input
-                        .lower_surface_proposition(target, "preserve goal")
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    let Ok(field) = fields.selected() else {
+                    let Some(field) = observation_field(target) else {
                         continue;
                     };
-                    field
+                    Some(field)
                 } else {
                     None
                 };
@@ -11515,55 +11567,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("available_surface_fact");
-        let surface = crate::surface::proof::ProofSearch::available_surface_fact_raw(
-            search_input,
-            surface_facts,
-            kernel,
-        )?;
-        crate::surface::proof::ProofSearch::named_returned_pointer_surface_fact(
-            search_input,
-            &surface,
-            kernel,
-        )
-        .or(Some(surface))
-    }
-
-    pub(in crate::surface::proof) fn named_returned_pointer_surface_fact(
-        search_input: &Proof<'a>,
-        surface: &SyntaxProposition,
-        kernel: &Proposition,
-    ) -> Option<SyntaxProposition> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("named_returned_pointer_surface_fact");
-        let view = search_input.premise_fixed_state_view()?;
-        let result = view.fixed_state.result?.pointer()?;
-        // Resource witnesses may have no written name but coincide with the
-        // checked return value. Name that exact value, then re-lower the
-        // candidate so presentation cannot change the cited premise.
-        let equality = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Pointer(
-                result.clone(),
-            ))),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::Binding("result".to_string()),
-        };
-        let named =
-            crate::surface::rewrite_click_proposition_by_surface_equality(surface, &equality)?;
-        search_input
-            .lower_surface_proposition(&named, "returned pointer premise form")
-            .is_ok_and(|lowered| {
-                lowered == *kernel || condition_polarity_equivalent(&lowered, kernel)
-            })
-            .then_some(named)
-    }
-
-    pub(in crate::surface::proof) fn available_surface_fact_raw(
-        search_input: &Proof<'a>,
-        surface_facts: &SurfacePropositionMap,
-        kernel: &Proposition,
-    ) -> Option<SyntaxProposition> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("available_surface_fact_raw");
+        // The structural raiser already knows this frame's result pointer.
+        // A fact that mentions it has a single, state-aware rendering.
         Self::raise_fact(search_input, surface_facts, kernel)
     }
 
@@ -13706,20 +13711,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .iter()
             .map(|(kernel, surface)| (kernel, surface))
             .collect::<BTreeMap<_, _>>();
-        let surface_facts = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => &context.theorem_context.surface_requirements,
-            ProofContext::FixedState(context) => context.surface_propositions,
-            ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => &data.surface_propositions,
-                None => {
-                    &search_input
-                        .execution()
-                        .ok_or(())?
-                        .presentation
-                        .surface_propositions
-                }
-            },
-        };
+        let surface_facts = search_input.context_surface_propositions().ok_or(())?;
         let mut proof = search_input.clone();
         let mut extracted = false;
         for premise in derivation.context_premises().iter() {
@@ -13729,35 +13721,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 continue;
             }
-            // A fixed-state subproof can inherit a citation from the
-            // execution frontier. Check that crossing, and any alternate
-            // spelling, against the current memory before publishing it.
-            let selected = exact_sources.get(premise).copied();
-            let inherited = selected.is_some()
-                && matches!(proof.context.as_ref(),
-                ProofContext::FixedState(context) if context.premise_anchor.is_some());
-            let raised = if inherited {
-                None
-            } else {
-                Self::available_surface_fact(&proof, surface_facts, premise)
-            };
-            let source = match selected {
-                Some(source) if raised.as_ref() != Some(source) => {
-                    let cited = proof
-                        .lower_surface_proposition(source, "selected atomic premise")
-                        .map_err(|_| ())?;
-                    if &cited != premise {
-                        return Err(());
-                    }
-                    source
-                }
-                _ => raised.as_ref().ok_or(())?,
-            };
+            // A spelling inherited from another execution point can denote
+            // a different load. Name this checked leaf in the current frame.
+            // A conflicting citation cannot stand in for that leaf.
+            let source = Self::available_surface_fact(&proof, surface_facts, premise).ok_or(())?;
+            if exact_sources
+                .get(premise)
+                .is_some_and(|selected| **selected != source)
+            {
+                return Err(());
+            }
             let successor = Self::publish_selected_fact(
                 &proof,
                 &CitedPremise {
                     kernel: premise.clone(),
-                    spelling: source.clone(),
+                    spelling: source,
                 },
             )
             .map_err(|_| ())?;

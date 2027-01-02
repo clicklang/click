@@ -875,29 +875,32 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
     let x = int32_var(Variable(101));
     let y = int32_var(Variable(102));
     let two = int32_literal(2);
-    let comparison = |left: KernelTerm, right: KernelTerm| {
-        (
-            Proposition::condition_is(
-                raw_root_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessEqual,
-                    &left,
-                    &right,
-                ),
-                true,
+    // Give the raiser real source names. Raw kernel values cannot appear
+    // as authored citations in a replayable certificate.
+    let context = PureTheoremContext {
+        values: ProgramValueBindings::from([
+            ("x".into(), int32_value(x.clone())),
+            ("y".into(), int32_value(y.clone())),
+        ]),
+        ..pure_identity_fixture()
+    };
+    let comparison = |left: &KernelTerm, right: &KernelTerm| {
+        Proposition::condition_is(
+            raw_root_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                left,
+                right,
             ),
-            SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(left))),
-                operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(right))),
-            },
+            true,
         )
     };
-    let pairs = vec![comparison(x.clone(), y.clone()), comparison(y, two.clone())];
-    let (goal, _) = comparison(x, two);
+    let left = comparison(&x, &y);
+    let right = comparison(&y, &two);
+    let goal = comparison(&x, &two);
     let assumptions = PureFactContext::new()
-        .assume_proposition(pairs[0].0.clone())
-        .assume_proposition(pairs[1].0.clone());
+        .assume_proposition(left.clone())
+        .assume_proposition(right.clone());
     let derivation =
         crate::kernel::search::ProofSearch::derive_solve_proposition(&(assumptions), &goal)
             .unwrap();
@@ -908,11 +911,10 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
     let facts = vec![Proposition::And(
         Box::new(goal.clone()),
         Box::new(Proposition::And(
-            Box::new(pairs[0].0.clone()),
-            Box::new(pairs[1].0.clone()),
+            Box::new(left.clone()),
+            Box::new(right.clone()),
         )),
     )];
-    let context = pure_identity_fixture();
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
@@ -924,18 +926,26 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
         SpecDefinitions::new(&predicates, &functions),
         &theorems,
     );
-    let closed = crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
-        &(root),
-        &derivation,
-        &pairs,
-    )
-    .expect("the checked extraction should succeed")
-    .expect("the first extraction should complete the proof");
+    let (closed, count) = crate::surface::proof::surface_lowering::count_lowerings(|| {
+        crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
+            &root,
+            &derivation,
+            &[],
+        )
+    });
+    assert_eq!(count, 0);
+    let closed = closed
+        .expect("the checked extraction should succeed")
+        .expect("the first extraction should complete the proof");
     assert!(closed.is_complete());
     assert_eq!(closed.completed_proposition().unwrap().proposition(), &goal);
     assert!(matches!(
         closed.certificate().steps(),
-        [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &pairs[0].1
+        [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &SyntaxProposition::Comparison {
+             left: SyntaxTerm::Binding("x".into()),
+             operator: ComparisonOperator::LessEqual,
+             right: SyntaxTerm::Binding("y".into()),
+        }
     ));
     assert!(root.certificate().steps().is_empty());
     let rechecked = root

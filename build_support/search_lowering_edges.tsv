@@ -36,8 +36,6 @@ src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch:
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::check_typed_atomic_solve_candidate	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::close_from_separated_range	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::close_from_separated_range	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::extract_special_conjunct_premises	lower_surface_proposition	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::named_returned_pointer_surface_fact	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prepare_float_bound	apply_step(Have)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prove_product_bound_from_ranges	cite_premises	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::prove_product_bound_from_ranges	open_have	2
@@ -56,7 +54,6 @@ src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_exac
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_float_bound_weakening	apply_step(ApplyPlannedTheorem)	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_float_scale_bound	apply_step(Have)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_footprint_observation	lower_surface_proposition	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_goal_operand_constant_equality	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_intermediate_float_bound	open_have	1
