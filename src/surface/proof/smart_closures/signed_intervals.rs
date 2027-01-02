@@ -1878,7 +1878,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 let scope = proof
                     .driver()
-                    .open_have_kernel(claim.kernel, claim.spelling.clone())?;
+                    .open_have_kernel(claim.kernel.clone(), claim.spelling.clone())?;
                 proof = if let Some(closed) = scope.driver().try_interval_fact_using(&inputs)? {
                     closed.join()?
                 } else {
@@ -1890,10 +1890,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     };
                     next
                 };
-                values.push(Value::Claim(CitedPremise::from_have(
-                    &proof,
-                    claim.spelling,
-                )));
+                values.push(Value::Claim(claim));
             } else if let Some((term, lo, hi)) = interval {
                 let Some(observed_value) = observation(node_index) else {
                     return Ok(None);
@@ -1905,19 +1902,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     let identity = eq(observed(&term), observed(&values[*operand].term().unwrap()));
                     let kernel =
                         CitedPremise::integer_relation(Op::Equal, observed_value.clone(), original);
-                    let Some(next) = Self::ordinary_integer_fact(
-                        &proof,
-                        &CitedPremise {
-                            kernel,
-                            spelling: identity.clone(),
-                        },
-                        values[*operand].facts(),
-                    )?
+                    let identity = CitedPremise {
+                        kernel,
+                        spelling: identity,
+                    };
+                    let Some(next) =
+                        Self::ordinary_integer_fact(&proof, &identity, values[*operand].facts())?
                     else {
                         return Ok(None);
                     };
                     proof = next;
-                    let identity = CitedPremise::from_have(&proof, identity);
                     inputs.push(identity.clone());
                     identities.push(identity);
                 }

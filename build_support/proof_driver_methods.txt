@@ -54,6 +54,7 @@ open_grouped_claim
 open_have
 open_have_as_written
 open_have_kernel
+have_by_fact
 open_have_with_presentation
 open_have_with_requirements
 open_source_have

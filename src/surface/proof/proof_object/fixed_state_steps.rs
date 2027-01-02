@@ -1723,6 +1723,55 @@ impl<'a> Proof<'a> {
         expression: &SyntaxTerm,
         view: FixedStateOperationView<'_>,
     ) -> Result<crate::kernel::ExecutionValue, String> {
+        self.with_argument_environment(expression, view, |environment, integers| {
+            capture_fixed_state_retained_expression_with_guards(
+                expression,
+                self.facts().assumptions(),
+                environment,
+                self.local_algebraic_values().clone(),
+                integers,
+                view.fixed_state,
+                view.spec_definitions,
+                &BTreeSet::new(),
+            )
+            .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
+        })
+    }
+
+    /// Bind a newly projected resource at the selected proof state. The
+    /// resulting descriptor can name the cell in every separation against
+    /// a recorded writer without evaluating the address at that writer.
+    pub(in crate::surface::proof) fn capture_memory_range(
+        &self,
+        subject: &ResourceSubject,
+        view: FixedStateOperationView<'_>,
+    ) -> Result<Resource, ClickError> {
+        let expression = self.substitute_fixed_state_locals_in_expression(
+            &SyntaxTerm::Resource(Box::new(subject.clone())),
+        )?;
+        self.with_argument_environment(&expression, view, |environment, integers| {
+            crate::surface::proof::fixed_state_proofs::capture_resource_argument(
+                &expression,
+                self.facts().assumptions(),
+                environment,
+                view.fixed_state,
+                view.spec_definitions,
+                self.local_algebraic_values(),
+                integers,
+            )
+        })
+        .map_err(|message| self.step_error(message))
+    }
+
+    fn with_argument_environment<T>(
+        &self,
+        expression: &SyntaxTerm,
+        view: FixedStateOperationView<'_>,
+        read: impl FnOnce(
+            ContractEnvironment<'_>,
+            &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+        ) -> Result<T, String>,
+    ) -> Result<T, String> {
         let names = contract_expression_referenced_names(expression);
         let (values, array_refs) =
             contract_environment_for_names(view.parameter_binding, &names, view.fixed_state.state)
@@ -1736,17 +1785,7 @@ impl<'a> Proof<'a> {
                 );
             }
         }
-        capture_fixed_state_retained_expression_with_guards(
-            expression,
-            self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs),
-            self.local_algebraic_values().clone(),
-            &integers,
-            view.fixed_state,
-            view.spec_definitions,
-            &BTreeSet::new(),
-        )
-        .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
+        read(ContractEnvironment::new(&values, &array_refs), &integers)
     }
 
     /// Retain the theorem's Integer parameters and overlay only the proof

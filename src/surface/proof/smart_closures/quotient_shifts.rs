@@ -151,12 +151,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             );
             let scope = proof
                 .driver()
-                .open_have_kernel(shifted.kernel.clone(), shifted.spelling.clone())?;
+                .open_have_kernel(shifted.kernel, shifted.spelling)?;
             let law = TheoremApplication {
                 name: "click::integer::nonnegative_quotient_shift".into(),
                 arguments: vec![x.surface, d.surface, k.surface].into(),
             };
-            let Some(mut proof) = Self::try_prove_by_theorem(scope, law, &guards)? else {
+            let Some((mut proof, shifted)) = Self::try_prove_by_theorem(scope, law, &guards)?
+            else {
                 continue;
             };
             if proof.focused_discharged() {
