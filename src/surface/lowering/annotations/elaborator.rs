@@ -2222,6 +2222,34 @@ pub(in crate::surface) struct StatementParameters {
     logical: Vec<(String, ClickType)>,
 }
 
+/// A fixed-state input carries the text for errors together with the
+/// plan that was elaborated from that text. A caller can borrow a raw
+/// clause, but cannot supply an unrelated plan as a lowering option.
+#[derive(Clone, Copy)]
+pub(in crate::surface) struct ClauseRef<'a> {
+    source: &'a SyntaxProposition,
+    typed: Option<&'a ElaboratedProofClause>,
+}
+
+impl<'a> From<&'a SyntaxProposition> for ClauseRef<'a> {
+    fn from(source: &'a SyntaxProposition) -> Self {
+        Self {
+            source,
+            typed: None,
+        }
+    }
+}
+
+impl<'a> ClauseRef<'a> {
+    pub(in crate::surface) fn source(self) -> &'a SyntaxProposition {
+        self.source
+    }
+
+    pub(in crate::surface) fn typed(self) -> Option<&'a ElaboratedProofClause> {
+        self.typed
+    }
+}
+
 /// The syntax belongs to the declaration. Type it once, on first use in
 /// that declaration's scope. No state-specific result is retained here.
 pub(in crate::surface) struct StatementClause {
@@ -2236,8 +2264,26 @@ impl StatementClause {
             typed: std::sync::OnceLock::new(),
         }
     }
+
+    /// Bind an execution clause at its source position. A positionless
+    /// operation only has the declarations supplied by its state frame.
+    pub(in crate::surface) fn at_site(
+        source: SyntaxProposition,
+        elaborate: impl FnOnce(&SyntaxProposition) -> Option<ElaboratedProofClause>,
+    ) -> Self {
+        let typed = elaborate(&source).map(Into::into).unwrap_or_default();
+        Self { source, typed }
+    }
+
     pub(in crate::surface) fn source(&self) -> &SyntaxProposition {
         &self.source
+    }
+
+    pub(in crate::surface) fn as_clause(&self) -> ClauseRef<'_> {
+        ClauseRef {
+            source: &self.source,
+            typed: self.typed.get(),
+        }
     }
 }
 
@@ -2286,7 +2332,7 @@ impl StatementParameters {
         &self,
         clause: &'c StatementClause,
         definitions: SpecDefinitions<'_>,
-    ) -> &'c ElaboratedProofClause {
+    ) -> ClauseRef<'c> {
         clause.typed.get_or_init(|| {
             let context = SpecElaborationContext::default();
             let declared = super::declared_scope::DeclaredScope::of_context(
@@ -2305,7 +2351,8 @@ impl StatementParameters {
                 definitions,
                 None,
             )
-        })
+        });
+        clause.as_clause()
     }
 }
 

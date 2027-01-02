@@ -129,7 +129,7 @@ pub(in crate::surface) fn instantiate_predicate_definition(
     // elaborated with the parameters bound to the decoded arguments and
     // lowered by the kernel at the decoded state.
     crate::surface::proof::lower_fixed_state_proposition_through_kernel_with(
-        body,
+        body.into(),
         assumptions,
         ContractEnvironment::new(&values, &array_refs),
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),

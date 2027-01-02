@@ -2214,11 +2214,12 @@ impl<'a> Proof<'a> {
             None,
         );
         let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-            &SyntaxProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: SyntaxTerm::IntegerLiteral("0".into()) },
+            (&SyntaxProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: SyntaxTerm::IntegerLiteral("0".into()) }).into(),
             states.pointer_types, BTreeMap::new(), &states.entry_state, &states.lowering_state, states.entry_values, states.current_values,
             algebraic, &integers, None, &RecordedStates::new(),
             context.spec_definitions, BTreeSet::new(),
- Default::default(), None,).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
+            Default::default(),
+        ).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec else {
             return Err(self.step_error("witness must be an Integer expression"));
         };

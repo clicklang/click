@@ -2163,15 +2163,12 @@ fn validate_resource_fact_memory_read_authority(
         // A scalar condition is available only when it can be evaluated
         // with the memory allowed at this point in the validation.
         let proposition = crate::surface::proof::lower_fixed_state_proposition_through_kernel_with(
-            clause.source(),
+            parameters.elaborate(clause, spec_definitions),
             &PureFactContext::new(),
             ContractEnvironment::new(&values, array_refs),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             spec_definitions,
-            crate::surface::proof::FixedStateLoweringOptions {
-                elaborated: Some(parameters.elaborate(clause, spec_definitions)),
-                ..Default::default()
-            },
+            Default::default(),
         )
         .ok()?;
         Some(ResourceFactScalarAssumption {

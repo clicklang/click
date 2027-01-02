@@ -295,7 +295,7 @@ pub(in crate::surface) fn count_clause_elaborations<T>(
 }
 
 pub(in crate::surface) use elaborator::{
-    ElaboratedProofClause, StatementClause, StatementParameters, elaborate_proof_clause,
+    ClauseRef, ElaboratedProofClause, StatementClause, StatementParameters, elaborate_proof_clause,
 };
 use typing_environment::{PointInputs, TypingEnvironment};
 #[cfg(test)]
@@ -2365,7 +2365,7 @@ fn fixed_state_elaboration<'a>(
 /// same value instead of re-evaluating its source expression there.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-    proposition: &SyntaxProposition,
+    clause: ClauseRef<'_>,
     pointer_types: BTreeMap<String, ProgramType>,
     bound_array_memories: BTreeMap<String, SpecPoint>,
     entry_state: &ExecutionState,
@@ -2379,7 +2379,6 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
     declarations: FixedStateDeclarations,
-    elaborated: Option<&ElaboratedProofClause>,
 ) -> Result<SpecProposition, String> {
     let (mut lowerer, context) = fixed_state_elaboration(
         pointer_types,
@@ -2417,10 +2416,10 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     // values those names denote, and the producer to reserve against, are
     // properties of this instantiation.
     let written;
-    let captures = match elaborated {
+    let captures = match clause.typed() {
         Some(clause) => &clause.captures,
         None => {
-            written = ClauseCaptures::of(proposition);
+            written = ClauseCaptures::of(clause.source());
             &written
         }
     };
@@ -2465,9 +2464,9 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
             );
         }
     }
-    match elaborated {
-        Some(clause) => lowerer.lower_elaborated_proof_clause(clause, &context),
-        None => lowerer.click_proposition_to_spec_proposition(proposition, &context),
+    match clause.typed() {
+        Some(bound) => lowerer.lower_elaborated_proof_clause(bound, &context),
+        None => lowerer.click_proposition_to_spec_proposition(clause.source(), &context),
     }
 }
 
@@ -8932,7 +8931,7 @@ mod integer_source_quantifier_tests {
                 }
                 // The theorem's parameter `x` is typed where it is read.
                 let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-                    &proposition,
+                    (&proposition).into(),
                     BTreeMap::new(),
                     BTreeMap::new(),
                     &state,
@@ -8958,7 +8957,6 @@ mod integer_source_quantifier_tests {
                         )]),
                         ..Default::default()
                     },
-                    None,
                 );
                 let lowered = lowered.unwrap();
                 let SpecProposition::ForAllMachineInteger { variable, body, .. } = lowered else {
@@ -9005,7 +9003,7 @@ mod integer_source_quantifier_tests {
             .into_iter()
             .collect();
             let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-                proposition,
+                proposition.into(),
                 BTreeMap::new(),
                 BTreeMap::new(),
                 &state,
@@ -9022,7 +9020,6 @@ mod integer_source_quantifier_tests {
                 ),
                 BTreeSet::new(),
                 Default::default(),
-                None,
             )
             .unwrap();
             let SpecProposition::ForAllInteger { variable, body, .. } = lowered else {

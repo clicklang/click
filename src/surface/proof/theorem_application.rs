@@ -338,7 +338,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         if let Some((bindings, locals, types, pre, post)) = &callback_scope {
             let instantiated = substitute_click_proposition(proposition, bindings)?;
             return lower_fixed_state_proposition_through_kernel_with_introductions(
-                &instantiated,
+                (&instantiated).into(),
                 lowering_assumptions,
                 ContractEnvironment::new(locals, context.array_refs)
                     .with_parameters(context.parameters)
@@ -355,8 +355,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         let bindings = ContractEnvironment::new(&values, &array_refs)
             .with_click_parameter_types(statement.parameters.native_types());
         let frame = FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states);
+        let proposition = theorems.elaborate(&statement, clause);
         let options = FixedStateLoweringOptions {
-            elaborated: Some(theorems.elaborate(&statement, clause)),
             algebraic_values: Some(&algebraic_values),
             integer_values: Some(&integer_values),
             resource_values: Some(&resource_bindings),
@@ -373,7 +373,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 spec_definitions,
                 options,
             ),
-            Use::Conclusion => lower_fixed_state_proposition_retaining_requirements(
+            Use::Conclusion => lower_stated_proposition_retaining_requirements(
                 proposition,
                 lowering_assumptions,
                 bindings,
@@ -381,7 +381,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 spec_definitions,
                 options,
             )
-            .map(|(proposition, introductions, _, _)| (proposition, introductions)),
+            .map(|(proposition, introductions, _, _)| (proposition, introductions))
+            .map_err(|refusal| refusal.to_string()),
         }
     };
 
@@ -2442,7 +2443,7 @@ pub(super) fn theorem_resource_argument_bindings(
             child: subject.as_ref().clone(),
         };
         let lowered = lower_fixed_state_proposition_through_kernel_with(
-            &descriptor,
+            (&descriptor).into(),
             assumptions,
             ContractEnvironment::new(context.values, context.array_refs)
                 .with_parameters(context.parameters),

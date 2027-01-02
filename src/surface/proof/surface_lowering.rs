@@ -254,8 +254,7 @@ pub(in crate::surface) enum PropositionLoweringMode {
 /// specification's program reads, entry state, result, points and access
 /// requirements belong to each particular instantiation.
 pub(super) struct ExecutionClause {
-    surface: SyntaxProposition,
-    elaborated: Option<crate::surface::lowering::ElaboratedProofClause>,
+    template: crate::surface::lowering::StatementClause,
     algebraic: PersistentBinderMap<SpecAlgebraicExpression>,
     integers: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     locals: PersistentBinderMap<crate::kernel::SpecExpression>,
@@ -277,25 +276,24 @@ impl ExecutionClause {
             proof.local_algebraic_values(),
         );
         let integers = proof.local_integer_values();
-        // Positionless fixed-state checks have no front-end declaration
-        // scope. They use the declarations supplied by their own frame.
-        let elaborated = scope.map(|scope| {
-            crate::surface::lowering::elaborate_proof_clause(
-                &surface,
-                scope.function,
-                scope.bindings,
-                &integers,
-                &algebraic,
-                &locals,
-                frame.result.is_some(),
-                Some(frame.recorded_states),
-                current_state,
-                definitions,
-            )
+        let template = crate::surface::lowering::StatementClause::at_site(surface, |source| {
+            scope.map(|scope| {
+                crate::surface::lowering::elaborate_proof_clause(
+                    source,
+                    scope.function,
+                    scope.bindings,
+                    &integers,
+                    &algebraic,
+                    &locals,
+                    frame.result.is_some(),
+                    Some(frame.recorded_states),
+                    current_state,
+                    definitions,
+                )
+            })
         });
         Ok(Self {
-            surface,
-            elaborated,
+            template,
             algebraic,
             integers,
             locals,
@@ -311,7 +309,7 @@ impl ExecutionClause {
         mode: PropositionLoweringMode,
     ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
         lower_fixed_state_proposition_with_proof_locals_recording_introductions(
-            &self.surface,
+            self.template.as_clause(),
             proof.facts().assumptions(),
             parameters,
             frame,
@@ -320,7 +318,6 @@ impl ExecutionClause {
             &self.locals,
             definitions,
             mode,
-            self.elaborated.as_ref(),
         )
     }
 
@@ -679,7 +676,7 @@ impl<'a> Proof<'a> {
             Some(state),
             context.spec_definitions,
         )?;
-        let surface = &clause.surface;
+        let surface = clause.template.source();
         clause
             .instantiate(
                 self,

@@ -2,7 +2,7 @@
 //! declarations. Arguments, evidence, read points and checked propositions
 //! belong to individual applications and are never stored here.
 use super::*;
-use crate::surface::lowering::{ElaboratedProofClause, StatementClause, StatementParameters};
+use crate::surface::lowering::{ClauseRef, StatementClause, StatementParameters};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -51,7 +51,7 @@ impl<'a> TheoremScope<'a> {
         &self,
         statement: &Statement,
         clause: &'c StatementClause,
-    ) -> &'c ElaboratedProofClause {
+    ) -> ClauseRef<'c> {
         statement.parameters.elaborate(clause, self.definitions)
     }
 }

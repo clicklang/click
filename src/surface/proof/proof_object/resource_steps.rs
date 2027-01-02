@@ -1981,7 +1981,7 @@ impl<'a> Proof<'a> {
             right: at_point(checked_body),
         };
         let equality = lower_fixed_state_proposition_through_kernel_with(
-            &checked_equality,
+            (&checked_equality).into(),
             self.facts().assumptions(),
             environment(&values, &array_refs),
             fixed_state,
