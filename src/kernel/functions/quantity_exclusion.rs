@@ -17,7 +17,7 @@ impl ResourceFact {
 }
 
 /// A unit needs every byte in its footprint. Check flat owners with
-/// the ordinary partition index and select a folded owner by block.
+/// the partition index and folded owners by their contained bytes.
 /// A definite overlap with retained ownership or a stable view excludes
 /// the whole unit. A missing candidate proves no exclusion.
 pub(super) fn excludes_unit(
@@ -43,7 +43,7 @@ pub(super) fn excludes_unit(
                 .intersecting_borrowed_view(range, assumptions)
                 .is_some(),
         };
-        if viewed {
+        if viewed || assumptions.held_container_overlaps(frame, range) {
             return Ok(true);
         }
         match frame.checked_frontier_boundary_conflict(
@@ -55,6 +55,8 @@ pub(super) fn excludes_unit(
             Err(_) => result = Err(UNKNOWN),
         }
     }
+    // A lone owner can also supply a footprint without an explicit
+    // containment. Ambiguity here still cannot certify disjointness.
     for range in memory {
         if range.is_unnamed_footprint() {
             continue;

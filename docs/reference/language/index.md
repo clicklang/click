@@ -2705,9 +2705,12 @@ caller owns or holds a [stable view](https://github.com/clicklang/click/blob/mas
 of a byte required by every unit of a payload, the invariant must hold
 zero units of that payload. A nonempty direct range must include its
 first element, so a folded owner covering that element also forces the
-range to be empty. An empty range or a view of the next byte gives no
-such evidence. Click also checks the storage returned by a
-helper against the caller's retained permissions.
+range to be empty. When [several folded owners](https://github.com/clicklang/click/blob/master/mdtests/shared_folded_overlap.md)
+use the same pointer, Click can identify one by the bytes it contains.
+The caller must still own that resource. A [containment fact alone](https://github.com/clicklang/click/blob/master/mdtests/shared_folded_absent.md),
+an empty range, or a view of the next byte cannot exclude acquisition.
+Click also checks the storage returned by a helper against the caller's
+retained permissions.
 
 The [linked stack](https://github.com/clicklang/click/blob/master/mdtests/shared_stack.md)
 changes which nodes belong to the invariant on every push or successful
