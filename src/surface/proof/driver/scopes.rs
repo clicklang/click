@@ -2,7 +2,7 @@
 use super::*;
 use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
-use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
+use crate::surface::proof::smart_closures::CitedPremise;
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn close_return_scope(
@@ -50,17 +50,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         search: impl FnOnce(&Proof<'a>) -> Result<Option<Proof<'a>>, ClickError>,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         Ok(search(&self.proof.body)?.map(|body| self.proof.replacing_body(body)))
-    }
-
-    pub(in crate::surface::proof) fn try_ordinary_fact_transport(
-        &self,
-        source: &SyntaxProposition,
-        target: &SyntaxProposition,
-        premises: &[SyntaxProposition],
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| {
-            ProofSearch::try_ordinary_fact_transport(body, source, target, premises)
-        })
     }
 
     pub(in crate::surface::proof) fn try_preserve_selected_fact(
@@ -482,7 +471,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
 
     pub(in crate::surface::proof) fn try_deduce_from(
         &self,
-        premises: SelectedPremises<'_>,
+        premises: &[CitedPremise],
     ) -> Option<ProofScope<'a>> {
         let body = ProofSearch::try_deduce(&self.proof.body, premises)?;
         Some(self.proof.replacing_body(body))
@@ -509,6 +498,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Checks a source body after its enclosing driver has selected Proof as
     /// the authority for this scope. Explicit failures remain checked errors
     /// through every nested scope and logical arm.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn try_authoritative_linear_script(
         &self,
         tactics: &[ProofTactic],
@@ -553,12 +543,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
-        let premises = self.proof.cite_premises(surfaces, "deduce premise");
-        let selected = match &premises {
-            Ok(cited) => SelectedPremises::Cited(cited),
-            Err(_) => SelectedPremises::Written(surfaces),
-        };
-        ProofSearch::try_deduce(self.proof, selected)
+        // Resolve every written premise at this proof site, including
+        // those a successful strategy may not need. A failed citation
+        // cannot be reinterpreted by a different search strategy.
+        let premises = self.proof.cite_premises(surfaces, "deduce premise").ok()?;
+        ProofSearch::try_deduce(self.proof, &premises)
     }
 
     /// Open a generated have, preserving its native arithmetic presentation.

@@ -4746,10 +4746,35 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 (kernel_quantified.clone(), quantified_surface.clone()),
                 (kernel_premise.clone(), premise.clone()),
             ];
-            let selected = crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
-                &(root),
-                &kernel_goal,
-                &premise_pairs,
+            use crate::surface::proof::smart_closures::CitedPremise;
+            use crate::surface::proof::surface_lowering::count_lowerings;
+            let (selected, lowerings) = count_lowerings(|| {
+                crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
+                    &root,
+                    &kernel_goal,
+                    &premise_pairs,
+                )
+            });
+            assert_eq!(lowerings, 0, "the selected universal is already checked");
+            let absent = SyntaxProposition::ForAll {
+                click_type: ClickType::Program(InterfaceType::Int32),
+                name: "k".to_string().into(),
+                written_name: None,
+                body: Box::new(SyntaxProposition::Comparison {
+                    left: variable("k"),
+                    operator: ComparisonOperator::Equal,
+                    right: value(7),
+                }),
+            };
+            let absent = CitedPremise {
+                kernel: lower(&absent),
+                spelling: absent,
+            };
+            assert!(
+                root.driver()
+                    .apply_cited_instance(&absent, &value(7))
+                    .is_err(),
+                "a typed citation must still name an available universal"
             );
             let selected =
                 selected.expect("the selected universal candidate should close through Proof");
@@ -4793,6 +4818,24 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 &library_environment,
                 &[],
             );
+            let stronger_pairs = [
+                (kernel_quantified.clone(), quantified_surface.clone()),
+                (stronger_available[1].clone(), stronger.clone()),
+            ];
+            let derived = crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
+                &stronger_root,
+                &kernel_goal,
+                &stronger_pairs,
+            )
+            .expect("the selected strict bound should prove the missing weak guard");
+            assert!(matches!(
+                derived.certificate().steps(),
+                [
+                    ProofStep::Have { .. },
+                    ProofStep::Instantiate { .. },
+                    ProofStep::CloseByFact
+                ]
+            ));
             // Instantiation performs no guard discharge (`click docs
             // instantiate`): a guard that only follows by arithmetic is
             // proved first with `have`, after which the selected universal
@@ -6734,7 +6777,17 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         )
         .expect("test proposition should lower")
     };
+    use crate::surface::proof::smart_closures::CitedPremise;
+    use crate::surface::proof::smart_execution::TransportSource;
     let kernel_source = lower(&source);
+    let selected = CitedPremise {
+        kernel: kernel_source.clone(),
+        spelling: source.clone(),
+    };
+    let unavailable = CitedPremise {
+        kernel: lower(&missing),
+        spelling: missing.clone(),
+    };
     let kernel_extracted = lower(&extracted);
     let surface_propositions = SurfacePropositionMap::default();
     let result = int32_value(0);
@@ -6770,8 +6823,8 @@ fn fixed_state_transport_can_follow_another_checked_step() {
             assert!(
                 crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                     &(refined),
-                    &source,
-                    &missing,
+                    TransportSource::Selected(&selected),
+                    &unavailable,
                     std::iter::empty()
                 )
                 .expect("an ordinary optional transport miss is not a verification refusal")
@@ -6781,22 +6834,29 @@ fn fixed_state_transport_can_follow_another_checked_step() {
                 crate::instrumentation::with_deadline(std::time::Duration::ZERO, || {
                     crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                         &(refined),
-                        &source,
-                        &missing,
+                        TransportSource::Selected(&selected),
+                        &unavailable,
                         std::iter::empty(),
                     )
                 })
                 .is_err(),
                 "an interrupted search must not become an ordinary miss"
             );
-            let searched = crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
-                &(refined),
-                &source,
-                &source,
-                std::iter::empty(),
-            )
-            .expect("the optional transport search should run")
-            .expect("the available source should transport");
+            let (searched, readings) =
+                crate::surface::proof::surface_lowering::count_lowerings(|| {
+                    crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
+                        &(refined),
+                        TransportSource::Selected(&selected),
+                        &selected,
+                        std::iter::empty(),
+                    )
+                    .expect("the optional transport search should run")
+                    .expect("the available source should transport")
+                });
+            assert_eq!(
+                readings, 0,
+                "transport retained the checked claim after another step"
+            );
             assert_eq!(searched.certificate().steps().len(), 2);
             assert!(refined.state.shares_state_with(&retained_refined.state));
         }
@@ -7690,6 +7750,27 @@ fn fixed_state_order_solve_builds_its_theorem_path_with_logarithmic_local_update
             &theorem_environment,
             &[],
         );
+        // The step planner uses this path to retain reusable signed bounds.
+        // Exercise the path itself even if solve picks a cheaper certificate.
+        let selected = crate::surface::proof::smart_closures::CitedPremise {
+            kernel: goal.clone(),
+            spelling: surface_goal.clone(),
+        };
+        let (extended, lowerings) =
+            crate::surface::proof::surface_lowering::count_lowerings(|| {
+                crate::surface::proof::ProofSearch::retain_signed_order_bounds(&root, &selected, 3)
+            });
+        assert_eq!(lowerings, 0, "selected signed-order path at size {size}");
+        let extended = extended.expect("the three signed premises should compose");
+        assert!(extended.facts().contains(&goal));
+        assert!(
+            extended
+                .driver()
+                .apply_step(ProofStep::CloseByFact)
+                .unwrap()
+                .is_complete()
+        );
+
         let retained_root = root.clone();
         let before = fact_node_allocations();
         let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
@@ -11184,14 +11265,27 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
         operator: ComparisonOperator::Equal,
         right: term(8_170_003),
     };
-    let kernel_source = lower_fixed_state_proposition_with_assumptions(
-        &source,
-        &PureFactContext::new(),
-        ParameterBinding::new(parsed_function.parameters(), &arguments),
-        FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
-    )
-    .expect("the exact transport source should lower");
+    use crate::surface::proof::smart_closures::CitedPremise;
+    use crate::surface::proof::smart_execution::TransportSource;
+    let lower = |surface| {
+        lower_fixed_state_proposition_with_assumptions(
+            surface,
+            &PureFactContext::new(),
+            ParameterBinding::new(parsed_function.parameters(), &arguments),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        )
+        .expect("transport source and target should lower")
+    };
+    let kernel_source = lower(&source);
+    let selected = CitedPremise {
+        kernel: kernel_source.clone(),
+        spelling: source.clone(),
+    };
+    let unavailable = CitedPremise {
+        kernel: lower(&missing),
+        spelling: missing.clone(),
+    };
 
     let mut samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
@@ -11233,9 +11327,9 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
             let retained = progressed.clone();
             let rejected = crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
                 &(progressed),
-                &source,
-                &missing,
-                [source.clone()],
+                TransportSource::Selected(&selected),
+                &unavailable,
+                [selected.clone()],
             )
             .expect("a bounded rejected transport search should remain prompt");
             assert!(
@@ -11252,9 +11346,9 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
         let before = fact_node_allocations();
         let transported = crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
             &(progressed),
-            &source,
-            &source,
-            [source.clone()],
+            TransportSource::Selected(&selected),
+            &selected,
+            [selected.clone()],
         )
         .expect("the bounded source candidate search should run")
         .expect("the source candidate should produce one checked transport descendant");

@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
+use crate::surface::proof::smart_closures::CitedPremise;
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_guarded_consequent_closure(
         search_input: &Proof<'a>,
@@ -130,9 +130,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let proved = if others.is_empty() {
                 None
             } else {
-                (scope)
-                    .driver()
-                    .try_deduce_from(SelectedPremises::Cited(&others))
+                (scope).driver().try_deduce_from(&others)
             }
             .or_else(|| (scope).driver().try_solve_closure().ok().flatten());
             let Some(proved) = proved else {
@@ -153,10 +151,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 kernel: consequent.as_ref().clone(),
                 spelling: surface_consequent,
             });
-            return crate::surface::proof::ProofSearch::try_deduce(
-                &extracted,
-                SelectedPremises::Cited(&remaining),
-            );
+            return crate::surface::proof::ProofSearch::try_deduce(&extracted, &remaining);
         }
         None
     }

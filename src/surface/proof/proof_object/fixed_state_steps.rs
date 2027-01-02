@@ -8,7 +8,7 @@ use crate::surface::proof::driver::branching::{
     ArmResult, PartitionStep, ReturnGoals, SequenceStack, interpret_arms,
     interpret_partition_sequence,
 };
-use crate::surface::proof::smart_closures::SelectedPremises;
+use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
 
@@ -2410,6 +2410,25 @@ impl<'a> Proof<'a> {
             added.extend_from_slice(state.state().added_facts());
         }
         Ok(state.with_fact_deltas(added.clone(), added))
+    }
+
+    /// The quantified premise has already been selected in this scope.
+    /// Capture the argument here, under the actual introductions, and run
+    /// the same availability and substitution operation as a written step.
+    pub(super) fn instantiate_selected(
+        &self,
+        source: &CitedPremise,
+        argument: &SyntaxTerm,
+    ) -> Result<KernelProofHandle, ClickError> {
+        let surface = self.substitute_fixed_state_locals_in_proposition(&source.spelling)?;
+        let (state, _, _) = self.instantiate_one(
+            &source.spelling,
+            source.kernel.clone(),
+            Some(self.fact_spelling(&surface)),
+            argument,
+            0,
+        )?;
+        Ok(state)
     }
 
     fn instantiate_one(

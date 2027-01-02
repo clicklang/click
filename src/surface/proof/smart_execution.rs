@@ -12,8 +12,9 @@ mod scaling_tests {
 
 // Source spelling adapters for the kernel ProofSearch interface.
 mod history_equalities;
+pub(super) use history_equalities::FootprintProof;
 mod search;
-pub(super) use search::execute_until;
+pub(super) use search::{TransportSource, execute_until};
 
 #[path = "driver/theorems.rs"]
 mod driver;

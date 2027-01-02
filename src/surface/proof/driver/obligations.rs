@@ -680,11 +680,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let Some(spelling) = driver_proof.requirement_surface(requirement, &step)? else {
                     continue;
                 };
-                let mut leaves = Vec::new();
-                super::proof_object::collect_surface_conjunct_leaves(
-                    &spelling.surface,
-                    &mut leaves,
-                );
+                let Some(leaves) = spelling.checked_conjuncts() else {
+                    continue;
+                };
                 for leaf in &leaves {
                     if let Some(next) =
                         crate::surface::proof::ProofSearch::retain_signed_order_bounds(

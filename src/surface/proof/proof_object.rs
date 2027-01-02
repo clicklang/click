@@ -5006,7 +5006,6 @@ pub(in crate::surface::proof) use execution_joins::StepUntilTarget;
 mod execution_statements;
 pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
-mod fact_index;
 /// An existential whose body begins with range bounds on its binder, `lo <=
 /// j and j < hi and ...`: the kernel form of `(lo..hi).any(|j| ...)`, and
 /// of any `exists` written with those leading bounds. `witness` proves such
@@ -5122,7 +5121,6 @@ mod trace_surface;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::surface::proof) use fact_index::collect_surface_conjunct_leaves;
 pub(in crate::surface::proof) use outcomes_and_focus::frontier_premise_anchor;
 
 /// Return only changes to the variable's binding. Read annotations do

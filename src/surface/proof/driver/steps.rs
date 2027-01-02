@@ -323,6 +323,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok(self.record_checked_step(step, state))
     }
 
+    /// Replay names the universal. The planner has its kernel proposition.
+    pub(in crate::surface::proof) fn apply_cited_instance(
+        &self,
+        source: &CitedPremise,
+        argument: &SyntaxTerm,
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::Instantiate {
+            quantified: source.spelling.clone(),
+            arguments: vec![argument.clone()],
+        };
+        self.observe_step(step, false, |step| {
+            self.ensure_focused_goal(&step)?;
+            let state = self.proof.instantiate_selected(source, argument)?;
+            Ok(self.record_checked_step(step, state))
+        })
+    }
+
     /// The implication and the selected evidence have already been read.
     /// Keep the difference between applying from scope and applying from a
     /// (possibly empty) explicit list. The kernel checks availability here.

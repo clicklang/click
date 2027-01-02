@@ -19358,6 +19358,23 @@ fn indexed_expressions_expand_through_range_separation() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay separation of a retained cell across an abstract call"]
+fn kept_range_precedes_selection_of_its_cell() {
+    let (source, sources) =
+        mdtest_sources("mdtests/an_element_read_before_a_call_is_read_again_after_it.md");
+    let sources = crate::source::source_refs(&sources);
+    let claim =
+        crate::surface::claim_labels::claim(&source, &sources, "ensures result == old(a[i]);");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    let (before_cell, _) = expanded
+        .split_once("memory(a[i])")
+        .expect("separate the cell");
+    assert!(before_cell.contains("[0..n]))"), "{expanded}");
+    replay_expanded_claim(&source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expand and replay indexed reads in comparisons with literals"]
 fn indexed_reads_in_literal_comparisons_expand_through_store_preservation() {
     let (source, sources) = mdtest_sources("mdtests/indexed_reads_in_literal_comparisons.md");
