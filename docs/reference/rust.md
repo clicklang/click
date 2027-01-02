@@ -3611,6 +3611,69 @@ can reorder its inputs, fix an index as in `first_mut`, or compute an
 index. A choice of direct indexing calls, a recursive chain or a loan
 carried across a loop header is unsupported.
 
+### Publishing a returned loan
+
+A Rust `.interface.click` declaration that returns a borrow must say
+which library operation opened it. In the getter contracts above, add
+`loan result from Vec::index(v, i);` for `element` and
+`loan result from Vec::index_mut(v, i);` for `element_mut`.
+Keep the bounds and postconditions. Equal values at two indices cannot
+tell the caller which slot receives the final write.
+
+The operation supplies the default resource clauses and the rule for
+ending the borrow. A loan clause alone makes no promise about the value
+of `*result`. Write that promise in `ensures`. Explicit authority for
+the receiver or result still replaces the default resources. For example,
+owning only `*v` does not grant the right to lend an element of `Vec<T>`.
+
+Use the operation's name without type arguments. Click gets its element
+type from the receiver and checks the argument types, access mode and
+result against the signature. Inputs use the helper's parameter names
+and are saved on entry. The [computed index rules](#computed-indices-and-midpoints)
+apply to arithmetic and observers.
+
+| Return | Declaration |
+| --- | --- |
+| An optional mutable element, possibly repackaged in another enum | `loan result from Vec::get_mut(v, i);` |
+| An element at the entry length of another vector | `loan result from Vec::index_mut(v, Vec::len(other));` |
+| An iterator over a shared vector | `loan result from Vec::deref(v);` |
+| A single surviving half of a mutable split | `loan result from Vec::split_at_mut::half(v, mid);` |
+| Two shared references with a scalar between them | `loan result.0 from Vec::index(v, i);` and `loan result.2 from Vec::index(v, j);` |
+| An enum carrying a reference chosen by a boolean parameter | `loan result from if left { Vec::index(v, i) } else { Vec::index(v, j) };` |
+
+For several fields from **one** split, name the components once. For
+[`mix_mut`](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.rs),
+write `loan (a, b) from Vec::split_at_mut(v, mid);`, then
+`loan result.1 from a;` and
+`loan result.0 from SliceMut::index_mut(b, j);`. Each component must
+reach exactly one field. Click ends the child loan before returning the
+two handles to the parent in the split's original order. Two independent
+mutable openings of the same vector are rejected.
+
+The same declarations work in a local sidecar. A local definition can
+omit the clause and let Click infer the opening. An imported contract
+stays fixed even with [`verify`](../concepts/library-interfaces.md#checking-a-local-function-incrementally).
+Checking the helper compares the actual opening and saved inputs with the
+declaration and proves the written contract. A different index fails in
+the helper. If the helper is opaque, its contract is an assumption.
+After adding `verify`, [recapture](cli/capture.md) if the old capture
+omits the helper's body. The selected helper uses the default proof.
+For a proof that needs explicit steps, check a local definition with
+the same loan declaration and a `by` block.
+
+The [two-interface example](https://github.com/clicklang/click/blob/master/design/charon-trial/interface-dependencies/slots.click)
+takes a value from `Vec<Option<Box<T>>>` and passes it to
+[`discard`](https://github.com/clicklang/click/blob/master/design/charon-trial/interface-dependencies/discard.interface.click).
+The [getter](https://github.com/clicklang/click/blob/master/design/charon-trial/interface-dependencies/element.interface.click)
+promises `Destruct::ready<V>(*result)`. The box can retain the same
+address even if its payload changes. Removing just the readiness promise
+leaves the caller unable to prove the payload can be dropped. The
+capture of the [Rust source](https://github.com/clicklang/click/blob/master/design/charon-trial/interface-dependencies/slots.rs)
+includes the caller's body and only the two helpers' signatures. The
+compiler omits `slots::at`, which only the getter calls. Checking
+`slots::element_mut` brings in that signature and still trusts its
+contract. To discharge both getter contracts, select both functions.
+
 ### Computed indices and midpoints
 
 An element loan or split can return through a helper that computes its

@@ -303,8 +303,15 @@ Explicit unfolding of a logical definition is likewise distinct from
 applying a program contract.
 
 Use the [caller tests](feature-playbook.md#testing-a-call-boundary)
-when changing this path. Rust still has gaps in importing generic
-operations and returned loans, recorded in `design/generics-audit.md`.
+when changing this path. Rust links program contracts in their declaring
+scopes before selecting generic operations. The compiler's signature
+index and the instances it uses determine which free functions to link.
+A helper called only inside an opaque function may have no signature in
+the capture. Keep implementations available for operations selected by
+type. A [returned loan](../reference/rust.md#publishing-a-returned-loan)
+names an opening contract. Import binds the opening to parameter positions
+and result fields before lowering callers. The implementation proof keeps
+the compiler blocks and local actions needed to establish that loan.
 
 ### Contracts and callbacks
 

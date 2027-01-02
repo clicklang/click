@@ -7,8 +7,13 @@ use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use std::sync::Arc;
 
+struct Item {
+    function: Option<String>,
+    source: Vec<object_model::Spanned>,
+}
+
 #[derive(Default)]
-pub(super) struct Contracts(BTreeMap<Arc<str>, Arc<[object_model::Spanned]>>);
+pub(super) struct Contracts(BTreeMap<Arc<str>, Arc<[Item]>>);
 
 impl Contracts {
     pub(super) fn import(&mut self, other: &Self) {
@@ -19,10 +24,28 @@ impl Contracts {
         self.0.is_empty()
     }
 
-    pub(super) fn link(&self, parser: &mut Parser) {
-        for items in self.0.values() {
-            work(items.len());
-            for (token, position) in items.iter() {
+    pub(super) fn link(
+        &self,
+        parser: &mut Parser,
+        instances: &BTreeMap<String, rust_generic_functions::Instances>,
+    ) {
+        // The importer can omit a helper reached only through another
+        // opaque helper. A prepared program indexes every signature
+        // (including opaque ones) in locals_by_function. Link against
+        // that index, keeping the templates of any concrete instances.
+        // Impl blocks provide operations selected by type, independently
+        // of whether there is an explicit call to the method.
+        for item in self.0.values().flat_map(|items| items.iter()) {
+            work(1);
+            if let Some(name) = &item.function
+                && !parser.locals_by_function.is_empty()
+                && !parser.locals_by_function.contains_key(name)
+                && !instances.contains_key(name)
+            {
+                continue;
+            }
+            work(item.source.len());
+            for (token, position) in &item.source {
                 parser.tokens.push(token.clone());
                 parser.positions.push(position.clone());
             }
@@ -51,25 +74,35 @@ impl Parser {
                 continue;
             }
             let item = &tokens[start..=at];
-            let program = matches!(item, [Token::Ident(kind), ..] if kind == "fn" || kind == "impl")
-                || matches!(item, [Token::Ident(ext), Token::Ident(kind), ..] if ext == "extern" && kind == "fn");
-            if program {
-                if matches!(tokens.get(at + 1), Some(Token::Ident(word)) if word == "by") {
-                    return Err(rust_trait_objects::error_at(
-                        &positions[at + 1],
-                        "external function contracts cannot carry proof or decreases clauses",
-                    ));
-                }
-                items.extend(
-                    item.iter()
-                        .cloned()
-                        .zip(positions[start..=at].iter().cloned()),
-                );
-            } else {
-                self.tokens.extend_from_slice(item);
-                self.positions.extend_from_slice(&positions[start..=at]);
-            }
+            let locations = &positions[start..=at];
             start = at + 1;
+            let head = match item {
+                [Token::Ident(kind), ..] if kind == "impl" => None,
+                [Token::Ident(kind), ..] if kind == "fn" => Some(0),
+                [Token::Ident(ext), Token::Ident(kind), ..] if ext == "extern" && kind == "fn" => {
+                    Some(1)
+                }
+                _ => {
+                    self.tokens.extend_from_slice(item);
+                    self.positions.extend_from_slice(locations);
+                    continue;
+                }
+            };
+            if matches!(tokens.get(start), Some(Token::Ident(word)) if word == "by") {
+                return Err(rust_trait_objects::error_at(
+                    &positions[start],
+                    "external function contracts cannot carry proof or decreases clauses",
+                ));
+            }
+            let source = item
+                .iter()
+                .cloned()
+                .zip(locations.iter().cloned())
+                .collect::<Vec<_>>();
+            let function = head
+                .and_then(|i| rust_generic_functions::function_path(&source, i))
+                .map(|(name, _)| name);
+            items.push(Item { function, source });
         }
         self.tokens.extend_from_slice(&tokens[start..]);
         self.positions.extend_from_slice(&positions[start..]);

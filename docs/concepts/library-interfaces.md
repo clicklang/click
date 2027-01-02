@@ -73,6 +73,14 @@ from the same file available as assumptions. See
 `local_interface_contracts_can_be_assumed_then_checked` in
 `tests/examples.rs` for all three languages.
 
+A Rust contract may depend on other operations. For example,
+`Destruct::ready<T>(x)` uses the consuming contract selected for the
+caller's type argument. The implementation of that operation may be
+checked or assumed independently of the generic helper. For a helper
+returning a borrow, [publish its opening](../reference/rust.md#publishing-a-returned-loan)
+in the contract. Both the permissions required at the call and the rule
+applied at expiry must be available from the declarations alone.
+
 ## Principles
 
 1. **Click defines the interface; the implementation is never used.** A

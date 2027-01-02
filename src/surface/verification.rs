@@ -5531,6 +5531,7 @@ impl parser::ProgramLayouts {
             rust_enums: execution.rust_types.enums.clone(),
             rust_destructors: execution.rust_types.destructors.clone(),
             rust_returned_loans: execution.rust_types.returned_loans.clone(),
+            rust_loan_declarations: execution.rust_types.loan_declarations.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(

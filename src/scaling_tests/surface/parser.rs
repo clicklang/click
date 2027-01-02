@@ -28,13 +28,30 @@ fn linking_rust_contracts_visits_each_imported_program_item_once() {
             assert!(split >= size && split <= 2 * size);
             let mut entry = Parser::new("").unwrap();
             let (_, linked) = measure_deterministic_work(|| {
-                api.object_models.rust_contracts.link(&mut entry);
+                api.object_models.rust_contracts.link(&mut entry, &BTreeMap::new());
             });
             assert_eq!(api.tokens.len() + entry.tokens.len(), size);
             assert_eq!(entry.tokens.len(), entry.positions.len());
             assert_eq!(entry.tokens.iter().filter(|t| matches!(t, Token::Ident(w) if w == "fn")).count(),
                 if many { n } else { 1 });
             assert!(linked >= entry.tokens.len());
+            if many {
+                // Only two signatures survive a capture. One occurs
+                // through an instance. Leave the other templates alone.
+                let name = |s: &str| crate::languages::rust::names::path_name(&["api", s]);
+                let mut selected = Parser::new("").unwrap();
+                selected.locals_by_function.insert(name("release1"), Default::default());
+                let instances = BTreeMap::from([(name("release3"), Default::default())]);
+                let (_, work) = measure_deterministic_work(|| {
+                    api.object_models.rust_contracts.link(&mut selected, &instances);
+                });
+                assert_eq!(work, n + selected.tokens.len());
+                let names = selected.tokens.iter().filter_map(|token| match token {
+                    Token::Ident(name) if name.starts_with("release") => Some(name.as_str()),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert_eq!(names, ["release1", "release3"]);
+            }
             linked
         });
         let factor = if many { 5 } else { 1 };

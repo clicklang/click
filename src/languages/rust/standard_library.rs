@@ -10,10 +10,12 @@
 //! the generic paths and indexes concrete methods by their declared names.
 pub(super) mod concrete;
 mod effects;
+mod openings;
 use super::names;
 use super::schema::RustExport;
 pub use effects::IndexedOwner;
 use effects::{Backing, CATALOG};
+pub(super) use openings::link_openings;
 use std::collections::BTreeSet;
 
 /// The `core_method` of `<[T]>::swap`, whose contract states its effect on

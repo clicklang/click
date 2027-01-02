@@ -743,6 +743,7 @@ pub(in crate::surface) struct ProgramLayouts {
     /// operation that specifies the resources of that loan.
     pub(in crate::surface) rust_returned_loans:
         std::sync::Arc<BTreeMap<String, crate::languages::rust::LoanResult>>,
+    pub(in crate::surface) rust_loan_declarations: crate::languages::rust::LoanDeclarations,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -2761,7 +2762,9 @@ impl Parser {
         // refused, whatever the import declares.
         if parser.language == SourceLanguage::Rust {
             if !layouts.dependency {
-                imported_models.rust_contracts.link(&mut parser);
+                imported_models
+                    .rust_contracts
+                    .link(&mut parser, &function_instances);
             } else if let Some(container) =
                 container.filter(|s| s.filename.ends_with(".interface.click"))
             {
@@ -2786,6 +2789,7 @@ impl Parser {
                 tokens,
                 positions,
                 &layouts.rust_returned_loans,
+                &layouts.rust_loan_declarations,
             )?;
             let mut parameters = rust_type_resources::TypeParameters {
                 copy,
