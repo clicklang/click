@@ -2465,15 +2465,10 @@ impl<'a> Proof<'a> {
             }
             _ => None,
         };
-        // Keep the kernel-checked conclusion's spelling in the same immutable
-        // proof scope. This index supplies no fact and is optional when the
-        // written shape cannot be recorded.
-        if checked.state().checked_facts().is_empty()
-            || (written.is_none() && source_instance.is_none())
-        {
+        // Only a joining arm needs a spelling it can read in its parent.
+        if checked.state().checked_facts().is_empty() || source_instance.is_none() {
             return Ok((checked, conclusion, written));
         }
-        let mut locals = checked.state().locals().clone();
         let mut kernel = &conclusion;
         let mut source = source_instance.as_ref();
         if let Some(mut surface) = written.as_ref() {
@@ -2501,9 +2496,7 @@ impl<'a> Proof<'a> {
                     _ => None,
                 };
             }
-            let _ = locals.checked_lowerings.record_lowering(surface, kernel);
         }
-        // A joining arm needs a spelling it can lower in its parent.
         // The frozen term above may contain values scoped to this arm.
         if let Some(source) = source
             && self
@@ -2512,9 +2505,11 @@ impl<'a> Proof<'a> {
                     crate::kernel::proof::propositions_are_alpha_equal(&lowered, kernel)
                 })
         {
+            let mut locals = checked.state().locals().clone();
             locals.surface_facts.record_lowering(source, kernel)?;
+            return Ok((checked.with_locals(locals), conclusion, written));
         }
-        Ok((checked.with_locals(locals), conclusion, written))
+        Ok((checked, conclusion, written))
     }
 
     // Keep the large temporary out of the step dispatcher's stack frame.

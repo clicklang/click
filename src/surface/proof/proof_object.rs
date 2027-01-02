@@ -543,10 +543,6 @@ struct ProofLocals {
     surface_facts: SurfacePropositionMap,
     /// The permission projection within the current fixed-state proof scope.
     observed_fixed_state: Option<Arc<ExecutionState>>,
-    /// Normalized spellings of checked fixed-state/outcome conclusions.
-    /// These can contain captured values with no printable source form, so
-    /// they serve explicit fact lookup only, never certificate source choice.
-    checked_lowerings: SurfacePropositionMap,
     termination_diagnostics: super::program_termination::TerminationDiagnostics,
     next_choice_variable: u64,
     /// Induction declarations and case witnesses belong to the current proof

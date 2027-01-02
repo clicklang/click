@@ -120,23 +120,15 @@ impl Proof<'_> {
             facts = facts.with_kernel_checked_fact(body.clone());
             added.push(body.clone());
         }
-        let equivalence_surface = SyntaxProposition::And(
-            Box::new(SyntaxProposition::Implies(
-                Box::new(target.clone()),
-                Box::new(body_surface.clone()),
-            )),
-            Box::new(fold.spelling.clone()),
-        );
-        let mut locals = self.state().locals().clone();
-        locals.checked_lowerings.record_lowering(target, selected)?;
-        locals
-            .checked_lowerings
-            .record_lowering(&body_surface, &body)?;
-        locals
-            .checked_lowerings
-            .record_lowering(&equivalence_surface, &added[0])?;
         let mut execution = self.execution().cloned();
         if let Some(execution) = &mut execution {
+            let equivalence_surface = SyntaxProposition::And(
+                Box::new(SyntaxProposition::Implies(
+                    Box::new(target.clone()),
+                    Box::new(body_surface.clone()),
+                )),
+                Box::new(fold.spelling.clone()),
+            );
             execution
                 .presentation
                 .surface_propositions
@@ -155,7 +147,7 @@ impl Proof<'_> {
             .ok_or_else(|| self.step_error("reveal requires an open goal"))?
             .with_state(state);
         let transition = CheckedFocusedTransition {
-            locals,
+            locals: self.state().locals().clone(),
             branch: Some(branch),
             added_facts: added.clone(),
             checked_facts: added,
