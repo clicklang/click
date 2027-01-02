@@ -819,14 +819,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// child `Proof`; joining publishes only the checked proposition and
     /// retains the body's exact surface operations as evidence. A failed
     /// body leaves this immutable root untouched.
-    pub(in crate::surface::proof) fn apply_have_step(
-        &self,
-        proposition: &SyntaxProposition,
-        proof: &ProofCertificate,
-    ) -> Result<Proof<'a>, ClickError> {
-        self.apply_named_have_step(None, proposition, proof)
-    }
-
     fn apply_named_have_step(
         &self,
         name: Option<String>,

@@ -726,6 +726,19 @@ impl CellObservation {
         }
     }
 
+    /// A pointer slot, independent of the elements reached through it.
+    /// The slot and an indexed element need separate preservation proofs.
+    pub fn pointer(address: Address, ty: ProgramType) -> Option<Self> {
+        ty.pointee_type()?;
+        let kind = ReadType::Pointer(ty);
+        Some(Self {
+            address,
+            kind,
+            comparison: kind,
+            parameter: None,
+        })
+    }
+
     /// Keep the read's type, including the promotion used for comparison.
     /// A returned scalar or a registered load can hide its address. In that
     /// case the selected one-cell range supplies it.

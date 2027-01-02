@@ -627,9 +627,10 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preserve_sele
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_universal_steps_with_arithmetic	try_selected_instance	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_universal_steps_with_arithmetic	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_universal_steps_with_arithmetic	try_ordinary_fact_transport	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	driver	8
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_indexed_read_preservation	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	driver	6
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_arithmetic_with_selected_premises	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_direct_selected_fact_transport	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_indexed_read_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_preserve_selected_fact	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::fact_transport_candidate_search	driver	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::fact_transport_candidate_search	try_direct_selected_fact_transport	1
@@ -644,7 +645,7 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_history_indexed_equalities	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	driver	2
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_memory_footprint_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	driver	6
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	driver	4
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	driver	3
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	try_covering_range_separation	1
@@ -897,11 +898,11 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_indexed_read_preservation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_kept_range_separation	driver	4
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_indexed_separation_restriction	try_resource_separation_restriction_closure	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	5
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	4
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	try_index_disequality_from_order	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_anchored_field_preservation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	driver	3
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	try_index_disequality_from_order	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	driver	8
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	retain_signed_order_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_store_read_rewrite	try_memory_footprint_separation	1
@@ -979,7 +980,6 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_literal
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_sum_or_difference_at_infinite_bound	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_sum_or_difference_at_infinite_bound	prepare_float_bound	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_float_sum_or_difference_at_infinite_bound	try_intermediate_float_bound	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_fact_transport	try_direct_selected_fact_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	apply_discovered_theorem	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_selected_fact_transport	try_selected_viewability_containment	1

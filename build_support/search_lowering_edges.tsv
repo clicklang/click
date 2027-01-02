@@ -17,11 +17,5 @@ src/surface/proof/smart_closures/pointer_offsets.rs	search-lowering	ProofSearch:
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_finite_forall_enumeration	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_joined_viewability_ranges	open_have	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_fact_transport	open_have	2
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ordinary_viewability_restriction_closure	open_have	1
 src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_selected_viewability_containment	open_have	2
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_unchanged_struct_operand	open_have	1
-src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	apply_have_step	1
-src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_distinct_index_separation	open_have_as_written	1
-src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_have_step	1
-src/surface/proof/smart_execution/history_equalities.rs	search-lowering	ProofSearch::try_loaded_array_frame	apply_step(Rewrite)	2

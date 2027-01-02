@@ -165,16 +165,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         current.finish_prepared_theorem_application(prepared, application)
     }
 
-    /// Proves the obligations of an application this proof has yet to make,
-    /// so that the application then finds each as a fact.
-    pub(in crate::surface::proof) fn prove_theorem_premises(
-        &self,
-        application: &TheoremApplication,
-    ) -> Result<Proof<'a>, ClickError> {
-        let prepared = self.proof.prepare_theorem_application(application)?;
-        self.prove_theorem_obligations(application, &prepared.obligations, true)
-    }
-
     fn prove_theorem_obligations(
         &self,
         application: &TheoremApplication,
