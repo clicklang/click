@@ -255,6 +255,25 @@ fn explicit_symbolic_boundary_covers_the_actual_partition_and_stays_branch_local
     else {
         panic!("two unknown footprints require an explicit relationship");
     };
+    // A call emits the very same goal. Deferring the first piece must
+    // never hide a conflicting later piece of the returned partition.
+    let mut goals = Vec::new();
+    assert_eq!(
+        frame
+            .check_return_boundary(std::slice::from_ref(&output), &facts, Some(&mut goals))
+            .unwrap(),
+        None
+    );
+    assert_eq!(goals.as_slice(), std::slice::from_ref(required.as_ref()));
+    let guarded = frame.clone().unchecked_with_fact(guard());
+    goals.clear();
+    assert_eq!(
+        guarded
+            .check_return_boundary(&[output.clone(), guard()], &facts, Some(&mut goals))
+            .unwrap(),
+        Some((guard(), guard()))
+    );
+    assert_eq!(goals.len(), 1);
     let stated = Proposition::ResourceSeparate {
         left: Box::new(output.resource().clone()),
         right: Box::new(Resource::star(
@@ -304,6 +323,7 @@ fn private_frame_coverage_is_scoped_to_its_registry_and_defers_to_local_aliases(
     let output = owner(at(90), 0, 4);
     let facts = PureFactContext::new();
     let _fast = crate::kernel::search::FastOperationScope::enter("private owner partition");
+    assert!(!frame.has_return_address(&facts));
     assert!(matches!(
         frame
             .clone()
@@ -311,6 +331,7 @@ fn private_frame_coverage_is_scoped_to_its_registry_and_defers_to_local_aliases(
         OwnershipAdmission::Admitted { .. }
     ));
     crate::kernel::set_never_address_taken_locals(std::collections::BTreeSet::new());
+    assert!(frame.has_return_address(&facts));
     assert!(matches!(
         frame
             .clone()

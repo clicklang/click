@@ -140,16 +140,13 @@ pub fn admit_declared_entry_resources(
                 &partition,
                 declared_views.as_ref(),
                 &unit.required,
+                assumptions,
+            ) || unit.excluded_by_separation(
+                written[source].fact.resource(),
                 definitions,
                 &state,
                 assumptions,
-            ) == Ok(true)
-                || unit.excluded_by_separation(
-                    written[source].fact.resource(),
-                    definitions,
-                    &state,
-                    assumptions,
-                ))
+            ))
         {
             quantity_bounds.push(Proposition::condition_is(
                 member.zero_quantity_condition().expect("owned count"),

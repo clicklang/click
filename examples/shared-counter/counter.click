@@ -60,6 +60,7 @@ void unlock(atomic_int* p, uint32* data) {
 } by {
     step();
     with(s) {
+        have s.c.value == 0 by { close(); }
         step(atomic_exchange, { c: s.c });
     }
     step();

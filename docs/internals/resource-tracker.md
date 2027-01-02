@@ -1854,8 +1854,8 @@ frame footprint is prepared by ownership deltas, not by queries.
 | --- | --- |
 | `EvaluatedReturnResources::admit_clause` | Carries checked entry-borrow and consumed-input selections from the checked call plan, including individually consumed finite input-frontier pieces, and checks them only against newly described outputs. Other outputs use bounded indexed admission. Unsupported geometry refuses; no discovery fallback. |
 | `construct_composite_resource_body` | Held heads retain their selected source, frame and emitted child identities through body construction. Raw descriptions establish their missing boundary; generic composition admits only their new delta. Neither route revalidates the retained frame. |
-| `PreparedReturnComposition::finish` | Consumes an opaque `ReturnedOwnershipPartition`. The producer's partition, including restored borrowed/consumed/fresh outputs, is retained; only pending outputs versus the original retained frame are checked. Returned pieces are not compared with each other again. |
-| `produced_composite_frontier_conflict` | Constructed frontiers use bounded cross-boundary checks. Proven conflicts retain the selected held fact; unsupported geometry refuses. Family dispatch supplies every finite body; this consumer never expands a head. |
+| `PreparedReturnComposition::finish_with_boundary` | Consumes an opaque `ReturnedOwnershipPartition`. The producer's partition, including restored borrowed/consumed/fresh outputs, is retained; only pending outputs versus the original retained frame are checked. Returned pieces are not compared with each other again. |
+| `check_composite_frontier` | Check each constructed boundary against the destination. Known conflicts retain the selected held fact. Callers must prove unresolved separation goals. Body checks and raw validation refuse an unresolved boundary. |
 | `recover_candidate_stable_view_resources` | Consumes checked escrow restoration receipts carrying selected occurrences and holds. Restores the entry partition directly; checks only new return ownership against protected escrows and newly released inherited roots. No legacy ownership admission. |
 | Worker completion and loop-frame exchange | Checked output groups and occurrence identities survive composition. Their generic boundary adapters remain separate compatibility consumers. |
 | Family dispatch and `project_return_resource_cores` | Every returned composite or instance carries one constructed finite body or deliberately opaque head with its source occurrence. Unsupported family shapes refuse at dispatch. Boundary checks and projection consume this evidence without definition or memory arguments; neither reconstructs a body. |
@@ -1893,13 +1893,24 @@ Returned views retain their producer's child identities; there
 is no description-only view receipt. Source guards forbid body production inside
 projection and boundary consumers.
 
-A direct `VerifiedFunctionRule` now travels through call preparation as typed
+`ReturnAdmission` records the separation obligations for one application.
+Each output retains its origin. Restored loans and transferred cells carry
+the evidence from the input reservation. For new descriptions, direct
+ranges and the constructed leaves of folded outputs use the same retained
+frame. A known conflict fails immediately. Where the relationship is unknown,
+the call emits a `separate` goal and continues checking the rest of the
+output. The caller must discharge every goal before using the result.
+Validation outside a call cannot defer a goal.
+
+A direct `VerifiedFunctionRule` travels through call preparation as typed
 proof evidence, separately from concrete storage identity and description-only
-interfaces. Its Hoare frame rule constructs the joint returned partition beside
-the checked input reservation's caller frame. Arbitrary-shaped owned outputs,
-including post-state pointer fields without an equality postcondition, need no
-second geometry proof in this path. Normal and exceptional returns retain the
-same rule, and entry escrow recovery uses the resulting partition token.
+interfaces. Its Hoare frame rule constructs and certifies the joint returned
+partition. A caller still checks any newly described storage against
+its own retained frame. This applies equally when a verified wrapper calls an
+external function that returns new storage. Outputs transferred from consumed
+inputs or fresh allocations carry their own evidence. Normal and exceptional
+returns retain the same rule, and entry escrow recovery uses the resulting
+partition token.
 Targeted verification and expansion use the same Hoare frame rule under a
 scoped source-contract hypothesis. That capability remains conditional, is
 retired with the verification selection, and never certifies the unselected

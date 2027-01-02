@@ -58,5 +58,5 @@ void twice(atomic_int* p, struct stack* s, int32* x) {
 ```
 
 ```expect
-fail: cannot establish separation of shared memory
+fail: cannot establish separation of returned memory
 ```

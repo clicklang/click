@@ -273,6 +273,9 @@ pub struct PureFactStore {
     /// equalities that could rewrite the goal from these buckets alone.
     guarded_implications_by_atom:
         PersistentMap<BitvectorEqualityAtomKey, PersistentSequence<Arc<Proposition>>>,
+    /// Conditional sample boundaries are indexed separately from facts.
+    /// Only a proof of the corresponding equality can use one.
+    sample_boundaries: PersistentMap<StoredConditionTerm, Arc<exclusion::SampleBoundary>>,
     /// One exact witness per guard. A miss never proves absence.
     guarded_parts: PersistentMap<Arc<Proposition>, Arc<Proposition>>,
     /// True finite-float classifications retain their shared fact identity so

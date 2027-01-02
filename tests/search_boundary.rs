@@ -1796,6 +1796,10 @@ fn migrated_return_partitions_and_boundaries_cannot_restore_legacy_search() {
         ("src/kernel/functions/mixed_return_resources.rs", "finish"),
         (
             "src/kernel/functions/mixed_return_resources.rs",
+            "finish_with_boundary",
+        ),
+        (
+            "src/kernel/functions/mixed_return_resources.rs",
             "take_returned_footprint",
         ),
         ("src/kernel/functions/mixed_return_resources.rs", "admit"),
@@ -1815,6 +1819,9 @@ fn migrated_return_partitions_and_boundaries_cannot_restore_legacy_search() {
             "src/kernel/functions.rs",
             "produced_composite_frontier_conflict",
         ),
+        ("src/kernel/functions.rs", "check_composite_frontier"),
+        ("src/kernel/functions/return_admission.rs", "produced"),
+        ("src/kernel/functions/return_admission.rs", "range"),
         (
             "src/kernel/functions.rs",
             "recover_candidate_stable_view_resources",
@@ -1896,6 +1903,9 @@ fn returned_family_consumers_cannot_reconstruct_bodies() {
             "src/kernel/functions.rs",
             "produced_composite_frontier_conflict",
         ),
+        ("src/kernel/functions.rs", "check_composite_frontier"),
+        ("src/kernel/functions/return_admission.rs", "produced"),
+        ("src/kernel/functions/return_admission.rs", "range"),
     ] {
         for producer in [
             "expand_composite_resource_fact",

@@ -54,5 +54,5 @@ int32 again(atomic_int* p, int32* data) {
 ```
 
 ```expect
-fail: a shared call cannot produce memory still held by its caller
+fail: separate(memory((data as (int32 *))[0..1]), payload(data))
 ```

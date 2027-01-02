@@ -32,6 +32,7 @@ mod literal_objects;
 mod mixed_return_resources;
 pub(in crate::kernel) use mixed_return_resources::ReturnedEntryPartition;
 mod produced_argument_supply;
+mod return_admission;
 mod summary_transfer;
 use mixed_return_resources::{
     ConstructedReturnBodies, ConsumedCellReturns, EvaluatedReturnResources, FreshAllocationReturn,
@@ -240,6 +241,10 @@ impl<'a> ReturnResourceComposition<'a> {
             },
             None => Self::ApplyTransfers(transfers),
         }
+    }
+
+    fn is_call(self) -> bool {
+        matches!(self, Self::ApplyTransfers(_) | Self::FramedTransfers { .. })
     }
 
     fn frames_outputs(self) -> bool {
@@ -5253,6 +5258,7 @@ fn execute_verified_function_applications_with_suspension(
             "verified call return resource evaluation",
         );
         let ContractReturnResources {
+            boundaries,
             produced_authorities,
             produced_composites,
             quantity_bounds,
@@ -5291,6 +5297,7 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        obligations.extend(boundaries);
         facts.extend(
             quantity_bounds
                 .into_iter()
@@ -6746,7 +6753,7 @@ fn exceptional_direct_function_path(
     transfer: &FunctionResourceTransfer,
     memory: SymbolicMemory,
     mut facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     effective_assumptions: &PureFactContext,
     payload_identity: Variable,
     budget: &mut ExecutionBudget,
@@ -6787,6 +6794,7 @@ fn exceptional_direct_function_path(
 
     let post_assumptions = assumptions_with_path_context(effective_assumptions, &facts, &[]);
     let ContractReturnResources {
+        boundaries,
         output_resources,
         return_resources,
         quantity_bounds,
@@ -6819,6 +6827,7 @@ fn exceptional_direct_function_path(
             ));
         }
     };
+    obligations.extend(boundaries);
     let mut transfer = transfer.clone();
     facts.extend(
         quantity_bounds
@@ -16936,12 +16945,6 @@ fn initialize_produced_memory(
     let mut word_outputs = Vec::new();
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
-    let has_shared_input = std::cell::LazyCell::new(|| {
-        interface
-            .resource_requires()
-            .iter()
-            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
-    });
     let mut produced_ranges = Vec::new();
     let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
@@ -16994,17 +16997,6 @@ fn initialize_produced_memory(
         let byte_span = range.constant_byte_count();
         if byte_span == Some(0) {
             continue;
-        }
-        // A loan may return a freshly sampled resource, but cannot
-        // duplicate a cell the caller kept across the operation.
-        if *has_shared_input
-            && byte_span.is_some_and(|bytes| {
-                kept.permits_memory_read(&range.start_pointer(), bytes, assumptions)
-            })
-        {
-            return Ok(Err(RuntimeError::FunctionContract(
-                "a shared call cannot produce memory still held by its caller".into(),
-            )));
         }
         produced_ranges.push(range.clone().claimed_written(segment_claims_whole_cells(
             output_resource_state,
@@ -17502,13 +17494,7 @@ fn evaluate_contract_return_resource_context(
     // a verified call's output, bind a returned alias to its existing ledger
     // anchor using the callee's already established coordinate guarantees.
     let bind_output = |spec: &ResourceSpec, fact: ResourceFact| {
-        if spec.role() == ResourceTransferRole::Produce
-            && matches!(
-                composition,
-                ReturnResourceComposition::ApplyTransfers(_)
-                    | ReturnResourceComposition::FramedTransfers { .. }
-            )
-        {
+        if spec.role() == ResourceTransferRole::Produce && composition.is_call() {
             bind_returned_member(interface, fact, assumptions)
         } else {
             fact
@@ -17949,6 +17935,12 @@ fn evaluate_contract_return_resources(
         Ok(prepared) => prepared,
         Err(error) => return Ok(Err(resource_context_runtime_error(error))),
     };
+    let mut admission = return_admission::ReturnAdmission::new(
+        caller_resources_after_requirements,
+        interface,
+        composition,
+        assumptions,
+    );
     // Returned flat clauses are an explicit output delta. A head's boundary
     // with them is finalized here, so an overlap keeps the composite-specific
     // refusal instead of becoming an opaque body-construction failure.
@@ -17983,12 +17975,13 @@ fn evaluate_contract_return_resources(
                             prepared.transferred_memory_outputs.facts().iter().cloned(),
                         )
                         .unchecked_with_facts(flat_outputs.iter().cloned());
-                    if let Some(error) = produced_composite_frontier_conflict(
+                    if let Some(error) = check_composite_frontier(
                         &retained,
                         prepared
                             .frontier_sources(ensured_resources, true)
                             .map(|(source, fact)| (fact, return_bodies.for_return(source, fact))),
                         assumptions,
+                        admission.pending(),
                     ) {
                         return Some(error);
                     }
@@ -18001,12 +17994,13 @@ fn evaluate_contract_return_resources(
                     .fork_with_equalities(assumptions)
                     .unchecked_with_facts(return_bodies.transferred_memory_frontier().cloned())
                     .unchecked_with_facts(flat_outputs.iter().cloned());
-                produced_composite_frontier_conflict(
+                check_composite_frontier(
                     &destination,
                     prepared
                         .frontier_sources(ensured_resources, false)
                         .map(|(source, fact)| (fact, return_bodies.for_return(source, fact))),
                     assumptions,
+                    admission.pending(),
                 )
             },
         )
@@ -18017,19 +18011,6 @@ fn evaluate_contract_return_resources(
     let mut output_borrow_sources = BTreeMap::new();
     let mut produced_authorities = BTreeMap::new();
     let mut produced_composites = BTreeMap::new();
-    let shared_frame = std::cell::LazyCell::new(|| {
-        interface
-            .resource_requires()
-            .iter()
-            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
-            .then(|| {
-                call_kept_ownership(
-                    caller_resources_after_requirements,
-                    &interface.composite_resource_definitions,
-                    assumptions,
-                )
-            })
-    });
     for occurrence in &evaluated.occurrences {
         if let Some(index) = occurrence.clause {
             let spec = &interface.resource_ensures()[index];
@@ -18040,30 +18021,22 @@ fn evaluate_contract_return_resources(
                 {
                     produced_authorities.insert(id, fact.clone());
                 }
-                if spec.family() == ResourceFamily::Composite
-                    && matches!(
-                        composition,
-                        ReturnResourceComposition::ApplyTransfers(_)
-                            | ReturnResourceComposition::FramedTransfers { .. }
-                    )
+                if composition.is_call()
                     && let Some(fact) =
                         ensured_resources.owned_fact_for_occurrence(occurrence.source)
                 {
-                    if let Some(kept) = &*shared_frame
-                        && let Some(body) = return_bodies.for_return(occurrence.source, fact)
-                        && let Err(error) = shared_invariants::check_returned_memory(
-                            caller_resources_after_requirements,
-                            kept,
-                            body,
-                            composition,
-                            interface,
+                    if occurrence.origin == ReturnOwnershipOrigin::Description
+                        && let Err(error) = admission.produced(
+                            fact,
+                            return_bodies.for_return(occurrence.source, fact),
                             post_state,
-                            assumptions,
                         )
                     {
                         return Ok(Err(error));
                     }
-                    produced_composites.insert(index, fact.clone());
+                    if spec.family() == ResourceFamily::Composite {
+                        produced_composites.insert(index, fact.clone());
+                    }
                 }
             }
         }
@@ -18109,7 +18082,7 @@ fn evaluate_contract_return_resources(
             interface_name,
             "contract resource transition",
             "ensured resource composition",
-            || prepared.finish(assumptions),
+            || prepared.finish_with_boundary(assumptions, admission.pending()),
         ) {
             Ok(resources) => resources,
             Err(error) => return Ok(Err(resource_context_runtime_error(error))),
@@ -18262,6 +18235,7 @@ fn evaluate_contract_return_resources(
             );
     }
     Ok(Ok(ContractReturnResources {
+        boundaries: admission.into_obligations(),
         produced_authorities,
         produced_composites,
         output_allocations: if matches!(
@@ -18296,6 +18270,7 @@ fn evaluate_contract_return_resources(
 
 /// The outputs of a contract's return-resource evaluation.
 pub(crate) struct ContractReturnResources {
+    boundaries: Vec<ProofObligation>,
     /// A produced name selects the owned occurrence of its checked clause.
     produced_authorities: BTreeMap<AuthorityId, ResourceFact>,
     /// These members are bound only after the ordinary output clause has
@@ -18328,6 +18303,7 @@ pub(crate) struct ContractReturnResources {
 /// Only the one-level checked frontier is compared. A nested composite child
 /// is itself a fact here, not a body to reason inside; that is the same
 /// "no reasoning inside composites" rule the composite lend follows.
+#[cfg(test)]
 fn produced_composite_frontier_conflict<'a>(
     destination: &ResourceContext,
     ensured: impl Iterator<
@@ -18337,6 +18313,20 @@ fn produced_composite_frontier_conflict<'a>(
         ),
     >,
     assumptions: &PureFactContext,
+) -> Option<RuntimeError> {
+    check_composite_frontier(destination, ensured, assumptions, None)
+}
+
+fn check_composite_frontier<'a>(
+    destination: &ResourceContext,
+    ensured: impl Iterator<
+        Item = (
+            &'a ResourceFact,
+            Option<&'a mixed_return_resources::ConstructedReturnBody>,
+        ),
+    >,
+    assumptions: &PureFactContext,
+    mut missing: Option<&mut Vec<Proposition>>,
 ) -> Option<RuntimeError> {
     let mut destination = destination.fork_with_equalities(assumptions);
     for (produced, body) in ensured {
@@ -18373,15 +18363,18 @@ fn produced_composite_frontier_conflict<'a>(
         }
         // Construction established the body's internal partition. Only its
         // boundary with the retained caller frame is new information.
-        let (piece, held) =
-            match destination.checked_frontier_boundary_conflict(frontier, assumptions) {
-                Ok(Some(conflict)) => conflict,
-                Ok(None) => {
-                    destination = destination.unchecked_with_facts(frontier.iter().cloned());
-                    continue;
-                }
-                Err(error) => return Some(resource_context_runtime_error(error)),
-            };
+        let (piece, held) = match destination.check_return_boundary(
+            frontier,
+            assumptions,
+            missing.as_deref_mut(),
+        ) {
+            Ok(Some(conflict)) => conflict,
+            Ok(None) => {
+                destination = destination.unchecked_with_facts(frontier.iter().cloned());
+                continue;
+            }
+            Err(error) => return Some(resource_context_runtime_error(error)),
+        };
         return Some(RuntimeError::ProducedCompositeOverlapsHeldResource {
             produced: Box::new(produced.clone()),
             piece: Box::new(piece),
@@ -19176,6 +19169,7 @@ impl ResourceBodyClauseRecord {
 
 #[derive(Clone, Debug)]
 pub struct ResourceInstanceRewriteResult {
+    pub(in crate::kernel) shared_boundaries: Vec<SharedBoundary>,
     pub state: ExecutionState,
     /// Justified consequences to admit; either rewrite may return facts the caller
     /// already holds. Ordinary fact insertion handles those duplicates.
@@ -19782,9 +19776,13 @@ pub(super) fn exchange_member_instance(
 }
 
 pub(in crate::kernel) mod quantity_exclusion;
+fn has_storage(name: &str, definitions: &[CompositeResourceDefinition]) -> bool {
+    resource_definition(definitions, name).is_none_or(|definition| !definition.has_empty_body())
+}
+
 mod shared_invariants;
 pub(in crate::kernel) use shared_invariants::{
-    SharedOpening, close_shared_instance, open_shared_instance,
+    SharedBoundary, SharedOpening, close_shared_instance, open_shared_instance,
 };
 
 enum InstanceBodyOperation<'a> {
@@ -20303,6 +20301,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
         }
     }
+    let mut shared_boundaries = Vec::new();
     let refreshed;
     let state = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation {
         refreshed = shared_invariants::refresh_memory(
@@ -20310,8 +20309,8 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             &body,
             definitions,
             marker,
-            &mut opening_assumptions,
-            &mut opening_facts,
+            &opening_assumptions,
+            &mut shared_boundaries,
         )?;
         &refreshed
     } else {
@@ -20809,6 +20808,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             assumptions,
         ));
         return Ok(ResourceInstanceRewriteResult {
+            shared_boundaries,
             state: next,
             semantic_facts,
             body_clauses,
@@ -20941,6 +20941,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         }
     }
     Ok(ResourceInstanceRewriteResult {
+        shared_boundaries,
         state: next,
         semantic_facts,
         body_clauses,
@@ -27587,6 +27588,7 @@ fn function_outcome_from_body_with_resource_transfer(
     state.population_effects = output_resource_state.population_effects.clone();
     let mut transfer = transfer.clone();
     let ContractReturnResources {
+        boundaries: _,
         produced_authorities: _,
         produced_composites: _,
         quantity_bounds: _,

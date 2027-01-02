@@ -367,7 +367,7 @@ fn shared_worker_scales_with_the_selected_loan() {
 fn opening_refreshes_selected_ranges_without_walking_the_retained_frame() {
     let sample = |selected: u64, unrelated: u64| {
         let _session = VerificationSession::enter();
-        let mut assumptions = PureFactContext::new();
+        let assumptions = PureFactContext::new();
         let ranges = |first: u64, count: u64| {
             (first..first + count).fold(ResourceContext::new(), |frame, id| {
                 frame.unchecked_with_fact(ResourceFact::own_memory(
@@ -382,19 +382,19 @@ fn opening_refreshes_selected_ranges_without_walking_the_retained_frame() {
         };
         let state = ExecutionState::new().with_resource_context(ranges(1000, unrelated));
         let body = ranges(1, selected);
-        let mut facts = Vec::new();
+        let mut boundaries = Vec::new();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             refresh_memory(
                 &state,
                 &body,
                 &[],
                 Variable(999_991),
-                &mut assumptions,
-                &mut facts,
+                &assumptions,
+                &mut boundaries,
             )
         });
         assert!(result.unwrap().memory().has_call_memory_havoc());
-        assert!(facts.is_empty());
+        assert_eq!(boundaries.len() as u64, selected);
         work
     };
     let frame = [4, 16, 64].map(|n| sample(2, n));
@@ -408,7 +408,7 @@ fn a_variable_payload_keeps_the_frame_without_enumerating_it() {
     use crate::kernel::{MemorySegment, program_expression as c, test_terms as t};
     let samples = [4, 16, 64, 256].map(|size| {
         let _session = VerificationSession::enter();
-        let mut assumptions = PureFactContext::new();
+        let assumptions = PureFactContext::new();
         let cell = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
         let segment = |name, end| {
             ResourceSpec::owned_memory(MemorySegment::new(
@@ -458,7 +458,7 @@ fn a_variable_payload_keeps_the_frame_without_enumerating_it() {
                 &body,
                 &definitions,
                 Variable(999_992),
-                &mut assumptions,
+                &assumptions,
                 &mut Vec::new(),
             )
         });

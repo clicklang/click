@@ -16,26 +16,17 @@ impl ResourceFact {
     }
 }
 
-/// A unit needs every byte in its footprint. Check flat owners with
-/// the partition index and folded owners by their contained bytes.
-/// A definite overlap with retained ownership or a stable view excludes
-/// the whole unit. A missing candidate proves no exclusion.
+/// Positive witnesses only. An absent or ambiguous witness says nothing
+/// about separation. Return admission has its own mandatory boundary.
 pub(super) fn excludes_unit(
     frame: &ResourceContext,
     declared_views: Option<&entry_partition::DeclaredViews>,
     memory: &[MemoryRange],
-    definitions: &[CompositeResourceDefinition],
-    state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<bool, &'static str> {
-    const UNKNOWN: &str = "cannot establish separation of shared memory";
-    // A missing separation proof is not evidence of overlap. Keep looking
-    // for a definite witness among the remaining required ranges.
-    let mut result = Ok(false);
-    for range in memory {
+) -> bool {
+    memory.iter().any(|range| {
         if range.is_unnamed_footprint() {
-            result = Err(UNKNOWN);
-            continue;
+            return false;
         }
         let viewed = match declared_views {
             Some(views) => views.overlaps(range, assumptions),
@@ -43,61 +34,16 @@ pub(super) fn excludes_unit(
                 .intersecting_borrowed_view(range, assumptions)
                 .is_some(),
         };
-        if viewed || assumptions.held_container_overlaps(frame, range) {
-            return Ok(true);
-        }
-        match frame.checked_frontier_boundary_conflict(
-            &[ResourceFact::own_memory(range.clone())],
-            assumptions,
-        ) {
-            Ok(Some(_)) => return Ok(true),
-            Ok(None) => {}
-            Err(_) => result = Err(UNKNOWN),
-        }
-    }
-    // A lone owner can also supply a footprint without an explicit
-    // containment. Ambiguity here still cannot certify disjointness.
-    for range in memory {
-        if range.is_unnamed_footprint() {
-            continue;
-        }
-        let Some(owner) = frame.sole_folded_owner_in_block(&range.base().base)? else {
-            continue;
-        };
-        if owner.has_proven_zero_quantity(assumptions) {
-            continue;
-        }
-        // A conditional or recursive footprint can overestimate the
-        // bytes actually owned. It cannot justify an empty sample.
-        let Resource::Composite { name, .. } = owner.resource() else {
-            return Err(UNKNOWN);
-        };
-        let definition = resource_definition(definitions, name).ok_or(UNKNOWN)?;
-        if definition.has_empty_body() {
-            continue;
-        }
-        let footprint = OwnedFootprintDerivation::new(definitions, state, assumptions)
-            .unit_footprint(owner)
-            .ok_or(UNKNOWN)?;
-        if owner.has_proven_positive_quantity(assumptions)
-            && required_overlap(
-                &footprint.required,
-                std::slice::from_ref(range),
-                assumptions,
+        viewed
+            || assumptions.held_container_overlaps(frame, range)
+            || matches!(
+                frame.checked_frontier_boundary_conflict(
+                    &[ResourceFact::own_memory(range.clone())],
+                    assumptions,
+                ),
+                Ok(Some(_))
             )
-        {
-            return Ok(true);
-        }
-        if !footprint.complete
-            || footprint.required.iter().any(|held| {
-                !held.base().blocks_proven_distinct(range.base())
-                    && !candidate_memory_ranges_proven_separate(held, range, assumptions)
-            })
-        {
-            result = Err(UNKNOWN);
-        }
-    }
-    result
+    })
 }
 
 impl UnitFootprint {

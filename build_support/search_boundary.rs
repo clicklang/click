@@ -181,15 +181,18 @@ impl Boundary<'_> {
                 self.function.as_str(),
                 "admit_clause"
                     | "finish"
+                    | "finish_with_boundary"
                     | "take_returned_footprint"
                     | "admit"
                     | "finish_group"
                     | "retain_frontier"
             ))
+            || self.path == "src/kernel/functions/return_admission.rs"
             || (self.path == "src/kernel/functions.rs"
                 && matches!(
                     self.function.as_str(),
                     "produced_composite_frontier_conflict"
+                        | "check_composite_frontier"
                         | "construct_composite_resource_body"
                         | "recover_candidate_stable_view_resources"
                 )))
@@ -222,8 +225,12 @@ impl Boundary<'_> {
         }
         if ((self.path == "src/kernel/functions/mixed_return_resources.rs"
             && self.function == "project_return_resource_cores")
+            || self.path == "src/kernel/functions/return_admission.rs"
             || (self.path == "src/kernel/functions.rs"
-                && self.function == "produced_composite_frontier_conflict"))
+                && matches!(
+                    self.function.as_str(),
+                    "produced_composite_frontier_conflict" | "check_composite_frontier"
+                )))
             && matches!(
                 name,
                 "expand_composite_resource_fact"

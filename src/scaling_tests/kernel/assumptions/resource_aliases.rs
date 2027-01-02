@@ -247,3 +247,44 @@ fn folded_overlap_selects_one_containment_by_byte_range() {
         );
     }
 }
+
+#[test]
+fn folded_return_boundary_is_prepared_before_the_call() {
+    use crate::kernel::test_terms::int32_pointer;
+    for same_block in [true, false] {
+        let samples = [8u64, 32, 128].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = Address::symbolic(Variable(892_000));
+            let owner = |i| {
+                let pointer = if same_block {
+                    base.clone()
+                } else {
+                    Address::symbolic(Variable(892_000 + i))
+                };
+                ResourceFact::own(Resource::Composite {
+                    name: format!("piece{i}"),
+                    arguments: vec![crate::kernel::AlgebraicValue::Program(int32_pointer(
+                        pointer,
+                    ))]
+                    .into(),
+                })
+            };
+            let frame = ResourceContext::new().unchecked_with_facts((0..size).map(owner));
+            let (boundary, work) = crate::instrumentation::measure_deterministic_work(|| {
+                frame.folded_boundary(&base.base).unwrap()
+            });
+            assert_eq!(matches!(boundary, Resource::Star(_)), same_block);
+            let removed = frame
+                .clone()
+                .without_exact_representation(&owner(0))
+                .unwrap();
+            assert_eq!(removed.folded_boundary(&base.base).is_some(), same_block);
+            assert_eq!(frame.folded_boundary(&base.base), Some(boundary));
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 16),
+            "{samples:?}"
+        );
+    }
+}

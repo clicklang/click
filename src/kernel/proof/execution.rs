@@ -11733,7 +11733,7 @@ impl ExecutionProofCore {
             &self.checked_call_events,
         );
         let mut opening_budget = None;
-        let result = if before.is_shared_input(instance.identity()) {
+        let mut result = if before.is_shared_input(instance.identity()) {
             if destroy || selected_children.is_some() {
                 return Err(InstanceUnfoldError::Construction(
                     "use `with` for a shared input".into(),
@@ -11782,12 +11782,13 @@ impl ExecutionProofCore {
         }
         .map_err(InstanceUnfoldError::Construction)?;
         capture.finish();
-        let after_facts = result
+        let mut after_facts = result
             .semantic_facts
             .iter()
             .fold(before_facts.clone(), |facts, fact| {
                 facts.with_kernel_checked_fact(fact.clone())
             });
+        after_facts.record_sample_boundaries(before, std::mem::take(&mut result.shared_boundaries));
         let checked = CheckedResourceRewrite {
             before_state: before.clone(),
             after_state: result.state.clone(),

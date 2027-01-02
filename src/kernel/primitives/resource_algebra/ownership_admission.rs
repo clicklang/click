@@ -162,6 +162,17 @@ impl ResourceContext {
         frontier: &[ResourceFact],
         assumptions: &PureFactContext,
     ) -> Result<Option<(ResourceFact, ResourceFact)>, ResourceContextValidityError> {
+        self.check_return_boundary(frontier, assumptions, None)
+    }
+
+    /// A call may defer an unknown boundary to a proof. Continue checking
+    /// every remaining piece, including after the first deferred goal.
+    pub(in crate::kernel) fn check_return_boundary(
+        &self,
+        frontier: &[ResourceFact],
+        assumptions: &PureFactContext,
+        mut missing: Option<&mut Vec<Proposition>>,
+    ) -> Result<Option<(ResourceFact, ResourceFact)>, ResourceContextValidityError> {
         for piece in frontier {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(entry) = self.exclusive_boundary_owner(piece) {
@@ -171,10 +182,16 @@ impl ResourceContext {
                 ConstantOwnedOverlap::Clear => None,
                 ConstantOwnedOverlap::Overlap(entry) => Some(self.fact(entry).clone()),
                 ConstantOwnedOverlap::Unsupported => {
-                    return Err(ResourceContextValidityError::UnestablishedOwnedBoundary(
-                        self.missing_ownership_boundary(piece)
-                            .expect("owned memory boundary"),
-                    ));
+                    let goal = self
+                        .missing_ownership_boundary(piece)
+                        .expect("owned memory boundary");
+                    let Some(goals) = missing.as_deref_mut() else {
+                        return Err(ResourceContextValidityError::UnestablishedOwnedBoundary(
+                            goal,
+                        ));
+                    };
+                    goals.push(*goal);
+                    continue;
                 }
             };
             if let Some(held) = held {
@@ -276,6 +293,7 @@ impl ResourceContext {
     pub(in crate::kernel) fn admit_returned_partition(
         transfer: crate::kernel::functions::ReturnedOwnershipPartition,
         assumptions: &PureFactContext,
+        mut missing: Option<&mut Vec<Proposition>>,
     ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
         #[cfg(any(test, feature = "test-support"))]
@@ -286,27 +304,20 @@ impl ResourceContext {
             let _checking =
                 crate::instrumentation::CheckingWorkScope::new("returned output boundary", 1);
             crate::instrumentation::record_deterministic_work(1);
-            match retained.admit_returned_frontier(std::slice::from_ref(piece), assumptions) {
-                FlatBodyAdmission::Admitted => {}
-                FlatBodyAdmission::Unestablished(required) => {
-                    return Err(ResourceContextValidityError::UnestablishedOwnedBoundary(
-                        required,
-                    ));
-                }
-                FlatBodyAdmission::Unsupported => {
-                    return Err(ResourceContextValidityError::UnsupportedOwnershipBoundary);
-                }
-                FlatBodyAdmission::Conflict { piece, held } => {
-                    return Err(match (held.memory_own_range(), piece.memory_own_range()) {
-                        (Some(left), Some(right)) => {
-                            ResourceContextValidityError::OverlappingOwnedMemoryResources {
-                                left: left.clone(),
-                                right: right.clone(),
-                            }
+            if let Some((piece, held)) = retained.check_return_boundary(
+                std::slice::from_ref(piece),
+                assumptions,
+                missing.as_deref_mut(),
+            )? {
+                return Err(match (held.memory_own_range(), piece.memory_own_range()) {
+                    (Some(left), Some(right)) => {
+                        ResourceContextValidityError::OverlappingOwnedMemoryResources {
+                            left: left.clone(),
+                            right: right.clone(),
                         }
-                        _ => ResourceContextValidityError::DuplicateOwnedResourceFact(*piece),
-                    });
-                }
+                    }
+                    _ => ResourceContextValidityError::DuplicateOwnedResourceFact(piece),
+                });
             }
         }
         let (frame, inserted) =

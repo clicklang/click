@@ -2709,8 +2709,20 @@ range to be empty. When [several folded owners](https://github.com/clicklang/cli
 use the same pointer, Click can identify one by the bytes it contains.
 The caller must still own that resource. A [containment fact alone](https://github.com/clicklang/click/blob/master/mdtests/shared_folded_absent.md),
 an empty range, or a view of the next byte cannot exclude acquisition.
-Click also checks the storage returned by a helper against the caller's
-retained permissions.
+Opening the share records the boundary against the caller's permissions
+at that point. When asked to prove the count is zero, `close()` uses
+that boundary even if the caller has since transferred the owner.
+
+Every call that returns ownership must establish separation from the
+caller's retained permissions. Transferring a consumed cell back carries
+that evidence. A call that acquires new storage can leave a
+`separate` goal for the caller. This applies to
+[ordinary returns](https://github.com/clicklang/click/blob/master/mdtests/ordinary_return_boundary.md)
+as well as acquisitions through a share. For example, when the caller keeps [two folded owners](https://github.com/clicklang/click/blob/master/mdtests/shared_return_boundary.md)
+on the same block, `step()` asks for
+`separate(memory(data[0..2]), last(data) * tail(data))`.
+The caller can supply the proof with `step(lock, { s: s }) by { close(); }`
+if the contract provides that premise.
 
 The [linked stack](https://github.com/clicklang/click/blob/master/mdtests/shared_stack.md)
 changes which nodes belong to the invariant on every push or successful

@@ -4,7 +4,52 @@ use crate::kernel::functions::quantity_exclusion::{
     excluded_by_separation, required_ranges, separated_peer,
 };
 
+pub(super) struct SampleBoundary {
+    before: Arc<ExecutionState>,
+    members: Vec<crate::kernel::functions::SharedBoundary>,
+}
+
 impl PureFactStore {
+    pub(in crate::kernel::proof) fn record_sample_boundaries(
+        &mut self,
+        before: &ExecutionState,
+        boundaries: Vec<crate::kernel::functions::SharedBoundary>,
+    ) {
+        if boundaries.is_empty() {
+            return;
+        }
+        let before = Arc::new(before.clone());
+        let mut by_condition = std::collections::BTreeMap::new();
+        for boundary in boundaries {
+            by_condition
+                .entry(boundary.empty.clone())
+                .or_insert_with(Vec::new)
+                .push(boundary);
+        }
+        for (empty, members) in by_condition {
+            self.sample_boundaries.insert(
+                empty,
+                Arc::new(SampleBoundary {
+                    before: before.clone(),
+                    members,
+                }),
+            );
+        }
+    }
+
+    fn proves_sample_empty(&self, goal: &Proposition) -> bool {
+        let Proposition::ConditionIs(condition, true) = goal else {
+            return false;
+        };
+        let Some(sample) = self.sample_boundaries.get(condition) else {
+            return false;
+        };
+        sample.members.iter().any(|member| {
+            crate::instrumentation::record_deterministic_work(1);
+            member.proves_empty(&sample.before, self.assumptions())
+        })
+    }
+
     fn guarded_part(&self, guard: &Proposition) -> Option<(&Resource, &Resource)> {
         let Proposition::Implies(_, part) = self.guarded_parts.get(guard)?.as_ref() else {
             return None;
@@ -50,7 +95,9 @@ impl PureFactStore {
         state: Option<&ExecutionState>,
         definitions: &[CompositeResourceDefinition],
     ) -> bool {
-        !self.guarded_parts.is_empty() && self.check_exclusion(goal, state, definitions).is_some()
+        self.proves_sample_empty(goal)
+            || (!self.guarded_parts.is_empty()
+                && self.check_exclusion(goal, state, definitions).is_some())
     }
 
     fn check_exclusion(

@@ -1,8 +1,8 @@
 # A symbolic return boundary uses its explicit frame proof
 
-The returned middle range has two symbolic neighbors. Its separation proof
-names the complete retained footprint; return admission checks that retained
-proof directly rather than searching the frame or its aliases.
+The returned middle range has two symbolic neighbors. The goal at the call
+names the complete retained footprint. The caller builds the separation
+proof from the adjacent ranges inside the step.
 
 ```c filename=symbolic_frame_proof.c
 void acquire_middle(int *p, int n, int m);
@@ -35,13 +35,12 @@ void forward(int32* p, int32 n, int32 m) {
     have separate(memory(p[m..16]), memory(p[n..m])) by {
         apply(separation::separate_symm(memory(p[n..m]), memory(p[m..16])));
     }
-    have separate(memory(p[0..n]) * memory(p[m..16]), memory(p[n..m])) by {
-        apply(separation::separate_star(memory(p[0..n]), memory(p[m..16]), memory(p[n..m])));
-    }
-    have separate(memory(p[n..m]), memory(p[0..n]) * memory(p[m..16])) by {
+    step() by {
+        have separate(memory(p[0..n]) * memory(p[m..16]), memory(p[n..m])) by {
+            apply(separation::separate_star(memory(p[0..n]), memory(p[m..16]), memory(p[n..m])));
+        }
         apply(separation::separate_symm(memory(p[0..n]) * memory(p[m..16]), memory(p[n..m])));
     }
-    step();
 }
 ```
 
