@@ -3129,12 +3129,38 @@ the last read through `&v[i][j]` ends both shared loans. The function
 can then write through `&mut v[i][j]` and return the value it read.
 
 An indexing function can [return its loan](#returning-a-borrowed-element)
-to its caller. Element loans support type parameters, scalars, boxes and
-supported algebraic values. A vector can also carry inline records through
-[generic cleanup](#consuming-a-record-through-a-generic-operation).
-Borrowing a concrete inline record by index and pushing a standalone
-record directly still require a conversion between a record place and
-its constructor value. The importer does not support these operations.
+to its caller. Element loans support type parameters, scalars, boxes,
+supported algebraic values and inline records.
+
+The [inline record proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/inline-records/borrow.click)
+use a `Drain` with a `slot: Option<Box<u32>>` field and a
+[consuming destructor](#consuming-a-record-through-a-generic-operation).
+In `append`, `v.push(d)` moves the entire record. Under the usual length
+bound, the previous elements are unchanged and the new element satisfies
+`v[old(v.len())] == old(d)`. The field
+owner moves with the value. The storage that held the argument stays
+local to the call. The same rule applies to `q.push_back(d)` on a
+`VecDeque` and to a record literal passed directly as an argument.
+
+With `requires i < v.len();`, a function returning `&v[i]` can promise
+`*result == v[i]`. A function returning `&mut v[i]` can promise
+`*result == old(v[i])`. Read a field through the reference with
+`d.slot`. In a proof, `let { result: selected } = step();` at the index
+call gives the same field access through `selected.slot`. To bind the
+payload of a logical element, match its constructor, as in
+`match old(v[i]) { inline_records::Drain::Drain(s) => (result == s) }`.
+In `take_at`, `d.slot.take()` returns that option and its owner. The
+loan ends with `None` in the slot. The length and all other elements
+stay unchanged.
+
+A record literal may list fields in any order. Constructor patterns
+bind them in declaration order. In `retag<T>`, the mutable loan of a
+`Row<T>` changes only `tag` and preserves the owner of `value`.
+In `tag_at`, Rust places `value` before `tag` in memory for `Row<u32>`,
+and the pattern still reads `inline_records::Row::Row(flag, n)`. In
+`append_copy`, that same instantiation is `Copy`, so Rust can read the
+original `row.tag` after pushing `row`. In `round_trip`, `v.len()` and
+`v[0u64]` in the proof refer to the function's local vector.
 
 At a loop back edge Click requires the same [stable view
 identities](../internals/stable-views.md#loops-and-branches) as at the
@@ -3770,8 +3796,9 @@ check a store through a boxed field and rule out a panicking variant.
 An unchanged discriminant requires a guarantee from the method.
 
 Crate enums with lifetime or const parameters and recursive variant
-definitions remain unsupported. A record with its own `Drop` method cannot
-be embedded by value.
+definitions remain unsupported. For a record with its own `Drop` method
+stored by value, see [consuming a record through a generic operation](#consuming-a-record-through-a-generic-operation)
+and [`Work::Pair`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-drop/records.rs).
 Click also cannot yet reduce a callee's `match` precondition over a call
 result whose constructor the caller knows only from the call's
 postcondition (`perimeter(square(side))`).

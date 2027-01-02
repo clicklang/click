@@ -380,3 +380,62 @@ fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
         "unrelated holdings are not visited: {beside:?}"
     );
 }
+
+/// The mandatory cell is looked up in the completed entry partition.
+/// Extra owners in the same block must not turn the query into a scan.
+#[test]
+fn a_counted_unit_is_excluded_by_one_indexed_entry_cell() {
+    use crate::kernel::{AddressBase, AddressOffset, program_expression as c};
+    let sample = |size: u32, overlaps: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut definitions = [CompositeResourceDefinition::new(
+            "cell",
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
+            None,
+            false,
+            vec![ResourceSpec::owned_memory(MemorySegment::new(
+                c::variable("p"),
+                c::int32_literal(0),
+                c::int32_literal(1),
+            ))],
+            vec![],
+        )];
+        crate::kernel::propagate_body_reach(&mut definitions);
+        let base = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
+        let cell = ResourceFact::own_composite("cell".into(), vec![int32_pointer(base.clone())]);
+        let member =
+            ResourceFact::own_quantity(cell.resource().clone(), stored(int32_variable(17)));
+        let frame = ResourceContext::new()
+            .unchecked_with_fact(member.clone())
+            .unchecked_with_facts((0..size).map(|i| {
+                let start = 2 * i + u32::from(!overlaps);
+                ResourceFact::own_memory(int32_literal_range(base.clone(), start, start + 1))
+            }));
+        let written = [crate::kernel::functions::CheckedResourceFact {
+            fact: member,
+            role: ResourceTransferRole::Borrow,
+            state_source: ResourceStateSource::Entry,
+            clause_position: None,
+            section_index: None,
+            selected_mutex_source: None,
+            mutex_storage: None,
+        }];
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::admit_declared_entry_resources(
+                frame,
+                &written,
+                &[],
+                &ExecutionState::new(),
+                &definitions,
+                &PureFactContext::new(),
+            )
+        });
+        let (_, bounds) = result.unwrap();
+        assert_eq!(bounds.len(), usize::from(overlaps));
+        work
+    };
+    for overlaps in [false, true] {
+        let work = [4, 16, 64, 256].map(|size| sample(size, overlaps));
+        assert!(work[0] > 0 && work[3] <= 2 * work[0] + 64, "{work:?}");
+    }
+}

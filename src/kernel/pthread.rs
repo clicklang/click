@@ -527,7 +527,6 @@ fn mutex_exchange(
         let (next, evidence) = context
             .map_err(|error| error.into_runtime_error(mutex))?
             .into_runtime_transition();
-        if !acquiring {}
         (next, evidence)
     };
     if acquiring && let Some(output) = guard {

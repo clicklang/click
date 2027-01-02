@@ -502,6 +502,7 @@ impl Parser {
             fields,
             aggregate_fields,
             aggregate_unions,
+            product: None,
             rust_drop_glue: false,
             size: size_bytes.into(),
             alignment_bytes: struct_alignment,

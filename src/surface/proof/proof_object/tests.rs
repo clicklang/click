@@ -8018,16 +8018,15 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
             );
             let retained_pure_root = pure_root.clone();
             assert!(
-                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &[]).is_none(),
+                pure_root.driver().try_deduce(&[]).is_none(),
                 "omitting the named premise must reject the restricted candidate"
             );
             assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             let before_restricted = fact_node_allocations();
-            let pure_closed = crate::surface::proof::ProofSearch::try_deduce(
-                &(pure_root),
-                std::slice::from_ref(surface_premise),
-            )
-            .unwrap_or_else(|| panic!("deduce should retain the checked typed {label} rule"));
+            let pure_closed = pure_root
+                .driver()
+                .try_deduce(std::slice::from_ref(surface_premise))
+                .unwrap_or_else(|| panic!("deduce should retain the checked typed {label} rule"));
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let proof_work = ordinary_arithmetic_work_size(pure_closed.certificate().steps())
                 .expect("ordinary restricted arithmetic output");
@@ -8160,7 +8159,7 @@ fn branch_exported_premise_uses_one_selected_anchor_with_logarithmic_work() {
             closed.certificate().steps()
         );
         for omitted in [&expected_premises[..1], &expected_premises[1..]] {
-            assert!(crate::surface::proof::ProofSearch::try_deduce(&root, omitted).is_none());
+            assert!(root.driver().try_deduce(omitted).is_none());
         }
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -8346,15 +8345,16 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
                 std::slice::from_ref(&upper_premise),
             ] {
                 assert!(
-                    crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none(),
+                    pure_root.driver().try_deduce(omitted).is_none(),
                     "omitting either theorem premise must reject the restricted candidate"
                 );
                 assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             }
             let before_restricted = fact_node_allocations();
-            let pure_closed =
-                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &selected_premises)
-                    .expect("deduce should retain the checked two-premise rule");
+            let pure_closed = pure_root
+                .driver()
+                .try_deduce(&selected_premises)
+                .expect("deduce should retain the checked two-premise rule");
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let allocation_bound = allocation_per_step
                 * ordinary_arithmetic_work_size(pure_closed.certificate().steps())
@@ -8465,15 +8465,14 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
             std::slice::from_ref(&strict_lower_premise),
             std::slice::from_ref(&upper_premise),
         ] {
-            assert!(
-                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
-            );
+            assert!(pure_root.driver().try_deduce(omitted).is_none());
             assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
         }
         let before_restricted = fact_node_allocations();
-        let pure_closed =
-            crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &strict_selected_premises)
-                .expect("restricted strict-lower solve should advance one Proof");
+        let pure_closed = pure_root
+            .driver()
+            .try_deduce(&strict_selected_premises)
+            .expect("restricted strict-lower solve should advance one Proof");
         let restricted_allocations = fact_node_allocations() - before_restricted;
         let allocation_bound = allocation_per_step
             * ordinary_arithmetic_work_size(pure_closed.certificate().steps())
@@ -8632,9 +8631,7 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
             std::slice::from_ref(&less_equal),
             std::slice::from_ref(&not_less_than),
         ] {
-            assert!(
-                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
-            );
+            assert!(pure_root.driver().try_deduce(omitted).is_none());
             assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
         }
         let restricted_derivation = plan_solve_certificate(
@@ -8671,7 +8668,9 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
             .unwrap_or_else(|error| panic!("the named equality plan failed: {error:?}"))
             .expect("the named equality plan should close through checked Proof operations");
         assert!(planned_closed.is_complete());
-        let pure_closed = crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &selected)
+        let pure_closed = pure_root
+            .driver()
+            .try_deduce(&selected)
             .expect("deduce should retain the checked equality theorem");
         assert!(ordinary_arithmetic_work_size(pure_closed.certificate().steps()).is_some());
         assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
@@ -8774,9 +8773,9 @@ fn ge_and_not_gt_equality_solve_retains_one_indexed_theorem_application() {
             "size {size} fixed-state >=/not-> equality solve retained unexpected steps: {:#?}",
             closed.certificate().steps()
         );
-        assert!(crate::surface::proof::ProofSearch::try_deduce(&root, &selected).is_some());
+        assert!(root.driver().try_deduce(&selected).is_some());
         for omitted in [&selected[..1], &selected[1..], &[]] {
-            assert!(crate::surface::proof::ProofSearch::try_deduce(&root, omitted).is_none());
+            assert!(root.driver().try_deduce(omitted).is_none());
         }
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -8873,9 +8872,9 @@ fn le_and_neq_strict_solve_retains_one_indexed_arithmetic_step() {
         );
         assert!(closed.is_complete());
         assert!(ordinary_arithmetic_work_size(closed.certificate().steps()).is_some());
-        assert!(crate::surface::proof::ProofSearch::try_deduce(&root, &selected).is_some());
+        assert!(root.driver().try_deduce(&selected).is_some());
         for omitted in [&selected[..1], &selected[1..], &[]] {
-            assert!(crate::surface::proof::ProofSearch::try_deduce(&root, omitted).is_none());
+            assert!(root.driver().try_deduce(omitted).is_none());
         }
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -9105,15 +9104,14 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
                 std::slice::from_ref(&selected[0]),
                 std::slice::from_ref(&selected[1]),
             ] {
-                assert!(
-                    crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
-                );
+                assert!(pure_root.driver().try_deduce(omitted).is_none());
                 assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             }
             let before_restricted = fact_node_allocations();
-            let pure_closed =
-                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), selected)
-                    .expect("deduce should retain the symbolic arithmetic theorem");
+            let pure_closed = pure_root
+                .driver()
+                .try_deduce(selected)
+                .expect("deduce should retain the symbolic arithmetic theorem");
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let restricted_bound = bound(label, true, logarithmic_height);
             assert!(
@@ -9662,16 +9660,16 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
                     .map(|(_, premise)| premise.clone())
                     .collect::<Vec<_>>();
                 assert!(
-                    crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &omitted)
-                        .is_none(),
+                    pure_root.driver().try_deduce(&omitted).is_none(),
                     "omitting a theorem premise must reject the restricted candidate"
                 );
                 assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             }
             let before_restricted = fact_node_allocations();
-            let pure_closed =
-                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), selected)
-                    .expect("deduce should retain the checked predecessor rule");
+            let pure_closed = pure_root
+                .driver()
+                .try_deduce(selected)
+                .expect("deduce should retain the checked predecessor rule");
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let allocation_bound = allocation_per_step
                 * ordinary_arithmetic_work_size(pure_closed.certificate().steps())

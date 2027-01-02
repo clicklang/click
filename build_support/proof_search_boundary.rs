@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use syn::visit::Visit;
 
 pub const MANIFEST: &str = include_str!("proof_search_edges.tsv");
+const SEARCH_LOWERING_MANIFEST: &str = include_str!("search_lowering_edges.tsv");
 const NORMALIZE_EXPANSION_MANIFEST: &str = include_str!("normalize_expansion_edges.tsv");
 pub const OWNERSHIP_FALLBACK_MANIFEST: &str = include_str!("ownership_fallback_edges.tsv");
 const DRIVER_METHODS: &str = include_str!("proof_driver_methods.txt");
@@ -39,16 +40,120 @@ fn is_normalize_expansion_target(target: &str) -> bool {
     )
 }
 
+// ProofSearch methods sometimes live next to operations. These planner
+// modules also have free functions and local types that do discovery.
+fn search_module(path: &str) -> bool {
+    path == "src/surface/planning.rs"
+        || path.starts_with("src/surface/planning/")
+        || path.strip_prefix("src/surface/proof/").is_some_and(|name| {
+            matches!(
+                name.split(['/', '.']).next(),
+                Some(
+                    "smart_closures"
+                        | "smart_execution"
+                        | "selected_arithmetic"
+                        | "signed_definedness"
+                        | "wide_arithmetic"
+                        | "guarded_consequents"
+                        | "execution_planning"
+                )
+            )
+        })
+}
+
+// Written instructions enter through the driver. Existing search callers
+// are inventoried by file, enclosing function, API and exact count. Neither
+// an expansion-only ProofStep nor a typed claim is a lowering operation.
+fn is_search_lowering_target(target: &str) -> bool {
+    target.starts_with("apply_step(")
+        || target.starts_with("lower_fixed_state_proposition")
+        || target.starts_with("lower_pure_theorem_proposition")
+        || target.starts_with("lower_stated_proposition")
+        || matches!(
+            target,
+            "driver.try_deduce"
+                | "SelectedPremises::Written"
+                | "lower_surface_proposition"
+                | "lower_integer_surface_proposition"
+                | "lower_cited_surface_proposition"
+                | "lower_surface_goal"
+                | "lower_surface_goal_recording_introductions"
+                | "lower_rewrite_equality"
+                | "lower_conjunct_label"
+                | "lower_proposition_in_mode"
+                | "lower_at_execution_frontier"
+                | "lower_named_formula"
+                | "apply_have_step"
+                | "apply_named_have_step"
+                | "lower_proposition_spelling"
+                | "lower_proposition_spelling_owing"
+                | "surface_lowers_to"
+                | "goal_lowers_from"
+                | "cite_premise"
+                | "cite_premises"
+                | "open_have"
+                | "open_have_as_written"
+                | "open_source_have"
+                | "begin_have"
+        )
+}
+
+// Printing a certificate can construct written steps. Submitting one
+// directly for checking crosses the same boundary as an explicit lowering.
+// Only inspect the outer constructor so a typed step can carry a proof.
+fn submitted_proposition(step: &syn::Expr) -> Option<&'static str> {
+    let path = match step {
+        syn::Expr::Call(call) => {
+            let syn::Expr::Path(path) = call.func.as_ref() else {
+                return None;
+            };
+            &path.path
+        }
+        syn::Expr::Struct(step) => &step.path,
+        syn::Expr::Paren(group) => return submitted_proposition(&group.expr),
+        syn::Expr::Group(group) => return submitted_proposition(&group.expr),
+        _ => return None,
+    };
+    match path.segments.last()?.ident.to_string().as_str() {
+        "have" | "have_applied" | "Have" => Some("apply_step(Have)"),
+        "Reveal" => Some("apply_step(Reveal)"),
+        "LetSatisfy" => Some("apply_step(LetSatisfy)"),
+        "Instantiate" => Some("apply_step(Instantiate)"),
+        "CheckUintn" => Some("apply_step(CheckUintn)"),
+        "If" => Some("apply_step(If)"),
+        "Cases" => Some("apply_step(Cases)"),
+        "Rewrite" => Some("apply_step(Rewrite)"),
+        "ApplyFact" | "ApplyFactUsing" => Some("apply_step(ApplyFact)"),
+        "ApplyPlannedTheorem" | "integer_application" => Some("apply_step(ApplyPlannedTheorem)"),
+        "ArithmeticUsing" => Some("apply_step(ArithmeticUsing)"),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Inventory {
+    search_module: bool,
     function: String,
     owner: String,
     edges: BTreeMap<(String, String, String), usize>,
     errors: Vec<String>,
 }
 impl Inventory {
+    fn submission(&mut self, method: &syn::Ident, step: Option<&syn::Expr>) {
+        if (self.search_module || self.owner == "ProofSearch")
+            && matches!(
+                method.to_string().as_str(),
+                "apply" | "apply_step" | "apply_step_then_close"
+            )
+            && let Some(target) = step.and_then(submitted_proposition)
+        {
+            self.record(target);
+        }
+    }
+
     fn record(&mut self, target: &str) {
-        if is_normalize_expansion_target(target)
+        if (self.search_module || self.owner == "ProofSearch") && is_search_lowering_target(target)
+            || is_normalize_expansion_target(target)
             || TARGETS
                 .lines()
                 .chain(OWNERSHIP_FALLBACK_TARGETS.lines())
@@ -187,8 +292,30 @@ impl<'ast> Visit<'ast> for Inventory {
         self.function = previous;
     }
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        // ProofSearch::try_deduce takes selected evidence. The driver's
+        // method accepts written premises and elaborates them first.
+        if call.method == "try_deduce" {
+            self.record("driver.try_deduce");
+        }
+        self.submission(&call.method, call.args.first());
         self.record(&call.method.to_string());
         syn::visit::visit_expr_method_call(self, call);
+    }
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(function) = call.func.as_ref()
+            && let Some(segment) = function.path.segments.last()
+        {
+            if let Some(owner) = function.path.segments.iter().rev().nth(1) {
+                if owner.ident == "ProofDriver" && segment.ident == "try_deduce" {
+                    self.record("driver.try_deduce");
+                }
+                if owner.ident == "SelectedPremises" && segment.ident == "Written" {
+                    self.record("SelectedPremises::Written");
+                }
+            }
+            self.submission(&segment.ident, call.args.iter().nth(1));
+        }
+        syn::visit::visit_expr_call(self, call);
     }
     fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
         if let Some(last) = expr.path.segments.last() {
@@ -213,18 +340,23 @@ impl<'ast> Visit<'ast> for Inventory {
 }
 
 pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
-    let mut visitor = Inventory::default();
+    let mut visitor = Inventory {
+        search_module: search_module(path),
+        ..Inventory::default()
+    };
     visitor.visit_file(file);
     visitor
         .edges
         .into_iter()
         .map(|((owner, caller, target), count)| {
             // Reviewed roles describe callers, not a transitive complexity proof.
-            let role = if caller.is_empty() {
+            let role = if is_search_lowering_target(&target) {
+                "search-lowering"
+            } else if caller.is_empty() {
                 "import"
             } else if owner == "ProofDriver"
                 && caller == "apply_step_without_outcome_wrapping"
-                && target == "apply_arithmetic_using"
+                && target == "apply_cited_arithmetic"
             {
                 // ArithmeticUsing is a smart step, not a certificate checker.
                 // This one dispatch is distinct from arbitrary operation search.
@@ -314,12 +446,14 @@ pub fn expected() -> BTreeMap<String, usize> {
         // Legacy normalization has its own ratchet in required CI. A
         // general proof-search allowance cannot authorize these references.
         .filter(|line| {
-            !line
-                .rsplit('\t')
-                .nth(1)
-                .is_some_and(is_normalize_expansion_target)
+            !line.contains("\tsearch-lowering\t")
+                && !line
+                    .rsplit('\t')
+                    .nth(1)
+                    .is_some_and(is_normalize_expansion_target)
         })
         .chain(NORMALIZE_EXPANSION_MANIFEST.lines())
+        .chain(SEARCH_LOWERING_MANIFEST.lines())
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .map(|line| {
             let (key, count) = line.rsplit_once('\t').expect("dependency record count");
@@ -340,7 +474,11 @@ pub fn check(path: &str, file: &syn::File) -> Result<(), Vec<String>> {
     for (key, count) in &actual {
         if expected.get(key).copied().unwrap_or(0) != *count {
             let target = key.rsplit_once('\t').expect("dependency inventory key").1;
-            if is_normalize_expansion_target(target) {
+            if is_search_lowering_target(target) {
+                errors.push(format!(
+                    "new or changed lowering in search: {key} ({count} references); elaborate written input in the driver and pass typed propositions into search"
+                ));
+            } else if is_normalize_expansion_target(target) {
                 errors.push(format!(
                     "new or changed legacy normalization reference: {key} ({count} references); expand through checked proof steps"
                 ));

@@ -731,7 +731,7 @@ fn reject_aggregate_parameter_storage_resource(
         {
             return Err(ClickError::new(format!(
                 "by-value parameter `{parameter}` supplies its field values directly; its private storage cannot be an input resource"
-            )));
+            )).with_kind(ClickErrorKind::Type));
         }
     }
     Ok(())

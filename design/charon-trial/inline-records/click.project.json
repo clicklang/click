@@ -1,0 +1,32 @@
+{
+  "units": {
+    "inline_records": {
+      "language": "rust",
+      "sources": {
+        "borrow.rs": {}
+      },
+      "crate": {
+        "name": "inline_records",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "inline_records::append",
+          "inline_records::enqueue",
+          "inline_records::single",
+          "inline_records::get",
+          "inline_records::get_mut",
+          "inline_records::occupied",
+          "inline_records::take_at",
+          "inline_records::round_trip",
+          "inline_records::tagged",
+          "inline_records::retag",
+          "inline_records::tag_at",
+          "inline_records::append_copy"
+        ],
+        "files": [
+          "borrow.rs"
+        ]
+      }
+    }
+  }
+}

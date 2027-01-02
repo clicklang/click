@@ -192,7 +192,6 @@ pub(super) fn refresh_memory(
     assumptions: &mut PureFactContext,
     facts: &mut Vec<Proposition>,
 ) -> Result<ExecutionState, ResourceRewriteRefusal> {
-    let zero = KernelTerm::int32_literal(0);
     let mut exposed = Vec::new();
     for member in body.facts() {
         crate::instrumentation::record_deterministic_work(1);
@@ -230,9 +229,6 @@ pub(super) fn refresh_memory(
             if !has_storage(name, definitions) || member.has_proven_zero_quantity(assumptions) {
                 continue;
             }
-            let count = member
-                .owned_quantity_stored()
-                .ok_or("a shared member must be owned")?;
             let footprint = OwnedFootprintDerivation::new(definitions, state, assumptions)
                 .unit_footprint(member)
                 .ok_or("unknown shared member")?;
@@ -254,23 +250,16 @@ pub(super) fn refresh_memory(
                         .is_some_and(|(_, bytes)| bytes > 0)
                 });
             if !held {
-                let frontier = ranges
-                    .iter()
-                    .cloned()
-                    .map(ResourceFact::own_memory)
-                    .collect::<Vec<_>>();
                 let excluded =
-                    excludes_unit(&state.resources, &frontier, definitions, state, assumptions);
+                    footprint.excluded_by(&state.resources, definitions, state, assumptions);
                 if excluded != Ok(true) {
                     exposed.push((member, footprint.possible_writes(), excluded.err()));
                     continue;
                 }
             }
-            StoredConditionTerm::word32_compare_views(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [count.operand_view(), MachineOperandView::Shared(&zero)],
-            )
+            member
+                .zero_quantity_condition()
+                .ok_or("a shared member must be owned")?
         } else {
             continue;
         };
@@ -316,73 +305,6 @@ pub(super) fn refresh_memory(
     Ok(state.clone().with_memory(memory))
 }
 
-/// A unit needs every byte in its footprint. Check flat owners with
-/// the ordinary partition index and select a folded owner by block.
-/// A definite overlap with retained ownership or a stable view excludes
-/// the whole unit. A missing candidate proves no exclusion.
-pub(super) fn excludes_unit(
-    frame: &ResourceContext,
-    memory: &[ResourceFact],
-    definitions: &[CompositeResourceDefinition],
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> Result<bool, &'static str> {
-    const UNKNOWN: &str = "cannot establish separation of shared memory";
-    if frame
-        .checked_frontier_boundary_conflict(memory, assumptions)
-        .map_err(|_| UNKNOWN)?
-        .is_some()
-    {
-        return Ok(true);
-    }
-    for range in memory.iter().filter_map(ResourceFact::memory_own_range) {
-        if range.is_unnamed_footprint() {
-            return Err(UNKNOWN);
-        }
-        if frame
-            .intersecting_borrowed_view(range, assumptions)
-            .is_some()
-        {
-            return Ok(true);
-        }
-        let Some(owner) = frame.sole_folded_owner_in_block(&range.base().base)? else {
-            continue;
-        };
-        if owner.has_proven_zero_quantity(assumptions) {
-            continue;
-        }
-        // A conditional or recursive footprint can overestimate the
-        // bytes actually owned. It cannot justify an empty sample.
-        let Resource::Composite { name, .. } = owner.resource() else {
-            return Err(UNKNOWN);
-        };
-        let definition = resource_definition(definitions, name).ok_or(UNKNOWN)?;
-        if definition.has_empty_body() {
-            continue;
-        }
-        let footprint = OwnedFootprintDerivation::new(definitions, state, assumptions)
-            .unit_footprint(owner)
-            .ok_or(UNKNOWN)?;
-        for held in footprint.required {
-            if crate::kernel::primitives::contract_entry_memory_overlap(&held, range, assumptions) {
-                return owner
-                    .has_proven_positive_quantity(assumptions)
-                    .then_some(true)
-                    .ok_or(UNKNOWN);
-            }
-            if !held.base().blocks_proven_distinct(range.base())
-                && !candidate_memory_ranges_proven_separate(&held, range, assumptions)
-            {
-                return Err(UNKNOWN);
-            }
-        }
-        if !footprint.complete {
-            return Err(UNKNOWN);
-        }
-    }
-    Ok(false)
-}
-
 /// Interference may supply a new owner even when the callee took no
 /// corresponding input. Check its memory against the retained caller frame.
 pub(super) fn check_returned_memory(
@@ -422,7 +344,7 @@ pub(super) fn check_returned_memory(
             memory.extend(ranges.into_iter().map(ResourceFact::own_memory));
         }
     }
-    if excludes_unit(
+    if quantity_exclusion::excludes_unit(
         frame,
         &memory,
         interface.composite_resource_definitions(),

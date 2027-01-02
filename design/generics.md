@@ -5,6 +5,8 @@ move and drop an unknown value. This document compares the four clients
 of Click's generic machinery. The [design](#one-contract-many-instances)
 starts with a substitution law. The [architecture assessment](#architecture-assessment)
 applies it to ownership, destruction and returned loans.
+The [cross-language audit](generics-audit.md) tests where that law holds,
+including what happens when a caller cannot see a definition.
 
 ## Verifier design check
 
@@ -31,6 +33,47 @@ applies it to ownership, destruction and returned loans.
   grows an argument, or an unsupported destructor or loan must identify
   the offending operation. None implies an empty resource, an unconditional
   destructor or a loan with no expiry.
+
+## What a caller can use
+
+Apply [contract-only calls](../docs/internals/architecture.md#contract-only-calls)
+before lowering a generic call. Make the code that specializes a contract
+take a resolved declaration, actual arguments and the selected operations.
+Give it no handle to a function body. The definition checker gets both the
+body and the same contract. The caller gets the instantiated contract and
+evidence for using it. A proof, a trusted import and a bound on an abstract
+parameter are different sources of evidence.
+
+The kernel already separates [`FunctionContractInterface`](../src/kernel/primitives.rs)
+from the implementation. Preserve that separation upstream. A source
+adapter can need additional information to lower later operations such
+as the end of a Rust borrow. Retain it with the public declaration,
+without teaching the kernel about Rust methods.
+
+Three examples pin down where to enforce this.
+
+- **At substitution**, in `forward<U>(Option<U>)` used with `U = Box<T>`,
+  the outer `T` belongs to the caller. Retain its slot and bounds in
+  the actual argument, even when the interface file declares no `T`.
+  Reconstructing free parameters from the declarations in that file
+  loses the binding.
+- **At operation selection**, `discard<Vec<u32>>` needs the consuming
+  contract selected for `Vec<u32>`. Resolve the dependency of
+  `Destruct::ready` at the use from the declared instances. Checking the
+  destructor body is a separate obligation. The same dependency must
+  remain available when `discard` moves to an interface.
+- **At loan expiry**, a promise about `*result` alone does not say where
+  a later write goes. Publish the [returned loan](../src/languages/rust/loans.rs)
+  with its receiver, saved inputs, result projection, backing and expiry.
+  If the contract promises slot zero and the body returns slot one,
+  reject the implementation. If the contract leaves the slot unspecified,
+  the caller cannot conclude that a write updates slot zero. Any inferred
+  slot on which the caller relies must be part of the exported contract.
+
+The [audit](generics-audit.md#what-the-caller-knows) records where the
+current importer falls short. For each change, apply the
+[same caller tests](../docs/internals/feature-playbook.md#testing-a-call-boundary)
+before extending the set of supported types.
 
 ## What travels with T?
 
@@ -165,8 +208,9 @@ actual arguments at each use. A call at `Flag` depends only on the
 selected implementation for `Flag`. An unrelated instance such as
 `Maybe<Flag>` can itself call that helper without introducing a cycle.
 Calling the helper on the enclosing value again is a genuine cycle.
-This analysis checks declarations. A proof of a program call continues
-to use only the public contract.
+This analysis checks declarations. A proof of a program call uses the
+selected contract. The [interface comparison](generics-audit.md#what-survives-moving-a-destructor-contract)
+shows where Rust import still loses a dependency needed to select it.
 
 In Rust the compiler selects the consuming operation before a nominal
 owner and a borrowed pointer can acquire the same logical representation.
@@ -238,6 +282,31 @@ contract through a vector of options. The importer indexes uses by
 declaration and slot, then propagates requirements through reverse field
 edges. A slot becomes visible once and each edge carries a bounded number
 of changes. Repeated and recursive uses need no recursive type expansion.
+
+**Use one constructor for a record wherever its value occurs.** A record
+place has a [layout](../src/languages/interface.rs) indexed by field name.
+The imported product identifies the datatype at its type arguments and
+the field names in declaration order. To [read a place as a value](../src/surface/struct_values.rs),
+apply that constructor to the fields read at their actual offsets. Literals,
+by-value arguments, dereferenced loans and values embedded in other types
+then agree even if the compiler reordered fields. Records used only as
+places can keep private snapshot datatypes. Neither representation carries
+permission to access the original storage.
+
+[Moving and borrowing records](charon-trial/inline-records/borrow.click)
+uses ordinary call contracts throughout. A move into a call transfers
+field resources once at the declared argument position. Reading through
+a returned reference uses the same layout, including for a proof binding
+introduced by stepping through a call. The loan's expiry contract returns
+the current product and its remaining resources. In `take_at`, the old
+field owner goes to the result. In `retag<T>`, the untouched payload
+goes back to the indexed owner. Neither case needs a rule about a
+particular collection, field or destructor.
+
+Returning a reference while a by-value parameter goes out of scope
+also requires a proof that retiring its storage preserves the borrowed
+cell. The [function exit example](generics-audit.md#a-missing-rule-at-function-exit)
+isolates that obligation in C, C++ and Rust.
 
 **Loans.** The opening contract specifies the permission handed out.
 The interface states how to find its backing, what to save at entry,
@@ -503,9 +572,12 @@ specify what that companion restores. [ReturnedLoan](../src/languages/rust/loans
 binds these operations to a receiver, argument expressions and a
 `LoanProjection`. The projection follows a path through the result or
 recovers all the components of one product. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
-composes those bindings at each definition. Callers need only the
-contract and the resolved description. The MIR blocks that open a loan
-and retire unused siblings stay in the definition.
+composes those bindings at each definition. Call lowering uses the
+contract and the resolved description. For a local wrapper the importer
+still needs the definition to obtain that description. An
+[opaque interface](generics-audit.md#what-the-caller-knows) can lose it.
+The MIR blocks that open a loan and retire unused siblings stay in the
+definition.
 
 **Separate where a reference lives from where it came from.** In
 [`find_mut`](charon-trial/structural-loans/slots.rs), the origin is still

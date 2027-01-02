@@ -13471,6 +13471,9 @@ mod generic_traits;
 mod impl_fn;
 #[path = "rust_import/inclusive_ranges.rs"]
 mod inclusive_ranges;
+#[cfg(not(feature = "fast-gate"))]
+#[path = "rust_import/inline_records.rs"]
+mod inline_records;
 #[path = "rust_import/integer_widths.rs"]
 mod integer_widths;
 #[path = "rust_import/loop_control.rs"]

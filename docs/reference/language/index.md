@@ -3041,6 +3041,19 @@ can [establish this in a branch after the call](https://github.com/clicklang/cli
 Symbolic coefficients are unavailable on memory, allocation, and recursive
 composite resources.
 
+If `bag(p, n)` owns `n of cell(p)`, Click can establish
+[`0 < n implies contains(bag(p, n), cell(p))`](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment.md)
+while the bag stays folded. To use containment directly, prove `0 < n`
+and [observe the bag](https://github.com/clicklang/click/blob/master/mdtests/counted_containment_positive.md).
+
+Suppose every `cell(p)` owns `*p`. At contract entry, holding both
+`owns bag(p, n);` and `owns *p;` implies `n == 0`. Even one cell would
+overlap the independently owned integer. An explicit premise
+`requires separate(bag(p, n), memory(*p));` also suffices when it names
+the exact nonempty range required by the cell. Storage that the cell
+[may omit](https://github.com/clicklang/click/blob/master/mdtests/conditional_containment_empty.md)
+cannot justify this deduction.
+
 ### Populations
 
 A family whose units are counted is declared `authorized`. Its members carry

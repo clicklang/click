@@ -17834,8 +17834,6 @@ impl Resource {
     }
 }
 
-impl Resource {}
-
 impl ResourceFact {
     /// The fact's access and resource name in a diagnostic, as `owns
     /// pair(...)` or `views memory`.

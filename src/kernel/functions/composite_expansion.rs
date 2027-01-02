@@ -281,18 +281,9 @@ fn expand_composite_body_propositions_at_state(
                 .0;
             let mut relations = vec![Proposition::ResourceComposition(child_context)];
             let described = state.description();
-            for child in children {
-                if let Some(owned) = child.owned_resource()
-                    && containment_can_be_stated(composite.resource(), owned, definitions)
-                {
-                    relations.push(Proposition::ResourceContains {
-                        parent: Box::new(
-                            composite.resource().described_in(definitions, &described),
-                        ),
-                        child: Box::new(owned.described_in(definitions, &described)),
-                    });
-                }
-            }
+            relations.extend(children.iter().filter_map(|child| {
+                child.containment_in(composite.resource(), definitions, &described, assumptions)
+            }));
             relations
         } else {
             composite_resource_relation_propositions(
@@ -592,6 +583,46 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
     Ok(propositions)
 }
 
+impl ResourceFact {
+    /// A containment fact names one unit. Keep the positivity premise
+    /// until the selected body clause is known to supply that unit.
+    pub fn containment_in(
+        &self,
+        parent: &Resource,
+        definitions: &[CompositeResourceDefinition],
+        state: &StateDescription,
+        assumptions: &PureFactContext,
+    ) -> Option<Proposition> {
+        let child = self.owned_resource()?;
+        if !containment_can_be_stated(parent, child, definitions) {
+            return None;
+        }
+        let contains = Proposition::ResourceContains {
+            parent: Box::new(parent.described_in(definitions, state)),
+            child: Box::new(child.described_in(definitions, state)),
+        };
+        if self.has_proven_positive_quantity(assumptions) {
+            return Some(contains);
+        }
+        let count = self.owned_quantity_stored()?;
+        if count.as_const().is_some() || self.has_proven_zero_quantity(assumptions) {
+            return None;
+        }
+        let positive = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    count.operand_view(),
+                ],
+            ),
+            true,
+        );
+        Some(Proposition::Implies(Box::new(positive), Box::new(contains)))
+    }
+}
+
 pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -620,6 +651,9 @@ fn composite_resource_relation_propositions(
     let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
+    if !composite.has_proven_positive_quantity(assumptions) {
+        return Some(Vec::new());
+    }
     let definition = definitions
         .iter()
         .find(|definition| definition.name() == name)?;
@@ -649,7 +683,7 @@ fn composite_resource_relation_propositions(
         // Opening a held composite assumes the body its fold established.
         .project_held_resource_body();
     let mut child_facts = Vec::new();
-    let mut children = Vec::new();
+    let mut propositions = Vec::new();
     let body_active = evaluate_composite_resource_body_condition(
         definition,
         &state,
@@ -679,37 +713,23 @@ fn composite_resource_relation_propositions(
             &child,
             &evaluation_assumptions,
         );
-        if composite.is_own()
-            && let Some(owned_child) = child.owned_resource()
+        if let Some(containment) =
+            child.containment_in(composite.resource(), definitions, described, assumptions)
         {
-            children.push(owned_child.clone());
+            propositions.push(containment);
         }
         child_facts.push(child);
     }
-    let mut propositions = Vec::new();
-    if composite.is_own() {
-        // The child context is the compact authority for ownership-derived
-        // separation. Publishing one carrier lets certification answer
-        // member-pair queries on demand instead of materializing O(N^2)
-        // `ResourceSeparate` propositions.
-        let child_context = ResourceContext::new_with_equalities(assumptions)
-            .install_established_partition(
-                coalesce_written_resource_descriptions(child_facts, assumptions),
-                assumptions,
-            )
-            .ok()?
-            .0;
-        propositions.push(Proposition::ResourceComposition(child_context));
-    }
-    for child in &children {
-        if !containment_can_be_stated(composite.resource(), child, definitions) {
-            continue;
-        }
-        propositions.push(Proposition::ResourceContains {
-            parent: Box::new(composite.resource().described_in(definitions, described)),
-            child: Box::new(child.described_in(definitions, described)),
-        });
-    }
+    // Keep the quantities in the compact composition even when no unit
+    // can be projected. Member separation is queried on demand.
+    let child_context = ResourceContext::new_with_equalities(assumptions)
+        .install_established_partition(
+            coalesce_written_resource_descriptions(child_facts, assumptions),
+            assumptions,
+        )
+        .ok()?
+        .0;
+    propositions.push(Proposition::ResourceComposition(child_context));
     Some(propositions)
 }
 

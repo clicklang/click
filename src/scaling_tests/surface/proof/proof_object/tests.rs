@@ -2935,7 +2935,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             root.check_theorem_with_selected_premises(
                 &application,
-                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(
+                crate::surface::proof::smart_closures::SelectedPremises::Written(
                     std::slice::from_ref(&premise),
                 ),
             )
@@ -2944,7 +2944,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         let (repeated, repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
             root.check_theorem_with_selected_premises(
                 &application,
-                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(
+                crate::surface::proof::smart_closures::SelectedPremises::Written(
                     std::slice::from_ref(&premise),
                 ),
             )

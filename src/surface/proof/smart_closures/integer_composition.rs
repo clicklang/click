@@ -107,14 +107,14 @@ fn zero() -> Operand {
     literal(&BigInt::zero())
 }
 
-fn add(a: Operand, b: Operand) -> Operand {
+pub(super) fn add(a: Operand, b: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Add(a.term, b.term).into(),
         surface: SyntaxTerm::Add(Box::new(a.surface), Box::new(b.surface)),
     }
 }
 
-fn subtract(a: Operand, b: Operand) -> Operand {
+pub(super) fn subtract(a: Operand, b: Operand) -> Operand {
     Operand {
         term: IntegerTerm::Subtract(a.term, b.term).into(),
         surface: SyntaxTerm::Subtract(Box::new(a.surface), Box::new(b.surface)),
@@ -179,6 +179,10 @@ fn compare(left: Operand, equal: bool, right: Operand) -> Comparison {
         operator: if equal { Op::Equal } else { Op::LessEqual },
         right,
     }
+}
+
+pub(super) fn less_equal(left: &Operand, right: &Operand) -> CitedPremise {
+    compare(left.clone(), false, right.clone()).cited()
 }
 
 fn comparison_spelling(a: SyntaxTerm, op: Op, b: SyntaxTerm) -> SyntaxProposition {

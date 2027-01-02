@@ -1427,20 +1427,20 @@ fn resource_opening_selection_stays_in_search() {
 #[test]
 fn smart_arithmetic_dispatch_is_separate_from_operation_search() {
     let path = "src/surface/proof/driver/steps.rs";
-    let source = "impl ProofDriver { fn apply_step_without_outcome_wrapping(&self) { ProofSearch::apply_arithmetic_using(self.proof, premises); ProofSearch::try_wide_arithmetic_using(self.proof, premises); } }";
+    let source = "impl ProofDriver { fn apply_step_without_outcome_wrapping(&self) { ProofSearch::apply_cited_arithmetic(self.proof, premises); ProofSearch::try_wide_arithmetic_using(self.proof, premises); } }";
     let file = syn::parse_file(source).unwrap();
     let records = proof_search_boundary::inventory(path, &file);
     assert!(
         records
             .keys()
-            .any(|key| key.contains("\tdriver\t") && key.ends_with("\tapply_arithmetic_using"))
+            .any(|key| key.contains("\tdriver\t") && key.ends_with("\tapply_cited_arithmetic"))
     );
     assert!(
         records.keys().any(
             |key| key.contains("\toperation\t") && key.ends_with("\ttry_wide_arithmetic_using")
         )
     );
-    let file = syn::parse_file("impl Proof { fn apply_arithmetic_using(&self) {} }").unwrap();
+    let file = syn::parse_file("impl Proof { fn apply_cited_arithmetic(&self) {} }").unwrap();
     assert!(
         proof_search_boundary::check("src/surface/proof/proof_object/step_application.rs", &file)
             .is_err()
@@ -1457,6 +1457,78 @@ fn statement_preparation_cannot_search_for_atomic_prerequisites() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn search_cannot_reinterpret_surface_propositions() {
+    for call in [
+        "proof.lower_surface_proposition(p, reason)",
+        "Proof::lower_cited_surface_proposition(proof, p, reason)",
+        "use crate::Proof::lower_surface_goal as read",
+        "attempt!(proof.cite_premises(p, reason))",
+        "scope.open_have(p)",
+        "proof.driver().apply_step(have(p, steps))",
+        "driver.apply_step(ProofStep::Rewrite(p))",
+        "driver.apply_step(have_applied(p, name, args, premises))",
+        "driver.apply_step_then_close(integer_application(name, args, premises))",
+        "driver.apply_step(ProofStep::Instantiate { quantified: p, arguments })",
+        "driver.apply_step(ProofStep::Reveal(p))",
+        "proof.driver().try_deduce(&[p])",
+        "ProofDriver::try_deduce(&driver, &[p])",
+        "SelectedPremises::Written(&[p])",
+        "ProofDriver::apply_step(&driver, ProofStep::ApplyFactUsing { fact: p, premises })",
+        "driver.apply_step_then_close(ProofStep::ArithmeticUsing(surfaces))",
+        "lower_fixed_state_proposition_with_proof_locals(p, scope)",
+    ] {
+        for (path, source) in [
+            (
+                "src/surface/proof/smart_closures/new.rs",
+                format!("fn plan() {{ {call}; }}"),
+            ),
+            (
+                "src/surface/planning/new.rs",
+                format!("impl Helper {{ fn plan() {{ {call}; }} }}"),
+            ),
+            (
+                "src/other.rs",
+                format!(
+                    r#"impl ProofSearch<P> {{ fn proves() {{
+                #[cfg(test)] crate::kernel::search::record_discovery("proves");
+                {call};
+            }} }}"#
+                ),
+            ),
+        ] {
+            let file = syn::parse_file(&source).unwrap();
+            let errors = proof_search_boundary::check(path, &file).unwrap_err();
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("lowering in search")),
+                "{errors:?}"
+            );
+        }
+    }
+    for (path, source) in [
+        (
+            "src/surface/proof/driver/new.rs",
+            "fn written() { proof.cite_premises(p, reason); }",
+        ),
+        (
+            "src/surface/proof/smart_closures/new.rs",
+            "fn generated() { scope.open_have_kernel(p, spelling); }",
+        ),
+        (
+            "src/surface/planning/new.rs",
+            "fn expand() { emit(ProofStep::Have { proposition, proof }); emit(have(p, body)); emit(ProofStep::Rewrite(p)); }",
+        ),
+        (
+            "src/surface/proof/selected_arithmetic/new.rs",
+            "fn solve() { d.apply_step(ProofStep::CloseByFact); d.apply_cited_rewrite(&premise); d.try_deduce_from(SelectedPremises::Cited(facts)); }",
+        ),
+    ] {
+        proof_search_boundary::check(path, &syn::parse_file(source).unwrap()).unwrap();
+    }
 }
 
 #[test]

@@ -3315,7 +3315,7 @@ fn close_claim_directly_from_outcome<'a>(
     }
     let mut search = super::attempt::search_scope("claim outcome closure");
     if let ClaimClosureSearch::Restricted(premises) = closure_search {
-        let selected = crate::surface::proof::ProofSearch::try_deduce(&(proof), premises);
+        let selected = proof.driver().try_deduce(premises);
         check_verification_deadline()?;
         if let Some(completed) = selected
             && completed.is_complete()
@@ -4346,7 +4346,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             // only what follows them.
             let before_solve = proof.checkpoint();
             let selected = if let Some(premises) = restricted_premises {
-                let selected = crate::surface::proof::ProofSearch::try_deduce(&(proof), premises);
+                let selected = proof.driver().try_deduce(premises);
                 check_verification_deadline()?;
                 selected
             } else if let Some(completed) =

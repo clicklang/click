@@ -589,12 +589,18 @@ fn slice_program_type(t: &Type) -> Result<Option<ProgramType>, String> {
     Ok(slice_interface_type(t)?.map(InterfaceType::to_kernel_type))
 }
 
-/// Gives a scalar or slice declaration its type. A proof may have to name the
-/// declaration by its selector, which is read back at this type.
+/// A declaration names the record object even when its value can also
+/// appear in a generic type. All other parameters have their value type.
+fn declaration_type(declared: &Type) -> Result<InterfaceType, String> {
+    match declared {
+        Type::Record { name } => Ok(InterfaceType::struct_type(name)),
+        other => scalar_type(other),
+    }
+}
+
+/// A proof may name a local by its selector, read back at this type.
 fn initialize_declared_type(id: &LocalBindingId, declared: &Type) {
-    if let Ok(Some(slice)) = slice_program_type(declared) {
-        id.initialize_program_type(slice);
-    } else if let Ok(value_type) = scalar_type(declared) {
+    if let Ok(value_type) = declaration_type(declared) {
         id.initialize_program_type(value_type.to_kernel_type());
     }
 }
@@ -909,6 +915,30 @@ pub(super) fn lower_with_types(
     for declaration in function_index.extra_enums.values() {
         ImportedTypes::declare(declaration)?;
     }
+    // Link a place to the product the compiler declared for it before
+    // sharing layouts with callers and proof elaboration.
+    let mut enums = super::EnumInstances::new();
+    for declaration in export
+        .enums
+        .iter()
+        .chain(function_index.extra_enums.values())
+    {
+        let value_type = ImportedTypes::get(&declaration.name)?;
+        if let Some(layout) = layouts.get_mut(&declaration.name) {
+            let variant = declaration
+                .variants
+                .first()
+                .ok_or("missing record constructor")?;
+            layout.bind_product(value_type, variant.declared_field_names())?;
+        }
+        enums.insert(
+            declaration.name.clone(),
+            super::EnumInstance {
+                value_type,
+                declaration: declaration.clone(),
+            },
+        );
+    }
     let layouts = std::sync::Arc::new(layouts);
     let mut functions = Vec::new();
     for f in export
@@ -942,6 +972,7 @@ pub(super) fn lower_with_types(
                 .collect(),
             contract_methods: export.contract_methods.clone(),
         }),
+        enums,
         returned_loans: std::sync::Arc::new(
             function_index
                 .returns
@@ -953,20 +984,6 @@ pub(super) fn lower_with_types(
         loan_companions: function_index.companions.into_keys().collect(),
         ..Default::default()
     };
-    for declaration in export
-        .enums
-        .iter()
-        .chain(function_index.extra_enums.values())
-    {
-        let value_type = ImportedTypes::get(&declaration.name)?;
-        types.enums.insert(
-            declaration.name.clone(),
-            super::EnumInstance {
-                value_type,
-                declaration: declaration.clone(),
-            },
-        );
-    }
     types.carriers = imported.into_carriers();
     // A record contributes its product only inside values. Elsewhere
     // its type name denotes the usual addressable aggregate.
@@ -1041,22 +1058,29 @@ fn lower_function(
     let mut kernel_parameters = Vec::new();
     let mut locals = BTreeSet::new();
     let mut places = BTreeMap::new();
-    // A parameter whose spelling a `let` takes over is a declaration, as in C,
-    // so that the `let` hides it: a proof's `x` is then the live local, while
-    // the MIR's own reads of the parameter keep naming the parameter.
+    // Actual storage has declaration identity even when its spelling is
+    // unique in this function. A different body can take the address of
+    // (or receive an aggregate as) a parameter with the same spelling.
+    // Bodyless contracts retain their formal names.
     let mut parameter_bindings = BTreeMap::new();
-    let local_spellings = f
-        .mir
-        .iter()
-        .flat_map(|mir| mir.spellings.values())
-        .collect::<BTreeSet<_>>();
     for (position, p) in f.parameters.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if matches!(p.value_type, Type::Array { .. }) {
+            return Err("by-value Rust arrays as parameters are not supported".into());
+        }
+        if !locals.insert(p.name.clone()) {
+            return Err("duplicate Rust parameter".into());
+        }
+        // The selector and signature share one elaboration of the type,
+        // including the wide pointer of a slice and a callback's signature.
+        let interface_type = declaration_type(&p.value_type)?;
+        let program_type = interface_type.to_kernel_type();
         let binding = match &p.name {
-            MirLocalId::Source(name) if local_spellings.contains(name) => {
+            MirLocalId::Source(name) if f.mir.is_some() => {
                 let ordinal = u32::try_from(position).map_err(|_| "too many Rust parameters")?;
-                owner.record_declaration_spelling(name, true);
+                owner.record_declaration_spelling(name, false);
                 let id = LocalBindingId::new(owner.clone(), true, ordinal, Some(name.clone()));
-                initialize_declared_type(&id, &p.value_type);
+                id.initialize_program_type(program_type);
                 parameter_bindings.insert(p.name.clone(), BindingName::from(id.clone()));
                 BindingName::from(id)
             }
@@ -1069,13 +1093,6 @@ fn lower_function(
             }
             _ => return Err("unnamed Rust parameter".into()),
         };
-        crate::instrumentation::record_deterministic_work(1);
-        if matches!(p.value_type, Type::Array { .. }) {
-            return Err("by-value Rust arrays as parameters are not supported".into());
-        }
-        if !locals.insert(p.name.clone()) {
-            return Err("duplicate Rust parameter".into());
-        }
         if let Type::Record { name } = &p.value_type {
             // A generic function's instance takes the record as the
             // generic function, whose MIR is checked, does; a library
@@ -1084,27 +1101,14 @@ fn lower_function(
                 return Err("owned record parameters require compiler MIR".into());
             }
             let layout = layouts.get(name).ok_or("missing parameter record layout")?;
-            let parameter =
-                ImportedParameter::from_binding(InterfaceType::struct_type(name), binding)
-                    .with_struct_value(layout.clone());
+            let parameter = ImportedParameter::from_binding(interface_type, binding)
+                .with_struct_value(layout.clone());
             kernel_parameters.push(parameter.to_kernel_parameter());
             parameters.push(parameter);
             continue;
         }
-        // A slice parameter is one wide pointer, its data pointer and
-        // element count (`design/rust-slice-values.md`, step 3b).
-        if p.value_type.is_function_pointer() {
-            let signature = fn_pointer_signature(&p.value_type)?;
-            kernel_parameters.push(program_parameter(
-                binding.clone(),
-                signature.pointer_type().to_kernel_type(),
-            ));
-            parameters.push(ImportedParameter::function_pointer(binding, signature));
-            continue;
-        }
-        let interface_type = scalar_type(&p.value_type)?;
         if let Type::Reference { mutable, .. } = &p.value_type {
-            places.insert(p.name.clone(), (interface_type.to_kernel_type(), !mutable));
+            places.insert(p.name.clone(), (program_type, !mutable));
         }
         if interface_type == InterfaceType::Void {
             return Err("unit parameters outside Rust slice".into());
@@ -1114,8 +1118,8 @@ fn lower_function(
             .with_pointee_constant(constant);
         // The record's layout is what seeds a whole-record `owns *x` at its
         // fields' widths, so a 64-bit field reads as one cell.
-        let mut kernel_parameter = program_parameter(binding, interface_type.to_kernel_type())
-            .with_pointee_constant(constant);
+        let mut kernel_parameter =
+            program_parameter(binding, program_type).with_pointee_constant(constant);
         if let Some(layout) = interface_type
             .pointee()
             .and_then(InterfaceType::struct_name)
@@ -1131,7 +1135,7 @@ fn lower_function(
                 kernel_parameter = kernel_parameter.with_fixed_reference_bounds(size);
             }
         }
-        if let Some(array @ ProgramType::Array(..)) = interface_type.to_kernel_type().pointee() {
+        if let Some(array @ ProgramType::Array(..)) = program_type.pointee() {
             let bytes = array.byte_width();
             parameter = parameter.with_fixed_reference_bounds(bytes);
             kernel_parameter = kernel_parameter.with_fixed_reference_bounds(bytes);
@@ -1176,9 +1180,8 @@ fn lower_function(
         .map(|last| last.checked_add(1).ok_or("too many calls in one function"))
         .transpose()?
         .unwrap_or(0);
-    // A source name bound more than once is one declaration per binding,
-    // spelled as the source spells it; MIR's local order is the
-    // declaration order, so a proof's `word` is the innermost live one.
+    // MIR order is declaration order, so a proof's `word` still names
+    // the innermost live declaration when the spelling is repeated.
     let bindings = mir
         .locals
         .iter()
@@ -1196,10 +1199,9 @@ fn lower_function(
                         let array_type = scalar_type(element).ok()?.to_kernel_type().array(length);
                         id.initialize_program_type(array_type);
                     }
-                    Type::Record { name } => {
-                        id.initialize_program_type(ProgramType::struct_type(name))
+                    Type::Record { .. } | Type::Enum { .. } => {
+                        initialize_declared_type(&id, &local.value_type)
                     }
-                    Type::Enum { .. } => initialize_declared_type(&id, &local.value_type),
                     _ => return None,
                 }
                 id
@@ -1217,7 +1219,14 @@ fn lower_function(
                 let ordinal = u32::try_from(ordinal).ok()?;
                 LocalBindingId::tuple_temporary(owner.clone(), ordinal)
             } else {
-                let spelling = mir.spellings.get(&local.name).cloned();
+                let spelling = mir
+                    .spellings
+                    .get(&local.name)
+                    .cloned()
+                    .or_else(|| local.name.source_name().map(str::to_owned));
+                if let Some(name) = &spelling {
+                    owner.record_declaration_spelling(name, false);
+                }
                 // A compiler flag can be assigned and tested in
                 // different MIR blocks without a source name.
                 let compiler_flag = matches!(local.name, MirLocalId::Compiler(_))
@@ -1236,9 +1245,6 @@ fn lower_function(
                         {
                             id.initialize_program_type(element.to_kernel_type().array(length));
                         }
-                    }
-                    Type::Record { name } => {
-                        id.initialize_program_type(ProgramType::struct_type(name))
                     }
                     other => initialize_declared_type(&id, other),
                 }

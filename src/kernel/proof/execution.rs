@@ -1904,23 +1904,10 @@ impl CheckedResourceRewrite {
         let child_context = ResourceContext::new_with_equalities(assumptions)
             .unchecked_with_facts(expanded.facts().iter().cloned());
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
-        for child in expanded.facts() {
-            if let Some(owned) = child.owned_resource()
-                && crate::kernel::functions::containment_can_be_stated(
-                    selected.resource(),
-                    owned,
-                    definitions,
-                )
-            {
-                let state = before_state.description();
-                let described =
-                    |resource: &Resource| Box::new(resource.described_in(definitions, &state));
-                allowed.push(Proposition::ResourceContains {
-                    parent: described(selected.resource()),
-                    child: described(owned),
-                })
-            }
-        }
+        let described = before_state.description();
+        allowed.extend(expanded.facts().iter().filter_map(|child| {
+            child.containment_in(selected.resource(), definitions, &described, assumptions)
+        }));
         allowed.push(Proposition::ResourceComposition(child_context));
         if introduced.iter().any(|fact| {
             !allowed.contains(fact)
@@ -2812,29 +2799,6 @@ struct ObservedResourceBody {
     witnesses: crate::kernel::functions::PrivateResourceWitnesses,
 }
 
-fn observed_containment_facts(
-    parent: &Resource,
-    children: &[ResourceFact],
-    witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
-    definitions: &[CompositeResourceDefinition],
-    state: &crate::kernel::StateDescription,
-) -> Vec<Proposition> {
-    let described = |resource: &Resource| Box::new(resource.described_in(definitions, state));
-    children
-        .iter()
-        .filter_map(ResourceFact::owned_resource)
-        .filter(|child| {
-            crate::kernel::functions::containment_can_be_stated(parent, child, definitions)
-        })
-        .map(|child| {
-            witnesses.close(Proposition::ResourceContains {
-                parent: described(parent),
-                child: described(child),
-            })
-        })
-        .collect()
-}
-
 impl PreparedResourceObservation {
     pub fn state(&self) -> &ExecutionState {
         &self.event.after_state
@@ -3181,13 +3145,18 @@ impl CheckedResourceObservation {
             anonymous_witnesses,
             [observed.resource()],
         );
-        let containment = observed_containment_facts(
-            observed.resource(),
-            &raw_children,
-            &witnesses,
-            function.composite_resource_definitions(),
-            &described,
-        );
+        let containment = raw_children
+            .iter()
+            .filter_map(|child| {
+                child.containment_in(
+                    observed.resource(),
+                    function.composite_resource_definitions(),
+                    &described,
+                    assumptions,
+                )
+            })
+            .map(|fact| witnesses.close(fact))
+            .collect();
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(

@@ -7,6 +7,37 @@
 //! scope there, which the outer `TypeScope` builds from the inputs here.
 use super::*;
 
+/// The parser cannot yet resolve a dereference or a named field through
+/// a proof binding introduced by a step. Its type is known here, also
+/// when the binding has been substituted by its typed pointer value.
+pub(super) struct RecordRead<'a> {
+    pointer: &'a ProgramExpression,
+    records: crate::surface::struct_values::RecordValues<'a>,
+    record: &'a str,
+    field: Option<&'a str>,
+}
+
+impl RecordRead<'_> {
+    fn value_type(&self) -> Option<InterfaceType> {
+        let layout = &self.records.layouts[self.record];
+        Some(match self.field {
+            Some(name) => layout.field(name)?.interface_type(),
+            None => InterfaceType::Parameter(layout.product()?.value_type),
+        })
+    }
+
+    pub(super) fn expression(&self) -> Result<SyntaxTerm, String> {
+        let place = SyntaxTerm::ProgramExpression(self.pointer.clone());
+        if let Some(name) = self.field {
+            let field = self.records.layouts[self.record]
+                .field(name)
+                .ok_or_else(|| format!("unknown record field `{name}`"))?;
+            return crate::surface::parser::record_field_read(&place, name, field);
+        }
+        self.records.read(place, self.record)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Elaborator<'a> {
     pub(super) declarations: Declarations<'a>,
@@ -207,6 +238,14 @@ impl Elaborator<'_> {
             return view.ok()?.click_type;
         }
 
+        if let Some(read) = self.record_read(expression, typing) {
+            let ty = read.value_type()?;
+            return if read.field.is_none() {
+                AlgebraicTypeApplication::of_enum_interface_type(ty).map(ClickType::Algebraic)
+            } else {
+                Some(ClickType::Program(ty))
+            };
+        }
         match expression {
             SyntaxTerm::MachineContext(ty, _) => Some(machine_context::rigid_type(*ty)),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
@@ -498,12 +537,62 @@ impl Elaborator<'_> {
         }
     }
 
+    fn loaded_type(
+        &self,
+        pointer: &ProgramExpression,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
+        match pointer {
+            ProgramExpression::Variable(name) => typing
+                .proof_local_pointee_type(name)
+                .or_else(|| typing.bound_pointer_pointee_type(name))
+                .or_else(|| self.program_name_type(name, typing)?.pointee_type()),
+            _ => self.program_expression_array_element_type(pointer, typing),
+        }
+    }
+
+    pub(super) fn record_read<'b>(
+        &'b self,
+        expression: &'b SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<RecordRead<'b>> {
+        let (pointer, field) = match expression {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => (pointer, None),
+            SyntaxTerm::Field {
+                field,
+                field_type: None,
+                lowered: ProgramExpression::Load(pointer),
+                ..
+            } => (pointer, Some(field.as_str())),
+            _ => return None,
+        };
+        let name = self.loaded_type(pointer, typing)?.struct_name()?;
+        crate::instrumentation::record_deterministic_work(1);
+        let layouts = self.definitions.resources?.struct_layouts();
+        layouts.get(name)?.product()?;
+        Some(RecordRead {
+            pointer,
+            records: crate::surface::struct_values::RecordValues {
+                layouts,
+                types: &self.definitions.functions.algebraic_type_definitions,
+            },
+            record: name,
+            field,
+        })
+    }
+
     /// The enum or library value type named by a program binding or read.
     pub(super) fn enum_program_value_type(
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::kernel::TypeParameterName> {
+        if let Some(read) = self.record_read(expression, typing) {
+            return match read.value_type()? {
+                InterfaceType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
+                _ => None,
+            };
+        }
         match expression {
             // A quantified payload can have the same spelling as a program
             // enum or collection. Use the binder's own type, just as the
@@ -538,13 +627,7 @@ impl Elaborator<'_> {
                 _ => None,
             },
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => {
-                let value_type = match pointer.as_ref() {
-                    ProgramExpression::Variable(name) => typing
-                        .proof_local_pointee_type(name)
-                        .or_else(|| typing.bound_pointer_pointee_type(name))
-                        .or_else(|| self.program_name_type(name, typing)?.pointee_type())?,
-                    _ => self.program_expression_array_element_type(pointer, typing)?,
-                };
+                let value_type = self.loaded_type(pointer, typing)?;
                 match value_type {
                     ProgramType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
                     _ => None,
@@ -2089,6 +2172,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
 ) -> ElaboratedProofClause {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
+    declarations.local_type_state = current_state;
     // A proof clause reads a statement's locals from the state its proof
     // recorded there; it builds no source layout of its own.
     declarations.statement_declarations = None;
