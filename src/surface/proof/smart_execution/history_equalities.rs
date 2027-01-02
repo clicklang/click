@@ -897,7 +897,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     Self::try_covering_range_separation(body, footprint, kept, range)?
                 }
                 FootprintProof::Members if footprint.writes_unnamed_across_one_call() => {
-                    Self::try_kept_range_separation(body, footprint, left, range)?
+                    // Opening the cell selects restrictions of the facts
+                    // already in scope. Prove the whole range on its parent.
+                    let (parent, claim) = scope.prepared_have()?;
+                    if let Some(proof) =
+                        Self::try_kept_range_separation(parent, footprint, left, range, &claim)?
+                    {
+                        return Ok(Some(proof));
+                    }
+                    continue;
                 }
                 FootprintProof::Members => {
                     Self::try_footprint_members(body, footprint, kept, range)?
@@ -992,6 +1000,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         footprint: &std::sync::Arc<crate::kernel::RegionFootprint>,
         left: &ResourceSubject,
         kept: &Resource,
+        claim: &CitedPremise,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_kept_range_separation");
@@ -1038,7 +1047,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             proof = separated;
         }
-        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
+        attempt::candidate_outcome(
+            proof
+                .driver()
+                .open_have_kernel(claim.kernel.clone(), claim.spelling.clone())
+                .and_then(|cell| cell.driver().apply_step(ProofStep::CloseByFact))
+                .and_then(|checked| checked.join()),
+        )
     }
 
     /// Use the named store to preserve the exact field observation across
