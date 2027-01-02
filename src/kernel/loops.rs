@@ -3374,14 +3374,19 @@ fn abstract_loop_exit_locals(
         // exit forgot that cell (e.g. an aliasing store to an address-taken
         // local), leave it for `abstract_loop_exit_memory` to drop rather than
         // claiming a cached value that exit does not hold.
-        let sync_slot = successor.locals.slot(&name).is_some_and(|slot| {
+        let slot = successor.locals.slot(&name).cloned().filter(|slot| {
             successor.memory().has_block(&slot.base)
                 && exits
                     .iter()
                     .all(|state| state.memory().cells.contains_key(slot))
         });
-        if sync_slot {
-            sync_stack_local(successor, &name, &fresh);
+        let sync_slot = slot.is_some();
+        if let Some(slot) = slot {
+            // No path stores this value, so it ends no view.
+            let memory = successor.memory().clone().store(slot, fresh.clone());
+            *successor = successor
+                .clone()
+                .with_joined_memory(memory, successor.memory());
         }
         successor
             .locals

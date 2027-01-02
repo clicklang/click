@@ -10,10 +10,12 @@ fn paths_keep_their_common_views_without_visiting_shared_resources() {
             1,
         )
     };
-    let owner = |index: u64| ResourceFact::own(Resource::Token {
-        name: format!("owner-{index}"),
-        arguments: vec![].into(),
-    });
+    let owner = |index: u64| {
+        ResourceFact::own(Resource::Token {
+            name: format!("owner-{index}"),
+            arguments: vec![].into(),
+        })
+    };
     let with_view = |resources: ResourceContext, index: u64| {
         let occurrence = resources.owned_occurrences_for_fact(&owner(index))[0];
         resources.unchecked_with_supported_facts_from_occurrence_with_memory(
