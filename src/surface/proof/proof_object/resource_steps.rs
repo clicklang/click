@@ -4,6 +4,7 @@ use super::*;
 use crate::kernel::StoredResourceField;
 use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
 use crate::surface::lowering::DefinitionClause;
+use crate::surface::proof::smart_closures::CitedPremise;
 use crate::surface::proof::theorem_application::Constructor;
 
 impl<'a> Proof<'a> {
@@ -1692,7 +1693,7 @@ impl<'a> Proof<'a> {
         &self,
         application: &ClickFunctionApplication,
         selector: Option<&ProgramPointSelector>,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
+    ) -> Result<(CheckedFocusedTransition, CitedPremise), ClickError> {
         let mut referenced = crate::surface::binders::BinderSet::new();
         for argument in &application.arguments {
             collect_contract_expression_referenced_binders(argument, &mut referenced);
@@ -1832,7 +1833,7 @@ impl<'a> Proof<'a> {
         parameters: ParameterBinding<'_>,
         click_parameter_types: Option<&BTreeMap<String, ClickType>>,
         selector: Option<&ProgramPointSelector>,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
+    ) -> Result<(CheckedFocusedTransition, CitedPremise), ClickError> {
         // The parameters the unfolded arguments name, which the lowering
         // declares them as: their widths and the structs they point to.
         // The environment the unfolded equations are lowered in: the
@@ -2090,14 +2091,19 @@ impl<'a> Proof<'a> {
             .into_iter()
             .collect::<Vec<_>>();
         facts = facts.with_kernel_checked_fact(equality.clone());
-        let checked_facts = vec![equality.clone()];
-
-        self.retain_checked_return_facts(self.checked_fact_transition(
+        let transition = self.retain_checked_return_facts(self.checked_fact_transition(
             locals,
             facts,
             false,
             added_facts,
-            checked_facts,
+            vec![equality.clone()],
+        ))?;
+        Ok((
+            transition,
+            CitedPremise {
+                kernel: equality,
+                spelling: surface_equality,
+            },
         ))
     }
 

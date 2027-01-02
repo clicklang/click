@@ -383,17 +383,33 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             },
             None => call,
         };
-        let proof = self.apply_step(ProofStep::Reveal(target))?;
-        let missing = || {
-            self.proof
-                .step_error("the function reveal did not produce its defining equation")
-        };
-        let kernel = proof.checked_facts().first().ok_or_else(missing)?;
-        let equation = CitedPremise {
-            kernel: kernel.clone(),
-            spelling: proof.revealed_equation(kernel).ok_or_else(missing)?.clone(),
-        };
-        Ok((proof, equation))
+        self.observe_step_result(ProofStep::Reveal(target), false, |step| {
+            self.ensure_focused_goal(&step)?;
+            // Replay must resolve to the same kind of declaration.
+            if self
+                .proof
+                .predicate_definitions()
+                .predicates
+                .get(&application.name)
+                .is_some()
+            {
+                return Err(self.proof.step_error("expected a function in this reveal"));
+            }
+            let reveal = |proof: &Proof<'a>| {
+                let (transition, equation) =
+                    proof.apply_function_definition_at(application, point)?;
+                let state = proof.publish_checked_transition(transition)?;
+                Ok((
+                    proof.driver().record_checked_step(step.clone(), state),
+                    equation,
+                ))
+            };
+            if super::execution_statements::implicit_solve_disabled() {
+                reveal(self.proof)
+            } else {
+                self.with_proved_lowering_requirements(&step, reveal)
+            }
+        })
     }
 
     /// A reveal of the selected application produces both its body and the

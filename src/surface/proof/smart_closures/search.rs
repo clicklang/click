@@ -7814,17 +7814,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(None)
     }
 
-    /// Evaluate a recursive call over constants, such as a byte copy
-    /// `output_from(lit, 0u64, 13)` that a fact or the goal names, one level
-    /// at a time. Each level is a `have` that the call equals the arm of its
-    /// definition that constant guards select, `output_from(lit, 0u64, 13) ==
-    /// List::Cons(lit[0u64], output_from(lit, 0u64 + 1u64, 13 - 1))`, proved
-    /// by `unfold` and `close()`; the next level is the arm's recursive call
-    /// with its constants evaluated. Each `have` has the size of one level,
-    /// so the evaluation is linear in its depth, unlike unfolding in the goal,
-    /// which lowers the growing goal at each step. After the last level the
-    /// goal is closed from the equations, without this strategy. At most
-    /// `MAX_GROUND_RECURSION_LEVELS` levels.
+    /// Reveal each call of a constant recursion once. Each new equation
+    /// names just one level. The goal stays fixed as the equality closure
+    /// connects calls to their constructors.
     pub(in crate::surface::proof) fn try_ground_recursion_closure(
         search_input: &Proof<'a>,
         introduced_facts: &[CitedPremise],
@@ -7896,14 +7888,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut levels = 0;
         let mut evaluated_any = false;
         for (point, application) in applications {
-            let at_point = |expression: SyntaxTerm| match &point {
-                Some(selector) => SyntaxTerm::At {
-                    selector: selector.clone(),
-                    expression: Box::new(expression),
-                },
-                None => expression,
-            };
-            // The levels down to the base, read from the definition alone.
+            // Reject symbolic recursion before opening the first definition.
             let mut chain = Vec::new();
             let mut current = Some(application.clone());
             while let Some(call) = current {
@@ -7919,100 +7904,69 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return Ok(None);
                 }
                 check_verification_deadline()?;
-                let Some((arm, next)) = pure_theorems::ground_recursion_level(functions, &call)
-                else {
+                let Some(next) = pure_theorems::ground_recursion_level(functions, &call) else {
                     chain.clear();
                     break;
                 };
-                chain.push((call, arm));
+                chain.push(call);
                 current = next;
             }
-            let Some(value) = pure_theorems::ground_recursion_value(&application.name, &chain)
-            else {
+            if chain.is_empty() {
                 continue;
-            };
-            // One `have` for the call's value, proved from one `have` per
-            // level inside it: only the value joins the proof.
-            let call_value = SyntaxProposition::Comparison {
-                left: at_point(SyntaxTerm::Call {
-                    name: application.name.clone(),
-                    arguments: application.arguments.clone(),
-                }),
-                operator: ComparisonOperator::Equal,
-                right: at_point(value),
-            };
-            let Some(mut scope) = attempt::candidate_outcome(proof.driver().open_have(call_value))?
-            else {
-                continue;
-            };
+            }
+            let mut candidate = proof.clone();
             let mut complete = true;
-            for (call, arm) in chain {
+            for call in chain {
                 check_verification_deadline()?;
-                let call_expression = at_point(SyntaxTerm::Call {
-                    name: call.name.clone(),
-                    arguments: call.arguments.clone(),
-                });
-                let level = SyntaxProposition::Comparison {
-                    left: call_expression.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: at_point(arm),
-                };
-                let Some(nested) = attempt::candidate_outcome(scope.driver().open_have(level))?
-                else {
-                    complete = false;
-                    break;
-                };
                 let Some((revealed, equation)) = attempt::candidate_outcome(
-                    nested
-                        .body()
-                        .driver()
-                        .reveal_function(&call, point.as_ref()),
+                    candidate.driver().reveal_function(&call, point.as_ref()),
                 )?
                 else {
                     complete = false;
                     break;
                 };
-                let rewritten =
-                    attempt::candidate_outcome(revealed.driver().apply_cited_rewrite(&equation))?;
-                let mut nested = nested
-                    .driver()
-                    .with_checked_body(rewritten.unwrap_or(revealed));
-                if !nested.is_complete() {
-                    // `close()` decides a level a constructor states; a
-                    // `Bool` level's guards are decided by `close()`, which does
-                    // not evaluate again (the scope above).
-                    if let Some(known) = attempt::candidate_outcome(
-                        nested.driver().apply_step(ProofStep::CloseByFact),
-                    )? {
-                        nested = known;
-                    } else if let Some(solved) = nested.driver().try_solve_closure()? {
-                        nested = solved;
-                    } else {
-                        complete = false;
-                        break;
-                    }
-                }
-                let Some(joined) = attempt::candidate_outcome(scope.join_nested(nested))? else {
+                candidate = revealed;
+                // A constructor can still carry a literal byte read, or
+                // the definition can retain a closed conditional. Prove
+                // its concrete equation before using it at the next level.
+                let Some(selected) =
+                    crate::kernel::proof::term_rewrite::TermRewrite::constant_definition_projection(
+                        &equation.kernel,
+                    )
+                else {
+                    continue;
+                };
+                let Some(spelling) = candidate.structural_proposition_candidate(&selected) else {
                     complete = false;
                     break;
                 };
-                scope = joined;
+                let Some(level) = attempt::candidate_outcome(
+                    candidate.driver().open_have_kernel(selected, spelling),
+                )?
+                else {
+                    complete = false;
+                    break;
+                };
+                let proved = if let Some(known) =
+                    attempt::candidate_outcome(level.driver().apply_step(ProofStep::CloseByFact))?
+                {
+                    known
+                } else if let Some(solved) = level.driver().try_solve_closure()? {
+                    solved
+                } else {
+                    complete = false;
+                    break;
+                };
+                let Some(joined) = attempt::candidate_outcome(proved.join())? else {
+                    complete = false;
+                    break;
+                };
+                candidate = joined;
             }
             if !complete {
                 continue;
             }
-            if !scope.is_complete() {
-                let Some(known) =
-                    attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
-                else {
-                    continue;
-                };
-                scope = known;
-            }
-            let Some(joined) = attempt::candidate_outcome(scope.join())? else {
-                continue;
-            };
-            proof = joined;
+            proof = candidate;
             evaluated_any = true;
         }
         if !evaluated_any {

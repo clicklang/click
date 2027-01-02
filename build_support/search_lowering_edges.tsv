@@ -1,2 +1,0 @@
-src/surface/proof/driver/steps.rs	search-lowering	ProofDriver::reveal_function	apply_step(Reveal)	1
-src/surface/proof/smart_closures/search.rs	search-lowering	ProofSearch::try_ground_recursion_closure	open_have	2
