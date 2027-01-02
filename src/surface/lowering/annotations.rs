@@ -295,7 +295,8 @@ pub(in crate::surface) fn count_clause_elaborations<T>(
 }
 
 pub(in crate::surface) use elaborator::{
-    ClauseRef, ElaboratedProofClause, StatementClause, StatementParameters, elaborate_proof_clause,
+    ClauseRef, DefinitionClause, ElaboratedProofClause, StatementClause, StatementParameters,
+    elaborate_proof_clause,
 };
 use typing_environment::{PointInputs, TypingEnvironment};
 #[cfg(test)]
@@ -2384,8 +2385,8 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     // values those names denote, and the producer to reserve against, are
     // properties of this instantiation.
     let written;
-    let captures = match clause.typed() {
-        Some(clause) => &clause.captures,
+    let captures = match clause.captures() {
+        Some(captures) => captures,
         None => {
             written = ClauseCaptures::of(clause.source());
             &written
@@ -2408,7 +2409,10 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         declarations,
     )?;
     match clause.typed() {
-        Some(bound) => lowerer.lower_elaborated_proof_clause(bound, &context),
+        Some(bound) => {
+            let context = clause.bind_arguments(&mut lowerer, context)?;
+            lowerer.lower_elaborated_proof_clause(bound, &context)
+        }
         None => lowerer.click_proposition_to_spec_proposition(clause.source(), &context),
     }
 }

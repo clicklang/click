@@ -2961,7 +2961,7 @@ impl AnnotationLowerer<'_> {
 
     /// The context of a `let`'s body: `name` holds the lowered value,
     /// shadowing it in every carrier.
-    fn let_body_environment(
+    pub(super) fn let_body_environment(
         &mut self,
         name: &SurfaceBinder,
         value: &crate::surface::SurfaceLetValue,
@@ -5159,7 +5159,7 @@ impl Elaborator<'_> {
     /// Elaborate a let in a native operand and recover the local type
     /// used for its body. An Integer binding can occur in an Integer
     /// subterm of that body.
-    fn native_let_value(
+    pub(super) fn native_let_value(
         &self,
         value: &SyntaxTerm,
         click_type: Option<&ClickType>,

@@ -215,3 +215,68 @@ fn resource_arguments_are_captured_without_elaborating_containment_propositions(
         assert_eq!(elaborations, 0);
     }
 }
+
+#[test]
+fn definition_clauses_bind_arguments_independently_at_each_reveal() {
+    use crate::surface::lowering::count_clause_elaborations;
+    use crate::surface::proof::pure_theorems::{
+        lower_pure_theorem_proposition, pure_theorem_context,
+    };
+    let file = crate::surface::parse(
+        "function first(a: int32, b: int32) -> int32 { a }
+         theorem swapped(a: int32, b: int32) { ensures a == b; }",
+    )
+    .unwrap();
+    let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
+    let predicates = PredicateEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let theorems = TheoremEnvironment::new(&[]);
+    let theorem = &file.theorem_definitions()[0];
+    let context = pure_theorem_context(theorem, definitions).unwrap();
+    let Ensure::Proposition(source) = theorem.ensures()[0].ensure() else {
+        unreachable!()
+    };
+    let goal = lower_pure_theorem_proposition(
+        theorem.name(),
+        source,
+        context.contract_environment(),
+        &context.point,
+        definitions,
+    )
+    .unwrap();
+    for n in [1, 8, 64] {
+        let root = Proof::for_pure_surface_goal(
+            crate::surface::ClaimId::test(theorem.name()),
+            &context.requires,
+            goal.clone(),
+            source.clone(),
+            &context,
+            definitions,
+            &theorems,
+        );
+        let (facts, count) = count_clause_elaborations(|| {
+            (0..n)
+                .map(|i| {
+                    let names = if i % 2 == 0 { ["a", "b"] } else { ["b", "a"] };
+                    let arguments = names
+                        .map(|name| SyntaxTerm::Binding(name.into()))
+                        .to_vec()
+                        .into();
+                    let branch = root
+                        .driver()
+                        .apply_step(ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                            name: "first".into(),
+                            arguments,
+                        }))
+                        .unwrap();
+                    branch.checked_facts()[0].clone()
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(count, 1, "{n} applications of one defining equation");
+        for (i, fact) in facts.iter().enumerate() {
+            assert_eq!(*fact == facts[0], i % 2 == 0);
+            assert!(!root.facts().contains_top_level(fact));
+        }
+    }
+}
