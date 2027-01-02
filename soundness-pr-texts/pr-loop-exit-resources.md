@@ -21,7 +21,7 @@ Now a declared range or count can be taken out of a larger or divided holding. A
 
 Tests: six new mdtests, one unit test and the two scaling tests. In existing unit tests only `is_none()` became `is_err()`, because the function now returns its reason.
 
-Ran: `scripts/check.sh`, Clippy, both audits, and a comparison of 2,319 repository files with master (none different). No measurable timing change. Nightly was not run.
+Ran, before the last merges of `master`: `scripts/check.sh` (11,779 tests plus fixtures), rustfmt, both audits (same failures as master), and a comparison of 2,321 repository files with master (none different). Clippy reported nothing in this change. No measurable timing change. Nightly was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

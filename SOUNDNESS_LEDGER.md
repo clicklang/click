@@ -5452,3 +5452,4 @@ generated in resource bodies. Speed not measured.
 - 01-02 05:50 (real): #8374 MERGED (master 9cb01da321). 20 prepares 432 on it (no landing before the user's yes).
 - 01-02 09:45 (real): row 432 d7d26b14b3 + master ea18f5a78f (p-432 40b543d394): 704 files no difference, 3 new mdtests pass that master refuses, fact-stability 0, raise-lower 72 (all on master); Clippy fails only on master's own test lines, fixed in p-m (3 lines; PR text pr-clippy-tests). READY, waits for the user's yes.
 - 01-02 10:10 (real): #8379 merged (three Clippy lines in tests).
+- 01-02 (real, ~13:30): USER: "yes to both" (432 and the integer rule 601). 432's PR opened from 93f36f12d4, auto-merge. 20 builds 601 on claude/soundness-20-integer-rule; 14 and 23 attack before it lands.
