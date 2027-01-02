@@ -30,13 +30,14 @@ use super::*;
 use crate::languages::interface::RecordLayout;
 
 use crate::languages::rust::EnumInstances;
+use crate::languages::rust::names::type_parts;
 
-/// The sidecar's type parameters.
-struct TypeParameters {
-    /// Every name a function, resource or `impl` head declares as a type parameter.
-    declared: BTreeSet<String>,
-    /// Those its functions bound by `Copy`, whose values own nothing.
-    copy: BTreeSet<String>,
+/// Importer keys for the free parameters of selected instances and
+/// the binders declared in this unit. Only the compiler establishes Copy.
+#[derive(Clone, Default)]
+pub(super) struct TypeParameters {
+    pub declared: BTreeSet<String>,
+    pub copy: BTreeSet<String>,
 }
 
 /// Visit the head's own binders, skipping nested trait arguments.
@@ -69,19 +70,6 @@ fn parameters_at(
             at += 1;
             continue;
         };
-        // A written instance's head names its concrete arguments, `u32`
-        // a box's instance name `Box_A3_u32`, or a single-file unit's
-        // struct `Log`: types, not parameters.
-        if concrete_type_name(name) {
-            at += 1;
-            while at < close && token(at) != Some(&Token::Comma) {
-                at += 1;
-            }
-            if token(at) == Some(&Token::Comma) {
-                at += 1;
-            }
-            continue;
-        }
         let mut bounded_copy = false;
         let mut bounded_callable = false;
         at += 1;
@@ -118,41 +106,140 @@ fn parameters_at(
     Some((open, close))
 }
 
+type CopyBounds<'a> = (&'a str, &'a BTreeSet<String>);
+type MethodBounds<'a> =
+    BTreeMap<crate::languages::rust::names::MethodOwner, BTreeMap<&'a str, CopyBounds<'a>>>;
+
+pub(super) fn missing_copy_bound(function: &str, parameter: &str) -> String {
+    format!(
+        "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
+         parameter with the bounds the source gives it",
+        crate::languages::rust::names::display_rust_names(function)
+    )
+}
+
+/// Attach the compiler's method declarations to their source binders.
+/// A method declares both the impl's slots and its own slots. The two
+/// heads select their own names from that declaration.
+fn bind_impl<'a>(
+    source: &[Spanned],
+    start: usize,
+    methods: &MethodBounds<'a>,
+    bindings: &mut BTreeMap<usize, CopyBounds<'a>>,
+) -> Option<()> {
+    use crate::languages::rust::names::MethodOwner;
+    let mut at = start + 1;
+    if matches!(source.get(at)?.0, Token::LessThan) {
+        at = matching(source, at)? + 1;
+    }
+    let first = type_at(source, &mut at, &mut 0)?;
+    let (receiver, implemented) = if is_ident(source.get(at), "for") {
+        at += 1;
+        (type_at(source, &mut at, &mut 0)?, Some(first))
+    } else {
+        (first, None)
+    };
+    let methods = methods.get(&MethodOwner {
+        receiver,
+        implemented,
+    })?;
+    if source.get(at)?.0 != Token::LBrace {
+        return None;
+    }
+    let close = matching(source, at)?;
+    for index in at + 1..close {
+        crate::instrumentation::record_deterministic_work(1);
+        if is_ident(source.get(index), "fn")
+            && let Token::Ident(name) = &source[index + 1].0
+            && let Some(&bounds) = methods.get(name.as_str())
+        {
+            bindings.entry(start).or_insert(bounds);
+            bindings.insert(index, bounds);
+        }
+    }
+    Some(())
+}
+
 /// Use the importer's keys before specializing any contract. The impl's
 /// binder includes all its methods and each function's attached proof.
 /// An occurrence at a call site belongs to the caller's scope.
 pub(super) fn scope_copy_parameters(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
-    bounds: &BTreeSet<String>,
-) -> (Vec<Token>, Vec<SourcePosition>) {
-    use crate::languages::rust::names::{scoped_parameter, scoped_parameter_source};
-    let keys = bounds
-        .iter()
-        .filter_map(|key| scoped_parameter_source(key).map(|name| (name, key)))
-        .collect::<BTreeMap<_, _>>();
+    bounds: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<(Vec<Token>, Vec<SourcePosition>), ClickError> {
+    use crate::languages::rust::names::{
+        declared_method, parameter_needs_escape, scoped_parameter, scoped_parameter_source,
+    };
+    let mut keys = BTreeMap::new();
+    let mut methods = MethodBounds::new();
+    for (name, copy) in bounds {
+        for key in copy {
+            if let Some(name) = scoped_parameter_source(key) {
+                keys.insert(name, key);
+            }
+        }
+        if let Some((owner, method)) = declared_method(name) {
+            methods
+                .entry(owner)
+                .or_default()
+                .insert(method, (name, copy));
+        }
+    }
     if keys.is_empty()
-        && !tokens
-            .iter()
-            .any(|t| matches!(t, Token::Ident(name) if scoped_parameter_source(name).is_some()))
+        && !tokens.iter().any(
+            |t| matches!(t, Token::Ident(name) if name == "Copy" || parameter_needs_escape(name)),
+        )
     {
-        return (tokens, positions);
+        return Ok((tokens, positions));
     }
     let mut source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
+    let mut bindings = BTreeMap::new();
     for index in 0..source.len() {
         crate::instrumentation::record_deterministic_work(1);
         // Generated extern instances already have the importer's keys.
         let external = index > 0 && is_ident(source.get(index - 1), "extern");
+        // A contract can omit a bound that Rust establishes. Use the
+        // exact function's declaration even if another function spells
+        // its parameter the same way. An impl binds its own parameters.
+        if !methods.is_empty() && is_ident(source.get(index), "impl") {
+            bind_impl(&source, index, &methods, &mut bindings);
+        }
+        let function = if let Some(&bound) = bindings.get(&index) {
+            Some(bound)
+        } else if is_ident(source.get(index), "fn") {
+            super::rust_generic_functions::function_path(&source, index)
+                .and_then(|(name, _)| bounds.get_key_value(&name))
+                .map(|(name, copy)| (name.as_str(), copy))
+        } else {
+            None
+        };
         let mut scope = BTreeMap::new();
+        let mut invalid = None;
         let Some((open, close)) = parameters_at(&source, index, |name, copy| {
-            if copy && let Some(key) = keys.get(name) {
-                scope.insert(name.to_owned(), (*key).clone());
-            } else if !external && scoped_parameter_source(name).is_some() {
+            let key = keys
+                .get(name)
+                .copied()
+                .filter(|key| function.map_or(copy, |(_, bound)| bound.contains(*key)));
+            if let Some(key) = key {
+                scope.insert(name.to_owned(), key.clone());
+            } else if copy && let Some((function, _)) = function {
+                // Resource elaboration uses the source's ownership. A
+                // false bound must fail before that yields a secondary
+                // diagnostic about a missing transfer in the contract.
+                invalid.get_or_insert_with(|| missing_copy_bound(function, name));
+            } else if !external && parameter_needs_escape(name) {
                 scope.insert(name.to_owned(), scoped_parameter(name, copy));
             }
         }) else {
             continue;
         };
+        if let Some(message) = invalid {
+            return Err(super::rust_trait_objects::error_at(
+                &source[open].1,
+                message,
+            ));
+        }
         if scope.is_empty() {
             continue;
         }
@@ -182,30 +269,66 @@ pub(super) fn scope_copy_parameters(
             }
         }
     }
-    source.into_iter().unzip()
+    Ok(source.into_iter().unzip())
 }
 
-/// Collect already scoped keys. An instance rebinds its free parameters
-/// without changing the bounds selected at their original declaration.
-fn type_parameters(
+/// Free bindings of a compiler-selected instance. The importer gives
+/// each argument its qualified type identity, including the caller's
+/// scoped key for a parameter with a Copy bound. Neither constructors
+/// nor nominal leaves introduce binders.
+pub(super) fn bind_instance_arguments<E>(
+    parameters: &mut BTreeSet<String>,
+    arguments: &[String],
+    structs: &BTreeMap<String, RecordLayout>,
+    enums: &BTreeMap<String, E>,
+) {
+    let mut pending = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+    while let Some(argument) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        let (_, nested) = type_parts::<&str>(argument);
+        if !nested.is_empty() {
+            pending.extend(nested);
+        } else if parameter_leaf(argument, structs, enums) {
+            parameters.insert(argument.to_string());
+        }
+    }
+}
+
+/// An unqualified leaf in a program type is a parameter unless the
+/// compiler knows a nominal type with that spelling or it is a primitive.
+pub(super) fn parameter_leaf<E>(
+    name: &str,
+    structs: &BTreeMap<String, RecordLayout>,
+    enums: &BTreeMap<String, E>,
+) -> bool {
+    name != "str"
+        && super::rust_syntax::rust_scalar_type(name).is_none()
+        && !crate::languages::rust::names::is_rust_name(name)
+        && !structs.contains_key(name)
+        && !enums.contains_key(name)
+}
+
+/// Add local binders to the parameters that came with the arguments.
+/// A separately parsed interface has no declaration for its caller.
+fn declare_parameters(
     source: &[Spanned],
     structs: &BTreeMap<String, RecordLayout>,
     enums: &EnumInstances,
-    copy: BTreeSet<String>,
-) -> TypeParameters {
-    let mut declared = BTreeSet::new();
+    declared: &mut BTreeSet<String>,
+) {
     for index in 0..source.len() {
         let external = index > 0 && is_ident(source.get(index - 1), "extern");
         parameters_at(source, index, |name, _| {
-            // An instantiated library method can name an unqualified
-            // single-file enum or struct as a concrete argument.
-            if external && (structs.contains_key(name) || enums.contains_key(name)) {
+            // Only after source binders have been escaped can a written
+            // instance name a concrete argument such as Box_A3_u32.
+            if concrete_type_name(name)
+                || (external && (structs.contains_key(name) || enums.contains_key(name)))
+            {
                 return;
             }
             declared.insert(name.to_owned());
         });
     }
-    TypeParameters { declared, copy }
 }
 
 /// Whether `name` names a type, not a type parameter: a Rust scalar, a
@@ -213,8 +336,8 @@ fn type_parameters(
 /// `Box_A3_u32`.
 fn concrete_type_name(name: &str) -> bool {
     super::rust_syntax::rust_scalar_type(name).is_some()
-        || name.starts_with("__rust_q")
-        || !split_type(name).1.is_empty()
+        || crate::languages::rust::names::is_rust_name(name)
+        || !type_parts::<&str>(name).1.is_empty()
 }
 
 /// A type's importer name as its base and its type arguments: `Box_A3_u32`
@@ -222,22 +345,7 @@ fn concrete_type_name(name: &str) -> bool {
 /// `__rust_q_I14_owned_generics_I4_Wrap_A1_T` its path at `[T]`. A name
 /// without arguments is itself, with none.
 pub(super) fn split_type(name: &str) -> (String, Vec<String>) {
-    if name.starts_with("__rust_q") {
-        return crate::languages::rust::names::split_type_arguments(name);
-    }
-    // The first `_A` whose arguments decode to the end of the name.
-    let mut search = 0;
-    while let Some(found) = name[search..].find("_A") {
-        let at = search + found;
-        if at > 0
-            && let Some(arguments) =
-                crate::languages::rust::names::instance_type_arguments(name, &name[..at])
-        {
-            return (name[..at].to_string(), arguments);
-        }
-        search = at + 2;
-    }
-    (name.to_string(), Vec::new())
+    type_parts(name)
 }
 
 /// The type spelled at `*at`, `T`, `u32`, `m::Cell`, `Box<u32>` or
@@ -469,8 +577,9 @@ impl<'decl> Ownership<'decl> {
         source: &[Spanned],
         struct_layouts: &'decl BTreeMap<String, RecordLayout>,
         enums: &'decl EnumInstances,
-        copy: BTreeSet<String>,
+        mut parameters: TypeParameters,
     ) -> Self {
+        declare_parameters(source, struct_layouts, enums, &mut parameters.declared);
         let mut declared = BTreeSet::new();
         let mut consuming = BTreeSet::new();
         for (at, pair) in source.windows(2).enumerate() {
@@ -490,7 +599,7 @@ impl<'decl> Ownership<'decl> {
             struct_layouts,
             enums,
             cache: Default::default(),
-            parameters: type_parameters(source, struct_layouts, enums, copy),
+            parameters,
             declared,
             consuming,
         }
@@ -682,7 +791,10 @@ impl<'decl> Ownership<'decl> {
         if let Some(layout) = self.struct_layouts.get(name) {
             return !layout.has_rust_drop_glue() || self.consuming.contains(name);
         }
-        split_type(name).1.iter().all(|ty| self.implicit_field(ty))
+        type_parts::<&str>(name)
+            .1
+            .into_iter()
+            .all(|ty| self.implicit_field(ty))
     }
 
     /// The type parameters `name` is written at, `T` of `Box<Wrap<T>>`, in
@@ -694,8 +806,8 @@ impl<'decl> Ownership<'decl> {
             }
             return;
         }
-        for argument in split_type(name).1 {
-            self.parameters_of(&argument, found);
+        for argument in type_parts::<&str>(name).1 {
+            self.parameters_of(argument, found);
         }
     }
 }
@@ -1271,12 +1383,12 @@ pub(super) fn write_type_resources(
     struct_layouts: &BTreeMap<String, RecordLayout>,
     enums: &EnumInstances,
     carriers: &BTreeMap<String, crate::kernel::TypeParameterName>,
-    copy: BTreeSet<String>,
+    parameters: TypeParameters,
     imported: &BTreeSet<String>,
     defined: &mut BTreeSet<String>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
-    let types = Ownership::new(&source, struct_layouts, enums, copy);
+    let types = Ownership::new(&source, struct_layouts, enums, parameters);
     let (source, written) = super::rust_reference_authority::derive_reference_authority(
         &source,
         &written,
@@ -1362,6 +1474,65 @@ mod scaling_tests {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_binder_that_spells_an_instance_keeps_its_identity() {
+        use crate::languages::rust::names;
+        let source = "fn keep<T_A1_X>(v: Box<T_A1_X>) -> Box<T_A1_X> { ensures result == v; }
+            extern fn keep<Box_A3_u32>(v: Box<Box<u32>>) -> Box<Box<u32>> {}";
+        for copy in [false, true] {
+            let key = names::scoped_parameter("T_A1_X", copy);
+            let bounds = BTreeMap::from([(
+                "keep".into(),
+                copy.then(|| key.clone()).into_iter().collect(),
+            )]);
+            let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+            let (tokens, positions) = scope_copy_parameters(tokens, positions, &bounds).unwrap();
+            let expected = source.replace("T_A1_X", &key);
+            assert_eq!(tokens, tokenizer::tokenize(&expected, None).unwrap().0);
+            let mut declared = BTreeSet::new();
+            declare_parameters(
+                &tokens.into_iter().zip(positions).collect::<Vec<_>>(),
+                &BTreeMap::new(),
+                &EnumInstances::default(),
+                &mut declared,
+            );
+            assert_eq!(declared, BTreeSet::from([key]));
+        }
+    }
+
+    #[test]
+    fn omitted_copy_bounds_belong_to_the_selected_method_and_impl() {
+        use crate::languages::rust::names;
+        let t = names::scoped_parameter("T", true);
+        let u = names::scoped_parameter("U", true);
+        let mut cell = names::path_name(&["cells", "Cell"]);
+        names::push_type_argument(&mut cell, &t);
+        let mut reader = names::path_name(&["cells", "Read"]);
+        names::push_type_argument(&mut reader, &t);
+        let other = names::path_name(&["cells", "Other"]);
+        let bounds = BTreeMap::from([
+            (
+                names::trait_method_name(&cell, &reader, "get"),
+                BTreeSet::from([t.clone()]),
+            ),
+            (
+                names::inherent_method_name(Some(&other), &other, "get"),
+                BTreeSet::from([u.clone()]),
+            ),
+        ]);
+        let source = "impl<T> cells::Read<T> for cells::Cell<T> { fn get(&self) -> T {} }
+            impl<T> cells::Cell<T> { fn get(&self) -> T {} }
+            impl cells::Other { fn get<U>(&self, x: U) -> U {} }";
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        let (actual, _) = scope_copy_parameters(tokens, positions, &bounds).unwrap();
+        let expected = format!(
+            "impl<{t}> cells::Read<{t}> for cells::Cell<{t}> {{ fn get(&self) -> {t} {{}} }}
+            impl<T> cells::Cell<T> {{ fn get(&self) -> T {{}} }}
+            impl cells::Other {{ fn get<{u}>(&self, x: {u}) -> {u} {{}} }}"
+        );
+        assert_eq!(actual, tokenizer::tokenize(&expected, None).unwrap().0);
+    }
+
     fn written(source: &str) -> Result<Vec<Token>, ClickError> {
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
         write_type_resources(
@@ -1371,7 +1542,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
-            BTreeSet::new(),
+            TypeParameters::default(),
             &BTreeSet::new(),
             &mut BTreeSet::new(),
         )

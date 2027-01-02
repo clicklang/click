@@ -80,7 +80,7 @@ fn type_resource_work(impls: usize, methods: usize) -> (usize, usize) {
             &layouts,
             &enums,
             &BTreeMap::new(),
-            BTreeSet::new(),
+            TypeParameters::default(),
             &BTreeSet::new(),
             &mut BTreeSet::new(),
         )
@@ -150,7 +150,7 @@ fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
             &layouts,
             &BTreeMap::new(),
             &BTreeMap::new(),
-            BTreeSet::new(),
+            TypeParameters::default(),
             &BTreeSet::new(),
             &mut BTreeSet::new(),
         )
@@ -189,6 +189,77 @@ fn a_struct_that_owns_a_vector_costs_its_own_fields_at_each_use() {
     );
 }
 
+/// The actual arguments supply their own free parameters even if the
+/// interface has no declarations for them. More layouts add no visits.
+#[test]
+fn binding_instances_visits_only_the_selected_arguments() {
+    let record = RecordLayout::from_explicit_fields(
+        vec![("value".into(), InterfaceType::Int32, 0, 4)],
+        4,
+        4,
+    )
+    .unwrap();
+    let layouts = BTreeMap::from([("Cell".to_string(), record)]);
+    for unrelated in [0, 64, 512] {
+        let mut enums = BTreeMap::from([("State".to_string(), ())]);
+        enums.extend((0..unrelated).map(|i| (format!("E{i}"), ())));
+        for n in [1, 16, 256] {
+            let mut expected = BTreeSet::new();
+            let mut arguments = vec![
+                "Cell".into(),
+                "State".into(),
+                "u32".into(),
+                names::path_name(&["other", "Cell"]),
+            ];
+            for i in 0..n {
+                let name = format!("T{i}");
+                let copy = names::scoped_parameter(&name, true);
+                arguments.push(names::result_type_name(
+                    &names::option_type_name(&copy),
+                    &name,
+                ));
+                expected.extend([name, copy]);
+            }
+            let mut bound = BTreeSet::new();
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                bind_instance_arguments(&mut bound, &arguments, &layouts, &enums)
+            });
+            assert_eq!(bound, expected);
+            assert_eq!(work, 4 + 4 * n);
+        }
+    }
+}
+
+/// Alternate the short and qualified encodings. A binder whose source
+/// name ends like an encoded argument must remain one leaf.
+#[test]
+fn binding_a_deep_argument_visits_each_constructor_once() {
+    let key = names::scoped_parameter("T_A1_X", true);
+    for depth in [16, 64, 256] {
+        let mut argument = key.clone();
+        for level in 0..depth {
+            argument = if level % 2 == 0 {
+                let mut name = String::from("Box");
+                names::push_type_argument(&mut name, &argument);
+                name
+            } else {
+                names::option_type_name(&argument)
+            };
+        }
+        let mut bound = BTreeSet::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            bind_instance_arguments::<()>(
+                &mut bound,
+                &[argument],
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            )
+        });
+        assert_eq!(bound, BTreeSet::from([key.clone()]));
+        assert_eq!(work, depth + 1);
+    }
+}
+
 /// Grow both the methods inheriting one impl's parameter and unrelated
 /// functions spelling their own parameter the same way. A binding is local
 /// to its declaration, including an attached proof.
@@ -196,10 +267,14 @@ fn a_struct_that_owns_a_vector_costs_its_own_fields_at_each_use() {
 fn copy_scopes_visit_each_declaration_and_its_uses_once() {
     use std::fmt::Write;
     let key = "__rust_copy_1_T";
-    let bounds = BTreeSet::from([key.to_owned()]);
+    let mut owner = names::path_name(&["cells", "Cell"]);
+    names::push_type_argument(&mut owner, key);
     for count in [8, 64, 512] {
-        let mut source = String::from("impl<T: Copy> cells::Cell<T> {");
+        let mut bounds = BTreeMap::new();
+        let mut source = String::from("impl<T> cells::Cell<T> {");
         for i in 0..count {
+            let method = names::inherent_method_name(Some("__rust_q"), &owner, &format!("get{i}"));
+            bounds.insert(method, BTreeSet::from([key.to_owned()]));
             writeln!(
                 source,
                 "fn get{i}(&self) -> T {{ views self.T; }} by {{ unfold(cell<T>(self)); }}"
@@ -208,10 +283,14 @@ fn copy_scopes_visit_each_declaration_and_its_uses_once() {
         }
         source.push('}');
         for i in 0..count {
+            bounds.insert(format!("discard{i}"), BTreeSet::new());
+            bounds.insert(format!("duplicate{i}"), BTreeSet::from([key.to_owned()]));
             writeln!(source, "fn discard{i}<T>(x: T) {{ consumes T(x); }}").unwrap();
+            // The compiler supplies Copy whether the contract repeats it or not.
+            let bound = if i % 2 == 0 { "" } else { ": Clone + Copy" };
             writeln!(
                 source,
-                "fn duplicate{i}<T: Clone + Copy>(x: T) -> T {{ ensures result == x; }}"
+                "fn duplicate{i}<T{bound}>(x: T) -> T {{ ensures result == x; }}"
             )
             .unwrap();
         }
@@ -219,7 +298,7 @@ fn copy_scopes_visit_each_declaration_and_its_uses_once() {
         let length = tokens.len();
         let ((tokens, rewritten), work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                scope_copy_parameters(tokens, positions, &bounds)
+                scope_copy_parameters(tokens, positions, &bounds).unwrap()
             });
         let uses = |word: &str| {
             tokens

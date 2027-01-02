@@ -311,7 +311,7 @@ impl<'a> Proof<'a> {
                     spec_definitions.resources,
                 ),
                 spec_definitions,
-                theorem_environment,
+                theorems: Arc::new(TheoremScope::new(theorem_environment, spec_definitions)),
                 induction_setup: induction_setup.map(Arc::new),
             })),
             state: KernelProofObject::root(ProofLocals::default(), {
@@ -489,7 +489,7 @@ impl<'a> Proof<'a> {
                 premise_anchor,
                 surface_propositions,
                 spec_definitions,
-                theorem_environment,
+                theorems: Arc::new(TheoremScope::new(theorem_environment, spec_definitions)),
                 effect_facts: effect_facts.persistent_facts(),
                 nested_tactic_capture: None,
                 clause_scope: None,

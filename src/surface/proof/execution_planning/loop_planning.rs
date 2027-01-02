@@ -739,13 +739,15 @@ pub(super) fn scoped_loop_exit_facts(
                 )
             })
         };
-        let lower = |scope: &Proof<'_>, claim| {
-            without_open_obligation_probe(|| {
-                scope.lower_surface_proposition(claim, "written loop exit fact")
-            })
-        };
         for (claim, invariant) in claims {
-            let Ok(joined) = lower(&outer, claim) else {
+            // Bind lexical names once at the loop clause. A failed first
+            // witness still stops the walk before opening any later exit.
+            let Ok(template) = outer.bind_loop_export(claim) else {
+                continue;
+            };
+            let instance =
+                |scope: &Proof<'_>| without_open_obligation_probe(|| template.at_loop_exit(scope));
+            let Ok(joined) = instance(&outer) else {
                 continue;
             };
             if !addresses_in_scope(&joined) {
@@ -764,7 +766,7 @@ pub(super) fn scoped_loop_exit_facts(
             }
             let holds_at = |index: usize| {
                 let exit = exit_scope(index);
-                lower(exit, claim).is_ok_and(|lowered| {
+                instance(exit).is_ok_and(|lowered| {
                     exit.facts().has_stated_conjunct(&lowered)
                         || invariant
                             && (exit.facts().pure_known_available(&lowered)

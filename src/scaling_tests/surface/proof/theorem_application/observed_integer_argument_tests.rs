@@ -83,3 +83,89 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
         "{work_samples:?}"
     );
 }
+
+/// Each application must supply the premise about its own argument. The
+/// theorem declaration is shared even after a failed speculative application,
+/// while the proof of an earlier application is never shared.
+#[test]
+fn theorem_clauses_are_elaborated_once_but_evidence_is_checked_at_every_use() {
+    use crate::kernel::{CompareRelation, MachineIntegerType, test_terms as t};
+    use crate::surface::lowering::count_clause_elaborations;
+    use crate::surface::tests::raw_root_comparison;
+
+    let parsed = crate::surface::parser::parse_file_items(
+        "theorem negative(z: int32) { requires z < 0; ensures z < 0 by close(); }",
+    )
+    .unwrap();
+    let environment = TheoremEnvironment::new(parsed.theorem_definitions());
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let application = TheoremApplication {
+        name: "negative".into(),
+        arguments: vec![SyntaxTerm::Binding("x".into())].into(),
+    };
+    let expected = |id| {
+        Proposition::condition_is(
+            raw_root_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                &t::int32_variable(id),
+                &t::int32_literal(0),
+            ),
+            true,
+        )
+    };
+    for uses in [1, 8, 64] {
+        let scope = TheoremScope::new(&environment, definitions);
+        let apply = |id, available: &[Proposition]| {
+            let mut values = ProgramValueBindings::new();
+            values.insert("x".into(), t::int32_variable_value(id));
+            let state = ExecutionState::new()
+                .with_local("x", t::int32_variable_value(id))
+                .with_local("z", t::int32_literal_value(42));
+            let context = TheoremApplicationContext {
+                parameters: ParameterBinding::default(),
+                values: &values,
+                array_refs: &BTreeMap::new(),
+                algebraic_values: &Default::default(),
+                pre_state: &state,
+                post_state: &state,
+                result: None,
+                recorded_states: &RecordedStates::default(),
+                integer_values: &Default::default(),
+            };
+            // Even a true ambient premise must be explicitly cited.
+            let ambient = assumptions_from_propositions(&[expected(id)]);
+            instantiate_theorem_application_with_assumptions(
+                &scope,
+                &application,
+                "caller",
+                None,
+                0,
+                available,
+                &ambient,
+                &context,
+                definitions,
+            )
+        };
+        let (miss, first) = count_clause_elaborations(|| apply(918_000, &[]));
+        assert!(miss.is_err());
+        assert_eq!(first, 1, "the failed application reached its conclusion");
+        let ((), further) = count_clause_elaborations(|| {
+            for i in 0..uses {
+                let id = 918_000 + i;
+                let premise = expected(id);
+                assert_eq!(
+                    apply(id, std::slice::from_ref(&premise)).unwrap(),
+                    [premise.clone()]
+                );
+                assert!(apply(id + 1, &[premise]).is_err());
+            }
+        });
+        assert_eq!(
+            further, 1,
+            "only the first reached conclusion needs elaboration"
+        );
+    }
+}

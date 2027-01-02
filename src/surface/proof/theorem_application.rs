@@ -1,4 +1,8 @@
 use super::*;
+mod statements;
+use crate::surface::lowering::StatementClause;
+pub(super) use statements::TheoremScope;
+
 use crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available;
 
 thread_local! {
@@ -182,7 +186,7 @@ pub(super) fn cite_range_span_guards(
 /// discharge an omitted theorem requirement.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn instantiate_theorem_application_with_assumptions(
-    theorem_environment: &TheoremEnvironment,
+    theorems: &TheoremScope<'_>,
     application: &TheoremApplication,
     claim_label: &str,
     path_index: Option<usize>,
@@ -223,7 +227,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             spec_definitions,
         );
     }
-    let theorem = theorem_environment.get(&application.name).ok_or_else(|| {
+    let declaration = theorems.environment.get(&application.name).ok_or_else(|| {
         theorem_application_error(
             claim_label,
             path_index,
@@ -235,25 +239,24 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             ),
         )
     })?;
-    let theorem = instantiate_generic_theorem_application_definition(
+    let statement = theorem_application_types(
+        declaration,
+        application,
+        lowering_assumptions,
+        context,
+        spec_definitions,
+    )
+    .and_then(|types| theorems.statement(declaration, types))
+    .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
+    let theorem = &statement.definition;
+    let (values, array_refs, algebraic_values, integer_values) = theorem_application_bindings(
         theorem,
         application,
-        lowering_assumptions,
-        context,
-        spec_definitions,
-    )
-    .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
-    let (values, array_refs, algebraic_values, integer_values) = theorem_application_bindings(
-        &theorem,
-        application,
         context,
         lowering_assumptions,
         spec_definitions,
     )
     .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
-    // A theorem's clauses are lowered at the application's state exactly as
-    // any proof-side proposition is: elaborated with the theorem's
-    // parameters bound and lowered by the kernel.
     // The theorem's parameters shadow any C local of the same name: the
     // application binds them, not the state. Each is bound as its own name,
     // never assigned to the program local the spelling resolves to.
@@ -267,21 +270,19 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     let pre_state = bind(context.pre_state);
     let post_state = bind(context.post_state);
     let bound_array_memories =
-        theorem_application_bound_array_memories(&theorem, application, &array_refs);
+        theorem_application_bound_array_memories(theorem, application, &array_refs);
     // A theorem is proved for one memory. When every array argument names
     // the same earlier state, the instance is that memory's: each clause is
     // read there whole, however it reaches the array.
     let read_point = one_recorded_point(&bound_array_memories, &array_refs);
     let resource_bindings = theorem_resource_argument_bindings(
-        &theorem,
+        theorem,
         application,
         context,
         lowering_assumptions,
         spec_definitions,
     )
     .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
-    // The theorem's native parameters, at the types it declares them.
-    let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
     // The caller's lambda may capture a variable with the same spelling
     // as a formal. Keep the caller's scope and bind evaluated native values
     // under private names. In particular defined(x) must never claim the
@@ -303,7 +304,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                     locals.insert_retained(local.clone(), value.clone());
                     pre = pre.with_logical_local(local.clone(), value.value().clone());
                     post = post.with_logical_local(local.clone(), value.value().clone());
-                    if let Some(ty) = theorem_parameter_types.get(name) {
+                    if let Some(ty) = statement.parameters.native_types().get(name) {
                         types.insert(local.clone(), ty.clone());
                     }
                     SyntaxTerm::Binding(local)
@@ -325,11 +326,19 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             }
             (bindings, locals, types, pre, post)
         });
-    let lower = |proposition: &SyntaxProposition| {
+    // Evaluate both kinds of clause at this application's read points.
+    // A proved conclusion already has its definedness evidence. A callback
+    // body is supplied by the caller, so its guards are always checked here.
+    enum Use {
+        Premise,
+        Conclusion,
+    }
+    let lower = |clause: &StatementClause, usage: Use| {
+        let proposition = clause.source();
         if let Some((bindings, locals, types, pre, post)) = &callback_scope {
             let instantiated = substitute_click_proposition(proposition, bindings)?;
             return lower_fixed_state_proposition_through_kernel_with_introductions(
-                &instantiated,
+                (&instantiated).into(),
                 lowering_assumptions,
                 ContractEnvironment::new(locals, context.array_refs)
                     .with_parameters(context.parameters)
@@ -343,42 +352,56 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 },
             );
         }
-        lower_fixed_state_proposition_through_kernel_with_introductions(
-            proposition,
-            lowering_assumptions,
-            ContractEnvironment::new(&values, &array_refs)
-                .with_click_parameter_types(&theorem_parameter_types),
-            FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
-            spec_definitions,
-            FixedStateLoweringOptions {
-                algebraic_values: Some(&algebraic_values),
-                integer_values: Some(&integer_values),
-                resource_values: Some(&resource_bindings),
-                bound_array_memories: Some(&bound_array_memories),
-                read_point: read_point.as_ref(),
-                ..Default::default()
-            },
-        )
+        let bindings = ContractEnvironment::new(&values, &array_refs)
+            .with_click_parameter_types(statement.parameters.native_types());
+        let frame = FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states);
+        let proposition = theorems.elaborate(&statement, clause);
+        let options = FixedStateLoweringOptions {
+            algebraic_values: Some(&algebraic_values),
+            integer_values: Some(&integer_values),
+            resource_values: Some(&resource_bindings),
+            bound_array_memories: Some(&bound_array_memories),
+            read_point: read_point.as_ref(),
+            ..Default::default()
+        };
+        match usage {
+            Use::Premise => lower_fixed_state_proposition_through_kernel_with_introductions(
+                proposition,
+                lowering_assumptions,
+                bindings,
+                frame,
+                spec_definitions,
+                options,
+            ),
+            Use::Conclusion => lower_stated_proposition_retaining_requirements(
+                proposition,
+                lowering_assumptions,
+                bindings,
+                frame,
+                spec_definitions,
+                options,
+            )
+            .map(|(proposition, introductions, _, _)| (proposition, introductions))
+            .map_err(|refusal| refusal.to_string()),
+        }
     };
 
-    let requirements =
-        crate::surface::proof::pure_theorems::theorem_requirement_propositions(&theorem).map_err(
-            |error| theorem_application_error(claim_label, path_index, tactic_index, error.message),
-        )?;
+    let requirements = statement.requirements.as_ref().map_err(|message| {
+        theorem_application_error(claim_label, path_index, tactic_index, message.clone())
+    })?;
     if read_point.is_none() && !bound_array_memories.is_empty() {
         // The arguments name different states, so each read must follow its
         // own parameter's.
-        let ensures = theorem
-            .ensures()
+        let requirements = requirements.iter().map(|clause| clause.source());
+        let ensures = statement
+            .conclusions
             .iter()
-            .filter_map(|ensure| match ensure.ensure() {
-                Ensure::Proposition(conclusion) => Some(conclusion),
-                _ => None,
-            });
-        if let Some(clause) = requirements.iter().chain(ensures.clone()).find(|clause| {
+            .flatten()
+            .map(|clause| clause.source());
+        if let Some(clause) = requirements.clone().chain(ensures.clone()).find(|clause| {
             !crate::surface::validation::clause_keeps_recorded_arguments(
                 clause,
-                &theorem,
+                theorem,
                 |name| bound_array_memories.contains_key(name),
                 spec_definitions,
             )
@@ -397,7 +420,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             ));
         }
         let shared = crate::surface::validation::arrays_read_and_addressed(
-            requirements.iter().chain(ensures),
+            requirements.chain(ensures),
             spec_definitions,
         );
         let mut placed = array_refs.iter().filter(|(name, _)| shared.contains(*name));
@@ -417,7 +440,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         }
     }
     let prepared_bindings = preparing_application().then(|| {
-        Arc::<[(String, SyntaxTerm)]>::from(requirement_source_bindings(&theorem, application))
+        Arc::<[(String, SyntaxTerm)]>::from(requirement_source_bindings(theorem, application))
     });
     let prepared_substitutions = prepared_bindings.as_ref().map(|bindings| {
         bindings
@@ -434,8 +457,9 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             })
             .collect()
     });
-    for (requirement_index, requirement) in requirements.iter().enumerate() {
-        let (lowered, introductions) = lower(requirement).map_err(|error| {
+    for (requirement_index, clause) in requirements.iter().enumerate() {
+        let requirement = clause.source();
+        let (lowered, introductions) = lower(clause, Use::Premise).map_err(|error| {
             theorem_application_error(
                 claim_label,
                 path_index,
@@ -518,7 +542,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 requirement_index,
                 requirement,
                 theorem.parameters(),
-                &requirement_source_bindings(&theorem, application),
+                &requirement_source_bindings(theorem, application),
                 &lowered,
             );
             return Err(
@@ -571,10 +595,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     }
 
     let mut conclusions = Vec::new();
-    // The theorem's native parameters, at the types it declares them.
-    let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
-    for ensure in theorem.ensures() {
-        let Ensure::Proposition(conclusion) = ensure.ensure() else {
+    for conclusion in &statement.conclusions {
+        let Some(clause) = conclusion else {
             return Err(theorem_application_error(
                 claim_label,
                 path_index,
@@ -585,34 +607,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 ),
             ));
         };
-        // The verified theorem already proves its conclusion's definedness
-        // from the requirements checked above. Instantiating that conclusion
-        // reconstructs its term; it must not demand a second proof during
-        // lowering. Argument evaluation retains its own use-site checks.
-        // A callback body, however, was unknown to the proof. Check the
-        // instantiated clause with the ordinary evaluation obligations.
-        let conclusion = if callback_scope.is_some() {
-            lower(conclusion).map(|(proposition, _)| proposition)
-        } else {
-            lower_fixed_state_proposition_retaining_requirements(
-                conclusion,
-                lowering_assumptions,
-                ContractEnvironment::new(&values, &array_refs)
-                    .with_click_parameter_types(&theorem_parameter_types),
-                FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
-                spec_definitions,
-                FixedStateLoweringOptions {
-                    algebraic_values: Some(&algebraic_values),
-                    integer_values: Some(&integer_values),
-                    resource_values: Some(&resource_bindings),
-                    bound_array_memories: Some(&bound_array_memories),
-                    read_point: read_point.as_ref(),
-                    ..Default::default()
-                },
-            )
-            .map(|(proposition, _, _, _)| proposition)
-        }
-        .map_err(|error| {
+        let (conclusion, _) = lower(clause, Use::Conclusion).map_err(|error| {
             theorem_application_error(
                 claim_label,
                 path_index,
@@ -986,13 +981,13 @@ fn collect_conjunctive_guard_facts<'a>(
     }
 }
 
-fn instantiate_generic_theorem_application_definition(
+fn theorem_application_types(
     definition: &TheoremDefinition,
     application: &TheoremApplication,
     assumptions: &PureFactContext,
     context: &TheoremApplicationContext<'_>,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<TheoremDefinition, String> {
+) -> Result<generics::TypeSubstitution, String> {
     if application.arguments.len() != definition.parameters().len() {
         return Err(format!(
             "theorem `{}` expects {} argument(s), got {}",
@@ -1002,7 +997,7 @@ fn instantiate_generic_theorem_application_definition(
         ));
     }
     if definition.type_parameters().is_empty() {
-        return generics::instantiate_theorem_statement(definition, &BTreeMap::new());
+        return Ok(BTreeMap::new());
     }
     // Fixed Integer and Resource parameters cannot bind a type variable.
     // Their arguments (such as iterations and memory(p->link)) are checked
@@ -1063,7 +1058,18 @@ fn instantiate_generic_theorem_application_definition(
     }
     spec_definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
     bounds::check_proofs(spec_definitions, &definition.type_bounds, &substitution)?;
-    let mut concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
+    Ok(substitution)
+}
+
+fn specialize_statement(
+    definition: &TheoremDefinition,
+    substitution: &generics::TypeSubstitution,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Result<TheoremDefinition, String> {
+    let mut concrete = generics::instantiate_theorem_statement(definition, substitution)?;
+    if substitution.is_empty() {
+        return Ok(concrete);
+    }
     generics::fix_element_sizes(definition, &mut concrete, |name| {
         match substitution.get(name) {
             Some(ClickType::Program(element)) => {
@@ -2437,7 +2443,7 @@ pub(super) fn theorem_resource_argument_bindings(
             child: subject.as_ref().clone(),
         };
         let lowered = lower_fixed_state_proposition_through_kernel_with(
-            &descriptor,
+            (&descriptor).into(),
             assumptions,
             ContractEnvironment::new(context.values, context.array_refs)
                 .with_parameters(context.parameters),

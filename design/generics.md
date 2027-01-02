@@ -53,10 +53,11 @@ without teaching the kernel about Rust methods.
 Three examples pin down where to enforce this.
 
 - **At substitution**, in `forward<U>(Option<U>)` used with `U = Box<T>`,
-  the outer `T` belongs to the caller. Retain its slot and bounds in
-  the actual argument, even when the interface file declares no `T`.
-  Reconstructing free parameters from the declarations in that file
-  loses the binding.
+  the outer `T` belongs to the caller. Rust [specialization](../src/surface/parser/rust_generic_functions.rs)
+  retains the caller's scoped keys from the selected arguments of a
+  function, receiver or method. The signature and [ownership rules](../src/surface/parser/rust_type_resources.rs)
+  share the traversal that binds the leaves. The compiler's `Copy`
+  bound follows its key even when the interface file declares no `T`.
 - **At operation selection**, `discard<Vec<u32>>` needs the consuming
   contract selected for `Vec<u32>`. Resolve the dependency of
   `Destruct::ready` at the use from the declared instances. Checking the
@@ -467,10 +468,14 @@ still need their own selection rules.
 
 1. [Owned generics](charon-trial/owned-generics/owned.click) puts
    `duplicate<T: Copy>` beside `discard<T>`. The import distinguishes
-   parameters with different ownership before specializing calls. The
+   parameters with different ownership before specializing calls. Each
+   `Copy` binder gets its key independently of the other declarations
+   present in the capture. The
    [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
-   scopes the bound to the declaring function or implementation, including
-   method proofs. A second use of a moved unbounded value still fails.
+   resolves bounds by the function path or the receiver, trait and
+   method of an impl. It binds them before elaborating trait contracts,
+   including in method proofs. A second use of a moved unbounded value
+   still fails.
 2. [Standalone Click](../mdtests/generic_option_resource.click) now selects
    generic resources by explicit Click type arguments. Its option model
    distinguishes an empty slot from one holding an empty option. The

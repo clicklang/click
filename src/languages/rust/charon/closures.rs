@@ -754,7 +754,7 @@ impl Adapter<'_> {
         generics: &a::GenericParams,
         item: LangItem,
     ) -> BTreeSet<String> {
-        parameters_bound_by(self.krate, generics, item)
+        parameters_bound_by(&self.krate.trait_decls, generics, item)
     }
 
     /// Whether `pointer` is `Fn::call` on a `dyn Fn` or an `impl Fn`
@@ -953,7 +953,7 @@ pub(super) fn unsized_parameter() -> String {
 }
 
 fn parameters_bound_by(
-    krate: &a::TranslatedCrate,
+    traits: &charon_lib::ids::IndexMap<a::TraitDeclId, a::TraitDecl>,
     generics: &a::GenericParams,
     item: LangItem,
 ) -> BTreeSet<String> {
@@ -967,8 +967,7 @@ fn parameters_bound_by(
             else {
                 return None;
             };
-            let bound = krate
-                .trait_decls
+            let bound = traits
                 .get(trait_ref.id)
                 .and_then(|decl| decl.item_meta.lang_item.clone())
                 == Some(item.clone());
@@ -980,37 +979,22 @@ fn parameters_bound_by(
         .collect()
 }
 
-/// Charon refers to a parameter by slot. Before interning a type, separate
-/// slots that have the same source name but different ownership. Otherwise
-/// even the calls to Box::new<T> in two such bodies share one contract.
+/// Charon refers to a parameter by slot. A Copy bound belongs to that
+/// slot even when every other binder with the same spelling lives in a
+/// different interface. Keep its key independent of the other functions.
 pub(super) fn scope_parameters(krate: &mut a::TranslatedCrate) {
-    use crate::languages::rust::names::{scoped_parameter, scoped_parameter_source};
-    let mut owning = BTreeSet::new();
-    let mut bindings = BTreeMap::new();
-    for f in krate.fun_decls.iter().filter(|f| f.item_meta.is_local) {
+    use crate::languages::rust::names::{parameter_needs_escape, scoped_parameter};
+    for f in krate.fun_decls.iter_mut().filter(|f| f.item_meta.is_local) {
         crate::instrumentation::record_deterministic_work(1);
-        let copy = parameters_bound_by(krate, &f.generics, LangItem::Copy);
-        let mut escaped = false;
-        for parameter in f.generics.types.iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            escaped |= scoped_parameter_source(&parameter.name).is_some();
-            if !copy.contains(&parameter.name) {
-                owning.insert(parameter.name.clone());
-            }
+        if f.generics.types.is_empty() {
+            continue;
         }
-        if escaped || !copy.is_empty() {
-            bindings.insert(f.def_id, copy);
-        }
-    }
-    for (id, copy) in bindings {
-        let f = &mut krate.fun_decls[id];
+        let copy = parameters_bound_by(&krate.trait_decls, &f.generics, LangItem::Copy);
         let rename = |params: &mut a::GenericParams| {
             for parameter in params.types.iter_mut() {
                 crate::instrumentation::record_deterministic_work(1);
                 let bounded = copy.contains(&parameter.name);
-                if (bounded && owning.contains(&parameter.name))
-                    || scoped_parameter_source(&parameter.name).is_some()
-                {
+                if bounded || parameter_needs_escape(&parameter.name) {
                     parameter.name = scoped_parameter(&parameter.name, bounded);
                 }
             }

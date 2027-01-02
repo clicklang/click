@@ -203,13 +203,22 @@ move only the contract of `owned_options::forward<U>` to
 source and locked capture unchanged. Run `click verify --locked slot.click`
 with and without `verify owned_options::forward;`.
 
-The local version passes. Both imports reject `T` as an unsupported
-argument of `Box`. The caller `pass<T>` instantiates `forward` at
-`Box<T>`. The interface declares `U`, while the free `T` in the actual
-argument comes from the caller. The [resource elaborator](../src/surface/parser/rust_type_resources.rs)
-collects parameter names from the unit it is processing. This is a test
-for preserving the [caller binding](generics.md#what-a-caller-can-use)
-across import without treating every unknown name as a parameter.
+On that revision the local version passed and both imports rejected
+`T` as an unsupported argument of `Box`. The interface declares `U`.
+Only the caller `pass<T>` declares the `T` in `U = Box<T>`. Looking for
+binders in the interface missed that [caller binding](generics.md#what-a-caller-can-use).
+
+[Specialization](../src/surface/parser/rust_generic_functions.rs) now
+retains the free parameters of each selected argument for the
+[resource elaborator](../src/surface/parser/rust_type_resources.rs).
+The [regression](../tests/examples.rs) `imported_contract_keeps_the_callers_type_parameter`
+checks all three placements. With `ensures result == slot;` the same
+caller verifies in each. With only `ensures true;` each fails at the
+caller's equality goal. To exercise a capture that lacks the body
+entirely, run `click capture slot.click` after moving the contract.
+The assumed capture has an opaque `forward` and a body for `pass`.
+After adding `verify owned_options::forward;`, recapture to check
+both bodies.
 
 ### What survives moving a destructor contract
 

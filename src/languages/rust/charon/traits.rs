@@ -330,9 +330,9 @@ impl Adapter<'_> {
         {
             return Err(unsupported("generic crate trait implementation"));
         }
-        // The implementation's type parameters are abstract types while its
-        // names are read.
-        let callable = self.callable_type_parameters(&imp.generics)?;
+        // The slots correspond by position. Read the receiver and trait
+        // with the same scoped keys used by the method's signature.
+        let callable = self.callable_type_parameters(&f.generics)?;
         self.with_callable_parameters(callable, || {
             self.trait_impl_method_names(f, imp, trait_id, method)
         })
@@ -982,10 +982,15 @@ mod tests {
             generic.implements.as_deref().map(display).as_deref(),
             Some("generic_impls::Keep<T>::keep")
         );
-        assert_eq!(
-            named("generic_impls::pick").return_type,
-            Type::Parameter { name: "U".into() }
-        );
+        // U has a Copy bound, even though no other function in this
+        // capture declares a U that owns resources.
+        let pick = named("generic_impls::pick");
+        let key = super::super::super::names::scoped_parameter("U", true);
+        assert_eq!(pick.copy_parameters, BTreeSet::from([key.clone()]));
+        let bounded = Type::Parameter { name: key };
+        assert_eq!(pick.parameters[1].value_type, bounded);
+        assert_eq!(pick.parameters[2].value_type, bounded);
+        assert_eq!(pick.return_type, bounded);
         for (instance, generic, scalar) in [
             (
                 "<generic_impls::Echo as generic_impls::Keep<i32>>::keep",

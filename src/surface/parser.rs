@@ -174,7 +174,13 @@ impl ClickProject {
             .filter(|m| m.identity().ends_with(".interface.click"))
         {
             headers(module.source(), |head| {
-                let Some(end) = head.iter().position(|t| *t == Token::LParen) else {
+                // Rust's type binders follow the function path. A bound
+                // can itself contain parentheses, as in Fn(u32).
+                let rust = matches!(head.first(), Some(Token::Ident(word)) if word == "fn");
+                let Some(end) = head
+                    .iter()
+                    .position(|t| *t == Token::LParen || (rust && *t == Token::LessThan))
+                else {
                     return;
                 };
                 if matches!(head.first(), Some(Token::Ident(word)) if matches!(word.as_str(),
@@ -773,13 +779,14 @@ pub(in crate::surface) struct ProgramLayouts {
 
 /// An instance of a generic function the import declares: its name, the
 /// generic function's, its parameter and result types, its parameters'
-/// names as a head writes them, and whether a method's receiver is `const`.
+/// names when the compiler supplies them, and whether a method's receiver
+/// is `const`. A positional declaration inherits its contract's names.
 pub(in crate::surface) type GenericInstance = (
     String,
     String,
     Vec<InterfaceType>,
     InterfaceType,
-    Vec<String>,
+    Option<Vec<String>>,
     bool,
 );
 
@@ -2582,6 +2589,7 @@ impl Parser {
             None,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             None,
             None,
             &ObjectModels::default(),
@@ -2618,6 +2626,7 @@ impl Parser {
             layouts.object_declarations,
             container,
             &layouts.rust_trait_instances,
+            &layouts.rust_copy_parameters,
             &layouts.record_spellings,
             catalog,
             layouts.language,
@@ -2761,25 +2770,27 @@ impl Parser {
                 .flatten()
                 .cloned()
                 .collect();
-            let (tokens, positions) =
-                rust_type_resources::scope_copy_parameters(tokens, positions, &copy);
             let (tokens, positions) = rust_generic_functions::write_returned_loans(
                 tokens,
                 positions,
                 &layouts.rust_returned_loans,
             )?;
+            let mut parameters = rust_type_resources::TypeParameters {
+                copy,
+                ..Default::default()
+            };
             let (tokens, positions, written, selections) =
                 rust_generic_functions::expand_generic_functions(
                     tokens,
                     positions,
                     &function_instances,
                     &impl_instances,
-                    &layouts.rust_enums,
+                    &mut parameters,
                     rust_drop_contracts::DropTypes {
                         member: parser.program_predicate.expect("Rust program operations"),
                         destructors: &layouts.rust_destructors,
                         records: &parser.struct_layouts,
-                        copy: &copy,
+                        enums: &layouts.rust_enums,
                     },
                     &mut parser.interface_callbacks,
                 )?;
@@ -2791,7 +2802,7 @@ impl Parser {
                     tokens,
                     positions,
                     written,
-                    generic_resources::Frontend::Rust(&copy),
+                    generic_resources::Frontend::Rust(&parameters.copy),
                     &parser.object_models.resource_instances(imported_models),
                 )?;
             parser.resource_bounds = requirements;
@@ -2804,7 +2815,7 @@ impl Parser {
                 &parser.struct_layouts,
                 &layouts.rust_enums,
                 &parser.rust_enum_types,
-                copy,
+                parameters,
                 &imported_models.type_resources,
                 &mut parser.object_models.type_resources,
             )?;
@@ -2861,6 +2872,7 @@ impl Parser {
                         ))
                     })?;
                 // The receiver is implicit in a head.
+                let parameters = parameters.as_deref().unwrap_or_default();
                 let parameters = match parameters.split_first() {
                     Some((receiver, rest)) if receiver == "this" => rest,
                     _ => parameters,
@@ -2928,6 +2940,7 @@ impl Parser {
         object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
         container: Option<&crate::source::SourceContainer>,
         rust_trait_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
+        rust_copy_parameters: &BTreeMap<String, BTreeSet<String>>,
         record_spellings: &BTreeMap<String, String>,
         catalog: Option<&str>,
         import_language: Option<SourceLanguage>,
@@ -3035,6 +3048,13 @@ impl Parser {
         // Its generic crate traits are written out at each instance first.
         let (tokens, positions, rust_object_traits, rust_models) =
             if language == SourceLanguage::Rust {
+                // Bind names while both impl and method heads are present.
+                // Trait elaboration can turn them into standalone functions.
+                let (tokens, positions) = rust_type_resources::scope_copy_parameters(
+                    tokens,
+                    positions,
+                    rust_copy_parameters,
+                )?;
                 let (tokens, positions) = rust_generic_traits::expand_generic_traits(
                     tokens,
                     positions,

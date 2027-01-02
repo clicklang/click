@@ -53,3 +53,67 @@ fn common_loop_facts_keep_their_bindings_without_lowering() {
         assert_eq!(visible, (0..=n).map(|i| i < n).collect::<Vec<_>>());
     }
 }
+
+/// The typed clause describes reads. Only their values vary between exits.
+/// Measure below the driver so reparsing the original spelling inside a
+/// fixed-state operation cannot hide behind the typed interface.
+#[test]
+fn a_loop_export_binds_once_and_reads_each_exits_own_value() {
+    use crate::kernel::test_terms as t;
+    use crate::languages::interface::{ImportedFunction, ImportedParameter};
+    use crate::surface::lowering::count_clause_elaborations;
+
+    let function = ImportedFunction::external(
+        InterfaceType::Int32,
+        "count".into(),
+        vec![ImportedParameter::new(InterfaceType::Int32, "n".into())],
+    );
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let records = RecordedStates::default();
+    let names = SurfacePropositionMap::default();
+    let available = PureFactList::from_source(&[]);
+    let clause = SyntaxProposition::Comparison {
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into())),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    };
+    for exits in [1, 8, 64] {
+        let states = (0..=exits)
+            .map(|i| ExecutionState::new().with_local("n", t::int32_variable_value(917_400 + i)))
+            .collect::<Vec<_>>();
+        let scopes = states
+            .iter()
+            .map(|state| {
+                Proof::for_fixed_state_frontier(
+                    crate::surface::ClaimId::test("loop export"),
+                    0,
+                    &available,
+                    ParameterBinding::new(&[], &[]),
+                    FixedStateFrame::new(&states[0], state, None, &records),
+                    &names,
+                    SpecDefinitions::new(&predicates, &functions),
+                    &theorems,
+                    &[],
+                )
+                .with_clause_scope(ClauseScope {
+                    function: &function,
+                    bindings: function.parameter_scope(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let (actual, elaborations) = count_clause_elaborations(|| {
+            let template = scopes[0].bind_loop_export(&clause).unwrap();
+            scopes
+                .iter()
+                .map(|scope| template.at_loop_exit(scope).unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(elaborations, 1);
+        assert_ne!(actual[0], actual[1]);
+        for (scope, got) in scopes.iter().zip(actual) {
+            assert_eq!(got, scope.lower_surface_goal(&clause, "exit").unwrap());
+        }
+    }
+}

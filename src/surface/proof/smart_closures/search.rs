@@ -3909,30 +3909,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             scope.succeed();
             return Ok(Some(proof));
         }
-        // Pure and fixed-state goals (including loop entry) already name
-        // the state where the proof runs. Only a moving execution frontier
-        // needs to anchor the goal to a program point before publishing it.
-        let goal_spelling = search_input.goal_spelling();
-        if matches!(
-            search_input.context.as_ref(),
-            ProofContext::Pure(_) | ProofContext::FixedState(_)
-        ) && let Some(goal) = search_input.goal()
-            && let Some(surface) = goal_spelling.as_ref()
+        // Publish the focused proposition at its own read points. A
+        // `have` borrows this proof's immutable context, including at an
+        // execution frontier. Moving a raised spelling to the previous
+        // statement could turn it into a different proposition.
+        if let Some(goal) = search_input.goal()
+            && let Some(surface) = search_input.goal_spelling()
             && let Ok(proof) =
-                Self::publish_selected_fact(search_input, SelectedFact::Kernel(goal, surface))
-            && proof.focused_discharged()
-        {
-            scope.succeed();
-            return Ok(Some(proof));
-        }
-        if let Some(execution) = search_input.execution()
-            && let Some(anchor) = frontier_premise_anchor(execution)
-            && let Some(surface_goal) = goal_spelling.as_ref()
-            && let Ok(source) =
-                surface_at_program_point(surface_goal, &ProgramPointSelector::ProgramPoint(anchor))
-            && let Ok(proof) =
-                Self::publish_selected_fact(search_input, SelectedFact::Surface(&source))
-            && proof.is_complete()
+                Self::publish_selected_fact(search_input, SelectedFact::Kernel(goal, &surface))
+            && match search_input.context.as_ref() {
+                ProofContext::Execution(_) => proof.is_complete(),
+                _ => proof.focused_discharged(),
+            }
         {
             scope.succeed();
             return Ok(Some(proof));
@@ -14076,15 +14064,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let (environment, predicates) = match search_input.context.as_ref() {
             ProofContext::Pure(context) => (
-                context.theorem_environment,
+                context.theorems.environment,
                 context.spec_definitions.predicates,
             ),
             ProofContext::FixedState(context) => (
-                context.theorem_environment,
+                context.theorems.environment,
                 context.spec_definitions.predicates,
             ),
             ProofContext::Execution(context) => (
-                context.theorem_environment,
+                context.theorems.environment,
                 context.spec_definitions.predicates,
             ),
         };

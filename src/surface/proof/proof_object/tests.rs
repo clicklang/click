@@ -5928,6 +5928,11 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
     let click_file = crate::surface::parse(
         r#"
             theorem less_than_implies_less_equal(left: int32, right: int32) { requires left < right; ensures left <= right; }
+            theorem ordered_pair(left: int32, right: int32) {
+                requires left < right;
+                ensures left <= right;
+                ensures left != right;
+            }
             int32 choose(int32 left, int32 right, int32 choose_left) {
                 ensures reflexive_result: result == result by { close(); }
             }
@@ -6204,6 +6209,43 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
                 .expect("each outcome opens the frontier state");
             assert!(opened.core.state.shares_storage_with(&frontier.core.state));
         }
+        // Both conclusions are checked on the original path. Neither
+        // the selected premise nor either result needs another spelling
+        // pass, even if the first result was already available.
+        let ordered_pair = TheoremApplication {
+            name: "ordered_pair".to_string(),
+            arguments: application.arguments.clone(),
+        };
+        let cited = crate::surface::proof::smart_closures::CitedPremise {
+            kernel: kernel_premise.clone(),
+            spelling: premise.clone(),
+        };
+        let (applied, lowerings) = crate::surface::proof::surface_lowering::count_lowerings(|| {
+            then_outcome
+                .driver()
+                .apply_cited_planned_theorem(ordered_pair.clone(), std::slice::from_ref(&cited))
+        });
+        let applied = applied.unwrap();
+        assert_eq!(lowerings, 0);
+        assert_eq!(applied.last_checked_facts().len(), 2);
+        assert!(
+            applied
+                .last_checked_facts()
+                .iter()
+                .all(|fact| applied.facts().contains(fact))
+        );
+        assert!(
+            then_outcome
+                .driver()
+                .apply_cited_planned_theorem(
+                    TheoremApplication {
+                        arguments: missing_application.arguments.clone(),
+                        ..ordered_pair
+                    },
+                    &[cited],
+                )
+                .is_err()
+        );
         assert!(
             outcomes.split_function_outcomes().is_err(),
             "an outcome goal is not a frontier and cannot derive again"

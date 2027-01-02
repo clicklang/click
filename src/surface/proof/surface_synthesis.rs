@@ -2295,7 +2295,7 @@ fn synthesized_surface_matches_proposition(
         .collect();
     let lowered = super::execution_planning::without_open_obligation_probe(|| {
         crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_through_kernel_with(
-            candidate,
+            candidate.into(),
             &PureFactContext::new(),
             ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
             FixedStateFrame::new(state, state, None, &RecordedStates::default()),

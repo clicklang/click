@@ -2388,10 +2388,19 @@ Each function or `impl` declares its own type parameters. The methods of
 `impl<T: Copy> Wrap<T>` inherit its bound. In the same sidecar,
 `duplicate<T: Copy>` writes `x` to an output cell and returns `x`, while
 `discard<T>` consumes `T(x)`. The two functions can appear in either order.
-The compiler's bounds determine what a value owns. A sidecar cannot add
-`Copy` to an unbounded parameter. When `through_box<T: Copy>` calls
+The compiler's bounds determine what a value owns, even when the sidecar
+omits `Copy`, as in [generic-option-loans](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-option-loans/loans.click).
+A sidecar cannot add `Copy` to an unbounded parameter. When `through_box<T: Copy>` calls
 `boxed<T>`, the result owns the allocation and cell. The same generic
 `boxed` body also transfers the payload's resources at owning types.
+
+A caller's type parameters keep their bounds inside arguments to an
+[imported contract](../concepts/library-interfaces.md#checking-a-local-function-incrementally).
+In [owned-options](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click),
+`pass<T>` calls `forward<U>(slot: Option<U>)` with `U = Box<T>`.
+Moving `forward` to an interface leaves the transfer of
+`Option<Box<T>>` unchanged. Declare only `U` on `forward`. Its
+`ensures result == slot;` lets `pass` prove the same equality.
 
 [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
 verifies `fn boxed<T>(x: T) -> Box<T>` and `fn unboxed<T>(b: Box<T>) -> T`

@@ -601,7 +601,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         proposition: SyntaxProposition,
         form: HaveForm,
     ) -> Result<ProofScope<'a>, ClickError> {
-        let operation = |proof: &Proof<'a>| proof.begin_have(proposition.clone(), form);
+        self.open_have_with_requirements(&proposition, |proof| {
+            proof.begin_have(proposition.clone(), form)
+        })
+    }
+
+    /// A registered claim and a written have both need any outstanding
+    /// prerequisites discharged at the parent before opening the scope.
+    pub(in crate::surface::proof) fn open_have_with_requirements(
+        &self,
+        proposition: &SyntaxProposition,
+        operation: impl Fn(&Proof<'a>) -> Result<ProofScope<'a>, ClickError>,
+    ) -> Result<ProofScope<'a>, ClickError> {
         if super::execution_statements::implicit_solve_disabled() {
             return operation(self.proof);
         }

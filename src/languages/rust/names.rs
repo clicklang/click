@@ -27,7 +27,7 @@ use std::borrow::Cow;
 
 const PREFIX: &str = "__rust_q";
 
-/// Private spelling used while substituting a mixed-bound parameter.
+/// Private spelling used while substituting a bounded or escaped parameter.
 /// Keep it distinct from a concrete Rust path and from an application.
 const COPY_PREFIX: &str = "__rust_copy_";
 
@@ -42,6 +42,14 @@ pub fn scoped_parameter_source(key: &str) -> Option<&str> {
     let (size, name) = key.strip_prefix(COPY_PREFIX)?.split_once('_')?;
     let size = size.strip_prefix('u').unwrap_or(size);
     (size.parse::<usize>().ok()? == name.len()).then_some(name)
+}
+
+/// A source binder can itself spell an importer path, an application or
+/// another binder's key. Escape it while its declaration is still known.
+pub fn parameter_needs_escape(name: &str) -> bool {
+    is_rust_name(name)
+        || scoped_parameter_source(name).is_some()
+        || !type_parts::<&str>(name).1.is_empty()
 }
 
 /// Restore source binders only at the display boundary. The library
@@ -74,7 +82,11 @@ pub fn push_type_argument(encoded: &mut String, argument: &str) {
 /// `traits::Scale<i32>`, as the name before them and the arguments:
 /// `traits::Scale` and `[i32]`. A name without them is itself, with none.
 pub fn split_type_arguments(name: &str) -> (String, Vec<String>) {
-    let unsplit = || (name.to_string(), Vec::new());
+    qualified_parts(name)
+}
+
+fn qualified_parts<'a, S: From<&'a str>>(name: &'a str) -> (S, Vec<S>) {
+    let unsplit = || (name.into(), Vec::new());
     let Some(mut rest) = name.strip_prefix(PREFIX) else {
         return unsplit();
     };
@@ -109,14 +121,14 @@ pub fn split_type_arguments(name: &str) -> (String, Vec<String>) {
         rest = &tail[digits + 1 + number..];
         if kind == b'A' {
             first_argument.get_or_insert(start);
-            arguments.push(text.to_string());
+            arguments.push(text.into());
         } else {
             first_argument = None;
             arguments.clear();
         }
     }
     match first_argument {
-        Some(start) => (name[..start].to_string(), arguments),
+        Some(start) => (S::from(&name[..start]), arguments),
         None => unsplit(),
     }
 }
@@ -125,6 +137,10 @@ pub fn split_type_arguments(name: &str) -> (String, Vec<String>) {
 /// `generic`'s instance, `pick<i32>`: each argument `push_type_argument`
 /// appended. `None` for a name that is not one.
 pub fn instance_type_arguments(instance: &str, generic: &str) -> Option<Vec<String>> {
+    instance_arguments(instance, generic)
+}
+
+fn instance_arguments<'a, S: From<&'a str>>(instance: &'a str, generic: &str) -> Option<Vec<S>> {
     let mut rest = instance.strip_prefix(generic)?;
     let mut arguments = Vec::new();
     while !rest.is_empty() {
@@ -132,10 +148,31 @@ pub fn instance_type_arguments(instance: &str, generic: &str) -> Option<Vec<Stri
         let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
         let length = tail[..digits].parse::<usize>().ok()?;
         let argument = tail[digits..].strip_prefix('_')?.get(..length)?;
-        arguments.push(argument.to_string());
+        arguments.push(argument.into());
         rest = &tail[digits + 1 + length..];
     }
     (!arguments.is_empty()).then_some(arguments)
+}
+
+/// A program type may be a qualified path or a short name such as
+/// `Box_A3_u32`. Borrow each argument when traversing a nested type so
+/// walking its outer constructors never copies the remaining subtree.
+pub fn type_parts<'a, S: From<&'a str>>(name: &'a str) -> (S, Vec<S>) {
+    if name.starts_with(PREFIX) {
+        return qualified_parts(name);
+    }
+    // A short name ends at the first argument list that decodes to the
+    // end of the name. A scoped binder is always a leaf.
+    if scoped_parameter_source(name).is_none() {
+        for (at, _) in name.match_indices("_A") {
+            if at > 0
+                && let Some(arguments) = instance_arguments(name, &name[..at])
+            {
+                return (S::from(&name[..at]), arguments);
+            }
+        }
+    }
+    (name.into(), Vec::new())
 }
 
 /// An inherent method instantiated at its receiver's arguments, its
@@ -161,6 +198,58 @@ pub fn method_identifier(name: &str) -> Option<&str> {
         return None;
     };
     Some(method)
+}
+
+/// An impl head as written, before substituting compiler keys for its
+/// parameters. The same receiver can implement several traits with a
+/// method of the same name.
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct MethodOwner {
+    pub receiver: String,
+    pub implemented: Option<String>,
+}
+
+/// Index a declared method by the head a sidecar can use to bind it.
+/// An inherent impl's module is immaterial, as in impl_item_suffix.
+pub fn declared_method(name: &str) -> Option<(MethodOwner, &str)> {
+    fn source_type(name: &str) -> String {
+        let (base, arguments) = type_parts::<&str>(name);
+        let mut name = base.to_string();
+        for argument in arguments {
+            push_type_argument(
+                &mut name,
+                scoped_parameter_source(argument).unwrap_or(argument),
+            );
+        }
+        name
+    }
+    let (receiver, implemented, method) = if let Some(item) = impl_item_suffix(name) {
+        let (receiver, rest) = segment(item, "_T")?;
+        let (implemented, rest) = match segment(rest, "_R") {
+            Some((implemented, rest)) => (Some(implemented), rest),
+            None => (None, rest),
+        };
+        (receiver, implemented, method_identifier(rest)?)
+    } else if let Some(receiver) = name
+        .strip_prefix('<')
+        .and_then(|name| name.strip_suffix(" as Destruct>::drop_glue"))
+    {
+        (receiver, Some("Destruct"), "drop_glue")
+    } else {
+        // A destructor contract uses RustDestructor::contract_name.
+        let receiver = name.strip_suffix("_drop")?;
+        if type_parts::<&str>(receiver).1.is_empty() {
+            return None;
+        }
+        (receiver, Some("Drop"), "drop")
+    };
+    Some((
+        MethodOwner {
+            receiver: source_type(receiver),
+            implemented: implemented.map(source_type),
+        },
+        method,
+    ))
 }
 
 /// `<impl Cell<i32>>::put<u8>` is generic method `<impl Cell<T>>::put` of
