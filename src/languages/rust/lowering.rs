@@ -790,19 +790,25 @@ pub(super) fn value_layouts(export: &RustExport) -> Result<crate::kernel::ValueL
         .collect::<Result<Vec<_>, _>>()?;
     crate::kernel::ValueLayouts::new(layouts)
 }
+
+// Synthetic exports used by tests have no sidecar declarations.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn lower(export: &RustExport) -> Result<LoweredRust, String> {
     lower_with_identity(export, None)
 }
+
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn lower_with_identity(
     export: &RustExport,
     identity: Option<&str>,
 ) -> Result<LoweredRust, String> {
-    lower_with_types(export, identity).map(|(lowered, _)| lowered)
+    lower_with_types(export, identity, &Default::default()).map(|(lowered, _)| lowered)
 }
 
 pub(super) fn lower_with_types(
     export: &RustExport,
     identity: Option<&str>,
+    declarations: &super::LoanDeclarations,
 ) -> Result<(LoweredRust, super::ValueTypes), String> {
     let _value_layouts = value_layouts(export)?.enter();
     let imported = ImportedTypes::enter(export)?;
@@ -911,7 +917,7 @@ pub(super) fn lower_with_types(
         )
         .map(|target| (target.contract_name(), target))
         .collect::<BTreeMap<_, _>>();
-    let function_index = returned_loans::FunctionIndex::new(export)?;
+    let function_index = returned_loans::FunctionIndex::with_declarations(export, declarations)?;
     for declaration in function_index.extra_enums.values() {
         ImportedTypes::declare(declaration)?;
     }
@@ -961,7 +967,7 @@ pub(super) fn lower_with_types(
         functions.push(function);
     }
     // Move the same descriptions used by call lowering into the parser.
-    // Library methods and monomorphizations have no local opening block.
+    // An opaque definition can have a declared result with no local block.
     let mut types = super::ValueTypes {
         destructors: std::sync::Arc::new(super::Destructors {
             records: export
@@ -977,10 +983,14 @@ pub(super) fn lower_with_types(
             function_index
                 .returns
                 .into_iter()
-                .filter(|(_, resolution)| resolution.result.members()[0].block.is_some())
+                .filter(|(name, resolution)| {
+                    resolution.result.members()[0].block.is_some()
+                        || declarations.contains_key(name)
+                })
                 .map(|(name, resolution)| (name, resolution.result.map(|origin| origin.loan)))
                 .collect(),
         ),
+        loan_declarations: declarations.clone(),
         loan_companions: function_index.companions.into_keys().collect(),
         ..Default::default()
     };

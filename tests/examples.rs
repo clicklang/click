@@ -3617,7 +3617,7 @@ fn call_completion_repairs_expand_and_replay() {
 fn call_interfaces(
     caller: &str,
     contract: &str,
-    callee: &str,
+    callees: &[&str],
 ) -> [click::surface::ClickProject; 3] {
     use click::surface::{ClickModuleSource, ClickProject};
 
@@ -3637,25 +3637,30 @@ fn call_interfaces(
             ClickModuleSource::new("caller.click", &entry, ["api.interface.click".to_string()]),
         ],
     );
-    let checked = imported.with_entry_source(format!("{entry}\nverify {callee};"));
+    let mut selected = entry;
+    for name in callees {
+        selected.push_str(&format!("\nverify {name};"));
+    }
+    let checked = imported.with_entry_source(selected);
     [local, imported, checked]
 }
 
-/// For a single caller and helper, check that both proofs are selected
-/// unless the helper is trusted. An import error cannot satisfy a refusal.
+/// Only the helpers may be skipped, and only when trusted. An import error cannot satisfy a refusal.
 #[cfg(not(feature = "fast-gate"))]
 fn check_caller(
     full: &ProgramInputs<'_>,
     assumed: &ProgramInputs<'_>,
     projects: [click::surface::ClickProject; 3],
+    (caller_proofs, helper_proofs): (usize, usize),
     refusal: Option<(&str, &str)>,
-) {
+) -> [click::surface::ProjectVerificationSummary; 3] {
     let [local, imported, checked] = projects;
-    for (mode, project, inputs, count) in [
-        ("local", local, full, 2),
-        ("imported", imported, assumed, 1),
-        ("checked", checked, full, 2),
-    ] {
+    [
+        ("local", local, full, caller_proofs + helper_proofs),
+        ("imported", imported, assumed, caller_proofs),
+        ("checked", checked, full, caller_proofs + helper_proofs),
+    ]
+    .map(|(mode, project, inputs, count)| {
         let (summary, proof) = click::surface::verify_project_with_summary(&project, inputs)
             .unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
         assert_eq!(summary.selected_proof_count, count, "{mode}");
@@ -3670,7 +3675,8 @@ fn check_caller(
         } else {
             proof.unwrap_or_else(|error| panic!("{mode}: {}", error.report()));
         }
-    }
+        summary
+    })
 }
 
 /// Extract a contract with a single, unnested clause block.
@@ -3699,7 +3705,7 @@ fn check_local_interfaces() {
     use click::surface::verify_project_with_summary;
 
     fn check(inputs: ProgramInputs<'_>, caller: &str, contract: &str, callee: &str, count: usize) {
-        let [local, imported, checked] = call_interfaces(caller, contract, callee);
+        let [local, imported, checked] = call_interfaces(caller, contract, &[callee]);
         let (summary, result) = verify_project_with_summary(&imported, &inputs).unwrap();
         result.unwrap();
         assert_eq!(summary.selected_proof_count, count);
@@ -3805,7 +3811,8 @@ fn contracted_calls_hide_implementation_choices() {
                 check_caller(
                     &inputs,
                     &inputs,
-                    call_interfaces(&caller, contract, "choose"),
+                    call_interfaces(&caller, contract, &["choose"]),
+                    (1, 1),
                     refusal.map(|reason| ("use", reason)),
                 );
             }
@@ -3830,7 +3837,7 @@ fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str
     let contract = simple_contract(&source, &format!("fn {callee}<"));
     // The same locked capture can supply a signature-only import. Prepare
     // that version with the interface selected so no helper CFG is lowered.
-    let [_, imported, checked] = call_interfaces(&entry, contract, callee);
+    let [_, imported, checked] = call_interfaces(&entry, contract, &[callee]);
     assert!(imported.interface_candidates().contains(callee));
     assert!(!checked.interface_candidates().contains(callee));
     let assumed =
@@ -3840,7 +3847,8 @@ fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str
         check_caller(
             &inputs.program_inputs(),
             &assumed.program_inputs(),
-            call_interfaces(&entry, declaration, callee),
+            call_interfaces(&entry, declaration, &[callee]),
+            (1, 1),
             failure,
         );
     };
@@ -3849,6 +3857,365 @@ fn check_generic_call(sidecar: &str, caller: &str, callee: &str, guarantee: &str
         &contract.replace(guarantee, "ensures true;"),
         Some((caller, refusal)),
     );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn reached_interfaces(summary: &click::surface::ProjectVerificationSummary) -> BTreeSet<&str> {
+    summary
+        .assumptions
+        .values()
+        .flatten()
+        .filter_map(|a| summary.interface_files.get(&a.name).map(String::as_str))
+        .collect()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: imported consuming operations and the live payload precondition"]
+fn imported_discard_uses_the_selected_consuming_contracts() {
+    limits::spawn("generic call contracts", "interface-discard".into(), || {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("design/charon-trial/destructor-effects/values.click");
+        let source = fs::read_to_string(&path).unwrap();
+        let implementations = source.split_once("fn destructor_effects::pass<").unwrap().0;
+        let contract = simple_contract(&source, "fn destructor_effects::discard<");
+        let callee = "destructor_effects::discard";
+        let caller = "destructor_effects::clear";
+        let ty = "Vec<Option<destructor_effects::Cleanup<T>>>";
+        for guarded in [true, false] {
+            let guard = if guarded { format!("requires Destruct::ready<{ty}>(v);") } else { String::new() };
+            let entry = format!("{implementations}fn {caller}<T>(v: {ty}) {{ {guard} }} by {{ step_until(function.exit); }}");
+            let projects = call_interfaces(&entry, contract, &[callee]);
+            let prepare = |project: &click::surface::ClickProject| {
+                read_verification_inputs_for_project(&path, project.entry_source().unwrap(), project).unwrap()
+            };
+            let full = prepare(&projects[0]);
+            let assumed = prepare(&projects[1]);
+            // In addition to clear, the entry proves Drop and its consuming glue.
+            let summaries = check_caller(
+                &full.program_inputs(),
+                &assumed.program_inputs(),
+                projects,
+                (3, 1),
+                (!guarded).then_some((caller, "Cleanup<T>::Pending")),
+            );
+            for (mode, summary) in summaries.iter().enumerate() {
+                let expected = if mode == 1 {
+                    BTreeSet::from(["api.interface.click"])
+                } else {
+                    BTreeSet::new()
+                };
+                assert_eq!(reached_interfaces(summary), expected, "{summary:?}");
+                assert!(summary.assumptions.values().flatten().any(|a| {
+                    click::surface::display_source_names(&a.name).contains("Vec::drop")
+                }), "{summary:?}");
+            }
+        }
+    }).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a sibling interface supplies the consuming operation"]
+fn checking_discard_keeps_its_imported_destructor_dependency() {
+    use click::surface::{ClickModuleSource, ClickProject, verify_project_with_summary};
+    limits::spawn(
+        "consuming contract dependencies",
+        "imported-glue".into(),
+        || {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("design/charon-trial/destructor-effects/values.click");
+            let source = fs::read_to_string(&path).unwrap();
+            let discard = simple_contract(&source, "fn destructor_effects::discard<");
+            // Keep Drop in the entry. Publish just the contract of the
+            // consuming operation, omitting its proof from the interface.
+            let (local, implementation) =
+                source.split_at(source.find("impl<T> Destruct for").unwrap());
+            let (head, _) = implementation.split_once("} by {").unwrap();
+            let glue = format!("{head}}}\n}}");
+            let ty = "Vec<Option<destructor_effects::Cleanup<T>>>";
+            let entry = format!(
+                r#"import "api.interface.click";
+import "glue.interface.click";
+{local}
+fn destructor_effects::clear<T>(v: {ty}) {{
+    requires Destruct::ready<{ty}>(v);
+}} by {{ step_until(function.exit); }}"#
+            );
+            for checked in [false, true] {
+                let mut caller = entry.clone();
+                if checked {
+                    caller.push_str("\nverify destructor_effects::discard;");
+                }
+                let project = ClickProject::new(
+                    "values.click",
+                    [
+                        ClickModuleSource::new("glue.interface.click", &glue, []),
+                        ClickModuleSource::new("api.interface.click", discard, []),
+                        ClickModuleSource::new(
+                            "values.click",
+                            &caller,
+                            [
+                                "api.interface.click".to_string(),
+                                "glue.interface.click".to_string(),
+                            ],
+                        ),
+                    ],
+                );
+                let inputs =
+                    read_verification_inputs_for_project(&path, &caller, &project).unwrap();
+                let (summary, proof) =
+                    verify_project_with_summary(&project, &inputs.program_inputs()).unwrap();
+                proof.unwrap();
+                assert_eq!(summary.selected_proof_count, 2 + usize::from(checked));
+                let mut expected = BTreeSet::from(["glue.interface.click"]);
+                if !checked {
+                    expected.insert("api.interface.click");
+                }
+                assert_eq!(reached_interfaces(&summary), expected, "{summary:?}");
+            }
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a signature-only capture combining returned loans and consuming contracts"]
+fn an_opaque_getter_must_promise_readiness_of_a_boxed_payload() {
+    use click::surface::{ClickModuleSource, ClickProject, verify_project_with_summary};
+    limits::spawn("opaque loan and cleanup", "loan-cleanup".into(), || {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("design/charon-trial/interface-dependencies/slots.click");
+        let source = fs::read_to_string(&path).unwrap();
+        let project = read_click_project(&path, &source).unwrap();
+        let inputs = read_verification_inputs_for_project(&path, &source, &project).unwrap();
+        let (summary, proof) =
+            verify_project_with_summary(&project, &inputs.program_inputs()).unwrap();
+        proof.unwrap();
+        assert_eq!(summary.selected_proof_count, 1);
+        assert_eq!(
+            reached_interfaces(&summary),
+            BTreeSet::from(["discard.interface.click", "element.interface.click"])
+        );
+
+        // Keep the loan, the slot value and both bodies fixed. A helper
+        // can preserve a box pointer while changing its payload.
+        let weak = ClickProject::new(
+            project.entry(),
+            project.modules().iter().map(|module| {
+                if module.identity() == "element.interface.click" {
+                    ClickModuleSource::new(
+                        module.identity(),
+                        module
+                            .source()
+                            .replace("ensures Destruct::ready<V>(*result);", ""),
+                        module.imports().iter().cloned(),
+                    )
+                } else {
+                    module.clone()
+                }
+            }),
+        );
+        let (_, proof) = verify_project_with_summary(&weak, &inputs.program_inputs()).unwrap();
+        let error = proof
+            .expect_err("the pointer equality alone cannot give readiness")
+            .report();
+        assert!(
+            error.contains("in slots::clear") && error.contains("Destruct::ready"),
+            "{error}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: borrow from an imported split and from two independent openings"]
+fn imported_loans_reconstruct_the_opening_at_expiry() {
+    limits::spawn("returned loan fields", "loan-fields".into(), || {
+        check_loan_fields(
+            "loan-groups/slots.click",
+            &[
+                (
+                    "slots::pair",
+                    "loan result.0 from Vec::index(v, i); loan result.2 from Vec::index(v, j);",
+                ),
+                (
+                    "slots::mix_mut",
+                    "loan (a, b) from Vec::split_at_mut(v, mid);
+                    loan result.1 from a; loan result.0 from SliceMut::index_mut(b, j);",
+                ),
+            ],
+            &["slots::both", "slots::consume"],
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: forward an observed entry index that the callee changes"]
+fn imported_loans_save_the_callers_observed_index() {
+    limits::spawn("observed loan input", "loan-input".into(), || {
+        check_loan_fields(
+            "observed-origins/ranges.click",
+            &[(
+                "ranges::at_length",
+                "loan result from Vec::index_mut(v, Vec::len(other));",
+            )],
+            &["ranges::forward", "ranges::take_saved"],
+        );
+    })
+    .unwrap();
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_loan_fields(sidecar: &str, loans: &[(&str, &str)], callers: &[&str]) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("design/charon-trial")
+        .join(sidecar);
+    let source = fs::read_to_string(&path).unwrap();
+    let contract = |name: &str| simple_contract(&source, &format!("fn {name}<"));
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    let mut entry = format!("import click::rust::vec;\nverifying \"{stem}.rs\";\n");
+    for name in callers {
+        entry.push_str(contract(name));
+        entry.push('\n');
+    }
+    let mut declarations = String::new();
+    let mut names = Vec::new();
+    for &(name, loan) in loans {
+        names.push(name);
+        declarations.push_str(&contract(name).replacen('{', &format!("{{ {loan}"), 1));
+        declarations.push('\n');
+    }
+    // The interface has its own module scope. Use the same fully
+    // qualified observer in both placements of the contract.
+    let declarations = declarations.replace("vec::", "click::rust::vec::");
+    let projects = call_interfaces(&entry, &declarations, &names);
+    let prepare = |project: &click::surface::ClickProject| {
+        read_verification_inputs_for_project(&path, project.entry_source().unwrap(), project)
+            .unwrap()
+    };
+    let full = prepare(&projects[0]);
+    let assumed = prepare(&projects[1]);
+    check_caller(
+        &full.program_inputs(),
+        &assumed.program_inputs(),
+        projects,
+        (callers.len(), names.len()),
+        None,
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify shared and mutable loan contracts in three modes"]
+fn declared_rust_loans_keep_their_origin_across_interfaces() {
+    limits::spawn("returned loan contracts", "interface-loans".into(), || {
+        check_returned_elements(false);
+    })
+    .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: reject a header in place of the vector owner in three modes"]
+fn declared_rust_loans_require_the_backing_owner() {
+    limits::spawn("returned loan permissions", "loan-owner".into(), || {
+        check_returned_elements(true);
+    })
+    .unwrap();
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_returned_elements(header_only: bool) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("design/charon-trial/returned-elements/slots.click");
+    let source = fs::read_to_string(&path).unwrap();
+    let prepare = |project: &click::surface::ClickProject| {
+        read_verification_inputs_for_project(&path, project.entry_source().unwrap(), project)
+    };
+    let names = [
+        "returned_elements::element",
+        "returned_elements::element_mut",
+    ];
+    let mut contracts = String::new();
+    for (callee, method) in names.iter().zip(["Vec::index", "Vec::index_mut"]) {
+        contracts.push_str(
+            &simple_contract(&source, &format!("fn {callee}<")).replacen(
+                '{',
+                &format!("{{ loan result from {method}(v, i);"),
+                1,
+            ),
+        );
+        contracts.push('\n');
+    }
+    // Share the import and environment for the read and the write.
+    let start = source.find("fn returned_elements::take<").unwrap();
+    let end = source.find("fn returned_elements::slot<").unwrap();
+    let mut entry = format!(
+        "import click::rust::vec;\nverifying \"slots.rs\";\n{}",
+        &source[start..end],
+    );
+    if header_only {
+        entry = entry.replacen("requires i", "owns *v; requires i", 1);
+    }
+    let projects = call_interfaces(&entry, &contracts, &names);
+    let full = prepare(&projects[0]).unwrap();
+    let assumed = prepare(&projects[1]).unwrap();
+    let summaries = check_caller(
+        &full.program_inputs(),
+        &assumed.program_inputs(),
+        projects,
+        (2, 2),
+        header_only.then_some(("returned_elements::take", "owns Vec<")),
+    );
+    if header_only {
+        return;
+    }
+    for (mode, summary) in summaries.iter().enumerate() {
+        let dependencies = summary.assumptions.values().flatten();
+        assert_eq!(
+            dependencies
+                .clone()
+                .any(|a| summary.interface_files.contains_key(&a.name)),
+            mode == 1,
+            "{summary:?}",
+        );
+        for method in ["Vec::index", "Vec::index_mut"] {
+            assert!(
+                dependencies.clone().any(|a| {
+                    click::surface::display_source_names(&a.name)
+                        .contains(&format!("{method}::on_expiry"))
+                }),
+                "{summary:?}"
+            );
+        }
+    }
+
+    // Changing the origin of only the mutable getter is a change of
+    // contract. A cached import for the previous contract cannot supply it.
+    let wrong = contracts.replace("index_mut(v, i);", "index_mut(v, 0usize);");
+    let [local, hidden, checked] = call_interfaces(&entry, &wrong, &names);
+    prepare(&hidden).unwrap();
+    let stale = click::surface::verify_project_with_summary(&hidden, &assumed.program_inputs())
+        .err()
+        .expect("an old prepared signature cannot replace the written loan");
+    assert!(
+        stale.report().contains("returned loan declaration differs"),
+        "{stale}"
+    );
+    for project in [local, checked] {
+        let error = prepare(&project).err().expect("mismatched loan");
+        assert!(
+            error.contains(
+                "in returned_elements::element_mut: the implementation returns a different loan"
+            ),
+            "{error}"
+        );
+    }
 }
 
 #[test]

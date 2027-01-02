@@ -7,7 +7,7 @@ use super::*;
 /// Imported constructors are ordered by their field and argument dependencies.
 /// A local declaration can mention other datatypes even at no type arguments.
 #[derive(Default)]
-pub(super) struct EnumInstances {
+pub(in crate::languages::rust) struct EnumInstances {
     pub(super) names: BTreeSet<String>,
     active: BTreeSet<a::TypeDeclId>,
     borrowed: BTreeSet<String>,
@@ -39,9 +39,24 @@ impl EnumInstances {
         self.ordered.push(declaration);
     }
 
-    fn record(&mut self, name: &str, generic: &str, arguments: Vec<Type>) {
-        if !self.names.insert(name.into()) {
-            return;
+    /// A library signature and a Rust call can independently require
+    /// the same enum instance, including a companion's intermediate type.
+    pub(in crate::languages::rust) fn library(
+        &mut self,
+        generic: &str,
+        arguments: Vec<Type>,
+    ) -> Option<Type> {
+        use crate::languages::rust::names;
+        let name = match (generic, arguments.as_slice()) {
+            ("Option", [payload]) if payload.is_str_ref() => names::option_type_name("&str"),
+            ("Option", [payload]) => names::option_type_name(&payload.enum_argument_name()?),
+            ("Result", [ok, err]) => {
+                names::result_type_name(&ok.enum_argument_name()?, &err.enum_argument_name()?)
+            }
+            _ => return None,
+        };
+        if !self.names.insert(name.clone()) {
+            return Some(Type::Enum { name });
         }
         let variant = |name: &str, field: Option<&Type>| out::Variant {
             name: name.into(),
@@ -54,12 +69,13 @@ impl EnumInstances {
             _ => unreachable!("only the library enum adapters use record"),
         };
         self.push(out::Enum {
-            name: name.into(),
+            name: name.clone(),
             has_drop: false,
             generic: Some(generic.into()),
             arguments,
             variants,
         });
+        Some(Type::Enum { name })
     }
 }
 
@@ -253,36 +269,27 @@ impl Adapter<'_> {
     /// The library's `spec enum Option<T>` at `payload`, recorded so the
     /// import declares the instance.
     pub(super) fn option_enum(&self, payload: Type) -> Result<Type, String> {
-        let argument = match &payload {
-            ty if ty.is_str_ref() => "&str".to_owned(),
-            _ => payload.enum_argument_name().ok_or_else(|| {
+        self.enum_instances
+            .borrow_mut()
+            .library("Option", vec![payload])
+            .ok_or_else(|| {
                 unsupported(
                     "Option of a type other than a type parameter, a supported enum or record, \
                      a vector, a box, a supported reference or a scalar",
                 )
-            })?,
-        };
-        let name = super::super::names::option_type_name(&argument);
-        self.enum_instances
-            .borrow_mut()
-            .record(&name, "Option", vec![payload]);
-        Ok(Type::Enum { name })
+            })
     }
     /// The library's `spec enum Result<T, E>` at `ok` and `err`, recorded so
     /// the import declares the instance.
     pub(super) fn result_enum(&self, ok: Type, err: Type) -> Result<Type, String> {
-        let spell = |payload: &Type| {
-            payload.enum_argument_name().ok_or_else(|| {
+        self.enum_instances
+            .borrow_mut()
+            .library("Result", vec![ok, err])
+            .ok_or_else(|| {
                 unsupported(
                     "Result of a type other than a type parameter, a supported enum or record, \
                      a vector, a box, a supported reference or a scalar",
                 )
             })
-        };
-        let name = super::super::names::result_type_name(&spell(&ok)?, &spell(&err)?);
-        self.enum_instances
-            .borrow_mut()
-            .record(&name, "Result", vec![ok, err]);
-        Ok(Type::Enum { name })
     }
 }

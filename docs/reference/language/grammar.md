@@ -154,6 +154,7 @@ documentation inventory keep the following accepted words synchronized.
 | `owns`, `views`, `consumes`, `produces` | Resource transfer clauses, in a contract and in a loop header. In a resource body, `owns` and `views` state what the resource holds, memory and child resources alike. `consumes X; produces X;` for one fixed `X` is refused: it is written `owns X;`. |
 | `forall (i: int32) where lo <= i and i < hi { views R(i); }` | An external contract can [borrow a family of composite views](index.md#iterated-views-in-external-contracts). |
 | `projects` | An assumed interface can [lend a read-only part of an opaque resource](index.md#read-and-write-resources) with `projects R(...) from input;`. |
+| `loan`, `from` | A Rust `fn` contract can [publish a returned loan](../rust.md#publishing-a-returned-loan) with `loan result from Vec::index(v, i);`. The opening determines how the borrow ends. |
 | `moves_in`, `moves_out` | An assumed function interface takes or gives a declared owner with its memory and allocations intact. See [read and write resources](index.md#read-and-write-resources). |
 | `uninitialized` | A function contract can use `uninitialized(p[a..b])` in `owns`, `views`, `consumes` and `produces` clauses, and a resource body in `owns`. The range carries no promise that its bytes are initialized. See [Uninitialized memory](index.md#uninitialized-memory). |
 | `constructs` | Authorizes one function to create an abstract resource token. |
@@ -1032,11 +1033,9 @@ result, a constructed tuple or a match binding of one. A projection of a
 non-tuple, an index past the last component, a one-component tuple without
 its trailing comma, and a tuple whose components' types nothing fixes are
 refused. Patterns bind names only; they do not nest, and a destructuring
-`let` takes no type annotation. A Rust `fn` signature, in a sidecar or an
-interface file, cannot yet take or return a tuple: tuple program values are
-refused by name
-(`rust_fn_signatures_refuse_tuple_program_values` in
-`src/surface/tests/surface_syntax.rs`).
+`let` takes no type annotation. For program values, see the supported
+[Rust tuple signatures](../rust.md#tuples) and how to
+[return borrowed elements in a tuple](../rust.md#returning-borrowed-elements-in-a-tuple).
 
 ## Specification sequences
 

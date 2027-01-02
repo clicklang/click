@@ -4,6 +4,36 @@
 use super::{names, schema::Type, standard_library::LoanObserver};
 use std::sync::Arc;
 
+/// The opening named by a program contract. Bind arguments to parameter
+/// positions before importing an opaque function, whose compiler signature
+/// need not contain the source parameter names. The library supplies the
+/// backing, permissions and expiry. No compiler block belongs here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoanOpening {
+    pub target: LoanTarget,
+    pub call: LoanCall,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoanCall {
+    pub operation: String,
+    pub inputs: Vec<LoanInput>,
+}
+
+/// The method's result can travel as one value or as all the components
+/// of a product. A child's receiver is the corresponding parent component.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoanTarget {
+    Result,
+    Field(usize),
+    Product(Vec<LoanComponent<LoanCall>>),
+}
+
+/// An interface with no loan still fixes the contract. Inference is
+/// available only to a local definition absent from this map.
+pub type LoanDeclarations =
+    Arc<std::collections::BTreeMap<String, Option<LoanResult<LoanOpening>>>>;
+
 /// The value of an argument to the operation opening a returned loan.
 /// Both the contract and the expiry call use this same substitution.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +77,7 @@ pub(super) const TOO_LARGE: &str =
     "unsupported Rust construct: computed loan argument exceeds the expression limit";
 
 impl LoanInput {
-    pub(super) fn binary(operator: LoanOperator, left: Self, right: Self) -> Result<Self, String> {
+    pub fn binary(operator: LoanOperator, left: Self, right: Self) -> Result<Self, String> {
         let size = |arg: &Self| match arg {
             Self::Computed(expr) => (expr.depth, expr.operations),
             _ => (0, 0),
@@ -72,7 +102,7 @@ impl LoanInput {
 /// Which origins expire together. Siblings from one split can form a
 /// whole result. Independent fields each keep their own path, which can
 /// skip non-borrowing data. A boolean choice expires only its selected arm.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoanResult<T = ReturnedLoan> {
     Whole(T),
     Fields(Vec<T>),
@@ -82,7 +112,7 @@ pub enum LoanResult<T = ReturnedLoan> {
 /// Exactly one recipe recovers the value expected by the opening
 /// contract and its expiry. An independent loan follows one path. A
 /// product opening must recover all its components before expiring.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoanProjection {
     Path(LoanPath),
     Product(Box<LoanProduct>),
@@ -154,6 +184,14 @@ pub struct LoanEnum {
 pub type LoanCarrier = crate::kernel::ProjectionOutput<LoanEnum>;
 
 impl<T> LoanResult<T> {
+    pub(super) fn members_mut(&mut self) -> &mut [T] {
+        match self {
+            Self::Whole(loan) => std::slice::from_mut(loan),
+            Self::Fields(fields) => fields,
+            Self::Choice { arms, .. } => arms,
+        }
+    }
+
     pub(super) fn members(&self) -> &[T] {
         match self {
             Self::Whole(loan) => std::slice::from_ref(loan),
@@ -211,7 +249,7 @@ pub struct ReturnedLoan {
 /// The components are in the opening operation's order. Each is either
 /// returned under its new field number or lent once more to that field.
 /// Only the child lends its result. The parent still expires once.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoanProduct {
     pub arity: usize,
     pub components: Vec<LoanComponent>,
@@ -219,15 +257,15 @@ pub struct LoanProduct {
     pub snapshot: Option<String>,
 }
 
-#[derive(Clone, Debug)]
-pub struct LoanComponent {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoanComponent<T = Reborrow> {
     pub field: usize,
-    pub child: Option<Reborrow>,
+    pub child: Option<T>,
 }
 
 /// The receiver is the parent component. An inherited backing argument
 /// comes from the same owner as the product's own expiry.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reborrow {
     pub operation: String,
     pub arguments: Vec<LoanInput>,

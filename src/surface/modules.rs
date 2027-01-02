@@ -132,6 +132,7 @@ pub(in crate::surface) fn resolve_modules(
             .map(|id| (id.as_str(), &checked.modules[id].module))
             .collect::<Vec<_>>();
         let catalog = library_contracts.as_deref().filter(|_| entry);
+        layouts.dependency = !entry;
         // A hit must not change the charge of a later module by leaving
         // that module's kernel memos cold.
         let _session = shared
@@ -207,10 +208,17 @@ fn check_module(
         .difference(&combined.verify_interfaces)
         .next()
     {
-        return Err(ClickError::new(format!(
-            "`verify {missing};` requires an imported .interface.click function"
-        ))
-        .with_kind(ClickErrorKind::Type));
+        let mut message =
+            format!("`verify {missing};` requires an imported .interface.click function");
+        if local.source_language() == crate::languages::SourceLanguage::Rust
+            && !layouts.function_locals.is_empty()
+            && !layouts.function_locals.contains_key(missing)
+        {
+            message.push_str(
+                " with a signature in the Rust capture. If only an opaque helper calls it, also select the helper or add the function to the crate roots, then recapture.",
+            );
+        }
+        return Err(ClickError::new(message).with_kind(ClickErrorKind::Type));
     }
     validation::validate_module_definitions(&combined, &local).map_err(|error| {
         module_type_error(error.with_context(format!("while checking module `{identity}`")))
@@ -366,6 +374,9 @@ fn parse_module(
         )));
     }
     assign_local_owners(&mut local, identity)?;
+    if !layouts.dependency {
+        imported_models.assign_program_owners(&mut local);
+    }
     Ok((local, models))
 }
 
@@ -825,7 +836,7 @@ fn append_declarations(
     }
     for mut block in local.function_blocks.iter().cloned() {
         let name = block.signature().name();
-        if block.is_external() && identity.ends_with(".interface.click") && requested.contains(name)
+        if block.is_external() && merged.interface_owner(name).is_some() && requested.contains(name)
         {
             merged.verify_interfaces.insert(name.to_owned());
             block.external = false;
@@ -1999,6 +2010,65 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
             error.message().contains("importer_only"),
             "{}",
             error.message()
+        );
+    }
+
+    #[test]
+    fn linking_rust_program_contracts_preserves_the_declaring_scope() {
+        use crate::languages::rust::names::path_name;
+        let link = |api: &str, entry: &str| {
+            let project = ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new("api.interface.click", api, []),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        format!(r#"import "api.interface.click"; verifying "lib.rs"; {entry}"#),
+                        ["api.interface.click".to_string()],
+                    ),
+                ],
+            );
+            resolve_click_project_with_layouts(
+                &project,
+                "",
+                parser::ProgramLayouts {
+                    language: Some(crate::languages::SourceLanguage::Rust),
+                    function_locals: BTreeMap::from([(
+                        path_name(&["ops", "helper"]),
+                        Default::default(),
+                    )]),
+                    ..Default::default()
+                },
+            )
+        };
+        let contract =
+            "fn ops::helper(x: u32) -> u32 { requires allowed(x); ensures result == x; }";
+        let predicate = "predicate allowed(x: u32) { x == 0u32 }";
+        let error = link(contract, predicate).expect_err("no caller-only predicate in the API");
+        assert!(error.report().contains("allowed"), "{error}");
+        let api = format!("{predicate} {contract}");
+        for (entry, external) in [("", true), ("verify ops::helper;", false)] {
+            let file = link(&api, entry).unwrap();
+            let [helper] = file.function_blocks() else {
+                panic!("expected one helper")
+            };
+            assert_eq!(
+                file.interface_owner(helper.signature().name()),
+                Some("api.interface.click")
+            );
+            assert_eq!(helper.is_external(), external);
+        }
+
+        // A function reached only through the opaque helper need not
+        // occur in this capture, even when its contract was imported.
+        let api = format!(
+            "{api} fn ops::inner(v: &Vec<u32>) -> &u32 {{ loan result from Vec::index(v, 0usize); }}"
+        );
+        assert_eq!(link(&api, "").unwrap().function_blocks().len(), 1);
+        let error = link(&api, "verify ops::inner;").unwrap_err().report();
+        assert!(
+            error.contains("signature in the Rust capture") && error.contains("crate roots"),
+            "{error}"
         );
     }
 

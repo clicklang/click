@@ -178,6 +178,11 @@ fn read_verification_inputs_with_c_target(
     let unit_selection = project_unit_selection(sidecar, click_source)?;
     if let Some((mut project, requested)) = unit_selection {
         project.set_interfaces(sidecar_project.interface_candidates());
+        project.set_rust_loans(
+            sidecar_project
+                .rust_loan_declarations()
+                .map_err(|e| e.report())?,
+        );
         let inputs = if refresh {
             project.prepared_sources_with_refresh(&requested)
         } else {
@@ -258,7 +263,13 @@ fn capture_selection(sidecar: &Path) -> Result<(crate::project::Project, Vec<Pat
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut project = project;
-    project.set_interfaces(read_click_project(sidecar, &source)?.interface_candidates());
+    let sidecar_project = read_click_project(sidecar, &source)?;
+    project.set_interfaces(sidecar_project.interface_candidates());
+    project.set_rust_loans(
+        sidecar_project
+            .rust_loan_declarations()
+            .map_err(|e| e.report())?,
+    );
     Ok((project, paths))
 }
 
@@ -481,6 +492,7 @@ fn load_imported_captures(
         return Vec::new();
     };
     let interfaces = project.interface_candidates();
+    let loans = project.rust_loan_declarations().map_err(|e| e.report());
     let select = |module: &ClickModuleSource| {
         project_unit_selection(&root.join(module.identity()), module.source())
     };
@@ -508,6 +520,7 @@ fn load_imported_captures(
                 return Ok(None);
             }
             units.set_interfaces(interfaces.clone());
+            units.set_rust_loans(loans.clone()?);
             units.prepared_sources(&requested)
         });
         if let Some(capture) = capture.transpose() {

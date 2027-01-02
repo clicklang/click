@@ -44,7 +44,7 @@ mod try_flow;
 mod user_iterators;
 mod value_layouts;
 
-use self::enum_values::EnumInstances;
+pub(super) use self::enum_values::EnumInstances;
 use super::names::RustDestructor;
 use super::profile;
 use super::schema::{
@@ -3793,6 +3793,7 @@ pub fn decode_crate(
         crate_config,
         sources,
         &BTreeSet::new(),
+        &Default::default(),
     )
 }
 
@@ -3803,6 +3804,7 @@ pub(super) fn decode_with_interfaces(
     crate_config: Option<&super::crate_inputs::CrateConfig>,
     sources: Option<&super::crate_inputs::SourceFiles>,
     interfaces: &BTreeSet<String>,
+    loan_declarations: &super::LoanDeclarations,
 ) -> Result<out::RustExport, String> {
     let artifact: ExtractionArtifact =
         serde_json::from_slice(bytes).map_err(|e| format!("Charon artifact: {e}"))?;
@@ -5122,6 +5124,12 @@ pub(super) fn decode_with_interfaces(
         }
     }
     functions.extend(adapter.enum_drop_methods()?);
+    super::standard_library::link_openings(
+        &functions,
+        loan_declarations,
+        &mut adapter.core_methods.borrow_mut(),
+        &mut adapter.enum_instances.borrow_mut(),
+    )?;
     for (name, function) in adapter.core_methods.take() {
         // A native integer slice has no opaque range interface. Its
         // conversion is only accepted as part of a checked Vec receiver.

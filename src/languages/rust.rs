@@ -6,8 +6,9 @@ mod crate_inputs;
 mod import;
 mod loans;
 pub use loans::{
-    LoanBacking, LoanCalculation, LoanCarrier, LoanComponent, LoanExpiry, LoanField, LoanInput,
-    LoanOperator, LoanPath, LoanProduct, LoanProjection, LoanResult, Reborrow, ReturnedLoan,
+    LoanBacking, LoanCalculation, LoanCall, LoanCarrier, LoanComponent, LoanDeclarations,
+    LoanExpiry, LoanField, LoanInput, LoanOpening, LoanOperator, LoanPath, LoanProduct,
+    LoanProjection, LoanResult, LoanTarget, Reborrow, ReturnedLoan,
 };
 pub(crate) mod lowering;
 pub mod names;
@@ -65,6 +66,7 @@ pub struct ValueTypes {
     pub destructors: std::sync::Arc<Destructors>,
     /// Shared with the parser after lowering the definitions and their callers.
     pub returned_loans: std::sync::Arc<std::collections::BTreeMap<String, LoanResult>>,
+    pub loan_declarations: LoanDeclarations,
     /// Companion instances reached only through a generic function.
     loan_companions: std::collections::BTreeSet<String>,
 }
@@ -73,8 +75,11 @@ pub struct ValueTypes {
 pub(crate) fn prepare_execution(
     import: &PreparedRustImport,
 ) -> Result<std::sync::Arc<crate::languages::PreparedExecution>, String> {
-    let ((mut functions, layouts), rust_types) =
-        lowering::lower_with_types(import.export(), Some(import.identity()))?;
+    let ((mut functions, layouts), rust_types) = lowering::lower_with_types(
+        import.export(),
+        Some(import.identity()),
+        import.loan_declarations(),
+    )?;
     for function in &mut functions {
         function.interface_only = import.assumes(function.source_name());
     }

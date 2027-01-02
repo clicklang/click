@@ -17,6 +17,7 @@ pub struct PreparedRustImport {
 struct Inner {
     trust_counts: (usize, usize),
     interfaces: std::collections::BTreeSet<String>,
+    loan_declarations: super::LoanDeclarations,
     export: RustExport,
     function_index: BTreeMap<String, Option<usize>>,
     identity: String,
@@ -68,12 +69,16 @@ impl PreparedRustImport {
             inner: Arc::new(Inner {
                 trust_counts: self.inner.trust_counts,
                 interfaces: self.inner.interfaces.clone(),
+                loan_declarations: self.inner.loan_declarations.clone(),
                 function_index: self.inner.function_index.clone(),
                 export,
                 identity: self.inner.identity.clone(),
                 execution: Default::default(),
             }),
         }
+    }
+    pub(super) fn loan_declarations(&self) -> &super::LoanDeclarations {
+        &self.inner.loan_declarations
     }
     pub(super) fn assumes(&self, name: &str) -> bool {
         !self.inner.interfaces.is_empty()
@@ -113,6 +118,7 @@ pub fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport, Strin
         inner: Arc::new(Inner {
             trust_counts: (0, 0),
             interfaces: Default::default(),
+            loan_declarations: Default::default(),
             function_index: index_functions(&export),
             export,
             identity: "charon-authority-test".into(),
@@ -304,6 +310,7 @@ fn decode(bytes: &[u8], c: &Config<'_>, files: &SourceFiles) -> Result<RustExpor
         c.crate_config,
         c.crate_config.map(|_| files),
         &c.unit.interfaces,
+        &c.unit.loan_declarations,
     )
 }
 /// A Rust crate unit of a Click project, as `click.project.json` describes
@@ -311,6 +318,7 @@ fn decode(bytes: &[u8], c: &Config<'_>, files: &SourceFiles) -> Result<RustExpor
 #[derive(Clone, Debug)]
 pub(crate) struct UnitConfig {
     pub interfaces: std::collections::BTreeSet<String>,
+    pub loan_declarations: super::LoanDeclarations,
     pub manifest: Option<super::registry::CargoUnit>,
     pub unit_name: String,
     /// The project file, re-read to detect a change during extraction.
@@ -424,7 +432,11 @@ pub(crate) fn prepare_unit(unit: &UnitConfig) -> Result<(Entry, Vec<(PathBuf, Ve
     if driver_bytes != read(driver, 128 << 20)? {
         return Err("Charon driver changed during extraction".into());
     }
-    super::lowering::lower(&decode(&output_bytes, c, &source_files)?)?;
+    super::lowering::lower_with_types(
+        &decode(&output_bytes, c, &source_files)?,
+        None,
+        &c.unit.loan_declarations,
+    )?;
     if unit.unit_digest
         != crate::project::Project::load(&unit.project_file)?.unit_digest(&unit.unit_name)?
         || source_files != sources(c)?
@@ -514,7 +526,7 @@ pub(crate) fn load_unit(
     let identity = entry.checked_identity(LANGUAGE, &unit.source);
     let aliased = spelling != export.logical_source;
     if aliased || identity.is_err() {
-        super::lowering::lower(&export)?;
+        super::lowering::lower_with_types(&export, None, &unit.loan_declarations)?;
     }
     let identity = identity?;
     spelling.clone_into(&mut export.logical_source);
@@ -522,6 +534,7 @@ pub(crate) fn load_unit(
         inner: Arc::new(Inner {
             trust_counts: section.build_trust.counts(),
             interfaces: unit.interfaces.clone(),
+            loan_declarations: unit.loan_declarations.clone(),
             function_index: index_functions(&export),
             export,
             identity,
