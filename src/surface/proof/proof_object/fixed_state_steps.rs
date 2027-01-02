@@ -9,6 +9,12 @@ use crate::surface::proof::driver::branching::{
     interpret_partition_sequence,
 };
 use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
+use crate::surface::proof::surface_certificates::InstanceWitness;
+
+enum InstanceInput<'p> {
+    Written(&'p SyntaxTerm),
+    Selected(&'p InstanceWitness),
+}
 
 /// The typed lexical bindings of a deferred proof node on one outcome.
 pub(in crate::surface::proof) struct OutcomeBindings<'a> {
@@ -2297,7 +2303,7 @@ impl<'a> Proof<'a> {
             source,
             quantified,
             Some(self.fact_spelling(&surface)),
-            first,
+            InstanceInput::Written(first),
             0,
         )?;
         if remaining.is_empty() {
@@ -2325,27 +2331,31 @@ impl<'a> Proof<'a> {
                 )));
             }
             let proof = self.with_kernel_state(state);
-            (state, residual, written) =
-                proof.instantiate_one(source, residual, written.as_ref(), argument, guard_count)?;
+            (state, residual, written) = proof.instantiate_one(
+                source,
+                residual,
+                written.as_ref(),
+                InstanceInput::Written(argument),
+                guard_count,
+            )?;
             added.extend_from_slice(state.state().added_facts());
         }
         Ok(state.with_fact_deltas(added.clone(), added))
     }
 
-    /// The quantified premise has already been selected in this scope.
-    /// Capture the argument here, under the actual introductions, and run
-    /// the same availability and substitution operation as a written step.
+    /// Selection and specialization used this exact value. The kernel
+    /// still checks that the universal is in scope and the sort matches.
     pub(super) fn instantiate_selected(
         &self,
         source: &CitedPremise,
-        argument: &SyntaxTerm,
+        argument: &InstanceWitness,
     ) -> Result<KernelProofHandle, ClickError> {
         let surface = self.substitute_fixed_state_locals_in_proposition(&source.spelling)?;
         let (state, _, _) = self.instantiate_one(
             &source.spelling,
             source.kernel.clone(),
             Some(self.fact_spelling(&surface)),
-            argument,
+            InstanceInput::Selected(argument),
             0,
         )?;
         Ok(state)
@@ -2356,7 +2366,7 @@ impl<'a> Proof<'a> {
         source: &SyntaxProposition,
         quantified: Proposition,
         surface: Option<&SyntaxProposition>,
-        argument: &SyntaxTerm,
+        input: InstanceInput<'_>,
         guard_count: usize,
     ) -> Result<(KernelProofHandle, Proposition, Option<SyntaxProposition>), ClickError> {
         let mut universal = &quantified;
@@ -2369,19 +2379,25 @@ impl<'a> Proof<'a> {
         let Proposition::ForAll { sort, .. } = universal else {
             return Err(self.step_error("`instantiate` requires a universally quantified fact"));
         };
+        let (spelling, argument) = match input {
+            InstanceInput::Written(term) => (term, self.capture_instantiate_argument(term, sort)?),
+            InstanceInput::Selected(witness) => (
+                &witness.spelling,
+                InstanceArgument::Machine(witness.kernel.clone().into()),
+            ),
+        };
         let source_instance = match surface {
             Some(SyntaxProposition::ForAll { name, body, .. })
                 if self.is_fixed_state_frontier() =>
             {
                 substitute_click_proposition(
                     body,
-                    &BTreeMap::from([(name.clone(), argument.clone())]),
+                    &BTreeMap::from([(name.clone(), spelling.clone())]),
                 )
                 .ok()
             }
             _ => None,
         };
-        let argument = self.capture_instantiate_argument(argument, sort)?;
         // Freeze the evaluated argument so `old`/`at` inside the quantified
         // body cannot reinterpret a source memory expression at another point.
         // Only captured program values have a frozen surface spelling. All

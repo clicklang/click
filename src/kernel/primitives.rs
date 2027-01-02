@@ -13960,6 +13960,10 @@ pub(super) struct ResourceContextStorage {
     /// and ordering: it says only that those bytes are not the body's. A loop
     /// exit rebuilds the enclosing frame's own context, without it.
     pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
+    /// The same enclosing frame, for every declaring loop, read only when the
+    /// loop's exit gives the body's resources back. No proof step in the body
+    /// reads it, and like `withheld` it is not part of semantic equality.
+    pub(super) returned_beside: Option<std::sync::Arc<ResourceContext>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,

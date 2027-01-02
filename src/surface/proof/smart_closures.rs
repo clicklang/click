@@ -706,7 +706,7 @@ impl CitedResource {
         SyntaxTerm::Resource(Box::new(self.spelling.clone()))
     }
 
-    fn separate(&self, other: &Self) -> CitedPremise {
+    pub(in crate::surface::proof) fn separate(&self, other: &Self) -> CitedPremise {
         CitedPremise {
             kernel: Proposition::ResourceSeparate {
                 left: Box::new(self.kernel.clone()),

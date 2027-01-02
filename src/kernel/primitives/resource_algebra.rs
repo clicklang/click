@@ -2980,7 +2980,7 @@ impl ResourceContext {
                             .expansions_by_support_occurrence
                             .get(&occurrence)
                             .filter(|expansion| {
-                                !restoring || !Self::identity_memory_expansion(&fact, expansion)
+                                !restoring || !Self::identity_expansion(&fact, expansion)
                             })
                             .map(|expansion| (cache_key, expansion.clone()))
                     })
@@ -3232,7 +3232,7 @@ impl ResourceContext {
         frame: &Self,
         opened: &super::OpenedResourceViews,
         assumptions: &PureFactContext,
-    ) -> Option<Self> {
+    ) -> Result<Self, ResourceContextValidityError> {
         self.apply_exchange_to_frame(body, frame, Some(opened), assumptions)
     }
 
@@ -3244,7 +3244,7 @@ impl ResourceContext {
         body: &Self,
         frame: &Self,
         assumptions: &PureFactContext,
-    ) -> Option<Self> {
+    ) -> Result<Self, ResourceContextValidityError> {
         self.apply_exchange_to_frame(body, frame, None, assumptions)
     }
 
@@ -3254,8 +3254,16 @@ impl ResourceContext {
         frame: &Self,
         withheld: Option<&super::OpenedResourceViews>,
         assumptions: &PureFactContext,
-    ) -> Option<Self> {
-        let changed = self.changed_facts_since(body)?;
+    ) -> Result<Self, ResourceContextValidityError> {
+        let Some(changed) = self.changed_facts_since(body) else {
+            // An exit of another history says nothing of what was exchanged. A
+            // body that held its whole frame can only have left that frame.
+            return if withheld.is_none() && self == frame {
+                Ok(self.clone())
+            } else {
+                Err(ResourceContextValidityError::UnsupportedOwnershipBoundary)
+            };
+        };
         let mut restored = frame.clone();
         let mut additions = Vec::new();
         for fact in changed {
@@ -3307,25 +3315,34 @@ impl ResourceContext {
                 }
             }
             // A borrowed view may have been supplied only to the body. An
-            // owned input, however, must have come from the enclosing frame.
-            if fact.is_own() && removed != body_direct {
-                return None;
+            // owned input, however, must have come from the enclosing frame,
+            // which may hold it inside a larger range or in several pieces.
+            if fact.is_own() {
+                for _ in removed..body_direct {
+                    restored = restored
+                        .without_fact_incrementally(&fact, assumptions)
+                        .ok_or(ResourceContextValidityError::UnsupportedOwnershipBoundary)?;
+                }
             }
             for entry in returned {
                 // As held now: equality leaves out what a clause claims.
                 additions.push((self.fact(*entry).clone(), self.occurrence(*entry)));
             }
         }
-        // Unfolded children carry their selected body root's framing rule.
+        // Unfolded children carry their selected body root's framing rule, and
+        // memory the body itself owned was apart from the frame all along,
+        // however the exchange divided it.
         // Arbitrary additions still need a boundary with the withheld frame;
         // occurrence identities alone never authorize a new footprint.
-        if additions.iter().any(|(_, occurrence)| {
+        if let Some((fact, _)) = additions.iter().find(|(_, occurrence)| {
             restored
                 .storage
                 .entry_by_occurrence
                 .contains_key(occurrence)
         }) {
-            return None;
+            return Err(ResourceContextValidityError::DuplicateOwnedResourceFact(
+                fact.clone(),
+            ));
         }
         let dependencies = additions
             .iter()
@@ -3334,6 +3351,13 @@ impl ResourceContext {
                     .map(|binding| (*occurrence, binding.clone()))
             })
             .collect::<Vec<_>>();
+        // Copies of one counted resource the frame kept and copies it gets back
+        // are one holding. Left as two, neither is the one a later use means.
+        let counted: Vec<_> = additions
+            .iter()
+            .filter(|(fact, _)| fact.is_own() && fact.memory_own_range().is_none())
+            .cloned()
+            .collect();
         for (fact, occurrence) in additions {
             if withheld.is_none()
                 || self
@@ -3346,16 +3370,30 @@ impl ResourceContext {
                         [(fact, Some(occurrence))],
                         assumptions,
                         None,
-                    )
-                    .ok()?
+                    )?
                     .0;
             } else {
-                restored = match restored.admit_selected_occurrences_without_discovery(
-                    [(fact, Some(occurrence))],
-                    assumptions,
-                ) {
-                    ownership_admission::OwnershipAdmission::Admitted { context, .. } => context,
-                    _ => return None,
+                use ownership_admission::OwnershipAdmission;
+                restored = match restored
+                    .clone()
+                    .admit_selected_occurrences_without_discovery(
+                        [(fact.clone(), Some(occurrence))],
+                        assumptions,
+                    ) {
+                    OwnershipAdmission::Admitted { context, .. } => context,
+                    OwnershipAdmission::Conflict(error) => return Err(error),
+                    OwnershipAdmission::Unsupported(required) => {
+                        body.place_beside_withheld(&fact, required, assumptions)?;
+                        restored.insert_fact_with_support_occurrence_and_metadata_at(
+                            fact,
+                            None,
+                            None,
+                            None,
+                            Some(occurrence),
+                        );
+                        restored.advance_prepared_memory_equalities(assumptions);
+                        restored
+                    }
                 };
             }
             if let Some(root) = self.framed_origins.get(&occurrence) {
@@ -3365,7 +3403,49 @@ impl ResourceContext {
         for (occurrence, binding) in dependencies {
             restored = restored.with_borrow_dependency(occurrence, binding);
         }
-        Some(restored)
+        Ok(restored.normalized_delta(counted, assumptions))
+    }
+
+    /// Whether `fact`, held as a loop is left, is apart from what the loop
+    /// withheld. `self` is the context the body started with. The exit held
+    /// `fact` beside everything else it returns, so only the withheld memory
+    /// is left to check, and memory the body owned was apart from that.
+    fn place_beside_withheld(
+        &self,
+        fact: &ResourceFact,
+        required: Box<Proposition>,
+        assumptions: &PureFactContext,
+    ) -> Result<(), ResourceContextValidityError> {
+        use crate::kernel::primitives::memory_equality_index::ConstantOwnedOverlap;
+        let Some(range) = fact.memory_own_range() else {
+            return Err(ResourceContextValidityError::UnestablishedOwnedBoundary(
+                required,
+            ));
+        };
+        let withheld = self.storage.returned_beside.as_deref();
+        if withheld.is_some_and(|held| held.storage.index.owned_memory_by_block.is_empty()) {
+            return Ok(());
+        }
+        match withheld.map(|withheld| withheld.owned_boundary_overlap(fact, assumptions)) {
+            Some(ConstantOwnedOverlap::Clear) => Ok(()),
+            Some(ConstantOwnedOverlap::Overlap(entry)) => Err(
+                ResourceContextValidityError::OverlappingOwnedMemoryResources {
+                    left: withheld
+                        .expect("queried context")
+                        .fact(entry)
+                        .memory_own_range()
+                        .expect("indexed owner")
+                        .clone(),
+                    right: range.clone(),
+                },
+            ),
+            _ if self.satisfies_fact(fact, assumptions) => Ok(()),
+            _ => Err(ResourceContextValidityError::UnestablishedOwnedBoundary(
+                withheld
+                    .and_then(|withheld| withheld.missing_ownership_boundary(fact))
+                    .unwrap_or(required),
+            )),
+        }
     }
 
     /// Visit an explicitly supplied context at publication or composition.
@@ -3742,6 +3822,7 @@ impl ResourceContext {
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            returned_beside: self.storage.returned_beside.clone(),
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
             occurrence_by_entry: self
@@ -4033,6 +4114,7 @@ impl ResourceContext {
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            returned_beside: self.storage.returned_beside.clone(),
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
@@ -4117,6 +4199,7 @@ impl ResourceContext {
     ) {
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            returned_beside: self.storage.returned_beside.clone(),
             facts: self.storage.facts.clone(),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
@@ -9865,6 +9948,13 @@ impl ResourceContext {
         self
     }
 
+    /// Records what a loop's exit will find beside the body's resources.
+    pub(in crate::kernel) fn with_returned_beside(mut self, withheld: Self) -> Self {
+        std::sync::Arc::make_mut(&mut self.storage).returned_beside =
+            Some(std::sync::Arc::new(withheld));
+        self
+    }
+
     /// The records of unwritten objects, which clones share.
     pub(in crate::kernel) fn held_when_unwritten(&self) -> UnwrittenHoldings {
         let past = self.past_holdings.as_ref();
@@ -12214,8 +12304,12 @@ impl ResourceContext {
                 && self.borrow_dependency(self.occurrence(entry)).is_none())
     }
 
-    fn identity_memory_expansion(support: &ResourceFact, expansion: &[ResourceFact]) -> bool {
-        support.memory_own_range().is_some() && expansion == std::slice::from_ref(support)
+    /// Whether the expansion cached for a memory or abstract owner only repeats
+    /// it: neither has a body to describe.
+    fn identity_expansion(support: &ResourceFact, expansion: &[ResourceFact]) -> bool {
+        (support.memory_own_range().is_some()
+            || matches!(support, ResourceFact::Own(Resource::Token { .. }, _)))
+            && expansion == std::slice::from_ref(support)
     }
 
     /// Whether an unbound view that another resource supports covers exactly a
@@ -12255,7 +12349,7 @@ impl ResourceContext {
                 crate::instrumentation::record_deterministic_work(1);
                 let entry = self.storage.entry_by_occurrence.get(occurrence)?;
                 let support = self.fact(*entry);
-                Self::identity_memory_expansion(support, expansion).then_some(*occurrence)
+                Self::identity_expansion(support, expansion).then_some(*occurrence)
             })
             .collect::<Vec<_>>();
         for occurrence in identity_expansions {
@@ -12296,7 +12390,7 @@ impl ResourceContext {
                 let expansions = &self.storage.expansions_by_support_occurrence;
                 if expansions
                     .get(occurrence)
-                    .is_some_and(|expansion| Self::identity_memory_expansion(piece, expansion))
+                    .is_some_and(|expansion| Self::identity_expansion(piece, expansion))
                 {
                     self = self.without_cached_supported_expansion_for_occurrence(*occurrence);
                 }
@@ -19054,13 +19148,13 @@ mod support_removal_tests {
         let exit = body.clone().unchecked_with_fact(authority.clone());
         assert!(
             exit.restore_frame_after_exchange(&body, &frame, &Default::default(), &assumptions)
-                .is_none()
+                .is_err()
         );
         let unrelated = ResourceContext::new().unchecked_with_fact(authority);
         assert!(
             unrelated
                 .restore_frame_after_exchange(&body, &frame, &Default::default(), &assumptions)
-                .is_none()
+                .is_err()
         );
     }
 
@@ -19111,7 +19205,7 @@ mod support_removal_tests {
         assert!(
             unclassified
                 .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
-                .is_none()
+                .is_err()
         );
         let replaced = exit
             .without_exact_representation(&child)
@@ -19120,8 +19214,54 @@ mod support_removal_tests {
         assert!(
             replaced
                 .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
-                .is_none(),
+                .is_err(),
             "a removed child's custody must not authorize a later description"
+        );
+    }
+
+    #[test]
+    fn frame_exchange_returns_only_parts_of_memory_the_body_owned() {
+        let facts = PureFactContext::new();
+        let range = |id, start, end| {
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                Address::symbolic(Variable(id)),
+                start,
+                end,
+            ))
+        };
+        let (p, held) = (8_779_110, range(8_779_111, 0, 1));
+        let body = ResourceContext::new().unchecked_with_fact(range(p, 0, 4));
+        let frame = ResourceContext::new().unchecked_with_facts([range(p, 0, 6), held.clone()]);
+        let emptied = body
+            .clone()
+            .without_exact_representation(&range(p, 0, 4))
+            .unwrap();
+        let restored = emptied
+            .clone()
+            .unchecked_with_fact(range(p, 1, 3))
+            .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
+            .unwrap();
+        for kept in [range(p, 1, 3), range(p, 4, 6), held] {
+            assert!(restored.contains_exact_representation(&kept));
+        }
+        assert_eq!(restored.fact_count(), 3);
+        // Neither memory the body never owned nor memory the frame lacks.
+        assert!(
+            emptied
+                .clone()
+                .unchecked_with_fact(range(p, 3, 5))
+                .restore_frame_after_exchange(&body, &frame, &Default::default(), &facts)
+                .is_err()
+        );
+        assert!(
+            emptied
+                .restore_frame_after_exchange(
+                    &body,
+                    &ResourceContext::new().unchecked_with_fact(range(p, 2, 6)),
+                    &Default::default(),
+                    &facts
+                )
+                .is_err()
         );
     }
 

@@ -3,6 +3,7 @@ use super::local_predicate_unfold::PredicateExpansion;
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
 use crate::surface::proof::smart_closures::{CitedPremise, SelectedPremises};
+use crate::surface::proof::surface_certificates::InstanceWitness;
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Checks one explicit proof step and atomically returns the checked
@@ -420,11 +421,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn apply_cited_instance(
         &self,
         source: &CitedPremise,
-        argument: &SyntaxTerm,
+        argument: &InstanceWitness,
     ) -> Result<Proof<'a>, ClickError> {
         let step = ProofStep::Instantiate {
             quantified: source.spelling.clone(),
-            arguments: vec![argument.clone()],
+            arguments: vec![argument.spelling.clone()],
         };
         self.observe_step(step, false, |step| {
             self.ensure_focused_goal(&step)?;
@@ -819,14 +820,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// child `Proof`; joining publishes only the checked proposition and
     /// retains the body's exact surface operations as evidence. A failed
     /// body leaves this immutable root untouched.
-    pub(in crate::surface::proof) fn apply_have_step(
-        &self,
-        proposition: &SyntaxProposition,
-        proof: &ProofCertificate,
-    ) -> Result<Proof<'a>, ClickError> {
-        self.apply_named_have_step(None, proposition, proof)
-    }
-
     fn apply_named_have_step(
         &self,
         name: Option<String>,
