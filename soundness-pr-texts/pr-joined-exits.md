@@ -10,7 +10,7 @@ Cost: one persistent difference in each direction between each exit and the firs
 
 Tests: three loops that verify (a call that writes between two breaks, a store before one break, and a local left different beside a nested view) and one that must stay refused (one exit gave a resource away).
 
-RAN
+Ran: all 12,033 library unit tests, the 126 mdtest and Rust import tests and the docs check on the commit before the last two merges of `master`; Clippy, the fact-stability and raise-lower audits (no new failures) and every file under `design/` and `examples/` (no difference) one merge later. About 147,000 generated programs: no false claim accepted, and no correct program refused that `master` accepts. Not run: nightly.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
