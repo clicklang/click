@@ -37,7 +37,6 @@ pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
     /// Registered resource laws for a fixed-state phase of a C function.
     pub(in crate::surface::proof) observation_environment:
         Option<(&'a ProgramFunction, &'a ResourceEnvironment)>,
-    pub(in crate::surface::proof) premise_anchor: Option<ProgramPointRef>,
     pub(in crate::surface::proof) surface_propositions: &'a SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) theorems: Arc<TheoremScope<'a>>,

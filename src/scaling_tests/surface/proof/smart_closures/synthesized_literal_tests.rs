@@ -93,10 +93,6 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
                 state.clone(),
             );
         }
-        let anchor = ProgramPointRef {
-            region: CodeRegionRef::Region(size - 1),
-            kind: ProgramPointKind::Entry,
-        };
         let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("reflexive pointer metadata"),
             0,
@@ -104,7 +100,6 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&state, &state, None, &retained_states),
-            Some(&anchor),
             &surfaces,
             SpecDefinitions::new(&predicates, &functions),
             &theorems,

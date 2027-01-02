@@ -5089,8 +5089,6 @@ mod trace_surface;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::surface::proof) use outcomes_and_focus::frontier_premise_anchor;
-
 /// Return only changes to the variable's binding. Read annotations do
 /// not participate in the exact key, and ambiguity is permanent.
 pub(super) fn generated_load_update<'a>(
