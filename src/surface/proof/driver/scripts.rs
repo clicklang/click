@@ -674,14 +674,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let checked = completed.certificate_since(&marker)?;
         let mut common = ReturnJoinFacts::default();
         common.include(entry, &all_cases)?;
-        let mut shared = common.into_common().collect::<Vec<_>>();
-        // A proof of the interface alone says nothing about reachability.
-        // Only a checked contradiction covering the entire arm can cross
-        // this scope as false, including a refutation by exhaustive cases.
-        if end.refuted {
-            shared.push(ReturnJoinFacts::contradiction());
-        }
-        let resumed = scope.join_proposition_interface_arm(completed, shared)?;
+        let resumed = scope.join_proposition_interface_arm(completed, common, end.refuted)?;
         Ok((resumed, checked))
     }
 

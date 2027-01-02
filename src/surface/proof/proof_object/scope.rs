@@ -576,9 +576,22 @@ impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn join_proposition_interface_arm(
         mut self,
         body: Proof<'a>,
-        common: Vec<(Proposition, SyntaxProposition)>,
+        facts: crate::surface::proof::smart_closures::ReturnJoinFacts,
+        refuted: bool,
     ) -> Result<Proof<'a>, ClickError> {
         body.certificate_since(&self.body.checkpoint())?;
+        let mut common = self.root.joinable_facts(facts);
+        // Collection checked the arm against the interface entry. Check
+        // that entry's bindings against the enclosing goal before leaving.
+        common.retain(|(_, surface)| {
+            self.body
+                .join_spelling_has_parent_bindings(&self.root, surface)
+        });
+        // Proving the interface alone does not refute a path. Only a
+        // checked contradiction covering every case can cross as false.
+        if refuted {
+            common.push(crate::surface::proof::smart_closures::ReturnJoinFacts::contradiction());
+        }
         self.body = body;
         self.join_inner(Some(JoinFacts { common }))
     }
@@ -709,19 +722,8 @@ impl<'a> ProofScope<'a> {
 
                 let mut shared_spellings = Vec::new();
                 if let Some(JoinFacts { common, .. }) = &returned {
-                    // Facts with a case-local name, including constructor
-                    // fields, cannot be written in the enclosing scope.
                     for (fact, surface) in common {
                         if facts.contains_top_level(fact) || fact.is_kernel_authority() {
-                            continue;
-                        }
-                        if !self
-                            .root
-                            .lower_proposition_spelling(surface)
-                            .is_ok_and(|lowered| {
-                                crate::kernel::proof::propositions_are_alpha_equal(&lowered, fact)
-                            })
-                        {
                             continue;
                         }
                         facts = facts.with_kernel_checked_have(fact.clone());
