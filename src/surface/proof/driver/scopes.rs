@@ -276,6 +276,15 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Ok(self.with_checked_body(body))
     }
 
+    /// Check the ordered equality against this body's premises.
+    pub(in crate::surface::proof) fn apply_prepared_rewrite(
+        &self,
+        prepared: &crate::surface::proof::proof_object::PreparedRewrite,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        let body = self.proof.body.driver().apply_prepared_rewrite(prepared)?;
+        Ok(self.with_checked_body(body))
+    }
+
     /// [`ProofDriver::apply_cited_arithmetic`] inside the nested body.
     pub(in crate::surface::proof) fn apply_cited_arithmetic(
         &self,

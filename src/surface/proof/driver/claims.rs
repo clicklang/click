@@ -2,7 +2,7 @@ use super::driver::branching::{
     ArmResult, ExecutionContinuation, RestorationStack, ReturnBlock, ReturnPath, ScopeExit,
     Selected, SelectedGoal, SelectedOperations, Selection, SequenceStack, interpret_arms,
 };
-use super::proof_object::{ProofCheckpoint, ReturnEdge};
+use super::proof_object::{PreparedRewrite, ProofCheckpoint, ReturnEdge};
 use super::smart_closures::{CitedPremise, ReturnInterface, ReturnJoinFacts};
 use super::*;
 #[cfg(test)]
@@ -3109,9 +3109,19 @@ enum ClaimProofOrigin {
     Fresh,
 }
 
+/// A rewrite refines one claim. Continue its derivation from the current
+/// outcome and emit only the suffix since its last recorded step. A grouped
+/// proof opens its own nested scope and checks the same equalities there.
+struct RewrittenClaim<'a> {
+    proof: Proof<'a>,
+    checkpoint: ProofCheckpoint<'a>,
+    equalities: Vec<PreparedRewrite>,
+}
+
 /// A step that applied to a claim, with the certificate it adds to the claim
 /// proof it continued.
-struct ClaimStepApplied<'a> {
+struct ClaimStepApplied<'a, T> {
+    value: T,
     proof: Proof<'a>,
     certificate: ProofCertificate,
 }
@@ -3128,50 +3138,50 @@ struct ClaimStepMiss {
 /// the unique claim selected by contract closing on that outcome.
 /// `step` returns an outer error to abort the tactic, and an inner one to
 /// refuse the goal it was given.
-fn apply_claim_step<'a>(
-    rewritten: Option<&(Proof<'a>, ProofCheckpoint<'a>)>,
+fn apply_claim_step<'a, T>(
+    rewritten: Option<&RewrittenClaim<'a>>,
     root: Option<&Proof<'a>>,
     source_key: &FunctionContractClaimKey,
     surface_goal: &SyntaxProposition,
     goal: impl FnOnce() -> Result<Option<crate::kernel::ContractClaimGoal>, ClickError>,
-    step: impl FnOnce(&Proof<'a>, ClaimProofOrigin) -> Result<Result<Proof<'a>, ClickError>, ClickError>,
-) -> Result<Result<ClaimStepApplied<'a>, ClaimStepMiss>, ClickError> {
-    if let Some((rewritten, checkpoint)) = rewritten {
-        let rewritten = match root {
-            Some(root) => rewritten.refresh_outcome_from(root)?,
-            None => rewritten.clone(),
-        };
-        return match step(&rewritten, ClaimProofOrigin::Rewritten)? {
-            Ok(proof) => Ok(Ok(ClaimStepApplied {
-                certificate: proof.certificate_since(checkpoint)?,
-                proof,
-            })),
-            Err(error) => {
-                check_verification_deadline()?;
-                Ok(Err(ClaimStepMiss {
-                    error: Some(error),
-                    origin: ClaimProofOrigin::Rewritten,
-                }))
-            }
-        };
-    }
-    let Some(root) = root else {
-        return Ok(Err(ClaimStepMiss {
-            error: None,
-            origin: ClaimProofOrigin::Fresh,
-        }));
+    step: impl FnOnce(
+        &Proof<'a>,
+        ClaimProofOrigin,
+    ) -> Result<Result<(Proof<'a>, T), ClickError>, ClickError>,
+) -> Result<Result<ClaimStepApplied<'a, T>, ClaimStepMiss>, ClickError> {
+    let (focused, origin) = match (rewritten, root) {
+        (Some(claim), root) => {
+            let proof = match root {
+                Some(root) => claim.proof.refresh_outcome_from(root)?,
+                None => claim.proof.clone(),
+            };
+            (proof, ClaimProofOrigin::Rewritten)
+        }
+        (None, Some(root)) => (
+            focus_claim_goal(root, goal()?, source_key, surface_goal)?,
+            ClaimProofOrigin::Fresh,
+        ),
+        (None, None) => {
+            return Ok(Err(ClaimStepMiss {
+                error: None,
+                origin: ClaimProofOrigin::Fresh,
+            }));
+        }
     };
-    let focused = focus_claim_goal(root, goal()?, source_key, surface_goal)?;
-    match step(&focused, ClaimProofOrigin::Fresh)? {
-        Ok(proof) => Ok(Ok(ClaimStepApplied {
-            certificate: proof.certificate(),
+    match step(&focused, origin)? {
+        Ok((proof, value)) => Ok(Ok(ClaimStepApplied {
+            certificate: match rewritten {
+                Some(claim) => proof.certificate_since(&claim.checkpoint)?,
+                None => proof.certificate(),
+            },
             proof,
+            value,
         })),
         Err(error) => {
             check_verification_deadline()?;
             Ok(Err(ClaimStepMiss {
                 error: Some(error),
-                origin: ClaimProofOrigin::Fresh,
+                origin,
             }))
         }
     }
@@ -3185,10 +3195,14 @@ fn begin_outcome_claim_proof<'a>(
     arguments: &[ProgramExpression],
     outcome: &FunctionOutcome,
     claims: &[FunctionClaimRef<'_>],
-    rewrite_claim_equalities: &[Vec<SyntaxProposition>],
+    rewritten_claims: &[Option<RewrittenClaim<'a>>],
     tactic: &str,
 ) -> Result<(usize, SyntaxProposition, Proof<'a>), ClickError> {
     let (claim_index, surface_goal) = focused_proposition_claim(outcome_root, claims, tactic)?;
+    if let Some(claim) = &rewritten_claims[claim_index] {
+        // The caller refreshes both new and continuing proofs at this site.
+        return Ok((claim_index, surface_goal.clone(), claim.proof.clone()));
+    }
     let claim_key = claims[claim_index].key();
     let kernel_goal = contract_closing_goal(
         function,
@@ -3206,12 +3220,7 @@ fn begin_outcome_claim_proof<'a>(
         &mut None,
         Some(claims[claim_index]),
     )?;
-    let mut proof = focus_claim_goal(outcome_root, kernel_goal, &claim_key, surface_goal)?;
-    for equality in &rewrite_claim_equalities[claim_index] {
-        proof = proof
-            .driver()
-            .apply_step(ProofStep::Rewrite(equality.clone()))?;
-    }
+    let proof = focus_claim_goal(outcome_root, kernel_goal, &claim_key, surface_goal)?;
     Ok((claim_index, surface_goal.clone(), proof))
 }
 
@@ -3248,7 +3257,7 @@ fn close_claim_directly_from_outcome<'a>(
     pre_state: &ExecutionState,
     outcome: &FunctionOutcome,
     surface_goal: &SyntaxProposition,
-    rewrite_equalities: &[SyntaxProposition],
+    rewritten: Option<&RewrittenClaim<'a>>,
     claim_label: &str,
     path_index: usize,
     entry_facts: &(impl PropositionSource + ?Sized),
@@ -3271,8 +3280,15 @@ fn close_claim_directly_from_outcome<'a>(
     if !claim.applies_to(outcome) {
         return failure(describe_function_outcome(outcome, parameter_binding));
     }
-    let root = failed_attempt.unwrap_or(outcome_root).clone();
-    let kernel_goal = failed_attempt
+    // A failed scope already has the exact goal to diagnose. Otherwise
+    // continue the checked rewrite chain under the latest path facts.
+    let existing = match (failed_attempt, rewritten) {
+        (Some(failed), _) => Some(failed.clone()),
+        (None, Some(claim)) => Some(claim.proof.refresh_outcome_from(outcome_root)?),
+        (None, None) => None,
+    };
+    let root = existing.as_ref().unwrap_or(outcome_root);
+    let kernel_goal = existing
         .is_none()
         .then(|| {
             contract_closing_goal(
@@ -3292,14 +3308,15 @@ fn close_claim_directly_from_outcome<'a>(
         })
         .transpose()?
         .flatten();
-    let listed_goal = failed_attempt
+    let listed_goal = existing
+        .as_ref()
         .and_then(Proof::goal)
         .cloned()
         .or_else(|| kernel_goal.as_ref().map(|goal| goal.proposition().clone()));
-    let mut proof = if let Some(failed) = failed_attempt {
-        failed.clone()
+    let proof = if let Some(current) = &existing {
+        current.clone()
     } else {
-        match focus_claim_goal(&root, kernel_goal, &claim.key(), surface_goal) {
+        match focus_claim_goal(root, kernel_goal, &claim.key(), surface_goal) {
             Ok(proof) => proof,
             Err(error) => {
                 check_verification_deadline()?;
@@ -3320,24 +3337,6 @@ fn close_claim_directly_from_outcome<'a>(
             }
         }
     };
-    if failed_attempt.is_none() {
-        for equality in rewrite_equalities {
-            proof = match proof
-                .driver()
-                .apply_step(ProofStep::Rewrite(equality.clone()))
-            {
-                Ok(next) => next,
-                Err(error) => {
-                    check_verification_deadline()?;
-                    return failure(format!(
-                        "rewrite `{}` did not apply: {}",
-                        describe_click_proposition(equality),
-                        error.raw_summary()
-                    ));
-                }
-            };
-        }
-    }
     let mut search = super::attempt::search_scope("claim outcome closure");
     if let ClaimClosureSearch::Restricted(premises) = closure_search {
         let selected = proof.driver().try_deduce(premises);
@@ -4153,8 +4152,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     entry_pure_facts: &PureFactList,
     path_capture: Option<&DeferredTacticCapture>,
     path_requirements: &PureFactStore,
-    rewrite_claim_equalities: &[Vec<SyntaxProposition>],
-    rewritten_claim_proofs: &[Option<(Proof<'a>, ProofCheckpoint<'a>)>],
+    rewritten_claims: &[Option<RewrittenClaim<'a>>],
     outcome: &mut FunctionOutcome,
     // The path's shared return views: valid while `outcome` and
     // `path_requirements` are unchanged, so a transition here clears them.
@@ -4217,8 +4215,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
         && claims.len() == 1
         && acts_on(0)
         && !closures[0].is_closed()
-        && rewrite_claim_equalities[0].is_empty()
-        && rewritten_claim_proofs[0].is_none()
+        && rewritten_claims[0].is_none()
         && let Ensure::Proposition(surface_goal @ SyntaxProposition::Comparison { left, right, .. }) =
             claims[0].clause().ensure()
         && [left, right].into_iter().any(|term| {
@@ -4489,15 +4486,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                 {
                     match ensure_clause.ensure() {
                         Ensure::Proposition(surface_goal) => {
-                            // A rewritten claim proves the
-                            // original form with its
-                            // recorded rewrites proof_candidate
-                            // inside the checked scope.
-                            direct_claims.push((
-                                claim_index,
-                                surface_goal.clone(),
-                                rewrite_claim_equalities[claim_index].clone(),
-                            ));
+                            direct_claims.push((claim_index, surface_goal));
                         }
                         Ensure::Resource(resource) => {
                             direct_resource_claims.push((
@@ -4609,10 +4598,11 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             let mut selected = true;
             let mut instances = Vec::with_capacity(direct_claims.len());
             let path_assumptions = assumptions_from_propositions(path_requirements);
-            for (claim_index, surface_goal, equalities) in &direct_claims {
+            for &(claim_index, surface_goal) in &direct_claims {
+                let rewritten = rewritten_claims[claim_index].as_ref();
                 // Select the registered target in the original outcome, even
                 // if the preceding scopes have established more facts.
-                let claim = claims[*claim_index];
+                let claim = claims[claim_index];
                 let key = claim.key();
                 let registered = measured_contract_closing_goal(
                     function,
@@ -4645,16 +4635,16 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                         // which it would otherwise leave unclosed, are
                         // not reported.
                         let claim_label =
-                            function_claim_label(function_block, &claims[*claim_index]);
+                            function_claim_label(function_block, &claims[claim_index]);
                         let reason = match outcome_proof.as_ref() {
                             Some(root) => close_claim_directly_from_outcome(
                                 root,
                                 function,
-                                &claims[*claim_index],
+                                &claims[claim_index],
                                 pre_state,
                                 outcome,
                                 surface_goal,
-                                equalities,
+                                rewritten,
                                 claim_label.printed(),
                                 path_index,
                                 &*entry_pure_facts,
@@ -4673,10 +4663,8 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                     }
                 };
                 let mut rewrites_applied = true;
-                for equality in equalities {
-                    match scope.driver().apply_step(ProofStep::Rewrite(
-                        equality.clone(),
-                    )) {
+                for equality in rewritten.into_iter().flat_map(|claim| &claim.equalities) {
+                    match scope.driver().apply_prepared_rewrite(equality) {
                         Ok(next) => scope = next,
                         Err(_) => {
                             check_verification_deadline()?;
@@ -4714,13 +4702,6 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                         selected = false;
                         break;
                     }
-                    let claim_index = direct_claims
-                        .iter()
-                        .find(|(_, candidate, _)| {
-                            candidate == surface_goal
-                        })
-                        .map(|(claim_index, _, _)| *claim_index)
-                        .expect("the scope goal came from direct_claims");
                     let claim_label = function_claim_label(function_block, &claims[claim_index],
                     );
                     // A restricted miss must stay restricted even
@@ -4735,7 +4716,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                             pre_state,
                             outcome,
                             surface_goal,
-                            equalities,
+                            rewritten,
                             claim_label.printed(),
                             path_index,
                             &*entry_pure_facts,
@@ -4787,11 +4768,11 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             if proof_context.constants.grouped_contract
                 && direct_resource_claims.is_empty()
                 && !direct_claims.is_empty()
-                && direct_claims.iter().all(|(index, _, _)| {
-                        rewritten_claim_proofs[*index]
+                && direct_claims.iter().all(|(index, _)| {
+                        rewritten_claims[*index]
                             .as_ref()
-                            .is_some_and(|(proof, _)| {
-                                proof.driver().apply_step(ProofStep::CloseByFact).is_ok()
+                            .is_some_and(|claim| {
+                                claim.proof.driver().apply_step(ProofStep::CloseByFact).is_ok()
                             })
                     })
             {
@@ -4838,7 +4819,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                             ))
                         })?
                 };
-                for ((claim_index, _, _), checked_proposition) in
+                for ((claim_index, _), checked_proposition) in
                     direct_claims.into_iter().zip(checked_propositions)
                 {
                     record_claim_closure(
@@ -4913,7 +4894,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
                 pre_state,
                 outcome,
                 surface_goal,
-                &rewrite_claim_equalities[claim_index],
+                rewritten_claims[claim_index].as_ref(),
                 claim_label.printed(),
                 path_index,
                 entry_pure_facts,
@@ -4990,7 +4971,7 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             pre_state,
             outcome,
             surface_goal,
-            &rewrite_claim_equalities[claim_index],
+            rewritten_claims[claim_index].as_ref(),
             claim_label.printed(),
             path_index,
             entry_pure_facts,
@@ -5935,19 +5916,7 @@ fn finish_ordered_proof<'a>(
                         .collect::<Result<Vec<_>, ClickError>>()?;
                     let mut outcome_surface_propositions =
                         proof_execution.presentation.surface_propositions.clone();
-                    // The ordered surface equalities each claim's goal was
-                    // rewritten through, parallel to `rewritten_claim_proofs`.
-                    // The direct Solve path checks them inside its checked
-                    // `have` scope, preserving the original claim's
-                    // checked completion through each rewrite.
-                    let mut rewrite_claim_equalities: Vec<Vec<SyntaxProposition>> =
-                        vec![Vec::new(); claims.len()];
-                    // A claim goal rewritten on the retained outcome proof
-                    // stays that proof, with the position after the rewrite:
-                    // the closers after it continue the same derivation, so
-                    // the completion they record is the claim goal the proof
-                    // was rooted at, not the rewritten form.
-                    let mut rewritten_claim_proofs: Vec<Option<(Proof<'_>, ProofCheckpoint<'_>)>> =
+                    let mut rewritten_claims: Vec<Option<RewrittenClaim<'_>>> =
                         (0..claims.len()).map(|_| None).collect();
                     let path_requirements = outcome_proof
                         .as_ref()
@@ -6364,8 +6333,7 @@ fn finish_ordered_proof<'a>(
                                     &entry_pure_facts,
                                     path_capture,
                                     &path_requirements,
-                                    &rewrite_claim_equalities,
-                                    &rewritten_claim_proofs,
+                                    &rewritten_claims,
                                     &mut outcome,
                                     &mut return_claim_context,
                                     &mut outcome_proof,
@@ -6471,7 +6439,7 @@ fn finish_ordered_proof<'a>(
                                             arguments,
                                             &outcome,
                                             claims,
-                                            &rewrite_claim_equalities,
+                                            &rewritten_claims,
                                             tactic_name(tactic),
                                         )?;
                                         OpenedClaimProof {
@@ -7187,7 +7155,7 @@ fn finish_ordered_proof<'a>(
                                     // claim on the current root; never treat a
                                     // failed rewritten proof as a success.
                                     if is_known
-                                        && rewritten_claim_proofs[claim_index].is_some()
+                                        && rewritten_claims[claim_index].is_some()
                                         && let (Some(root), Some(original)) =
                                             (&fixed_state_root, &kernel_goal)
                                     {
@@ -7219,42 +7187,35 @@ fn finish_ordered_proof<'a>(
                                         }
                                     }
                                     let applied = apply_claim_step(
-                                        rewritten_claim_proofs[claim_index].as_ref(),
+                                        rewritten_claims[claim_index].as_ref(),
                                         fixed_state_root.as_ref(),
                                         &claim.key(),
                                         surface_goal,
                                         || Ok(kernel_goal),
                                         |focused, origin| {
-                                            // A rewritten claim proof applies the
-                                            // written step as is; a fresh goal plans
-                                            // the certificate `arithmetic using` cites.
-                                            if let PostExecutionTactic::Both(both) = post_tactic {
-                                                return Ok(focused
+                                            let checked = match post_tactic {
+                                                PostExecutionTactic::Both(both) => focused
                                                     .at_source_tactic(*source_index)
                                                     .driver()
-                                                    .apply_all_source(both, true));
-                                            }
-                                            let PostExecutionTactic::Leaf(
-                                                ProofTactic::ArithmeticUsing(surface_premises),
-                                            ) = post_tactic
-                                            else {
-                                                return Ok(focused
-                                                    .driver()
-                                                    .apply_step(closer_step.clone()));
+                                                    .apply_all_source(both, true),
+                                                PostExecutionTactic::Leaf(
+                                                    ProofTactic::ArithmeticUsing(premises),
+                                                ) if origin == ClaimProofOrigin::Fresh => {
+                                                    apply_post_execution_arithmetic_using(
+                                                        focused, premises,
+                                                    )?
+                                                }
+                                                _ => {
+                                                    focused.driver().apply_step(closer_step.clone())
+                                                }
                                             };
-                                            if origin == ClaimProofOrigin::Rewritten {
-                                                return Ok(focused
-                                                    .driver()
-                                                    .apply_step(closer_step.clone()));
-                                            }
-                                            apply_post_execution_arithmetic_using(
-                                                focused,
-                                                surface_premises,
-                                            )
+                                            Ok(checked.map(|proof| (proof, ())))
                                         },
                                     )?;
                                     match applied {
-                                        Ok(ClaimStepApplied { proof, certificate }) => {
+                                        Ok(ClaimStepApplied {
+                                            proof, certificate, ..
+                                        }) => {
                                             retained_certificate = Some(certificate);
                                             record_claim_closure(
                                                 &mut outcome_proof,
@@ -7355,18 +7316,13 @@ fn finish_ordered_proof<'a>(
                                     );
                                 }
                             }
-                            PostExecutionTactic::Leaf(
-                                tactic @ ProofTactic::Rewrite(surface_equality),
-                            ) => {
-                                let rewrite_step = SourceContext::PostExecution
-                                    .leaf_step(tactic)
-                                    .expect("a post-execution leaf converts to its checked step");
+                            PostExecutionTactic::Leaf(ProofTactic::Rewrite(surface_equality)) => {
                                 let root = required_outcome(&outcome_proof)?;
                                 let (claim_index, surface_goal) =
                                     focused_proposition_claim(root, claims, "rewrite")?;
                                 let claim = &claims[claim_index];
                                 let applied = apply_claim_step(
-                                    rewritten_claim_proofs[claim_index].as_ref(),
+                                    rewritten_claims[claim_index].as_ref(),
                                     Some(root),
                                     &claim.key(),
                                     surface_goal,
@@ -7388,18 +7344,26 @@ fn finish_ordered_proof<'a>(
                                             Some(*claim),
                                         )
                                     },
-                                    |proof, _| Ok(proof.driver().apply_step(rewrite_step.clone())),
+                                    |proof, _| {
+                                        Ok(proof.driver().apply_claim_rewrite(surface_equality))
+                                    },
                                 )?;
-                                let ClaimStepApplied { proof: chained, certificate } =
+                                let ClaimStepApplied { proof: chained, certificate, value: equality } =
                                     applied.map_err(|miss| {
                                         miss.error.unwrap_or_else(|| root.step_error(
                                             "`rewrite` could not focus the current proposition claim",
                                         ))
                                     })?;
-                                let checkpoint = chained.checkpoint();
-                                rewritten_claim_proofs[claim_index] = Some((chained, checkpoint));
-                                rewrite_claim_equalities[claim_index]
-                                    .push(surface_equality.clone());
+                                let mut equalities = rewritten_claims[claim_index]
+                                    .take()
+                                    .map(|claim| claim.equalities)
+                                    .unwrap_or_default();
+                                equalities.push(equality);
+                                rewritten_claims[claim_index] = Some(RewrittenClaim {
+                                    checkpoint: chained.checkpoint(),
+                                    proof: chained,
+                                    equalities,
+                                });
                                 for tactic in certificate.to_proof_tactics() {
                                     record_post_execution_surface_tactic(
                                         &mut path_surface_post_tactics,
@@ -7591,7 +7555,7 @@ fn finish_ordered_proof<'a>(
                                     pre_state,
                                     &outcome,
                                     surface_goal,
-                                    &rewrite_claim_equalities[claim_index],
+                                    rewritten_claims[claim_index].as_ref(),
                                     claim_label.printed(),
                                     path_index,
                                     &*entry_pure_facts,

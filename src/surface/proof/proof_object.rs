@@ -4994,6 +4994,14 @@ pub(in crate::surface::proof) fn bounded_existential(goal: &Proposition) -> bool
         && binder_bound(upper, crate::kernel::CompareRelation::LessThan, 0)
 }
 
+/// A written rewrite at one outcome. Keep the operand order chosen when
+/// reading the instruction. Each scope still checks the equality against
+/// its own facts and goal.
+pub(in crate::surface::proof) struct PreparedRewrite {
+    source: SyntaxProposition,
+    equality: Box<Proposition>,
+}
+
 mod fixed_state_steps;
 pub(in crate::surface::proof) use fixed_state_steps::{OutcomeBindings, frontier_returned_value};
 mod lineage;
