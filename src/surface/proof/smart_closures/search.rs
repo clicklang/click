@@ -1,5 +1,4 @@
 //! Select proofs from kernel propositions. Raise the terms a certificate needs.
-use super::fact_projection::SelectedFact;
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::search::copied_values::GoalRead;
@@ -1061,7 +1060,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(Some(closed));
         }
         if let Some(premises) = &premises
-            && let Some(closed) = Self::try_quotient_shift_using(search_input, premises)?
+            && let Some(closed) = Self::try_quotient_shift_using(search_input, Some(premises))?
         {
             return Ok(Some(closed));
         }
@@ -1149,46 +1148,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_product_bound_using");
-        use crate::kernel::{IntegerNode, KernelIntegerOperator};
-        fn has_product(goal: &Proposition) -> bool {
-            match goal {
-                Proposition::Not(inner) => has_product(inner),
-                p if let Some((
-                    Op::LessEqual | Op::GreaterEqual | Op::LessThan | Op::GreaterThan,
-                    [a, b],
-                    _,
-                )) = p.written_integer_comparison() =>
-                {
-                    [a, b].iter().any(|side| {
-                        matches!(
-                            side.node(),
-                            IntegerNode::Binary(KernelIntegerOperator::Multiply, ..)
-                        )
-                    })
-                }
-                _ => false,
-            }
-        }
-        if !search_input.goal().is_some_and(has_product) {
-            return Ok(None);
-        }
-        let goal_spelling = search_input.goal_spelling();
-        let Some(surface) = goal_spelling.as_ref() else {
-            return Ok(None);
-        };
-        let Some(canonical) = super::integer_composition::canonical_surface(surface) else {
-            return Ok(None);
-        };
-        let Some((_, ComparisonOperator::LessEqual, _)) = integer_surface_ordered_parts(&canonical)
+        use crate::kernel::{IntegerTerm, SharedIntegerTerm};
+        let Some((a, b)) = search_input
+            .goal()
+            .and_then(integer_composition::integer_less_equal_parts)
         else {
             return Ok(None);
         };
-        let kernel = search_input.lower_integer_surface_proposition(&canonical, "product bound")?;
-        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [a, b], true)) =
-            &kernel.written_integer_comparison()
-        else {
-            return Ok(None);
-        };
+        let (a, b) = (&a, &b);
         let (product, target, lower) = if let Some(target) = a.as_constant() {
             (b, target, true)
         } else if let Some(target) = b.as_constant() {
@@ -1206,7 +1173,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         // The cited bound supplies its operand's exact spelling, even when
         // the goal names the complete product through an Integer let binding.
-        let mut selected: [Option<(BigInt, SyntaxProposition, SyntaxTerm)>; 4] =
+        let mut selected: [Option<(BigInt, CitedPremise, SyntaxTerm)>; 4] =
             std::array::from_fn(|_| None);
         for (i, operand) in [&x, &y].into_iter().enumerate() {
             if let Some(value) = operand.as_constant() {
@@ -1217,6 +1184,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     left: written.clone(),
                     operator: ComparisonOperator::LessEqual,
                     right: written.clone(),
+                };
+                let bound = CitedPremise {
+                    kernel: CitedPremise::integer_relation(
+                        Op::LessEqual,
+                        operand.clone(),
+                        operand.clone(),
+                    ),
+                    spelling: bound,
                 };
                 selected[2 * i] = Some((value.clone(), bound.clone(), written.clone()));
                 selected[2 * i + 1] = Some((value.clone(), bound, written));
@@ -1230,21 +1205,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 continue;
             };
-            let premise =
-                search_input.lower_integer_surface_proposition(&written, "product interval")?;
-            let readings = if premise.machine_comparison_kind().is_some() {
-                crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
-                    &premise,
-                )
-            } else {
-                vec![premise]
-            };
-            for premise in readings {
-                let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [a, b], true)) =
-                    &premise.written_integer_comparison()
-                else {
-                    continue;
-                };
+            for (a, b) in integer_composition::less_equal_readings(&cited.kernel) {
                 for (i, operand) in [&x, &y].into_iter().enumerate() {
                     for (upper, bounded, endpoint) in [(false, &b, &a), (true, &a, &b)] {
                         if !bounded
@@ -1261,7 +1222,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .as_ref()
                             .is_none_or(|(old, _, _)| if upper { value < old } else { value > old })
                         {
-                            selected[index] = Some((value.clone(), surface.clone(), {
+                            selected[index] = Some((value.clone(), cited.clone(), {
                                 let written = if upper {
                                     written_left.clone()
                                 } else {
@@ -1324,16 +1285,30 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 } else {
                     (product, surface_signed_integer_literal(target))
                 };
-                corners.push(SyntaxProposition::Comparison {
-                    left: super::super::surface_synthesis::integer_typed_expression(left),
-                    operator: ComparisonOperator::LessEqual,
-                    right,
+                let constant =
+                    |n: &BigInt| SharedIntegerTerm::from(IntegerTerm::constant(n.clone()));
+                let product = SharedIntegerTerm::multiply(&constant(x), &constant(y));
+                let target = constant(target);
+                let (a, b) = if lower {
+                    (target, product)
+                } else {
+                    (product, target)
+                };
+                corners.push(CitedPremise {
+                    kernel: CitedPremise::integer_relation(Op::LessEqual, a, b),
+                    spelling: SyntaxProposition::Comparison {
+                        left: super::super::surface_synthesis::integer_typed_expression(left),
+                        operator: ComparisonOperator::LessEqual,
+                        right,
+                    },
                 });
             }
         }
         let mut proof = search_input.clone();
         for corner in &corners {
-            let scope = proof.driver().open_have(corner.clone())?;
+            let scope = proof
+                .driver()
+                .open_have_kernel(corner.kernel.clone(), corner.spelling.clone())?;
             let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
             proof = closed.join()?;
         }
@@ -1348,18 +1323,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             surface_signed_integer_literal(&hi_y),
             surface_signed_integer_literal(target),
         ];
-        Ok(Some(proof.driver().apply_step_then_close(
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: format!(
-                        "click::integer::product_{}_bound",
-                        if lower { "lower" } else { "upper" }
-                    ),
-                    arguments: arguments.into(),
-                },
-                premises: cited,
+        let proof = proof.driver().apply_cited_planned_theorem(
+            TheoremApplication {
+                name: format!(
+                    "click::integer::product_{}_bound",
+                    if lower { "lower" } else { "upper" }
+                ),
+                arguments: arguments.into(),
             },
-        )?))
+            &cited,
+        )?;
+        Ok(Some(proof.driver().apply_step(ProofStep::CloseByFact)?))
     }
 
     /// Strategy dispatch for the smart arithmetic step. Keep the same selected
@@ -1374,7 +1348,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Err(search_input.step_error("checked-only verification forbids arithmetic search; write its proof steps explicitly"));
         }
         let premises = &search_input.spelled_citations(premises);
-        if let Some(closed) = Self::try_quotient_shift_using(search_input, premises)? {
+        if let Some(closed) = Self::try_quotient_shift_using(search_input, Some(premises))? {
             return Ok(closed);
         }
         if let Some(closed) = Self::try_conditional_bridge_using(search_input, premises)? {
@@ -1477,11 +1451,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let Some(certificate) = search_input.signed_plan_to_surface(&plan, &pairs, surface_goal)
-        else {
-            return Ok(None);
-        };
-        Self::apply_signed_interval_composition(search_input, &certificate)
+        Self::apply_signed_interval_composition(search_input, &plan, &pairs, surface_goal)
     }
 
     /// Construct ordinary proofs of the selected Integer composition plan.
@@ -1777,10 +1747,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 None => return Ok(None),
             }
             if let Some(antecedent) = refuted
-                && let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
-                    &proof,
-                    SelectedFact::Kernel(&antecedent.kernel, &antecedent.spelling),
-                ))?
+                && let Some(closed) =
+                    attempt::candidate_outcome(Self::close_refuted_fact(&proof, &antecedent))?
             {
                 break 'close closed;
             }
@@ -3858,20 +3826,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             scope.succeed();
             return Ok(Some(proof));
         }
-        if matches!(
-            search_input
-                .goal()
-                .and_then(Proposition::written_integer_comparison),
-            Some((Op::Equal, _, true))
-        ) && let Some(goal) = search_input.goal_spelling()
-        {
-            for premises in quotient_shifts::guard_candidates(&goal) {
-                let premises = search_input.cite_premises(&premises, "quotient guard")?;
-                if let Some(proof) = Self::try_quotient_shift_using(search_input, &premises)? {
-                    scope.succeed();
-                    return Ok(Some(proof));
-                }
-            }
+        if let Some(proof) = Self::try_quotient_shift_using(search_input, None)? {
+            scope.succeed();
+            return Ok(Some(proof));
         }
         if let Some(proof) = Self::try_integer_algebra(search_input)? {
             scope.succeed();
@@ -6026,46 +5983,43 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let (Some(surface_goal), Some(goal)) = (goal_spelling.as_ref(), search_input.goal()) {
             // A stated positive bound refutes equality to zero. Use the
             // same checked split and rewrite as disjunctive word bounds.
-            if let SyntaxProposition::Comparison {
-                left: written_left,
-                operator: ComparisonOperator::NotEqual,
-                right: written_right,
-            } = surface_goal
-                && let Some((
-                    MachineIntegerType::Int64 | MachineIntegerType::UInt64,
-                    CompareRelation::Equal,
-                    [left, right],
-                    false,
-                )) = goal.machine_comparison_operands()
-                && [left, right].into_iter().any(is_zero_word64)
+            if matches!(
+                surface_goal,
+                SyntaxProposition::Comparison {
+                    operator: ComparisonOperator::NotEqual,
+                    ..
+                }
+            ) && let Some((
+                MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [left, right],
+                false,
+            )) = goal.machine_comparison_operands()
             {
-                for (divisor, zero) in
-                    [(written_left, written_right), (written_right, written_left)]
-                {
-                    for (left, operator, right) in [
-                        (divisor, ComparisonOperator::GreaterThan, zero),
-                        (zero, ComparisonOperator::LessThan, divisor),
-                    ] {
-                        let premise = SyntaxProposition::Comparison {
-                            left: left.clone(),
-                            operator,
-                            right: right.clone(),
-                        };
-                        check_verification_deadline()?;
-                        if let Some(bound) = attempt::candidate_outcome(
-                            search_input
-                                .lower_cited_surface_proposition(&premise, "positive bound"),
-                        )? && search_input
-                            .facts()
-                            .assumptions()
-                            .states_required_goal(&bound)
-                            && crate::kernel::proof::arithmetic_special::word_order_excludes_literal(
-                                goal, &bound,
-                            )
-                            && let Some(proof) =
-                                Self::try_word_order_exclusion_case(search_input, &premise)
-                        {
-                            return Ok(Some(proof));
+                // Equality erases signedness. Select an actual strict order at
+                // either reading of the same words and use its own spelling.
+                for (word, zero) in [(left, right), (right, left)] {
+                    if !is_zero_word64(zero) {
+                        continue;
+                    }
+                    for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+                        for (op, operands) in [
+                            (CompareRelation::GreaterThan, [word, zero]),
+                            (CompareRelation::LessThan, [zero, word]),
+                        ] {
+                            check_verification_deadline()?;
+                            let bound = Proposition::condition_is(
+                                StoredConditionTerm::machine_compare(format, op, operands),
+                                true,
+                            );
+                            if search_input.facts().assumptions().states_required_goal(&bound)
+                                && crate::kernel::proof::arithmetic_special::word_order_excludes_literal(goal, &bound)
+                                && let Some(pairs) = Self::resolve_solve_premises_unmeasured(search_input, std::slice::from_ref(&bound), introduced_facts)
+                                && let [pair] = pairs.as_slice()
+                                && let Some(proof) = Self::try_word_order_exclusion_case(search_input, &CitedPremise::from_pair(pair))
+                            {
+                                return Ok(Some(proof));
+                            }
                         }
                     }
                 }
@@ -6577,8 +6531,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .iter()
                         .any(|form| search_input.facts().contains(form))
                     || normalizes_context_free_leaf(&opposite))
-                    && let Some(closed) =
-                        attempt::candidate_outcome(Self::close_refuted_fact(search_input, surface))?
+                    && let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
+                        search_input,
+                        &CitedPremise {
+                            kernel: kernel.clone(),
+                            spelling: surface.clone(),
+                        },
+                    ))?
                 {
                     return Ok(Some(closed));
                 }
@@ -6893,10 +6852,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .collect::<Vec<_>>(),
             )
             .and_then(ArithmeticPlan::signed_int32)
-            && let Some(certificate) =
-                search_input.signed_plan_to_surface(&plan, &anchored_pairs, surface_goal)
-            && let Ok(Some(proof)) =
-                Self::apply_signed_interval_composition(search_input, &certificate)
+            && let Ok(Some(proof)) = Self::apply_signed_interval_composition(
+                search_input,
+                &plan,
+                &anchored_pairs,
+                surface_goal,
+            )
         {
             return Ok(Some(proof));
         }
@@ -7335,8 +7296,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             plan_arithmetic(ArithmeticEngine::SignedInt32, goal, &kernels)
                 .and_then(ArithmeticPlan::signed_int32)?
         };
-        let certificate = search_input.signed_plan_to_surface(&plan, &pairs, surface_goal)?;
-        Self::apply_signed_interval_composition(search_input, &certificate)
+        Self::apply_signed_interval_composition(search_input, &plan, &pairs, surface_goal)
             .ok()
             .flatten()
     }
@@ -9909,9 +9869,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let opposite = negate_click_proposition(&antecedent);
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(opposite.clone()))?
+        let opposite = match guard.as_ref() {
+            Proposition::Not(body) => body.as_ref().clone(),
+            guard => Proposition::Not(Box::new(guard.clone())),
+        };
+        let Some(scope) = attempt::candidate_outcome(
+            search_input
+                .driver()
+                .open_have_kernel(opposite, negate_click_proposition(&antecedent)),
+        )?
         else {
             return Ok(None);
         };
@@ -9919,7 +9885,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             check_verification_deadline()?;
             return Ok(None);
         };
-        let Some(joined) = attempt::candidate_outcome(proved.join())? else {
+        let Some((joined, opposite)) = attempt::candidate_outcome(proved.join_cited())? else {
             return Ok(None);
         };
         let Some(introduced) =
@@ -9988,7 +9954,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     attempt::candidate_outcome(with_opposite.driver().apply_step(ProofStep::Intro))?
                 && let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
                     &with_antecedent,
-                    SelectedFact::Kernel(&antecedent.kernel, &antecedent.spelling),
+                    &antecedent,
                 ))?
             {
                 openings.push((with_opposite, with_antecedent));
@@ -11197,10 +11163,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        if let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
-            search_input,
-            SelectedFact::Kernel(&antecedent.kernel, &antecedent.spelling),
-        ))? {
+        if let Some(closed) =
+            attempt::candidate_outcome(Self::close_refuted_fact(search_input, &antecedent))?
+        {
             return Ok(Some(closed));
         }
         let surfaces = match search_input.context.as_ref() {
@@ -11223,9 +11188,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .collect::<Vec<_>>(),
         };
         for surface in surfaces {
-            if let Some(closed) =
-                attempt::candidate_outcome(Self::close_refuted_fact(search_input, &surface))?
-            {
+            if let Some(closed) = attempt::candidate_outcome(Self::close_refuted_fact(
+                search_input,
+                &CitedPremise {
+                    kernel: opposite.clone(),
+                    spelling: surface,
+                },
+            ))? {
                 return Ok(Some(closed));
             }
         }
@@ -12702,7 +12671,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// The hypothetical equality rewrites the opposite bound to a constant.
     fn try_word_order_exclusion_case(
         input: &Proof<'a>,
-        assumed: &SyntaxProposition,
+        assumed: &CitedPremise,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_word_order_exclusion_case");
@@ -12721,16 +12690,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return None;
         };
-        let comparison = |left, right| SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::Equal,
-            right,
+        let equality = CitedPremise {
+            kernel: crate::surface::proof::surface_lowering::lowered_negation(
+                input.goal()?.clone(),
+            ),
+            spelling: SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            },
         };
-        let equality = comparison(left.clone(), right.clone());
-        let lowered = input
-            .lower_surface_proposition(&equality, "excluded word equality")
-            .ok()?;
-        let Proposition::ConditionIs(condition, truth) = &lowered else {
+        let Proposition::ConditionIs(condition, truth) = &equality.kernel else {
             return None;
         };
         let view = comparison_field_view(condition.producer_view(), *truth)?;
@@ -12739,19 +12709,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .map(|operand| operand.operand_view().direct_literal().is_some())
         {
             [false, true] => equality.clone(),
-            [true, false] => comparison(right, left),
+            [true, false] => equality.reversed_equality()?,
             _ => return None,
         };
-        let (proof, split, ids) = input.split_focused_if(equality.clone()).ok()?;
+        let (proof, split, ids) = input
+            .split_focused_if_kernel(equality.kernel.clone())
+            .ok()?;
         let marker = proof.checkpoint();
         let equal = proof.focus_branch(ids[0]).ok()?;
-        let negated = SyntaxProposition::Not(Box::new(assumed.clone()));
-        let certificate =
-            ProofCertificate::from_steps(vec![ProofStep::Rewrite(rewrite), ProofStep::CloseByFact])
-                .expect("ordinary proof of the opposite comparison");
-        let refuted = equal
+        let negated = equal
             .driver()
-            .apply_have_step(&negated, &certificate)
+            .open_have_kernel(
+                crate::surface::proof::surface_lowering::lowered_negation(assumed.kernel.clone()),
+                SyntaxProposition::Not(Box::new(assumed.spelling.clone())),
+            )
+            .ok()?;
+        let rewritten = negated.driver().apply_cited_rewrite(&rewrite).ok()?;
+        let refuted = rewritten
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
+            .ok()?
+            .join()
             .ok()?;
         let equal_done = Self::close_refuted_fact(&refuted, assumed).ok()?;
         let unequal_done = equal_done
@@ -12761,7 +12739,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .apply_step(ProofStep::CloseByFact)
             .ok()?;
         unequal_done
-            .join_focused_if(&marker, split, ids, equality)
+            .join_focused_if(&marker, split, ids, equality.spelling)
             .ok()
     }
 
@@ -12834,13 +12812,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         goal, assumed,
                     )
                 }) {
-                    Self::try_word_order_exclusion_case(&focused_branch, assumed_surface)
+                    Self::try_word_order_exclusion_case(&focused_branch, &case)
                 } else {
-                    Self::close_refuted_fact(
-                        &focused_branch,
-                        SelectedFact::Kernel(assumed, assumed_surface),
-                    )
-                    .ok()
+                    Self::close_refuted_fact(&focused_branch, &case).ok()
                 };
                 let selected = branch
                     .or_else(|| {
@@ -14393,15 +14367,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
 
     /// Prove one intermediate goal using exactly the selected facts.
     /// The joined scope carries the checked claim for the next application.
-    fn try_prove_by_theorem(
+    pub(super) fn try_prove_by_theorem(
         scope: ProofScope<'a>,
         law: TheoremApplication,
         selected: &[CitedPremise],
-    ) -> Option<Proof<'a>> {
+    ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_prove_by_theorem");
-        let body = Self::apply_discovered_theorem(scope.body(), law, None, selected).ok()??;
-        scope.driver().with_checked_body(body).join().ok()
+        let Some(body) = Self::apply_discovered_theorem(scope.body(), law, None, selected)? else {
+            return Ok(None);
+        };
+        attempt::candidate_outcome(scope.driver().with_checked_body(body).join())
     }
 
     /// Use only selected viewability and condition premises. Prove the
@@ -14582,6 +14558,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     },
                     &bounds,
                 )
+                .ok()?
             })();
             let Some(prepared) = prepared else {
                 continue;
@@ -14684,7 +14661,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             arguments: vec![resource(left), resource(right)].into(),
                         },
                         &[left_source.clone(), right_source.clone()],
-                    )?;
+                    )
+                    .ok()??;
                     let joined_view = CitedPremise::from_have(&current, joined_view);
                     let mut bounds = Vec::new();
                     for (low, high) in [(lo, mid), (mid, hi)] {
@@ -14711,7 +14689,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .into(),
                         },
                         &bounds,
-                    )?;
+                    )
+                    .ok()??;
                     let containment = CitedPremise::from_have(&current, containment);
                     Self::apply_discovered_theorem(
                         &current,
@@ -14768,7 +14747,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Ok(Some(closed)) = Self::try_address_words_using(search_input, cited) {
             return Some(closed);
         }
-        if let Ok(Some(closed)) = Self::try_quotient_shift_using(search_input, cited) {
+        if let Ok(Some(closed)) = Self::try_quotient_shift_using(search_input, Some(cited)) {
             return Some(closed);
         }
         if let Ok(Some(closed)) = Self::try_conditional_bridge_using(search_input, cited) {
@@ -15724,8 +15703,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .flatten()
                     }
                     ArithmeticPlan::SignedInt32(plan) => {
-                        let plan = base.signed_plan_to_surface(&plan, &pairs, surface_goal)?;
-                        Self::apply_signed_interval_composition(&base, &plan)
+                        Self::apply_signed_interval_composition(&base, &plan, &pairs, surface_goal)
                             .ok()
                             .flatten()
                     }

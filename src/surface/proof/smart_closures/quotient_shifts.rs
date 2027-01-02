@@ -1,215 +1,174 @@
 //! Guarded quotient translations through the ordinary truncation library.
 use super::*;
-fn number(n: i64) -> SyntaxTerm {
-    super::super::surface_synthesis::integer_typed_expression(surface_signed_integer_literal(
-        &BigInt::from(n),
-    ))
+use crate::kernel::{
+    IntegerComparisonOperator as Op, IntegerNode, KernelIntegerOperator as Bin, SharedIntegerTerm,
+};
+use integer_composition::{add, less_equal, literal, multiply, quotient, relation};
+
+/// A candidate for n / divisor = x / d + k, in either orientation or
+/// summand order. Inspect the checked equality, including the divisor
+/// itself, before requesting any spellings for the certificate.
+struct Shift {
+    numerator: SharedIntegerTerm,
+    divisor: SharedIntegerTerm,
+    x: SharedIntegerTerm,
+    d: SharedIntegerTerm,
+    k: SharedIntegerTerm,
 }
-fn compare(a: SyntaxTerm, operator: ComparisonOperator, b: SyntaxTerm) -> SyntaxProposition {
-    SyntaxProposition::Comparison {
-        left: a,
-        operator,
-        right: b,
-    }
-}
-fn le(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxProposition {
-    compare(a, ComparisonOperator::LessEqual, b)
-}
-fn eq(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxProposition {
-    compare(a, ComparisonOperator::Equal, b)
-}
-fn add(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Add(Box::new(a), Box::new(b))
-}
-fn mul(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Multiply(Box::new(a), Box::new(b))
-}
-fn quotient(n: SyntaxTerm, d: SyntaxTerm) -> SyntaxTerm {
-    SyntaxTerm::Call {
-        name: "truncating_quotient".into(),
-        arguments: vec![n, d].into(),
-    }
-}
-fn arguments(e: &SyntaxTerm) -> Option<(&SyntaxTerm, &SyntaxTerm)> {
-    let SyntaxTerm::Call { name, arguments } = e else {
-        return None;
-    };
-    if name.rsplit("::").next() != Some("truncating_quotient") {
-        return None;
-    }
-    let [a, b] = arguments.as_slice() else {
-        return None;
-    };
-    Some((a, b))
-}
-// Plain solve proposes only the guards named by the goal's shift shape.
-// The selected emitter checks their availability and writes them explicitly.
-pub(super) fn guard_candidates(goal: &SyntaxProposition) -> Vec<Vec<SyntaxProposition>> {
-    let SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    } = goal
+
+fn candidates(goal: Option<&Proposition>) -> Vec<Shift> {
+    let Some((Op::Equal, [left, right], true)) =
+        goal.and_then(Proposition::written_integer_comparison)
     else {
         return Vec::new();
     };
-    let mut candidates = Vec::new();
-    for (lhs, rhs) in [(left, right), (right, left)] {
-        if arguments(lhs).is_none() {
-            continue;
-        }
-        let SyntaxTerm::Add(a, b) = rhs else {
+    let mut result = Vec::new();
+    for (lhs, rhs) in [(&left, &right), (&right, &left)] {
+        let IntegerNode::Binary(Bin::TruncatingQuotient, numerator, divisor) = lhs.node() else {
             continue;
         };
-        for (q, k) in [(a.as_ref(), b.as_ref()), (b.as_ref(), a.as_ref())] {
-            if let Some((x, _)) = arguments(q) {
-                candidates.push(vec![le(number(0), x.clone()), le(number(0), k.clone())]);
+        let IntegerNode::Binary(Bin::Add, a, b) = rhs.node() else {
+            continue;
+        };
+        for (q, k) in [(&a, &b), (&b, &a)] {
+            if let IntegerNode::Binary(Bin::TruncatingQuotient, x, d) = q.node() {
+                result.push(Shift {
+                    numerator: numerator.clone(),
+                    divisor: divisor.clone(),
+                    x,
+                    d,
+                    k: k.clone(),
+                });
             }
         }
     }
-    candidates
+    result
 }
+
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_quotient_shift_using(
         input: &Proof<'a>,
-        premises: &[CitedPremise],
+        selected: Option<&[CitedPremise]>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_quotient_shift_using");
-        if !matches!(
-            input
-                .goal()
-                .and_then(Proposition::written_integer_comparison),
-            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
-        ) {
-            return Ok(None);
-        }
-        let goal_spelling = input.goal_spelling();
-        let Some(SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::Equal,
-            right,
-        }) = goal_spelling.as_ref()
-        else {
-            return Ok(None);
-        };
-        let mut selected = Vec::new();
-        for p in premises {
-            if !input
-                .facts()
-                .listed_premise_available(&p.kernel, &[], false)
-            {
+        let mut operands = ArithmeticOperands::new(input);
+        for shift in candidates(input.goal()) {
+            let Some(value) = shift.d.as_constant().filter(|v| v.is_positive()) else {
+                continue;
+            };
+            if crate::instrumentation::deadline_exceeded_with_work(value.bits() as usize + 1) {
                 return Ok(None);
             }
-            selected.push(p.kernel.clone());
-        }
-        let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
-        for (lhs, rhs) in [(left, right), (right, left)] {
-            let Some((numerator, divisor)) = arguments(lhs) else {
+            let Some([numerator, divisor, x, d, k]) = (|| {
+                Some([
+                    operands.get(&shift.numerator)?.clone(),
+                    operands.get(&shift.divisor)?.clone(),
+                    operands.get(&shift.x)?.clone(),
+                    operands.get(&shift.d)?.clone(),
+                    operands.get(&shift.k)?.clone(),
+                ])
+            })() else {
                 continue;
             };
-            let SyntaxTerm::Add(a, b) = rhs else {
+            let d_identity = relation(&divisor, Op::Equal, &d);
+            if !crate::kernel::proof::fact_reasoning::computes_leaf(&d_identity.kernel) {
                 continue;
-            };
-            for (q, k) in [(a.as_ref(), b.as_ref()), (b.as_ref(), a.as_ref())] {
-                let Some((x, d)) = arguments(q) else {
-                    continue;
+            }
+
+            // Plain solve proposes exactly these two guards. A written
+            // selection, including an empty one, remains authoritative.
+            let zero = literal(&BigInt::zero());
+            let nonnegative = [less_equal(&zero, &x), less_equal(&zero, &k)];
+            let premises = selected.unwrap_or(&nonnegative);
+            if !premises.iter().all(|fact| {
+                input
+                    .facts()
+                    .listed_premise_available(&fact.kernel, &[], false)
+            }) {
+                continue;
+            }
+            let facts = crate::kernel::proof::PureFactStore::from_ordered(
+                &premises
+                    .iter()
+                    .map(|p| p.kernel.clone())
+                    .collect::<Vec<_>>(),
+            );
+            let mut proof = input.clone();
+            let mut applicable = true;
+            for guard in &nonnegative {
+                let scope = proof
+                    .driver()
+                    .open_have_kernel(guard.kernel.clone(), guard.spelling.clone())?;
+                proof = if facts.pure_known_available(&guard.kernel)
+                    || crate::kernel::proof::fact_reasoning::computes_leaf(&guard.kernel)
+                {
+                    scope.driver().apply_step(ProofStep::CloseByFact)?.join()?
+                } else if let Some(closed) =
+                    scope.driver().try_integer_composition_using(premises)?
+                {
+                    closed.join()?
+                } else {
+                    applicable = false;
+                    break;
                 };
-                let kernel = input.lower_integer_surface_proposition(
-                    &eq(d.clone(), d.clone()),
-                    "quotient shift divisor",
-                )?;
-                let Some((crate::kernel::IntegerComparisonOperator::Equal, [value, _], true)) =
-                    &kernel.written_integer_comparison()
-                else {
-                    continue;
-                };
-                let Some(value) = value.as_constant() else {
-                    continue;
-                };
-                if !value.is_positive() {
-                    continue;
-                }
-                if crate::instrumentation::deadline_exceeded_with_work(value.bits() as usize + 1) {
-                    return Ok(None);
-                }
-                let mut proof = input.clone();
-                let mut guards = Vec::new();
-                let mut applicable = true;
-                for guard in [le(number(0), x.clone()), le(number(0), k.clone())] {
-                    let kernel =
-                        input.lower_cited_surface_proposition(&guard, "quotient shift guard")?;
-                    let scope = proof.driver().open_have(guard.clone())?;
-                    proof = if facts.pure_known_available(&kernel)
-                        || crate::kernel::proof::fact_reasoning::computes_leaf(&kernel)
-                    {
-                        scope.driver().apply_step(ProofStep::CloseByFact)?.join()?
-                    } else if let Some(closed) =
-                        scope.driver().try_integer_composition_using(premises)?
-                    {
-                        closed.join()?
-                    } else {
-                        applicable = false;
-                        break;
-                    };
-                    guards.push(guard);
-                }
-                if !applicable {
-                    continue;
-                }
-                for guard in [
-                    compare(d.clone(), ComparisonOperator::NotEqual, number(0)),
-                    le(number(1), d.clone()),
-                ] {
-                    proof = proof
-                        .driver()
-                        .apply_step(have(guard.clone(), vec![ProofStep::CloseByFact]))?;
-                    guards.push(guard);
-                }
-                let n = add(x.clone(), mul(d.clone(), k.clone()));
-                let identity = eq(numerator.clone(), n.clone());
-                let scope = proof.driver().open_have(identity.clone())?;
-                let Some(closed) = scope.driver().try_integer_algebra()? else {
-                    continue;
-                };
-                proof = closed.join()?;
-                let d_identity = eq(divisor.clone(), d.clone());
-                let kernel = input
-                    .lower_integer_surface_proposition(&d_identity, "quotient shift denominator")?;
-                if !crate::kernel::proof::fact_reasoning::computes_leaf(&kernel) {
-                    continue;
-                }
+            }
+            if !applicable {
+                continue;
+            }
+            let mut guards = nonnegative.to_vec();
+            for guard in [
+                relation(&d, Op::NotEqual, &zero),
+                less_equal(&literal(&BigInt::one()), &d),
+            ] {
                 proof = proof
                     .driver()
-                    .apply_step(have(d_identity.clone(), vec![ProofStep::CloseByFact]))?;
-                let shifted = eq(
-                    quotient(n, d.clone()),
-                    add(quotient(x.clone(), d.clone()), k.clone()),
-                );
-                proof = proof.driver().apply_step(have(
-                    shifted.clone(),
-                    vec![
-                        ProofStep::ApplyPlannedTheorem {
-                            application: TheoremApplication {
-                                name: "click::integer::nonnegative_quotient_shift".into(),
-                                arguments: vec![x.clone(), d.clone(), k.clone()].into(),
-                            },
-                            premises: guards,
-                        },
-                        ProofStep::CloseByFact,
-                    ],
-                ))?;
-                if proof.focused_discharged() {
-                    return Ok(Some(proof));
-                }
-                if let Ok(closed) = proof.driver().apply_step(ProofStep::CloseByFact) {
-                    return Ok(Some(closed));
-                }
-                proof = proof.driver().apply_step(ProofStep::Rewrite(identity))?;
-                proof = proof.driver().apply_step(ProofStep::Rewrite(d_identity))?;
-                proof = proof.driver().apply_step(ProofStep::Rewrite(shifted))?;
-                return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
+                    .open_have_kernel(guard.kernel.clone(), guard.spelling.clone())?
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)?
+                    .join()?;
+                guards.push(guard);
             }
+            let n = add(x.clone(), multiply(d.clone(), k.clone()));
+            let identity = relation(&numerator, Op::Equal, &n);
+            let scope = proof
+                .driver()
+                .open_have_kernel(identity.kernel.clone(), identity.spelling.clone())?;
+            let Some(closed) = scope.driver().try_integer_algebra()? else {
+                continue;
+            };
+            proof = closed.join()?;
+            proof = proof
+                .driver()
+                .open_have_kernel(d_identity.kernel.clone(), d_identity.spelling.clone())?
+                .driver()
+                .apply_step(ProofStep::CloseByFact)?
+                .join()?;
+            let shifted = relation(
+                &quotient(n, d.clone()),
+                Op::Equal,
+                &add(quotient(x.clone(), d.clone()), k.clone()),
+            );
+            let scope = proof
+                .driver()
+                .open_have_kernel(shifted.kernel.clone(), shifted.spelling.clone())?;
+            let law = TheoremApplication {
+                name: "click::integer::nonnegative_quotient_shift".into(),
+                arguments: vec![x.surface, d.surface, k.surface].into(),
+            };
+            let Some(mut proof) = Self::try_prove_by_theorem(scope, law, &guards)? else {
+                continue;
+            };
+            if proof.focused_discharged() {
+                return Ok(Some(proof));
+            }
+            if let Ok(closed) = proof.driver().apply_step(ProofStep::CloseByFact) {
+                return Ok(Some(closed));
+            }
+            for cited in [&identity, &d_identity, &shifted] {
+                proof = proof.driver().apply_cited_rewrite(cited)?;
+            }
+            return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
         }
         Ok(None)
     }

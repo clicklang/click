@@ -112,37 +112,6 @@ fn project_implication<'a>(
     Ok(scope.driver().with_checked_body(body))
 }
 
-/// A selected target in this proof, or a new expression whose interpretation
-/// is still open (in particular, a goal moved to a past program point).
-pub(in crate::surface::proof) enum SelectedFact<'p> {
-    Kernel(&'p Proposition, &'p SyntaxProposition),
-    Surface(&'p SyntaxProposition),
-}
-
-impl<'p> SelectedFact<'p> {
-    /// Interpret a new spelling once. A fact already selected in this
-    /// scope keeps both its exact proposition and the text for expansion.
-    pub(super) fn open<'a>(
-        self,
-        proof: &Proof<'a>,
-    ) -> Result<(ProofScope<'a>, &'p SyntaxProposition), ClickError> {
-        let driver = proof.driver();
-        match self {
-            Self::Kernel(kernel, spelling) => Ok((
-                driver.open_have_kernel(kernel.clone(), spelling.clone())?,
-                spelling,
-            )),
-            Self::Surface(spelling) => Ok((driver.open_have(spelling.clone())?, spelling)),
-        }
-    }
-}
-
-impl<'p> From<&'p SyntaxProposition> for SelectedFact<'p> {
-    fn from(spelling: &'p SyntaxProposition) -> Self {
-        Self::Surface(spelling)
-    }
-}
-
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Establish one selected fact through ordinary explicit proof syntax.
     /// A failed candidate leaves the immutable input untouched. Candidates
@@ -305,7 +274,7 @@ fn selected_fact_uses_the_open_goal_for_all_attempts() {
     assert_eq!(lowerings, 0);
     assert!(root.certificate().steps().is_empty());
     // A genuinely new expression still needs its own interpretation.
-    let (opened, reads) = count_lowerings(|| SelectedFact::Surface(&target.spelling).open(&root));
+    let (opened, reads) = count_lowerings(|| root.driver().open_have(target.spelling.clone()));
     assert!(opened.is_ok());
     assert_eq!(reads, 1);
 }

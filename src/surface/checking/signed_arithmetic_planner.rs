@@ -1855,6 +1855,7 @@ impl<'a> Planner<'a> {
             };
             let index = self.push_interval(
                 SignedArithmeticNode::IntervalIntersect {
+                    term: node_root(term),
                     left: lower_node_index,
                     right: upper_interval,
                     result,
@@ -2418,6 +2419,7 @@ impl<'a> Planner<'a> {
             };
             let Some(index) = self.push_interval(
                 SignedArithmeticNode::IntervalIntersect {
+                    term: node_root(term),
                     left: direct,
                     right: structural,
                     result: result.clone(),
@@ -2463,6 +2465,7 @@ impl<'a> Planner<'a> {
                 (interval.lower >= floor && interval.upper <= hi).then_some(())?;
                 self.push_interval(
                     SignedArithmeticNode::IntervalNarrowedCast {
+                        term: node_root(term),
                         operand,
                         source,
                         destination,
@@ -2486,6 +2489,7 @@ impl<'a> Planner<'a> {
                 if let Some(defined) = self.defined(term) {
                     return self.push_interval(
                         SignedArithmeticNode::IntervalAdd {
+                            term: node_root(term),
                             left,
                             right,
                             defined,
@@ -2497,6 +2501,7 @@ impl<'a> Planner<'a> {
                 if lower >= SIGNED_MIN && upper <= SIGNED_MAX {
                     return self.push_interval(
                         SignedArithmeticNode::IntervalAddBounded {
+                            term: node_root(term),
                             left,
                             right,
                             result: interval.clone(),
@@ -2522,6 +2527,7 @@ impl<'a> Planner<'a> {
                 let defined = self.defined(term).unwrap_or(left);
                 self.push_interval(
                     SignedArithmeticNode::IntervalSubtract {
+                        term: node_root(term),
                         left,
                         right,
                         defined,
@@ -2552,6 +2558,7 @@ impl<'a> Planner<'a> {
                 let defined = self.defined(term).unwrap_or(left);
                 self.push_interval(
                     SignedArithmeticNode::IntervalMultiply {
+                        term: node_root(term),
                         left,
                         right,
                         defined,
@@ -2588,6 +2595,7 @@ impl<'a> Planner<'a> {
                     {
                         return self.push_interval(
                             SignedArithmeticNode::IntervalRemainderAdd {
+                                term: node_root(term),
                                 operand,
                                 remainder,
                                 addend,
@@ -2621,6 +2629,7 @@ impl<'a> Planner<'a> {
                 };
                 self.push_interval(
                     SignedArithmeticNode::IntervalRemainder {
+                        term: node_root(term),
                         operand,
                         divisor,
                         defined,
@@ -2651,6 +2660,7 @@ impl<'a> Planner<'a> {
                 let defined = self.defined(term).unwrap_or(operand);
                 self.push_interval(
                     SignedArithmeticNode::IntervalShiftLeft {
+                        term: node_root(term),
                         operand,
                         shift,
                         defined,
@@ -2673,6 +2683,7 @@ impl<'a> Planner<'a> {
                 };
                 self.push_interval(
                     SignedArithmeticNode::IntervalArithmeticShiftRight {
+                        term: node_root(term),
                         operand,
                         shift,
                         result: interval.clone(),
@@ -2693,6 +2704,7 @@ impl<'a> Planner<'a> {
                 };
                 self.push_interval(
                     SignedArithmeticNode::IntervalBitwiseAnd {
+                        term: node_root(term),
                         operand,
                         mask,
                         result: interval.clone(),

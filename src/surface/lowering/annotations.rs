@@ -4545,6 +4545,7 @@ struct LoopLoweringRecord {
     bindings_empty_after: bool,
 }
 
+#[cfg(test)]
 pub(in crate::surface) fn lower_integer_arithmetic_proposition(
     proposition: &SyntaxProposition,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -4610,6 +4611,7 @@ pub(in crate::surface) fn lower_contract_integer_to_spec(
 }
 
 /// Lower one mathematical comparison directly from its typed common operands.
+#[cfg(test)]
 pub(in crate::surface) fn lower_surface_integer_comparison(
     left: &SyntaxTerm,
     operator: ComparisonOperator,

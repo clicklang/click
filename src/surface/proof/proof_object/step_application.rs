@@ -1085,47 +1085,6 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(in crate::surface::proof) fn lower_integer_surface_proposition(
-        &self,
-        surface: &SyntaxProposition,
-        description: &str,
-    ) -> Result<Proposition, ClickError> {
-        match self.context.as_ref() {
-            ProofContext::Pure(context) => {
-                let mut names = BTreeSet::new();
-                collect_click_proposition_referenced_names(surface, &mut names);
-                let mut integer_values = context.theorem_context.integer_values.clone();
-                for name in &names {
-                    crate::instrumentation::record_deterministic_work(1);
-                    if let Some(value) = self.state().locals().integer_values.get(name) {
-                        integer_values = integer_values.with_inserted(name.clone(), value.clone());
-                    }
-                }
-                let promoted = self.proposition_obligation().map_or_else(
-                    || surface.clone(),
-                    |goal| {
-                        crate::surface::proof::surface_lowering::promote_integer_comparison(
-                            surface,
-                            &integer_values,
-                            &goal.surface_bindings,
-                        )
-                    },
-                );
-                if let Ok(proposition) =
-                    crate::surface::lower_integer_arithmetic_proposition(&promoted, &integer_values)
-                {
-                    return Ok(proposition);
-                }
-                // Read the written observations directly: a recorded native
-                // alias no longer identifies their signed or unsigned type.
-                // The Integer-only path above remains independent of unrelated
-                // theorem state.
-                self.lower_surface_proposition(&promoted, description)
-            }
-            _ => self.lower_surface_proposition(surface, description),
-        }
-    }
-
     /// The value that a scoped introduction hides under a written name.
     fn intro_outer_surface_value(&self, name: &str) -> Option<SyntaxTerm> {
         if let Some(value) = self.local_binding(name) {
