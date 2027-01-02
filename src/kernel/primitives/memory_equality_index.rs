@@ -3013,27 +3013,47 @@ impl ResourceContext {
         Some(entry)
     }
 
-    /// An interval only nominates a candidate. Its occurrence must carry
-    /// a borrow, since an owner's own observation gives no exclusion.
-    /// A miss says nothing about separation. Check the bytes without
-    /// separation facts from the partition under construction.
     pub(in crate::kernel) fn intersecting_borrowed_view(
         &self,
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> Option<&MemoryRange> {
+        let (entry, _) = self.intersecting_memory_view(range, assumptions)?;
+        self.borrowed_memory_member(entry)
+    }
+
+    /// Select one overlapping view. Only a context built from the written
+    /// entry views establishes independence by construction. In a live
+    /// frame the selected occurrence must also carry a borrow.
+    pub(in crate::kernel) fn intersecting_memory_view(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
         let (_, bytes) = range.known_constant_span(assumptions)?;
         let pointer = range.start_pointer();
         let index = self.memory_query(assumptions, &pointer);
-        let point = index.interval_point(&pointer)?;
-        let bucket = index.addresses.classes.get(&point.representative)?;
-        let start = point.offset.checked_add(&bucket.origin)?;
-        let end = start.checked_add(&AffineOffset::constant(i128::from(bytes)))?;
-        let entry = bucket
-            .read_intervals
-            .first_overlap(&AddressCoordinate(start), &AddressCoordinate(end))?;
-        let view = self.borrowed_memory_member(entry)?;
-        contract_entry_memory_overlap(range, view, assumptions).then_some(view)
+        // An equal pointer can share a start class without sharing the
+        // affine interval coordinates. Select at most one occurrence and
+        // check the actual bytes below, including for an exact start.
+        let same_start = || {
+            let class = index.query.class(&pointer)?;
+            let entries = &index.points.classes.get(&class)?.entries;
+            (entries.len() == 1).then(|| *entries.iter().next().expect("sole start"))
+        };
+        let interval = || {
+            let point = index.interval_point(&pointer)?;
+            let bucket = index.addresses.classes.get(&point.representative)?;
+            let start = point.offset.checked_add(&bucket.origin)?;
+            let end = start.checked_add(&AffineOffset::constant(i128::from(bytes)))?;
+            bucket
+                .read_intervals
+                .first_overlap(&AddressCoordinate(start), &AddressCoordinate(end))
+        };
+        let entry = interval().or_else(same_start)?;
+        let view = self.storage.facts.get(&entry)?.memory_view_range()?;
+        // Ignore separation claims from the partition under construction.
+        contract_entry_memory_overlap(range, view, assumptions).then_some((entry, view))
     }
 
     /// One indexed read supplier, or a sole retained supplier in the selected

@@ -251,7 +251,7 @@ pub(super) fn refresh_memory(
                 });
             if !held {
                 let excluded =
-                    footprint.excluded_by(&state.resources, definitions, state, assumptions);
+                    footprint.excluded_by(&state.resources, None, definitions, state, assumptions);
                 if excluded != Ok(true) {
                     exposed.push((member, footprint.possible_writes(), excluded.err()));
                     continue;
@@ -346,6 +346,7 @@ pub(super) fn check_returned_memory(
     }
     if quantity_exclusion::excludes_unit(
         frame,
+        None,
         &memory,
         interface.composite_resource_definitions(),
         state,

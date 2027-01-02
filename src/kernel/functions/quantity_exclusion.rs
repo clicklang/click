@@ -56,6 +56,7 @@ impl UnitFootprint {
     pub(super) fn excluded_by(
         &self,
         frame: &ResourceContext,
+        declared_views: Option<&entry_partition::DeclaredViews>,
         definitions: &[CompositeResourceDefinition],
         state: &ExecutionState,
         assumptions: &PureFactContext,
@@ -66,7 +67,14 @@ impl UnitFootprint {
             .cloned()
             .map(ResourceFact::own_memory)
             .collect::<Vec<_>>();
-        excludes_unit(frame, &required, definitions, state, assumptions)
+        excludes_unit(
+            frame,
+            declared_views,
+            &required,
+            definitions,
+            state,
+            assumptions,
+        )
     }
 }
 
@@ -76,6 +84,7 @@ impl UnitFootprint {
 /// the whole unit. A missing candidate proves no exclusion.
 pub(super) fn excludes_unit(
     frame: &ResourceContext,
+    declared_views: Option<&entry_partition::DeclaredViews>,
     memory: &[ResourceFact],
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -93,10 +102,13 @@ pub(super) fn excludes_unit(
         if range.is_unnamed_footprint() {
             return Err(UNKNOWN);
         }
-        if frame
-            .intersecting_borrowed_view(range, assumptions)
-            .is_some()
-        {
+        let viewed = match declared_views {
+            Some(views) => views.overlaps(range, assumptions),
+            None => frame
+                .intersecting_borrowed_view(range, assumptions)
+                .is_some(),
+        };
+        if viewed {
             return Ok(true);
         }
         let Some(owner) = frame.sole_folded_owner_in_block(&range.base().base)? else {
