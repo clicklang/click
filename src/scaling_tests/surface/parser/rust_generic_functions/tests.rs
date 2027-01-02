@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn each_declared_loan_binds_only_its_own_parameters() {
+    use std::fmt::Write;
+    for n in [8, 64, 512] {
+        let mut source = String::from("verifying \"src.rs\";\n");
+        for i in 0..n {
+            writeln!(
+                source,
+                "fn helper{i}<T>(xs: &Vec<T>, i: usize) -> &T {{
+                loan result from Vec::index(xs, Vec::len(xs) / 2usize + i);
+            }}"
+            )
+            .unwrap();
+            writeln!(
+                source,
+                "fn unrelated{i}(x: u32) -> u32 {{ ensures result == x; }}"
+            )
+            .unwrap();
+        }
+        let project = ClickProject::new(
+            "entry.click",
+            [ClickModuleSource::new("entry.click", source, [])],
+        );
+        let (declarations, work) = crate::instrumentation::measure_deterministic_work(|| {
+            project.rust_loan_declarations().unwrap()
+        });
+        assert_eq!(declarations.len(), n);
+        assert!((n..=150 * n).contains(&work), "n={n}, work={work}");
+    }
+}
+
+#[test]
 fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
     use crate::languages::rust::{
         LoanBacking, LoanExpiry, LoanInput, LoanResult, ReturnedLoan, names,
@@ -45,7 +76,9 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
         let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
         let len = tokens.len();
         let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
-            write_returned_loans(tokens, positions, &loans).unwrap().0
+            write_returned_loans(tokens, positions, &loans, &Default::default())
+                .unwrap()
+                .0
         });
         assert_eq!(
             written

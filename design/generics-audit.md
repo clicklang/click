@@ -1,10 +1,9 @@
 # Generics architecture audit
 
-**Substitution works across all four languages. The largest design gap
-is publishing the full effect of a call.** A caller can use a generic
-move through an opaque interface. Moving the contract of a generic
-destructor wrapper or an element borrow into that interface can break
-verification. Even plain C can lose a read across function exit.
+**Substitution works across all four languages.** The audit found three
+gaps at the Rust call boundary. The follow-ups below cover the caller's
+type parameters, consuming contracts and returned loans. Preservation of
+reads across function exit is a separate problem, visible even in C.
 
 **The trust report also misses some imports.** A C, C++ or Rust function
 with only a consuming clause can use an unchecked helper without the
@@ -68,9 +67,9 @@ separates the shared rules from the source-specific decisions.
 | Question | Result | Decisive observation |
 | --- | --- | --- |
 | Does a type have one account of value, storage and ownership? | Partial | The same record can be read through a place or a constructor. Several consumers still reconstruct the connection. |
-| Can callers rely on contracts alone? | Partial | Hiding a Rust helper preserved move, swap and vector push proofs. Borrow origins and some cleanup selections were unavailable. |
+| Can callers rely on contracts alone? | Yes for the tested calls | Hiding a Rust helper preserves move, swap and vector push proofs. Imported [cleanup contracts](#what-survives-moving-a-destructor-contract) and [declared loan origins](#publishing-the-origin) now preserve the caller's obligations too. |
 | Do all memory changes expose usable effects? | Partial | Ordinary call and statement footprints work. The final retirement of private storage can fall outside the endpoints used for equality. |
-| Can a generic body use just its declared capabilities? | Strong within the supported fragments | Missing bounds, laws and cleanup requirements fail. A concrete instance can still appear as an external assumption. |
+| Can a generic body use just its declared capabilities? | Strong within the supported fragments | Missing bounds, laws and cleanup requirements fail. [Trust follows the declaration](#what-an-assumption-means) and the operations selected for the instance. |
 | Can a new generic library type use existing rules? | Depends on its protocol | A type can reuse the indexed collection protocol. A new kind of operation still needs an expressible contract and a source binding. |
 
 ## What already composes
@@ -141,7 +140,8 @@ values would duplicate this mechanism.
 
 ## What the caller knows
 
-Keep the Rust source fixed. Put the helper contract in the sidecar,
+The original audit used the following comparison. Keep the Rust source
+fixed. Put the helper contract in the sidecar,
 then move it to an imported `api.interface.click`, leaving the caller
 unchanged. In the final run also request `verify ops::helper;`.
 
@@ -165,9 +165,8 @@ pub fn caller(v: &mut Vec<u32>, i: usize, n: u32) { *helper(v, i) = n; }
 The explicit variant adds `owns *v`, consumes the vector owner and
 produces `element_loan<Vec<u32>, u32>(v, i, result, old(*v))` and
 `*result`. It also promises `*v == old(*v)` at return.
-The opaque cases fail during import, before an ordinary
-precondition proof. These are limitations of these interface paths.
-They do not show that a caller was given an invalid permission.
+The opaque cases failed during import, before an ordinary precondition
+proof. None showed a caller receiving an invalid permission.
 
 A second experiment isolates the information missing from the text.
 Give both helpers the same written contract.
@@ -190,9 +189,28 @@ traces compiler blocks once per relevant definition or instance. It
 builds a [typed description](../src/languages/rust/loans.rs) shared by
 [contract generation](../src/surface/parser/rust_generic_functions/returned.rs)
 and [expiry](../src/languages/rust/lowering/moves/loans.rs). The
-description explains why the default contract changes. Call execution
-does not re-run the helper. The missing piece is an interface that
-can supply the description independently of the definition.
+description explains why the inferred local contract changes.
+
+### Publishing the origin
+
+The [loan clause](../docs/reference/rust.md#publishing-a-returned-loan)
+now supplies the description independently of the implementation. Add
+`loan result from Vec::index_mut(v, 0usize);` to the example above. Both
+local and imported callers can prove the write to slot zero. With the
+slot-one body the assumed caller still passes, and checking the helper
+rejects its origin. Omitting the clause from the interface fails with or
+without `verify`. A local definition without an interface can infer the
+opening as before.
+
+The [caller tests](../tests/examples.rs) use
+[`Vec<Option<Box<T>>>`](charon-trial/returned-elements/slots.click).
+One caller reads a shared slot. Another takes a value, recovers the
+vector and proves preservation of every other slot. Replacing the
+vector owner with just the header fails at that call in all three modes.
+[Observed inputs](charon-trial/observed-origins/ranges.click) and
+[several result fields](charon-trial/loan-groups/slots.click) use the
+same binding, including when an intermediate function reorders the
+parameters or the callee changes the vector used to compute the index.
 
 ### What happens to the caller's type parameter
 
@@ -222,11 +240,11 @@ both bodies.
 
 ### What survives moving a destructor contract
 
-Move just one of `pass<T>`, `swap<T>` and `discard<T>` from
+In the original audit, moving just one of `pass<T>`, `swap<T>` and `discard<T>` from
 [the same sidecar](charon-trial/destructor-effects/values.click) to a local
-interface. The first two still verify at `Vec<Option<Cleanup<T>>>`.
-The third reports a missing consuming contract for `Cleanup<T>`.
-Requesting verification of the imported helper gives the same refusal.
+interface preserved the first two proofs at `Vec<Option<Cleanup<T>>>`.
+The third reported a missing consuming contract for `Cleanup<T>`.
+Requesting verification of the imported helper gave the same refusal.
 
 The reduced Rust source needs no custom destructor.
 
@@ -246,19 +264,25 @@ fn destructor_effects::discard<T>(x: T) {
 }
 ```
 
-| Argument at `discard` | Local | Imported |
+| Argument at `discard` | Local | Imported before linking |
 | --- | --- | --- |
 | `u32`, `Option<T>`, `Box<T>`, `Option<Box<T>>` | Pass | Pass |
 | `Vec<u32>`, `Vec<T>`, `Vec<Option<Box<T>>>` | Pass | Missing consuming contract for the vector |
 | `Cleanup<T>`, `Option<Cleanup<T>>` | Pass | Missing consuming contract for `Cleanup<T>` |
 
-The [specializer](../src/surface/parser/rust_drop_contracts.rs) builds
-its method map from the implementations and owner instances in the
-source it is processing. The [selector](../src/surface/parser/rust_drop_contracts/projection.rs)
-can follow a structural child or an owned cell, but needs the separate
-consuming operation for the vector or the user destructor. A public
-contract must retain that dependency across files. A fallback that
-declares the missing precondition true would admit invalid drops.
+The [linker](../src/surface/parser/rust_interfaces.rs) now keeps the
+declarations in their original scopes and brings reachable program
+contracts together before [specialization](../src/surface/parser/rust_drop_contracts.rs).
+The [selector](../src/surface/parser/rust_drop_contracts/projection.rs)
+can follow the separate consuming operation for the vector and the user
+destructor, including when only the caller mentions that type.
+The [regression](../tests/examples.rs) `imported_discard_uses_the_selected_consuming_contracts`
+exercises both dependencies in a single call. Removing the caller's
+readiness requirement fails at the same child guard with a local,
+assumed or checked contract. In
+`checking_discard_keeps_its_imported_destructor_dependency` the consuming
+operation comes from a second interface. Checking `discard` discharges
+the first assumption. The caller still trusts the second interface.
 
 ### What an assumption means
 
@@ -290,7 +314,7 @@ by that list. A missing notice therefore cannot certify that all reached
 interfaces were checked. The tests with a false promise still fail when
 the helper itself is checked.
 
-The report can also overstate the apparent dependence on an external
+The original audit also found an overstated dependence on an external
 function. A full local verification of generic identity printed
 `extern: ops::helper<u32>` alongside two verified proofs. Moving it to
 the interface and asking for `verify ops::helper;` printed
@@ -298,12 +322,15 @@ the interface and asking for `verify ops::helper;` printed
 with a monomorphic `u32` identity produced neither notice. The C++ cell
 test listed `Cell<int>::read` as external.
 
-[Dependency tracking](../src/surface/verification.rs) explicitly links
-a generated Rust destructor to its generic declaration. For other
-specializations, retain the link to the abstract
-proof and distinguish a selected proof, an unselected contract and a
-trusted external interface. Merely suppressing the message would hide
-real assumptions in a caller-only run.
+[Dependency tracking](../src/surface/verification.rs) now follows an
+instance to its generic declaration when that declaration is in the
+import. Each instance keeps its own selected operations. In the Rust
+identity example the local and checked runs now report two proofs. The
+opaque run reports one proof and one trusted interface. The
+[C++ cell](../mdtests/generic_resource_composition_cpp.md) now reports
+two proofs and no external method. A library supplying only a concrete
+signature remains an assumption. The separate issue with body-safety
+obligations above remains open.
 
 ## A record can have a place and a value
 
@@ -508,17 +535,12 @@ outside the proof, and the experiment adds no shipped library support.
    The C control should report the same trusted interface with and without
    a vacuous postcondition. Checking the helper must remove that trust
    only when the selected proof really discharges it.
-2. **Make the function interface complete.** Start with `discard<Vec<u32>>`.
-   Resolve the operation at the use with its nominal type and available
-   contract declarations. Keep the dependency on the checked or trusted
-   implementation. Then publish the returned loan. Keep definition-time
-   inference as one way to produce that description. At the interface,
-   retain the receiver, captured inputs, result projection, backing and
-   expiry. Check the implementation against it. Hiding a definition
-   should change which proof is trusted, while preserving what a caller
-   must supply and can conclude. Test wrong indices, access modes and
-   early reuse. Repeat for [nested results](charon-trial/loan-groups/slots.click)
-   and [observed origins](charon-trial/observed-origins/ranges.click).
+2. **Keep the function interface complete.** The Rust follow-ups cover
+   [substitution](#what-happens-to-the-callers-type-parameter),
+   [operation selection](#what-survives-moving-a-destructor-contract)
+   and [loan expiry](#publishing-the-origin). Repeat the caller comparison
+   for each new effect. Hiding a definition should change which proof is
+   trusted while preserving what the caller must supply and can conclude.
 3. **Expose final retirement to preservation.** This is independent of
    the interface work and is the smallest fix for returning a loan past
    a by-value parameter. Start with the C reduction, then C++ and Rust.

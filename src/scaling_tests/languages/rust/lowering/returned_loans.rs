@@ -1,5 +1,67 @@
 use super::*;
 
+#[test]
+fn published_loans_look_up_only_their_own_result_fields() {
+    use crate::languages::rust::{
+        LoanCall, LoanComponent, LoanDeclarations, LoanOpening, LoanTarget,
+    };
+    for n in [8, 64, 512] {
+        let mut export = return_call_fixture("x");
+        let mut f = wrapper("borrow", "");
+        f.mir = None;
+        f.external = true;
+        f.return_type = Type::Tuple {
+            components: vec![f.return_type; 3 * n],
+        };
+        export.functions = vec![f];
+        let mut fields = Vec::new();
+        for i in (0..n).rev() {
+            fields.push(LoanOpening {
+                target: LoanTarget::Field(3 * i),
+                call: LoanCall {
+                    operation: "Vec::index".into(),
+                    inputs: vec![LoanInput::Parameter(0), LoanInput::Usize(i as u64)],
+                },
+            });
+            let child = |field| LoanComponent {
+                field,
+                child: Some(LoanCall {
+                    operation: "SliceRef::index".into(),
+                    inputs: vec![LoanInput::Usize(0)],
+                }),
+            };
+            fields.push(LoanOpening {
+                target: LoanTarget::Product(vec![child(3 * i + 2), child(3 * i + 1)]),
+                call: LoanCall {
+                    operation: "Vec::split_at".into(),
+                    inputs: vec![LoanInput::Parameter(0), LoanInput::Usize(i as u64)],
+                },
+            });
+        }
+        let declarations: LoanDeclarations =
+            BTreeMap::from([("borrow".to_owned(), Some(LoanResult::Fields(fields)))]).into();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            link_openings(&mut export, &declarations);
+            assert_eq!(export.functions.len(), 4);
+            let index = FunctionIndex::with_declarations(&export, &declarations).unwrap();
+            let LoanResult::Fields(fields) = &index.returns["borrow"].result else {
+                panic!("independent fields")
+            };
+            assert_eq!(fields.len(), 2 * n);
+            assert_eq!(index.companions.len(), 4);
+            for (i, pair) in fields.chunks_exact(2).enumerate() {
+                assert_eq!(pair[0].loan.projection.first_field(), Some(3 * i));
+                assert_eq!(pair[0].loan.arguments, [LoanInput::Usize(i as u64)]);
+                let group = pair[1].loan.projection.product().unwrap();
+                assert_eq!(group.components[0].field, 3 * i + 2);
+                assert_eq!(group.components[1].field, 3 * i + 1);
+                assert!(pair.iter().all(|field| field.block.is_none()));
+            }
+        });
+        assert!((n..=100 * n).contains(&work), "n={n}, work={work}");
+    }
+}
+
 /// Resolve a chain from its outer end beside as many independent loans.
 /// Every call edge is followed once, even with the definitions in this
 /// order. A subsequent lookup costs the same at every depth.

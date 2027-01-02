@@ -53,6 +53,40 @@ pub(super) fn receiver(method: &Function) -> Option<&Type> {
     .then_some(ty)
 }
 
+pub(super) fn component(
+    f: &Function,
+    handle: &Type,
+    fields: &[Type],
+    field: usize,
+    call: Option<(&Function, &[LoanInput])>,
+) -> Result<LoanComponent, String> {
+    let output = fields.get(field).ok_or(NO_ORIGIN)?;
+    let child = if let Some((method, args)) = call {
+        let loan = standard_library::returned_loan(method).ok_or(NO_ORIGIN)?;
+        if receiver(method) != Some(handle)
+            || &method.return_type != output
+            || args.len() != loan.arguments.len()
+            || !args
+                .iter()
+                .all(|arg| declarations::input_matches(f, arg, &Type::Usize))
+        {
+            return Err(NO_ORIGIN.into());
+        }
+        Some(Reborrow {
+            inherited: loan.parent_type().is_some(),
+            arguments: args.to_vec(),
+            expiry: loan.expiry.name().into(),
+            operation: loan.operation,
+        })
+    } else {
+        if handle != output {
+            return Err(NO_ORIGIN.into());
+        }
+        None
+    };
+    Ok(LoanComponent { field, child })
+}
+
 impl FunctionIndex<'_> {
     pub(super) fn product(
         &self,
@@ -66,7 +100,9 @@ impl FunctionIndex<'_> {
         let Type::Tuple { components } = handles else {
             return Err(NO_ORIGIN.into());
         };
-        let fields = f.return_type.loan_fields().ok_or(NO_ORIGIN)?;
+        let Type::Tuple { components: fields } = &f.return_type else {
+            return Err(NO_ORIGIN.into());
+        };
         let mut slots = vec![None; components.len()];
         for path in std::iter::once(first).chain(others.iter().map(|(path, _)| path)) {
             work(1);
@@ -79,7 +115,7 @@ impl FunctionIndex<'_> {
             if slot.is_some() {
                 return Err(NO_ORIGIN.into());
             }
-            let child = if let Some((block, args)) = &path.child {
+            let call = if let Some((block, args)) = &path.child {
                 let T::Call {
                     function: MirCallee::Direct(target),
                     ..
@@ -88,28 +124,12 @@ impl FunctionIndex<'_> {
                     return Err(NO_ORIGIN.into());
                 };
                 let method = self.functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
-                let loan = standard_library::returned_loan(method).ok_or(NO_ORIGIN)?;
-                if receiver(method) != Some(&components[index])
-                    || method.return_type != fields[field]
-                    || args.len() != loan.arguments.len()
-                    || args.iter().any(|arg| input_type(f, arg) != &Type::Usize)
-                {
-                    return Err(NO_ORIGIN.into());
-                }
                 children.push(*block);
-                Some(Reborrow {
-                    inherited: loan.parent_type().is_some(),
-                    arguments: args.clone(),
-                    expiry: loan.expiry.name().into(),
-                    operation: loan.operation,
-                })
+                Some((*method, args.as_slice()))
             } else {
-                if components[index] != fields[field] {
-                    return Err(NO_ORIGIN.into());
-                }
                 None
             };
-            *slot = Some(LoanComponent { field, child });
+            *slot = Some(component(f, &components[index], fields, field, call)?);
         }
         Ok(LoanProduct {
             arity: fields.len(),
@@ -131,7 +151,11 @@ impl FunctionIndex<'_> {
         let LoanProjection::Product(group) = &mut loan.projection else {
             return Err(NO_ORIGIN.into());
         };
-        let fields = f.return_type.loan_fields().ok_or(NO_ORIGIN)?;
+        // The whole tuple was classified once. This group owns only
+        // its particular fields, even if many splits share the tuple.
+        let Type::Tuple { components: fields } = &f.return_type else {
+            return Err(NO_ORIGIN.into());
+        };
         let owner = &f.parameters[loan.receiver].value_type;
         let Type::Reference { pointee, .. } = owner else {
             return Err(NO_ORIGIN.into());

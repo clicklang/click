@@ -761,6 +761,8 @@ fn path_error(positions: &[SourcePosition], index: usize, message: String) -> Cl
 pub(super) struct ReferenceScope {
     selected: BTreeMap<String, String>,
     written_paths: BTreeMap<SourcePosition, WrittenPath>,
+    /// The file and its imports, before linking program declarations.
+    visible: BTreeSet<String>,
 }
 
 /// A file's symbol table: the top-level declarations of the file and of the
@@ -778,6 +780,9 @@ pub(super) struct SymbolTable {
     /// Each declared name's kinds and origins. A name declared twice keeps
     /// both entries; validation refuses the duplicate.
     declared: BTreeMap<String, Vec<(DeclarationKind, DeclarationOrigin)>>,
+    /// Written declarations visible here. Compiler-generated type
+    /// resources and catalog items belong to the whole program.
+    user_names: BTreeSet<String>,
     explicit_paths: BTreeSet<String>,
     /// The library paths joined into one token, by their first position.
     written_paths: BTreeMap<SourcePosition, WrittenPath>,
@@ -802,7 +807,15 @@ impl SymbolTable {
         let mut selected = BTreeMap::<String, String>::new();
         let mut import_spans = BTreeMap::new();
         let mut declared = BTreeMap::<String, Vec<(DeclarationKind, DeclarationOrigin)>>::new();
+        let mut user_names = BTreeSet::new();
         for declaration in top_level_declarations(tokens) {
+            if let Some(origin) = positions
+                .get(declaration.at)
+                .and_then(|p| p.origin.as_ref())
+                && Some(origin.filename.as_ref()) == file
+            {
+                user_names.insert(declaration.name.clone());
+            }
             declared
                 .entry(declaration.name)
                 .or_default()
@@ -907,6 +920,7 @@ impl SymbolTable {
             import_spans,
             own,
             declared,
+            user_names,
             explicit_paths,
             written_paths: BTreeMap::new(),
             imported_reference_scopes: BTreeMap::new(),
@@ -921,8 +935,8 @@ impl SymbolTable {
         name: String,
         position: &SourcePosition,
     ) -> Result<String, String> {
-        let (selected, written_paths) = self
-            .imported_reference_scope(position)
+        let imported = self.imported_reference_scope(position);
+        let (selected, written_paths) = imported
             .map_or((&self.selected, &self.written_paths), |scope| {
                 (&scope.selected, &scope.written_paths)
             });
@@ -932,7 +946,16 @@ impl SymbolTable {
                 None => Ok(name),
             };
         }
-        Ok(selected.get(&name).cloned().unwrap_or(name))
+        if let Some(path) = selected.get(&name) {
+            return Ok(path.clone());
+        }
+        if let Some(scope) = imported
+            && self.user_names.contains(&name)
+            && !scope.visible.contains(&name)
+        {
+            return Err(format!("`{name}` is not in scope in the declaring module"));
+        }
+        Ok(name)
     }
 
     /// Index the qualified members of bundled bounds without making an
@@ -961,6 +984,7 @@ impl SymbolTable {
         ReferenceScope {
             selected: self.selected,
             written_paths: self.written_paths,
+            visible: self.declared.into_keys().collect(),
         }
     }
 
@@ -1005,6 +1029,7 @@ impl SymbolTable {
             .with_kind(ClickErrorKind::Syntax));
         }
         for (kind, name) in imported {
+            self.user_names.insert(name.clone());
             self.declared
                 .entry(name.clone())
                 .or_default()
