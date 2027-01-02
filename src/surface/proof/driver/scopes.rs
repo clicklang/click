@@ -263,14 +263,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         next
     }
 
-    /// Run the definition planner on the current nested proof.
-    pub(in crate::surface::proof) fn plan_function_definition(
-        &self,
-        application: &ClickFunctionApplication,
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_reveal_function_for_goal(body, None, application))
-    }
-
     /// [`ProofDriver::apply_cited_rewrite`] inside the nested body.
     pub(in crate::surface::proof) fn apply_cited_rewrite(
         &self,

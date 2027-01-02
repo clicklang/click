@@ -291,48 +291,58 @@ impl<'a> Proof<'a> {
     }
 }
 
-/// The proof `if`s `close()` writes through a definition, and their ends.
-enum DefinitionPlan {
-    Split {
-        condition: crate::surface::proof::smart_closures::CitedPremise,
-        then_plan: Box<DefinitionPlan>,
-        else_plan: Box<DefinitionPlan>,
-    },
-    /// An end, reached through `unfolds`: the applications of the ends
-    /// followed into their definitions, each unfolded after the fact's own.
-    End {
-        unfolds: Vec<ClickFunctionApplication>,
-    },
-}
-
-/// What each end of a [`DefinitionPlan`] refutes: the fact `f(args) == k`,
-/// by `f(args) != k` read from the definition with the goal false.
-struct DefinitionRefutation {
-    application: ClickFunctionApplication,
-
+/// A refutation of `f(args) == k` on the branch where the goal is false.
+/// Keep the goal and budget shared across both arms. The equations used to
+/// reach a leaf are local to its branch.
+struct DefinitionRefutation<'p> {
+    goal: &'p Proposition,
     fact: crate::surface::proof::smart_closures::CitedPremise,
+    leaves: usize,
+    meets_goal: bool,
 }
 
-/// An integer constant, or a `bool` one as `1` or `0`: a definition's end
-/// and the value a fact gives its application.
-fn definition_end_value(expression: &SyntaxTerm) -> Option<i128> {
-    integer_literal_value(expression)
-        .or_else(|| crate::surface::bool_literal_value(expression).map(i128::from))
-}
-
-/// A written literal is untyped where a raised one is a typed constant;
-/// both name the same value.
-fn integer_literal_value(expression: &SyntaxTerm) -> Option<i128> {
-    match expression {
-        SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-        SyntaxTerm::ProgramExpression(crate::kernel::ProgramExpression::Value(value)) => {
-            value.machine_literal()?.to_i128()
+fn definition_sides(equation: &Proposition) -> Option<&[crate::kernel::KernelTerm; 2]> {
+    use crate::kernel::{IntegerComparisonOperator, KernelTermNode as Node};
+    let Proposition::ConditionIs(condition, true) = equation else {
+        return None;
+    };
+    match condition.producer_view().root().node() {
+        Node::BoolCompare {
+            relation: CompareRelation::Equal,
+            arguments,
+            ..
         }
+        | Node::IntegerCompare {
+            operator: IntegerComparisonOperator::Equal,
+            arguments,
+        }
+        | Node::BoolEqual { arguments } => Some(arguments),
         _ => None,
     }
 }
 
-/// Whether either side of a written comparison is a sum or a difference.
+/// Conversions on a function result enclose the same branch tree. Inspect
+/// its guards inside the conversion. Always rewrite by the entire equation.
+fn definition_head(mut root: &crate::kernel::KernelTerm) -> &crate::kernel::KernelTerm {
+    use crate::kernel::KernelTermNode as Node;
+    while let Node::MachineObservation { operand, .. }
+    | Node::MachineCast { operand, .. }
+    | Node::IntegerToMachine { operand, .. }
+    | Node::BoolCast { operand, .. } = root.node()
+    {
+        root = operand;
+    }
+    root
+}
+
+fn definition_literal(root: &crate::kernel::KernelTerm) -> bool {
+    use crate::kernel::KernelTermNode as Node;
+    matches!(
+        definition_head(root).node(),
+        Node::IntegerLiteral(_) | Node::BoolLiteral(_) | Node::MachineLiteral(_)
+    )
+}
+
 fn writes_sum_or_difference(left: &SyntaxTerm, right: &SyntaxTerm) -> bool {
     [left, right]
         .into_iter()

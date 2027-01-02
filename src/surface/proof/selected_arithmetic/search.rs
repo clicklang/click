@@ -876,23 +876,31 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             else {
                 continue;
             };
-            let (call, value_side, call_left) = match (left, right) {
-                (SyntaxTerm::Call { .. }, value) => (left, value, true),
-                (value, SyntaxTerm::Call { .. }) => (right, value, false),
-                _ => continue,
-            };
-            let (SyntaxTerm::Call { name, arguments }, Some(value)) =
-                (call, definition_end_value(value_side))
-            else {
+            let Some(sides) = definition_sides(kernel) else {
                 continue;
             };
-
+            let (name, arguments, call_left) = match (left, right) {
+                (SyntaxTerm::Call { name, arguments }, _) if definition_literal(&sides[1]) => {
+                    (name, arguments, true)
+                }
+                (_, SyntaxTerm::Call { name, arguments }) if definition_literal(&sides[0]) => {
+                    (name, arguments, false)
+                }
+                _ => continue,
+            };
             let Some(definition) = functions.get(name) else {
                 continue;
             };
-            let Some(definition_body) = definition.body() else {
+            if !matches!(
+                definition.body(),
+                Some(
+                    SyntaxTerm::If { .. }
+                        | SyntaxTerm::AlgebraicMatch { .. }
+                        | SyntaxTerm::Call { .. }
+                )
+            ) {
                 continue;
-            };
+            }
             if definition.parameters().len() != arguments.len() {
                 continue;
             }
@@ -941,60 +949,61 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 readings.push((restated, restated_fact, Some(rewrites)));
             }
             for (arguments, fact, restatement) in readings {
-                // Plan first: it reads only the definition, so a fact whose
-                // definition never reaches the goal costs no checked step.
-                let environment = definition
-                    .parameters()
-                    .iter()
-                    .zip(&arguments)
-                    .map(|(parameter, argument)| (parameter.name().to_string(), argument.clone()))
-                    .collect::<BinderMap<_>>();
-                let mut leaves = 0;
-                let mut meets_goal = false;
-                let Some(plan) = crate::surface::proof::ProofSearch::definition_condition_plan(
-                    search_input,
-                    definition_body,
-                    &environment,
+                let (base, fact) = if let Some(steps) = restatement {
+                    // Build the new goal by rewriting the selected equality.
+                    // The same equations, read backwards, must prove it.
+                    let restated = steps.iter().try_fold(kernel.clone(), |claim, equation| {
+                        let forward = equation.reversed_equality()?;
+                        crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality(
+                            &claim, &forward.kernel, std::slice::from_ref(&equation.kernel),
+                        ).ok()
+                    });
+                    let Some(restated) = restated else {
+                        continue;
+                    };
+                    let restate = || {
+                        let mut scope = search_input.driver().open_have_kernel(restated, fact)?;
+                        for equation in steps {
+                            scope = scope.driver().apply_cited_rewrite(equation)?;
+                        }
+                        scope
+                            .driver()
+                            .apply_step(ProofStep::CloseByFact)?
+                            .join_cited()
+                    };
+                    let Some(result) = attempt::candidate_outcome(restate())? else {
+                        continue;
+                    };
+                    result
+                } else {
+                    (
+                        search_input.clone(),
+                        CitedPremise {
+                            kernel: kernel.clone(),
+                            spelling: fact,
+                        },
+                    )
+                };
+                let application = ClickFunctionApplication {
+                    name: name.clone(),
+                    arguments,
+                };
+                let Some((revealed, equation)) =
+                    attempt::candidate_outcome(base.driver().reveal_function(&application, None))?
+                else {
+                    continue;
+                };
+                let mut refutation = DefinitionRefutation {
                     goal,
-                    value,
-                    &mut leaves,
-                    &mut meets_goal,
-                    &[],
-                ) else {
-                    continue;
+                    fact,
+                    leaves: 0,
+                    meets_goal: false,
                 };
-                if !meets_goal {
-                    continue;
-                }
-                let (base, kernel) = match restatement {
-                    None => (search_input.clone(), kernel.clone()),
-                    Some(steps) => {
-                        let restate = || {
-                            let mut scope = search_input.driver().open_have(fact.clone())?;
-                            for equation in steps {
-                                scope = scope.driver().apply_cited_rewrite(equation)?;
-                            }
-                            scope
-                                .driver()
-                                .apply_step(ProofStep::CloseByFact)?
-                                .join_cited()
-                        };
-                        let Some((base, cited)) = attempt::candidate_outcome(restate())? else {
-                            continue;
-                        };
-                        (base, cited.kernel)
-                    }
-                };
-                if let Some(closed) = crate::surface::proof::ProofSearch::read_definition_condition(
-                    &(base),
-                    &plan,
+                if let Some(closed) = Self::read_definition_condition(
+                    &revealed,
+                    equation,
                     surface_goal,
-                    name,
-                    &arguments,
-                    CitedPremise {
-                        kernel,
-                        spelling: fact,
-                    },
+                    &mut refutation,
                 )? {
                     return Ok(Some(closed));
                 }
@@ -1003,29 +1012,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(None)
     }
 
-    /// Closes the goal from one fact `f(arguments) == value` along `plan`,
-    /// as [`Self::try_definition_condition_closure`] describes.
+    /// Open the definition once before the split. Every descendant
+    /// inherits its checked equality and can cite it directly.
     pub(super) fn read_definition_condition(
         search_input: &Proof<'a>,
-        plan: &DefinitionPlan,
+        equation: CitedPremise,
         surface_goal: &SyntaxProposition,
-        name: &str,
-        arguments: &CallArguments,
-        citation: CitedPremise,
+        refutation: &mut DefinitionRefutation<'_>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("read_definition_condition");
-        let refutation = DefinitionRefutation {
-            application: ClickFunctionApplication {
-                name: name.to_string(),
-                arguments: arguments.clone(),
-            },
-            fact: citation,
-        };
-        let Some(goal) = search_input.goal() else {
+        let Some([_, body]) = definition_sides(&equation.kernel) else {
             return Ok(None);
         };
-        let condition = goal.clone();
+        let condition = refutation.goal.clone();
         let Ok((split_proof, split, ids)) = search_input.split_focused_if_kernel(condition.clone())
         else {
             return Ok(None);
@@ -1042,267 +1042,163 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Ok(else_branch) = then_done.focus_branch(ids[1]) else {
             return Ok(None);
         };
-        let Some(else_done) = crate::surface::proof::ProofSearch::refute_definition_ends(
-            &(else_branch),
-            plan,
-            &refutation,
+        let Some(else_done) = Self::refute_definition_ends(
+            &else_branch,
+            body,
+            refutation,
             &[CitedPremise {
                 kernel: lowered_negation(condition),
                 spelling: SyntaxProposition::Not(Box::new(surface_goal.clone())),
             }],
+            std::slice::from_ref(&equation),
         )?
         else {
             return Ok(None);
         };
+        if !refutation.meets_goal {
+            return Ok(None);
+        }
         Ok(else_done
             .join_focused_if(&marker, split, ids, surface_goal.clone())
             .ok())
     }
 
-    /// The conditional tree of a definition body under `environment`, cut
-    /// at the goal's own condition, whose `else` arm alone is followed. A
-    /// `match` must meet a constructor; an end that applies a defined
-    /// function is followed into that definition, at most
-    /// `DEFINITION_UNFOLDS` deep, and each end that remains must be an
-    /// integer or `bool` constant other than `value`. `unfolds` are the
-    /// applications already followed to reach `body`. `None` when any of
-    /// that fails or the tree has more than `DEFINITION_LEAVES` ends.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn definition_condition_plan(
-        search_input: &Proof<'a>,
-        body: &SyntaxTerm,
-        environment: &BinderMap<SyntaxTerm>,
-        goal: &Proposition,
-        value: i128,
-        leaves: &mut usize,
-        meets_goal: &mut bool,
-        unfolds: &[ClickFunctionApplication],
-    ) -> Option<DefinitionPlan> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("definition_condition_plan");
-        match body {
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                let condition = substitute_click_proposition(condition, environment).ok()?;
-                // This substituted guard is new. Interpret it once, then use
-                // that instance for goal selection, splitting and both arms.
-                let condition = CitedPremise {
-                    kernel: search_input
-                        .lower_surface_proposition(&condition, "`close()` definition condition")
-                        .ok()?,
-                    spelling: condition,
-                };
-                if condition.kernel == *goal {
-                    *meets_goal = true;
-                    return crate::surface::proof::ProofSearch::definition_condition_plan(
-                        search_input,
-                        else_branch,
-                        environment,
-                        goal,
-                        value,
-                        leaves,
-                        meets_goal,
-                        unfolds,
-                    );
-                }
-                let then_plan = crate::surface::proof::ProofSearch::definition_condition_plan(
-                    search_input,
-                    then_branch,
-                    environment,
-                    goal,
-                    value,
-                    leaves,
-                    meets_goal,
-                    unfolds,
-                )?;
-                let else_plan = crate::surface::proof::ProofSearch::definition_condition_plan(
-                    search_input,
-                    else_branch,
-                    environment,
-                    goal,
-                    value,
-                    leaves,
-                    meets_goal,
-                    unfolds,
-                )?;
-                Some(DefinitionPlan::Split {
-                    condition,
-                    then_plan: Box::new(then_plan),
-                    else_plan: Box::new(else_plan),
-                })
-            }
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                let SyntaxTerm::AlgebraicConstructor {
-                    variant, arguments, ..
-                } = substitute_contract_expression(scrutinee, environment).ok()?
-                else {
-                    return None;
-                };
-                let arm = arms.iter().find(|arm| arm.variant == variant)?;
-                if arm.bindings.len() != arguments.len() {
-                    return None;
-                }
-                let mut environment = environment.clone();
-                environment.extend(arm.bindings.iter().cloned().zip(arguments));
-                crate::surface::proof::ProofSearch::definition_condition_plan(
-                    search_input,
-                    &arm.body,
-                    &environment,
-                    goal,
-                    value,
-                    leaves,
-                    meets_goal,
-                    unfolds,
-                )
-            }
-            SyntaxTerm::Call { name, arguments } if unfolds.len() < DEFINITION_UNFOLDS => {
-                let definition = search_input.spec_functions().get(name)?;
-                if definition.parameters().len() != arguments.len() {
-                    return None;
-                }
-                let arguments = arguments.with_values(
-                    arguments
-                        .iter()
-                        .map(|argument| substitute_contract_expression(argument, environment).ok())
-                        .collect::<Option<Vec<_>>>()?,
-                );
-                let inner = definition
-                    .parameters()
-                    .iter()
-                    .zip(&arguments)
-                    .map(|(parameter, argument)| (parameter.name().to_string(), argument.clone()))
-                    .collect::<BinderMap<_>>();
-                let mut unfolds = unfolds.to_vec();
-                unfolds.push(ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments,
-                });
-                crate::surface::proof::ProofSearch::definition_condition_plan(
-                    search_input,
-                    definition.body()?,
-                    &inner,
-                    goal,
-                    value,
-                    leaves,
-                    meets_goal,
-                    &unfolds,
-                )
-            }
-            end => {
-                *leaves += 1;
-                (*leaves <= DEFINITION_LEAVES
-                    && definition_end_value(end).is_some_and(|end| end != value))
-                .then(|| DefinitionPlan::End {
-                    unfolds: unfolds.to_vec(),
-                })
-            }
-        }
-    }
-
-    /// Closes the focused branch, where the goal is false, along `plan`:
-    /// each split is a proof `if`, and each end refutes the fact.
+    /// Walk the conditional tree of the checked result. A constructor
+    /// argument has already selected its match arm during the reveal.
     pub(super) fn refute_definition_ends(
         search_input: &Proof<'a>,
-        plan: &DefinitionPlan,
-        refutation: &DefinitionRefutation,
+        body: &crate::kernel::KernelTerm,
+        refutation: &mut DefinitionRefutation<'_>,
         taken: &[CitedPremise],
+        equations: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("refute_definition_ends");
+        use crate::kernel::{KernelTermNode as Node, StoredConditionTerm};
         check_verification_deadline()?;
-        // A split may revisit a guard already established by the caller.
-        // Its impossible arm needs only the explicit conflicting guard.
+        let body = definition_head(body);
+        if let Node::If {
+            arguments: [guard, yes, no],
+        } = body.node()
+        {
+            let kernel = Proposition::condition_is(
+                StoredConditionTerm::from_root(guard.clone())
+                    .expect("a checked conditional has a boolean guard"),
+                true,
+            );
+            if kernel == *refutation.goal {
+                refutation.meets_goal = true;
+                return Self::refute_definition_ends(
+                    search_input,
+                    no,
+                    refutation,
+                    taken,
+                    equations,
+                );
+            }
+            let Some(spelling) = search_input.structural_proposition_candidate(&kernel) else {
+                return Ok(None);
+            };
+            let Ok((split_proof, split, ids)) =
+                search_input.split_focused_if_kernel(kernel.clone())
+            else {
+                return Ok(None);
+            };
+            let marker = split_proof.checkpoint();
+            let Ok(then_branch) = split_proof.focus_branch(ids[0]) else {
+                return Ok(None);
+            };
+            let mut guards = taken.to_vec();
+            guards.push(CitedPremise {
+                kernel: kernel.clone(),
+                spelling: spelling.clone(),
+            });
+            let Some(then_done) =
+                Self::refute_definition_ends(&then_branch, yes, refutation, &guards, equations)?
+            else {
+                return Ok(None);
+            };
+            let Ok(else_branch) = then_done.focus_branch(ids[1]) else {
+                return Ok(None);
+            };
+            guards.pop();
+            guards.push(CitedPremise {
+                kernel: lowered_negation(kernel),
+                spelling: SyntaxProposition::Not(Box::new(spelling.clone())),
+            });
+            let Some(else_done) =
+                Self::refute_definition_ends(&else_branch, no, refutation, &guards, equations)?
+            else {
+                return Ok(None);
+            };
+            return Ok(else_done
+                .join_focused_if(&marker, split, ids, spelling)
+                .ok());
+        }
+        if matches!(
+            body.node(),
+            Node::MachineWordCall { .. } | Node::Call { .. }
+        ) && equations.len() <= DEFINITION_UNFOLDS
+        {
+            let Some(SyntaxTerm::Call { name, arguments }) =
+                search_input.with_structural_raising(|site| site.term(body))
+            else {
+                return Ok(None);
+            };
+            let application = ClickFunctionApplication { name, arguments };
+            let Some((revealed, equation)) = attempt::candidate_outcome(
+                search_input.driver().reveal_function(&application, None),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some([_, rhs]) = definition_sides(&equation.kernel) else {
+                return Ok(None);
+            };
+            let mut definitions = equations.to_vec();
+            definitions.push(equation.clone());
+            return Self::refute_definition_ends(&revealed, rhs, refutation, taken, &definitions);
+        }
+        refutation.leaves += 1;
+        if refutation.leaves > DEFINITION_LEAVES || !definition_literal(body) {
+            return Ok(None);
+        }
         if let Some(guard) = taken.last()
             && let Ok(closed) = Self::close_refuted_fact(search_input, guard)
         {
             return Ok(Some(closed));
         }
-        match plan {
-            DefinitionPlan::End { unfolds } => {
-                let refuted = (|| {
-                    // Refute the selected equation directly. Each reveal
-                    // rewrites this goal at its checked application.
-                    let mut scope = search_input.driver().open_have_kernel(
-                        lowered_negation(refutation.fact.kernel.clone()),
-                        SyntaxProposition::Not(Box::new(refutation.fact.spelling.clone())),
-                    )?;
-                    for application in std::iter::once(&refutation.application).chain(unfolds) {
-                        if scope.is_complete() {
-                            break;
-                        }
-                        if let Some(refined) =
-                            scope.driver().plan_function_definition(application)?
-                        {
-                            scope = refined;
-                        }
-                    }
-                    if !scope.is_complete() {
-                        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
-                            scope = closed;
-                        } else if let Some(rewritten) =
-                            scope.driver().try_rewrite_conditional_arms_using(taken)?
-                        {
-                            scope = rewritten;
-                            if !scope.is_complete() {
-                                scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
-                            }
-                        }
-                    }
-                    let branch = scope.join()?;
-                    branch.driver().apply_step(ProofStep::CloseByFact)
-                })();
-                Ok(attempt::candidate_outcome(refuted)?.filter(Proof::focused_discharged))
+        let refuted = (|| {
+            let mut scope = search_input.driver().open_have_kernel(
+                lowered_negation(refutation.fact.kernel.clone()),
+                SyntaxProposition::Not(Box::new(refutation.fact.spelling.clone())),
+            )?;
+            for equation in equations {
+                if scope.is_complete() {
+                    break;
+                }
+                if let Some(rewritten) =
+                    attempt::candidate_outcome(scope.driver().apply_cited_rewrite(equation))?
+                {
+                    scope = rewritten;
+                }
             }
-            DefinitionPlan::Split {
-                condition,
-                then_plan,
-                else_plan,
-            } => {
-                let Ok((split_proof, split, ids)) =
-                    search_input.split_focused_if_kernel(condition.kernel.clone())
-                else {
-                    return Ok(None);
-                };
-                let marker = split_proof.checkpoint();
-                let mut then_taken = taken.to_vec();
-                then_taken.push(condition.clone());
-                let Ok(then_branch) = split_proof.focus_branch(ids[0]) else {
-                    return Ok(None);
-                };
-                let Some(then_done) = crate::surface::proof::ProofSearch::refute_definition_ends(
-                    &(then_branch),
-                    then_plan,
-                    refutation,
-                    &then_taken,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let mut else_taken = taken.to_vec();
-                else_taken.push(CitedPremise {
-                    kernel: lowered_negation(condition.kernel.clone()),
-                    spelling: SyntaxProposition::Not(Box::new(condition.spelling.clone())),
-                });
-                let Ok(else_branch) = then_done.focus_branch(ids[1]) else {
-                    return Ok(None);
-                };
-                let Some(else_done) = crate::surface::proof::ProofSearch::refute_definition_ends(
-                    &(else_branch),
-                    else_plan,
-                    refutation,
-                    &else_taken,
-                )?
-                else {
-                    return Ok(None);
-                };
-                Ok(else_done
-                    .join_focused_if(&marker, split, ids, condition.spelling.clone())
-                    .ok())
+            if !scope.is_complete() {
+                if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
+                    scope = closed;
+                } else if let Some(rewritten) =
+                    scope.driver().try_rewrite_conditional_arms_using(taken)?
+                {
+                    scope = rewritten;
+                }
             }
-        }
+            if !scope.is_complete() {
+                scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
+            }
+            let branch = scope.join()?;
+            branch.driver().apply_step(ProofStep::CloseByFact)
+        })();
+        Ok(attempt::candidate_outcome(refuted)?.filter(Proof::focused_discharged))
     }
 
     /// A bounded depth-first search over rewrite sequences: every applicable

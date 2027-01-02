@@ -193,7 +193,6 @@ src/surface/proof/pure_theorems.rs	mixed	::check_direct_pure_goal_with_proof	try
 src/surface/proof/pure_theorems.rs	mixed	::check_pure_script_with_proof	driver	3
 src/surface/proof/pure_theorems.rs	mixed	::verify_contract_refinement_theorem	driver	1
 src/surface/proof/pure_theorems.rs	mixed	::verify_theorem_ensure	driver	2
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::definition_condition_plan	definition_condition_plan	5
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::disequality_by_refutation	disequality_goal_equality	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::disequality_by_refutation	driver	4
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::equality_by_bounds	driver	6
@@ -202,9 +201,9 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated_fact	try_arithmetic_fact_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	refute_definition_ends	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	driver	6
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	driver	7
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	close_refuted_fact	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	refute_definition_ends	2
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	refute_definition_ends	4
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	rewrite_search	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	try_close_after_rewrite	1
@@ -222,8 +221,7 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_construc
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	try_solve_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	prove_stated_fact	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	try_direct_logical_closure	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	definition_condition_plan	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	driver	3
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	driver	4
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	read_definition_condition	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definition_condition_closure	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_disequality_by_selected_refutation	disequality_by_refutation	1
@@ -367,8 +365,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfo
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	available_surface_fact	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	try_direct_logical_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	8
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_rewrite_revealed_equation	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	9
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_solve_closure	1
@@ -1029,15 +1026,13 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_rewrite	drive
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	apply_cited_arithmetic	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theorem	driver	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rewrite_revealed_equation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	try_direct_logical_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	try_rewrite_revealed_equation	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	try_rewrite_revealed_equation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfold_solve_closure	try_reveal_function_for_goal	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	try_reveal_function_for_goal	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_function_definition	try_reveal_function_for_goal	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	plan_function_definition	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_footprint_observation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_footprint_observation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	driver	7

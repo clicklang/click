@@ -4679,7 +4679,7 @@ mod native_observation_tests {
         let file = crate::surface::parse(source).unwrap();
         let theorem = &file.theorem_definitions()[0];
         let predicates = PredicateEnvironment::new(&[]);
-        let functions = ClickFunctionEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
         let definitions = SpecDefinitions::new(&predicates, &functions);
         let theorems = TheoremEnvironment::new(&[]);
         let context = pure_theorem_context(theorem, definitions).unwrap();
@@ -4709,6 +4709,36 @@ mod native_observation_tests {
             theorem_requirement_propositions(theorem).unwrap(),
         );
         test(&root, &premises);
+    }
+
+    #[test]
+    fn definition_guards_reuse_the_checked_result_across_branches() {
+        with_goal(
+            "function choose(x: int32, y: int32) -> int32 {
+                if x == 0 { if y == 0 { 1 } else { 2 } } else { 0 }
+            }
+            theorem forced(x: int32, y: int32) {
+                requires choose(x, y) == 1;
+                ensures y == 0;
+            }",
+            |root, premises| {
+                let (checked, count) = count_lowerings(|| {
+                    ProofSearch::try_definition_condition_closure(
+                        root,
+                        std::slice::from_ref(&premises[0].kernel),
+                    )
+                });
+                let proof = checked
+                    .unwrap()
+                    .expect("the two other leaves contradict the result");
+                assert!(proof.is_complete());
+                assert_eq!(count, 0, "both guards come from the definition");
+                assert!(matches!(
+                    proof.certificate().steps(),
+                    [ProofStep::Reveal(_), ProofStep::If { .. }]
+                ));
+            },
+        );
     }
 
     #[test]

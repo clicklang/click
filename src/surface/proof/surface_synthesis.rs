@@ -2162,6 +2162,12 @@ impl RaisingSite<'_> {
         }
     }
 
+    pub(in crate::surface::proof) fn term(&self, term: &KernelTerm) -> Option<SyntaxTerm> {
+        self.with_operand_scope(|| {
+            raise_kernel_term(term, self.parameter_binding, self.state, self.names)
+        })
+    }
+
     pub(in crate::surface) fn machine_operand(
         &self,
         operand: MachineOperandView<'_>,

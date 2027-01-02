@@ -7663,27 +7663,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_reveal_function_for_goal");
-        let call = SyntaxProposition::PredicateCall {
-            name: application.name.clone(),
-            arguments: application.arguments.clone(),
-        };
-        let target = match point {
-            Some(selector) => SyntaxProposition::At {
-                selector: selector.clone(),
-                proposition: Box::new(call),
-            },
-            None => call,
-        };
-        let Some(revealed) =
-            attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Reveal(target)))?
+        let Some((revealed, equation)) =
+            attempt::candidate_outcome(proof.driver().reveal_function(application, point))?
         else {
             return Ok(None);
         };
-        let Some(kernel) = revealed.checked_facts().first() else {
-            return Ok(None);
-        };
         if point.is_none()
-            && let Some((Op::Equal, [_, definition], true)) = kernel.written_integer_comparison()
+            && let Some((Op::Equal, [_, definition], true)) =
+                equation.kernel.written_integer_comparison()
             && let crate::kernel::IntegerNode::Fold(fold) = definition.node()
             && let Ok(parts) = fold.integer_parts()
         {
@@ -7705,7 +7692,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             }
         }
-        Ok(Self::try_rewrite_revealed_equation(&revealed)?.or(Some(revealed)))
+        Ok(
+            attempt::candidate_outcome(revealed.driver().apply_cited_rewrite(&equation))?
+                .or(Some(revealed)),
+        )
     }
 
     /// A goal over an Integer fold `(s..n + 1).fold(init, step)` closes
@@ -7988,33 +7978,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     operator: ComparisonOperator::Equal,
                     right: at_point(arm),
                 };
-                let application = SyntaxProposition::PredicateCall {
-                    name: call.name.clone(),
-                    arguments: call.arguments.clone(),
-                };
-                let reveal = ProofStep::Reveal(match &point {
-                    Some(selector) => SyntaxProposition::At {
-                        selector: selector.clone(),
-                        proposition: Box::new(application),
-                    },
-                    None => application,
-                });
                 let Some(nested) = attempt::candidate_outcome(scope.driver().open_have(level))?
                 else {
                     complete = false;
                     break;
                 };
-                let Some(mut nested) =
-                    attempt::candidate_outcome(nested.driver().apply_step(reveal))?
+                let Some((revealed, equation)) = attempt::candidate_outcome(
+                    nested
+                        .body()
+                        .driver()
+                        .reveal_function(&call, point.as_ref()),
+                )?
                 else {
                     complete = false;
                     break;
                 };
-                // A reveal keeps this level's goal as written. Substitute its
-                // equation before the closer checks the selected arm.
-                if let Some(rewritten) = Self::try_rewrite_revealed_equation(nested.body())? {
-                    nested = nested.driver().with_checked_body(rewritten);
-                }
+                let rewritten =
+                    attempt::candidate_outcome(revealed.driver().apply_cited_rewrite(&equation))?;
+                let mut nested = nested
+                    .driver()
+                    .with_checked_body(rewritten.unwrap_or(revealed));
                 if !nested.is_complete() {
                     // `close()` decides a level a constructor states; a
                     // `Bool` level's guards are decided by `close()`, which does
