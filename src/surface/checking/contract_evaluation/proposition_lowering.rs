@@ -22,37 +22,6 @@ pub(in crate::surface) fn lower_outcome_proposition(
     )
 }
 
-/// Lowers an outcome proposition against an already-indexed assumption
-/// context. Proof-object transitions use this entry point so one proof step
-/// does not rebuild the complete ambient fact context merely to lower its
-/// explicit surface proposition.
-pub(in crate::surface) fn lower_outcome_proposition_with_assumptions(
-    parameter_binding: ParameterBinding<'_>,
-    pre_state: &ExecutionState,
-    post_state: &ExecutionState,
-    result: FixedStateResult<'_>,
-    assumptions: &PureFactContext,
-    proposition: &SyntaxProposition,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Result<Proposition, String> {
-    let mut names = BTreeSet::new();
-    crate::surface::lowering::collect_click_proposition_referenced_names(proposition, &mut names);
-    let values = crate::surface::lowering::parameter_values_named(parameter_binding, &names)
-        .map_err(|error| error.message)?;
-    let array_refs = crate::surface::lowering::array_refs_for_values(
-        parameter_binding,
-        &values,
-        &post_state.program_point(),
-    );
-    crate::surface::proof::lower_fixed_state_proposition_through_kernel(
-        proposition,
-        assumptions,
-        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-        FixedStateFrame::from_result(pre_state, post_state, Some(result), &RecordedStates::new()),
-        spec_definitions,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn lower_outcome_proposition_with_recorded_states(
     parameter_binding: ParameterBinding<'_>,

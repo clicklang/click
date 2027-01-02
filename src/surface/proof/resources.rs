@@ -1213,12 +1213,13 @@ pub(super) fn observe_composite_resource_for_proof(
         state,
         result,
         &mut facts,
-        |observed| {
+        |observed, requested| {
             crate::kernel::proof::CheckedResourceObservation::prepare(
                 function,
                 observation_source,
                 &before_facts,
                 observed,
+                requested,
                 call_events,
             )
             .map_err(ClickError::new)
@@ -1249,6 +1250,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     available_pure_facts: &mut F,
     prepare: impl FnOnce(
         &ResourceFact,
+        &ResourceFact,
     ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError>,
     surface_propositions: &mut SurfacePropositionMap,
     count_derivations: &mut PersistentOrderedSet<Theorem>,
@@ -1256,8 +1258,6 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     claim_label: &str,
     tactic_index: usize,
 ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError> {
-    let zero = crate::kernel::int32(0);
-    let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
     let assumptions = available_pure_facts.assumptions().clone();
     let requested_resource = lower_resource_clause_at_state_with_assumptions(
         resource,
@@ -1373,72 +1373,16 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             "`observe` requires a directly selected live owner",
         ));
     }
-    // A member held at least once shows its own body. Only the total needs
-    // the authority.
-    let shows_member_body = has_body
-        && abstract_resource.is_own()
-        && abstract_resource
-            .core_with_assumptions(&assumptions)
-            .is_some();
-    // An owner can supply a different quantity from the one written.
-    // Its evidence can only be recorded under the operand it describes.
-    if abstract_resource.is_own()
-        && requested_units.owned_quantity_stored() != abstract_resource.owned_quantity_stored()
-    {
-        return Err(ClickError::new(format!(
-            "`{claim_label}` tactic {tactic_index}: kernel rejected the quantity witness for `observe({})`",
-            describe_resource_clause(resource)
-        )));
-    }
-    let prepared = prepare(&abstract_resource)?;
+    let prepared = prepare(&abstract_resource, &requested_units)?;
     if let Some((nonnegative_kernel, derivation)) = prepared.owned_quantity() {
-        let count_authority = abstract_resource.clone();
-        if counts_population
-            && (!shows_member_body
-                || crate::kernel::checked_owned_resource_count_lower_bound(
-                    &state,
-                    &count_authority,
-                    &assumptions,
-                )
-                .is_some())
-        {
+        if let Some(bound) = prepared.population_lower_bound() {
             let count_witness = SyntaxProposition::Comparison {
                 left: observed_quantity.clone(),
                 operator: ComparisonOperator::LessEqual,
                 right: SyntaxTerm::ResourceCount(Box::new(counted_resource.clone())),
             };
-            let count_kernel = lower_outcome_proposition_with_assumptions(
-                parameter_binding,
-                &state,
-                &state,
-                native_result,
-                available_pure_facts.assumptions(),
-                &count_witness,
-                spec_definitions,
-            )
-            .map_err(|message| {
-                ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: could not lower `observe({})` count witness: {message}",
-                    describe_resource_clause(resource)
-                ))
-            })?;
-            {
-                let checked = crate::kernel::checked_owned_resource_count_lower_bound(
-                    &state,
-                    &count_authority,
-                    &assumptions,
-                )
-                .ok_or_else(|| {
-                    ClickError::new("count observation cannot certify the owned quantity bound")
-                })?;
-                if checked != count_kernel {
-                    return Err(ClickError::new(
-                        "count observation does not match its checked ledger bound",
-                    ));
-                }
-                surface_propositions.record_lowering(&count_witness, &count_kernel)?;
-                available_pure_facts.insert(count_kernel);
-            }
+            surface_propositions.record_lowering(&count_witness, bound)?;
+            available_pure_facts.insert(bound.clone());
         }
         let nonnegative_witness = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
@@ -1450,28 +1394,17 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         }
         surface_propositions.record_lowering(&nonnegative_witness, nonnegative_kernel)?;
         available_pure_facts.insert(nonnegative_kernel.clone());
-        // The observed count is nonnegative: the kernel states that as a
-        // population fact of the entry, and a certificate that cites it
-        // needs this spelling of it.
-        let count_nonnegative_witness = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-            operator: ComparisonOperator::LessEqual,
-            right: SyntaxTerm::ResourceCount(Box::new(counted_resource.clone())),
-        };
-        if let Ok(count_nonnegative_kernel) = lower_outcome_proposition_with_assumptions(
-            parameter_binding,
-            &state,
-            &state,
-            native_result,
-            available_pure_facts.assumptions(),
-            &count_nonnegative_witness,
-            spec_definitions,
-        ) {
-            surface_propositions
-                .record_lowering(&count_nonnegative_witness, &count_nonnegative_kernel)?;
+        // Give the existing entry fact its citation without publishing it.
+        if let Some(claim) = prepared.population_nonnegative_claim() {
+            let spelling = SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                operator: ComparisonOperator::LessEqual,
+                right: SyntaxTerm::ResourceCount(Box::new(counted_resource)),
+            };
+            surface_propositions.record_lowering(&spelling, &claim)?;
         }
     }
-    if counts_population && !shows_member_body {
+    if prepared.children().is_none() {
         // No member is known to be held, or it holds nothing: the observation
         // names checked count and quantity facts only.
         return Ok(prepared);
