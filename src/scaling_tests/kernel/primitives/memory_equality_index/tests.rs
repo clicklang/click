@@ -1213,6 +1213,21 @@ fn a_view_inside_one_unit_excludes_it_without_walking_the_other_views() {
                 .intersecting_borrowed_view(&exposed, &assumptions)
                 .is_none()
         );
+        // The raw entry index contains only declared views. A live frame
+        // above needs a borrow binding for the very same interval.
+        let ((), entry_work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                views
+                    .intersecting_memory_view(&exposed, &assumptions)
+                    .map(|(_, range)| range),
+                Some(&interval(index + 1, index + 2))
+            );
+            assert!(
+                views
+                    .intersecting_memory_view(&beside, &assumptions)
+                    .is_none()
+            );
+        });
         let view = ResourceFact::view_memory(interval(index + 1, index + 2));
         let support = views.first_exact_occurrence(&view).unwrap();
         let ledger = BorrowLedger::new();
@@ -1244,7 +1259,7 @@ fn a_view_inside_one_unit_excludes_it_without_walking_the_other_views() {
                     .is_none()
             );
         });
-        work
+        entry_work + work
     });
     assert!(
         samples[0] > 0 && samples[3] <= 3 * samples[0] + 32,
