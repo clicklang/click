@@ -165,6 +165,8 @@ impl ReturnJoinFacts {
                     let case = case?;
                     propositions_are_alpha_equal(&case.kernel, fact).then(|| case.spelling.clone())
                 })
+                // Check the names while the arm's binders are still in scope.
+                .filter(|surface| end.join_spelling_has_parent_bindings(entry, surface))
         };
         self.intersect(delta, spelling);
         Ok(())
@@ -737,19 +739,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ReturnJoinFacts::join,
         )?;
         join_proposition_arms(result, |facts, _| {
-            entered.join_proposition_branch(
-                prepared,
-                &marker,
-                split,
-                ids,
-                facts.into_common(),
-                |left, right| ProofStep::Cases {
+            entered.join_proposition_branch(prepared, &marker, split, ids, facts, |left, right| {
+                ProofStep::Cases {
                     disjunction: disjunction.spelling,
                     ensuring: interface.map(|interface| interface.assertions.to_vec()),
                     left_proof: Box::new(left),
                     right_proof: Box::new(right),
-                },
-            )
+                }
+            })
         })
     }
 
@@ -806,7 +803,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )?;
         join_proposition_arms(result, |facts, certificates| {
             entered
-                .join_pure_match_arms(plan, root, facts.into_common())?
+                .join_pure_match_arms(plan, root, facts)?
                 .finish_execution_match(&marker, source, certificates, trace)
         })
     }
@@ -1303,7 +1300,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             &marker,
                             split,
                             ids,
-                            common_facts.into_common(),
+                            common_facts,
                             |left, right| ProofStep::If {
                                 condition: proof_if.condition.clone(),
                                 ensuring: proof_if.ensuring.clone(),

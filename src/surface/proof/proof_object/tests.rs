@@ -2112,6 +2112,56 @@ fn pure_have_presentation_root(surface: SyntaxProposition) -> Proof<'static> {
 }
 
 #[test]
+fn pure_join_keeps_the_selected_names_and_excludes_a_shadowed_local() {
+    let root =
+        pure_have_presentation_root(SyntaxProposition::Value(crate::surface::bool_literal(true)));
+    let literal =
+        |value| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(value)));
+    let mut bindings = PersistentBinderMap::default();
+    bindings.insert("x", literal(1));
+    let parent = root.with_surface_local_scope(&bindings);
+    let claim = SyntaxProposition::Comparison {
+        left: SyntaxTerm::Binding("x".into()),
+        operator: ComparisonOperator::Equal,
+        right: literal(1),
+    };
+    bindings.insert("y", literal(2));
+    let arm = parent.with_surface_local_scope(&bindings);
+    assert!(arm.join_spelling_has_parent_bindings(&parent, &claim));
+    bindings.insert("x", literal(2));
+    let other = parent.with_surface_local_scope(&bindings);
+    assert!(!other.join_spelling_has_parent_bindings(&parent, &claim));
+
+    let scope = arm
+        .driver()
+        .open_have_as_written(claim.clone())
+        .unwrap()
+        .name_have(Some("inside".to_owned()));
+    let fact = scope.goal().unwrap().clone();
+    let end = scope
+        .driver()
+        .apply_step(ProofStep::CloseByFact)
+        .unwrap()
+        .join()
+        .unwrap();
+    let (common, reads) = crate::surface::proof::surface_lowering::count_lowerings(|| {
+        let mut facts = crate::surface::proof::smart_closures::ReturnJoinFacts::default();
+        facts.include(&parent, &end).unwrap();
+        parent.joinable_facts(facts)
+    });
+    assert_eq!(reads, 0);
+    assert!(common.contains(&(fact, claim.clone())));
+    let nested = SyntaxProposition::And(
+        Box::new(claim),
+        Box::new(SyntaxProposition::Value(SyntaxTerm::Binding(
+            "inside".into(),
+        ))),
+    );
+    assert!(end.join_spelling_has_parent_bindings(&end, &nested));
+    assert!(!end.join_spelling_has_parent_bindings(&parent, &nested));
+}
+
+#[test]
 fn completed_range_implication_is_retained_once_and_replays_under_its_guard() {
     let lit = |n| SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_literal_value(n)));
     let range = SyntaxProposition::RangeAll {

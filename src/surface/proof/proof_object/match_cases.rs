@@ -1732,13 +1732,10 @@ impl<'a> Proof<'a> {
         &self,
         plan: &PureMatchPlan,
         root: &Self,
-        common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
+        common: crate::surface::proof::smart_closures::ReturnJoinFacts,
     ) -> Result<Self, ClickError> {
         let record = &plan.join;
-        let common = common
-            .into_iter()
-            .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
-            .collect::<Vec<_>>();
+        let common = root.joinable_facts(common);
         let mut state = self
             .state
             .join_proposition_match(
